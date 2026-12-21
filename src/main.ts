@@ -613,14 +613,14 @@ function buildSoldierMeshes(group: THREE.Group, total: number) {
   for (const k in parts) group.add(parts[k]);
   // particles (smoke / dust / flashes / tracers)
   const pgeo = new THREE.BufferGeometry();
-  pgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6000*3), 3));
-  pgeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(6000*3), 3));
+  pgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9000*3), 3));
+  pgeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9000*3), 3));
   const ptex = canvasTexture(64, (g,s) => {
     const grad = g.createRadialGradient(s/2,s/2,2,s/2,s/2,s/2);
     grad.addColorStop(0,'rgba(255,255,255,.95)'); grad.addColorStop(.55,'rgba(255,255,255,.45)'); grad.addColorStop(1,'rgba(255,255,255,0)');
     g.fillStyle = grad; g.fillRect(0,0,s,s);
   });
-  const pmat = new THREE.PointsMaterial({ size: 2.6, map: ptex, transparent: true, opacity: .5,
+  const pmat = new THREE.PointsMaterial({ size: 3.6, map: ptex, transparent: true, opacity: .62,
     depthWrite: false, vertexColors: true, sizeAttenuation: true });
   particlePoints = new THREE.Points(pgeo, pmat);
   particlePoints.frustumCulled = false;
@@ -1024,7 +1024,7 @@ function nearestEnemy(u: Unit, maxDist: number, visibleOnly = true): Unit | null
 }
 function spawnParticles(x:number,y:number,z:number,n:number,kind:number,spread=1,up=1.4,life=2.2) {
   for (let i = 0; i < n; i++) {
-    if (particles.length > 5600) return;
+    if (particles.length > 8800) return;
     particles.push({ x: x+(rng()-.5)*spread*2, y: y+(rng()-.5)*.5, z: z+(rng()-.5)*spread*2,
       vx: (rng()-.5)*1.6 + .55, vy: rng()*up, vz: (rng()-.5)*1.6 + .22,
       life: life*(0.6+rng()*.8), maxLife: life, size: 1, kind });
@@ -1089,8 +1089,10 @@ function fireVolley(u: Unit, target: Unit) {
   stats.shotsFired += nShoot;
   if (w.smoke > 0) {
     const fx = u.x + Math.sin(u.facing)*4, fz = u.z - Math.cos(u.facing)*4;
-    spawnParticles(fx, groundH(fx,fz)+1.6, fz, Math.floor(30*w.smoke), 0, unitWidth(u)*.42, 1.1, 6.5);
-    spawnParticles(fx, groundH(fx,fz)+1.5, fz, 8, 2, unitWidth(u)*.4, .4, .22); // muzzle flash
+    spawnParticles(fx, groundH(fx,fz)+1.6, fz, Math.floor(95*w.smoke), 0, unitWidth(u)*.46, 1.25, 11);
+    const fx2 = u.x + Math.sin(u.facing)*9, fz2 = u.z - Math.cos(u.facing)*9;
+    spawnParticles(fx2, groundH(fx2,fz2)+2.1, fz2, Math.floor(45*w.smoke), 0, unitWidth(u)*.4, .8, 13);
+    spawnParticles(fx, groundH(fx,fz)+1.5, fz, 10, 2, unitWidth(u)*.4, .4, .22); // muzzle flash
   }
   const camD = Math.hypot(u.x-cam.x, u.z-cam.z);
   const vol = clamp(1.15 - camD/260, .06, .95);
@@ -1135,7 +1137,7 @@ function fireGun(u: Unit, gun: Gun, target: Unit) {
   stats.cannonFired++;
   const camD = Math.hypot(gx-cam.x, gz-cam.z);
   audio.cannon(clamp(1.2 - camD/320, .1, 1));
-  spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, art.bolt ? 2 : 26, 0, 1.2, 1.6, 8.5);
+  spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, art.bolt ? 2 : 75, 0, 1.7, 1.9, 13);
   spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 6, 2, .8, .5, .2);
   if (scenario.id === 'targoviste') alarm = Math.min(100, alarm + 14);
   if (canister) {
@@ -1359,8 +1361,8 @@ function terrainSpeedFactor(u: Unit, x: number, z: number): number {
 
 // ---- collision: oriented feature rects, tree trunks, soldier separation ----
 const BLOCKING = new Set(['wall','building','tower','tent','supply','gate']);
-function resolveFeatureCollision(m: {x:number;z:number}, radius: number) {
-  for (const f of features) {
+function resolveFeatureCollision(m: {x:number;z:number}, radius: number, checkFeatures = true, checkTrees = true) {
+  for (const f of checkFeatures ? features : []) {
     if (f.destroyed || !BLOCKING.has(f.def.kind)) continue;
     const dx = m.x - f.def.x, dz = m.z - f.def.z;
     if (Math.abs(dx) > f.def.w/2 + 3 || Math.abs(dz) > f.def.d/2 + 3) continue;
@@ -1378,6 +1380,7 @@ function resolveFeatureCollision(m: {x:number;z:number}, radius: number) {
     }
   }
   // tree trunks via static spatial hash (cell 4m)
+  if (!checkTrees) return;
   const tcx = Math.floor(m.x/4), tcz = Math.floor(m.z/4);
   for (let gx = tcx-1; gx <= tcx+1; gx++) for (let gz = tcz-1; gz <= tcz+1; gz++) {
     const arr = treeGrid.get(gx+','+gz); if (!arr) continue;
@@ -1397,14 +1400,14 @@ function soldierRadius(u: Unit): number { return u.def.mounted ? .82 : .38; } //
 function applySeparation(dt: number) {
   // spatial hash, cell 2.4m
   const cell = 2.4;
-  const grid = new Map<string, Soldier[]>();
+  const grid = new Map<number, Soldier[]>();
   const all: Soldier[] = [];
   for (const u of units) {
     if (u.state==='destroyed' || u.state==='escaped') continue;
     for (const m of u.men) {
       if (!m.alive) continue;
       all.push(m);
-      const k = Math.floor(m.x/cell) + ',' + Math.floor(m.z/cell);
+      const k = (Math.floor(m.x/cell)+200) * 1000 + (Math.floor(m.z/cell)+200);
       const arr = grid.get(k); if (arr) arr.push(m); else grid.set(k, [m]);
     }
   }
@@ -1413,7 +1416,7 @@ function applySeparation(dt: number) {
     const cx = Math.floor(m.x/cell), cz = Math.floor(m.z/cell);
     const r1 = soldierRadius(m.unit);
     for (let gx = cx-1; gx <= cx+1; gx++) for (let gz = cz-1; gz <= cz+1; gz++) {
-      const arr = grid.get(gx+','+gz); if (!arr) continue;
+      const arr = grid.get((gx+200)*1000+(gz+200)); if (!arr) continue;
       for (const n of arr) {
         if (n === m || n.renderIdx <= m.renderIdx) continue;
         const dx = n.x-m.x, dz = n.z-m.z;
@@ -1532,7 +1535,12 @@ function updateUnitMovement(u: Unit, dt: number) {
     }
   }
   u.x = clamp(u.x, -232, 232); u.z = clamp(u.z, -172, 172);
-  resolveFeatureCollision(u, 2.2);
+  const nearBlocking = features.some(f => !f.destroyed && BLOCKING.has(f.def.kind) &&
+    Math.abs(u.x-f.def.x) < f.def.w/2 + 26 && Math.abs(u.z-f.def.z) < f.def.d/2 + 26);
+  const nearTrees = scenario.zones.some(zn => zn.kind==='woods' &&
+      Math.hypot(u.x-zn.x, u.z-zn.z) < zn.r + 24) ||
+    features.some(f => f.def.kind==='woods' && Math.abs(u.x-f.def.x) < f.def.w/2+24 && Math.abs(u.z-f.def.z) < f.def.d/2+24);
+  if (nearBlocking) resolveFeatureCollision(u, 2.2, true, false);
   // soldiers to slots
   const slots = formationSlots(u);
   const aliveMenList = u.men.filter(m => m.alive);
@@ -1563,7 +1571,7 @@ function updateUnitMovement(u: Unit, dt: number) {
     const dx = w.x-m.x, dz = w.z-m.z, d = Math.hypot(dx,dz);
     const maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt;
     if (d > .03) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
-    resolveFeatureCollision(m, u.def.mounted ? .75 : .5);
+    if (nearBlocking || nearTrees) resolveFeatureCollision(m, u.def.mounted ? .75 : .5, nearBlocking, nearTrees);
     m.y = groundH(m.x, m.z);
   });
   // guns follow battery slots
@@ -2074,7 +2082,12 @@ function checkObjectives(dt: number) {
   void genA; void genB;
 }
 
+const perfMs: Record<string, number> = {};
+let sepAcc = 0;
+let simming = false;
+function perfMark(name: string, t0: number) { perfMs[name] = (perfMs[name]||0) + performance.now()-t0; return performance.now(); }
 function stepSim(dt: number) {
+  let _pt = performance.now();
   if (phase !== 'battle' && phase !== 'results') return;
   if (winner) dt = Math.min(dt, .02);
   battleTime += dt;
@@ -2094,11 +2107,17 @@ function stepSim(dt: number) {
       if (under) releaseRocks(f);
     }
   }
+  _pt = perfMark('pre', _pt);
   for (const u of units) { updateAI(u, dt); updateMorale(u, dt); }
+  _pt = perfMark('aiMorale', _pt);
   for (const u of units) updateUnitMovement(u, dt);
-  applySeparation(dt);
+  _pt = perfMark('movement', _pt);
+  sepAcc += dt; if (sepAcc >= .1) { applySeparation(sepAcc); sepAcc = 0; }
+  _pt = perfMark('separation', _pt);
   for (const u of units) updateFire(u, dt);
+  _pt = perfMark('fire', _pt);
   updateMeleeAndCharges(dt);
+  _pt = perfMark('melee', _pt);
   // scheduled missile hits
   for (let i = scheduledHits.length-1; i >= 0; i--) {
     const h = scheduledHits[i];
@@ -2115,6 +2134,7 @@ function stepSim(dt: number) {
     }
   }
   updatePhysics(dt);
+  _pt = perfMark('physics', _pt);
   // dead men fall / fling
   for (const u of units) for (const m of u.men) {
     if (!m.alive && m.deadT > 0 && m.deadT < 1) {
@@ -2133,7 +2153,7 @@ function stepSim(dt: number) {
     p.life -= dt;
     if (p.life <= 0) { particles.splice(i,1); continue; }
     if (p.kind === 4 || p.kind === 3) p.vy -= 9.8*dt*(p.kind===4?1:.12); // arrows arc, tracers flatter
-    else { p.vx += dt*.35; p.vy += dt*.22; p.vx *= (1-dt*.35); p.vz *= (1-dt*.35); }
+    else { p.vx += dt*.55; p.vy += dt*(p.kind===0?.34:.22); p.vx *= (1-dt*.22); p.vz *= (1-dt*.22); }
     p.x += p.vx*dt; p.y += p.vy*dt; p.z += p.vz*dt;
   }
   // campfire flames flicker + smoke
@@ -2149,6 +2169,7 @@ function stepSim(dt: number) {
     if (markers[i].life <= 0) { worldGroup?.remove(markers[i].mesh); markers.splice(i,1); }
   }
   checkObjectives(dt);
+  perfMark('rest', _pt);
 }
 
 // ============================================================ rendering men
@@ -2270,7 +2291,7 @@ function renderMen() {
   if (particlePoints) {
     const pos = particlePoints.geometry.attributes.position as THREE.BufferAttribute;
     const col = particlePoints.geometry.attributes.color as THREE.BufferAttribute;
-    const n = Math.min(particles.length, 6000);
+    const n = Math.min(particles.length, 9000);
     for (let i = 0; i < n; i++) {
       const p = particles[i];
       pos.setXYZ(i, p.x, p.y, p.z);
@@ -3070,6 +3091,7 @@ function wireInput() {
 let lastT = performance.now(), fpsCount = 0, fpsTime = 0, fps = 0, hudTimer = 0, frameCount = 0;
 function loop(now: number) {
   requestAnimationFrame(loop);
+  if (simming) return;
   const frameDt = Math.min(.1, (now-lastT)/1000);
   lastT = now;
   fpsCount++; fpsTime += frameDt;
@@ -3152,11 +3174,14 @@ function getState() {
   },
   getState,
   simulate: (seconds: number) => {
+    simming = true;
     const steps = Math.floor(seconds / (1/20));
     for (let i = 0; i < steps && !winner; i++) stepSim(1/20);
+    simming = false;
     renderMen(); updateHUD(true);
     return getState();
   },
+  setPaused: (p: boolean) => { paused = p; return paused; },
   selectUnit: (i: number) => {
     const mine = units.filter(u => u.side===playerSide && u.state!=='destroyed');
     if (mine[i]) selectUnits([mine[i]]);
@@ -3166,20 +3191,21 @@ function getState() {
   setCamera: (x: number, z: number, dist = 120) => { cam.x=x; cam.z=z; cam.dist=dist; cam.pitch=.92; applyCamera(); },
   setCameraTopDown: () => { cam.x=0; cam.z=0; cam.dist=330; cam.pitch=1.52; cam.yaw=0; applyCamera(); },
   setSpeed: (n: number) => { speedMul = n; $('speedBtn').textContent = `${n}x`; },
+  perf: () => ({...perfMs}),
   setBoxes: (on: boolean) => { showBoxes = on; updateBoxOverlay(); return showBoxes; },
   collisionStats: () => {
     let overlapPairs = 0, severe = 0, men = 0;
     const alive: Soldier[] = [];
     for (const u of units) for (const m of u.men) if (m.alive) { alive.push(m); men++; }
-    const cell = 2.4, grid = new Map<string, Soldier[]>();
+    const cell = 2.4, grid = new Map<number, Soldier[]>();
     for (const m of alive) {
-      const k = Math.floor(m.x/cell)+','+Math.floor(m.z/cell);
+      const k = (Math.floor(m.x/cell)+200)*1000+(Math.floor(m.z/cell)+200);
       const arr = grid.get(k); if (arr) arr.push(m); else grid.set(k,[m]);
     }
     for (const m of alive) {
       const cx = Math.floor(m.x/cell), cz = Math.floor(m.z/cell);
       for (let gx=cx-1;gx<=cx+1;gx++) for (let gz=cz-1;gz<=cz+1;gz++) {
-        const arr = grid.get(gx+','+gz); if (!arr) continue;
+        const arr = grid.get((gx+200)*1000+(gz+200)); if (!arr) continue;
         for (const n of arr) {
           if (n.renderIdx <= m.renderIdx) continue;
           const d = Math.hypot(n.x-m.x, n.z-m.z);
