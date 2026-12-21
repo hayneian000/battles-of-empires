@@ -39,8 +39,7 @@ let failures=0;
 for(const id of ids){
  const t0=Date.now();
  let st=await page.evaluate(async(id)=>{
-   if(id==='custom') return window.__game.startBattle({aiVsAi:true,difficulty:'normal',size:'standard',terrain:0});
-   return window.__game.startScenario(id,'ai');
+   let r; if(id==='custom') r=await window.__game.startBattle({aiVsAi:true,difficulty:'normal',size:'standard',terrain:0}); else r=await window.__game.startScenario(id,'ai'); window.__game.setPaused(true); return r;
  },id);
  const startMen=st.playerMen+st.enemyMen;
  let routed=false;

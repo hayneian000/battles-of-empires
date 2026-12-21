@@ -4,10 +4,10 @@
 // x -220..220, z -160..160, compressed from real ground (see briefings).
 
 export type Side = 'a' | 'b';
-export type AIPlan = 'advance'|'hold'|'defend'|'ambush'|'column'|'escape'|'skirmish'|'flank'|'reserve'|'assault'|'raid'|'counterattack'|'screen'|'decoy';
+export type AIPlan = 'advance'|'hold'|'defend'|'ambush'|'column'|'escape'|'skirmish'|'flank'|'reserve'|'assault'|'raid'|'counterattack'|'screen'|'decoy'|'ladder'|'wall';
 export interface UnitSpawn {
   def: string; side: Side; x: number; z: number; facing: number; // radians, 0 = north(-z), clockwise
-  name?: string; plan?: AIPlan; formation?: string; hidden?: boolean; tag?: string; scale?: number;
+  name?: string; plan?: AIPlan; formation?: string; hidden?: boolean; tag?: string; scale?: number; onWall?: boolean;
 }
 export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply';
 export interface Feature { kind: FeatureKind; x: number; z: number; w: number; d: number; rot?: number; label?: string; tag?: string }
@@ -77,8 +77,8 @@ export const SCENARIOS: ScenarioDef[] = [
     {def:'romanCavalry',side:'a',x:118,z:86,facing:N,plan:'flank'},
     {def:'romanGeneral',side:'a',x:0,z:126,facing:N,plan:'reserve',name:'Trajan & Guard',tag:'general'},
     ...line('dacianWarrior','b',[-80,-40,40,80],-84,S,'defend'),
-    {def:'dacianArcher',side:'b',x:-58,z:-98,facing:S,plan:'hold'},
-    {def:'dacianArcher',side:'b',x:58,z:-98,facing:S,plan:'hold'},
+    {def:'dacianArcher',side:'b',x:-58,z:-92,facing:S,plan:'wall',onWall:true},
+    {def:'dacianArcher',side:'b',x:58,z:-92,facing:S,plan:'wall',onWall:true},
     {def:'dacianArcher',side:'b',x:0,z:-104,facing:S,plan:'hold'},
     {def:'falxman',side:'b',x:-24,z:-108,facing:S,plan:'counterattack'},
     {def:'falxman',side:'b',x:24,z:-108,facing:S,plan:'counterattack'},
@@ -375,6 +375,52 @@ for (const id of ['posada','rovine','vaslui','calugareni','plevna']) {
   const sc = SCENARIOS.find(s => s.id === id);
   if (sc) flipNS(sc);
 }
+
+
+// ---------------------------------------------------------------- siege test (generic)
+export const SIEGE: ScenarioDef = {
+  id:'siege', title:'Siege Test', year:'Generic', era:'Siege',
+  factionA:'Attackers', factionB:'Defenders', commanderA:'Besieger', commanderB:'Castellan',
+  bannerA:'eagle', bannerB:'cross', colorA:0xa52a22, colorB:0x3d5a80,
+  terrain:0, terrainKind:'fortress', weather:'clear', fogDensity:0.0016, sunAngle:0.7,
+  objective:{ type:'capture', x:0, z:-118, r:36, seconds:900,
+    textA:'Take the citadel (marked): force the gate, ladder the walls, or breach them with artillery, then hold the courtyard.',
+    textB:'Hold the walls and citadel. Man the parapet, shift the reserve to the threatened sector, sally if their guns are exposed.' },
+  signature:'Wall-top garrison with parapet cover, ladders (1 man per ~1.4s, climbers defenseless), gate forcing, artillery breach.',
+  aiNotes:'Attackers ladder two sectors and push the gate; defenders man walls and counterattack breaches.',
+  features:[
+    {kind:'wall',x:-62,z:-70,w:104,d:5,label:'Curtain wall'},{kind:'wall',x:62,z:-70,w:104,d:5,label:'Curtain wall'},
+    {kind:'wall',x:-114,z:-98,w:5,d:62},{kind:'wall',x:114,z:-98,w:5,d:62},
+    {kind:'wall',x:0,z:-128,w:232,d:5},
+    {kind:'gate',x:0,z:-70,w:16,d:6,label:'Gatehouse'},
+    {kind:'tower',x:-114,z:-70,w:12,d:12},{kind:'tower',x:114,z:-70,w:12,d:12},
+    {kind:'tower',x:-52,z:-70,w:10,d:10},{kind:'tower',x:52,z:-70,w:10,d:10},
+    {kind:'building',x:-38,z:-112,w:28,d:17,label:'Citadel keep'},{kind:'building',x:40,z:-114,w:24,d:15,label:'Hall'},
+    {kind:'building',x:0,z:-104,w:20,d:12,label:'Chapel'},
+    {kind:'stakes',x:-62,z:-52,w:90,d:5,label:'Stakes'},{kind:'stakes',x:62,z:-52,w:90,d:5,label:'Stakes'},
+    {kind:'woods',x:-170,z:40,w:70,d:100},{kind:'woods',x:172,z:30,w:66,d:96},
+    {kind:'fence',x:-50,z:34,w:64,d:2},{kind:'fence',x:58,z:22,w:52,d:2},
+  ],
+  zones:[{x:-170,z:40,r:46,kind:'woods'},{x:172,z:30,r:44,kind:'woods'}],
+  road:[{x1:0,z1:160,x2:0,z2:-70}],
+  units:[
+    ...line('legionary','a',[-58,58],52,N,'ladder'),
+    ...line('legionary','a',[-18,18],66,N,'assault'),
+    {def:'romanArcher',side:'a',x:-38,z:84,facing:N,plan:'screen'},
+    {def:'romanArcher',side:'a',x:38,z:84,facing:N,plan:'screen'},
+    {def:'ballistaCrew',side:'a',x:-24,z:102,facing:N,plan:'hold'},
+    {def:'ballistaCrew',side:'a',x:24,z:102,facing:N,plan:'hold'},
+    {def:'romanCavalry',side:'a',x:-104,z:72,facing:N,plan:'flank'},
+    {def:'romanCavalry',side:'a',x:104,z:72,facing:N,plan:'flank'},
+    {def:'romanGeneral',side:'a',x:0,z:118,facing:N,plan:'reserve',name:'Besieger & Guard',tag:'general'},
+    {def:'dacianArcher',side:'b',x:-62,z:-70,facing:S,plan:'wall',onWall:true,name:'Wall Archers (west)'},
+    {def:'dacianArcher',side:'b',x:62,z:-70,facing:S,plan:'wall',onWall:true,name:'Wall Archers (east)'},
+    {def:'dacianArcher',side:'b',x:0,z:-76,facing:S,plan:'hold',name:'Gate Archers'},
+    ...line('dacianWarrior','b',[-34,34],-88,S,'defend'),
+    {def:'falxman',side:'b',x:0,z:-96,facing:S,plan:'counterattack',name:'Reserve (falxmen)'},
+    {def:'dacianNoble',side:'b',x:0,z:-112,facing:S,plan:'reserve',name:'Castellan & Guard',tag:'general'},
+  ],
+};
 
 export function customBattleScenario(sizeScale: number, terrain: number, playerBlue: boolean, enemyScale: number): ScenarioDef {
   const red = !playerBlue;

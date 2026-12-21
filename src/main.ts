@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { terrainHeight, resolveMusketShot, chargeImpact, moraleTarget, mulberry32, gaussian } from './ballistics';
 import { UNITS, WEAPONS, ARTILLERY, type UnitDef } from './data';
-import { SCENARIOS, customBattleScenario, type ScenarioDef, type Side, type Feature } from './scenarios';
+import { SCENARIOS, SIEGE, customBattleScenario, type ScenarioDef, type Side, type Feature } from './scenarios';
 import { HISTORY } from './history';
 import { BattleAudio } from './audio';
 
@@ -30,6 +30,7 @@ interface Unit {
   slotsCache: {x:number;z:number}[] | null; slotsKey: string;
   formationReadyAt: number; shattered: boolean; stillSince: number; routSince: number;
   fireQueue: number; volleyAt: number; generalDead: boolean; engaged: boolean;
+  onWall: boolean; ladderT: number; ladderX: number; ladderZ: number; climbed: number;
 }
 interface PhysBody {
   body: RAPIER.RigidBody; mesh: THREE.Object3D; kind: string; unit: Unit | null;
@@ -473,7 +474,7 @@ function buildFeature(f: Feature): FeatureRT {
     }
     case 'woods': break; // trees instanced separately
   }
-  return { def: f, group: g, hp: f.kind==='gate' ? 260 : f.kind==='wall' ? 900 : f.kind==='building' ? 500 : f.kind==='tent' ? 60 : 140,
+  return { def: f, group: g, hp: f.kind==='gate' ? 520 : f.kind==='wall' ? 900 : f.kind==='building' ? 500 : f.kind==='tent' ? 60 : 140,
            destroyed: false, burned: false };
 }
 
@@ -842,6 +843,7 @@ function createUnits() {
       slotsCache: null, slotsKey: '', formationReadyAt: 0, shattered: false, stillSince: 0, routSince: 0,
       awake: !(scenario.id === 'targoviste' && spawn.side === 'b' && spawn.plan !== 'screen'),
       waypoint: null, committed: false, fireQueue: 0, volleyAt: -99, generalDead: false, engaged: false,
+      onWall: !!spawn.onWall, ladderT: 0, ladderX: 0, ladderZ: 0, climbed: 0,
     };
     for (let i = 0; i < count; i++) {
       u.men.push({ unit: u, x: u.x, y: groundH(u.x,u.z), z: u.z, alive: true, deadT: 0,
@@ -850,7 +852,7 @@ function createUnits() {
     const slots = formationSlots(u);
     u.men.forEach((m, i) => {
       const s = slots[i] || {x:0,z:0}; m.slotX = s.x; m.slotZ = s.z;
-      const w = slotWorld(u, s); m.x = w.x; m.z = w.z; m.y = groundH(w.x, w.z);
+      const w = slotWorld(u, s); m.x = w.x; m.z = w.z; m.y = groundH(w.x, w.z) + (u.onWall ? WALL_H : 0);
     });
     initialMen[spawn.side] += count;
     units.push(u);
@@ -996,6 +998,7 @@ function coverFor(target: Unit, fromX: number, fromZ: number): number {
   if (frontal && effectiveFormation(target) === 'testudo') cover = Math.max(cover, .82);
   else if (frontal && effectiveFormation(target) === 'shieldwall') cover = Math.max(cover, .5);
   if (target.formation === 'loose') cover = Math.max(cover, .22);
+  if (target.onWall) cover = Math.max(cover, .55); // parapet, directional in practice (attackers below)
   if (effectiveFormation(target) === 'square') cover = Math.min(cover, .08); // dense target
   return cover;
 }
@@ -1052,7 +1055,7 @@ function fireVolley(u: Unit, target: Unit) {
   if (scenario.weather === 'fog') quality *= .68;
   if (scenario.weather === 'night') quality *= .6;
   if (u.speedNow > .6) quality *= .62;
-  const heightAdv = groundH(u.x,u.z) - groundH(target.x,target.z);
+  const heightAdv = groundH(u.x,u.z) + (u.onWall?WALL_H:0) - groundH(target.x,target.z) - (target.onWall?WALL_H:0);
   quality *= clamp(1 + heightAdv*.012, .75, 1.3);
   const travel = range / w.speed;
   let hits = 0;
@@ -1251,12 +1254,14 @@ function updatePhysics(dt: number) {
           if (Math.abs(t.x-f.def.x) < f.def.w/2+1 && Math.abs(t.z-f.def.z) < f.def.d/2+1 &&
               t.y < groundH(f.def.x,f.def.z) + 7) {
             f.hp -= speed * (pb.kind==='rock' ? 2.2 : 3.2);
-            if (f.hp <= 0 && (f.def.kind==='fence' || f.def.kind==='gate' || f.def.kind==='tent' || f.def.kind==='supply')) {
+            if (f.hp <= 0 && (f.def.kind==='fence' || f.def.kind==='gate' || f.def.kind==='tent' || f.def.kind==='supply' || f.def.kind==='wall')) {
               f.destroyed = true; f.group.visible = false;
+              if (f.def.kind === 'wall') toast('Breach! A wall section collapses into rubble.', 'good');
               spawnDebris(f.def.x, groundH(f.def.x,f.def.z)+2, f.def.z, 10,
                 f.def.kind==='tent' ? MAT.tent : MAT.wood);
               if (f.def.kind === 'gate') toast('The gate is smashed open!', 'good');
-            } else if (rng() < .5) {
+            } else if (f.def.kind==='wall' && f.hp < 450) { f.group.scale.y = .72; if (rng() < .5) spawnDebris(t.x, t.y, t.z, 3, MAT.stone); }
+            else if (rng() < .5) {
               spawnDebris(t.x, t.y, t.z, 3, f.def.kind==='wall'||f.def.kind==='building' ? MAT.stone : MAT.wood);
             }
             break;
@@ -1473,7 +1478,7 @@ function applySeparation(dt: number) {
     const attackers = units.filter(u => u.state!=='routing' && u.state!=='destroyed' &&
       !u.def.mounted && !u.def.artillery && Math.hypot(u.x-f.def.x, u.z-f.def.z) < 15);
     if (attackers.length) {
-      f.hp -= dt * 7 * attackers.length;
+      f.hp -= dt * 5 * attackers.length;
       if (rng() < dt*2) spawnParticles(f.def.x, groundH(f.def.x,f.def.z)+2.5, f.def.z, 3, 1, 3, 1.2, .9);
       if (f.hp <= 0) {
         f.destroyed = true; f.group.visible = false;
@@ -1486,6 +1491,62 @@ function applySeparation(dt: number) {
 function updateUnitMovement(u: Unit, dt: number) {
   const alive = aliveMen(u);
   if (!alive || u.state === 'destroyed' || u.state === 'escaped') { u.speedNow = 0; return; }
+  // --- ladders: infantry ordered beyond a wall climbs it
+  if (!u.onWall && !u.def.mounted && !u.def.artillery && u.state !== 'routing') {
+    const destZ = u.hasDest ? u.destZ : (u.target ? u.target.z : u.z);
+    for (const f of features) {
+      if (f.destroyed || f.def.kind !== 'wall' || (f.def.label||'').includes('Stone wall')) continue;
+      const horiz = f.def.w > f.def.d;
+      if (!horiz) continue;
+      const nearFace = Math.abs(u.x - f.def.x) < f.def.w/2 && Math.abs(u.z - (f.def.z + f.def.d/2)) < 9 && u.z > f.def.z;
+      const wantsBeyond = destZ < f.def.z - 4;
+      if (nearFace && wantsBeyond && u.ladderT === 0) {
+        u.ladderT = 0.0001; u.ladderX = u.x; u.ladderZ = f.def.z; u.climbed = 0;
+        toast(`Ladders against the wall! ${u.name} climbs - one man every few seconds, defenseless.`,
+          u.side===playerSide && !aiVsAi ? 'good' : 'bad');
+        if (worldGroup) {
+          const lad = new THREE.Group();
+          for (const off of [-.55,.55]) {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(.16,7.4,.16), MAT.woodDark);
+            rail.position.set(off, 3.4, 0); lad.add(rail);
+          }
+          for (let i = 0; i < 9; i++) {
+            const rung = new THREE.Mesh(new THREE.BoxGeometry(1.25,.13,.13), MAT.wood);
+            rung.position.set(0, .6+i*.78, 0); lad.add(rung);
+          }
+          lad.position.set(u.x, groundH(u.x, f.def.z+f.def.d/2+1.6), f.def.z + f.def.d/2 + 1.6);
+          lad.rotation.x = -.28;
+          worldGroup.add(lad);
+        }
+      }
+    }
+  }
+  if (u.ladderT > 0 && !u.onWall) {
+    u.ladderT += dt;
+    u.speedNow = 0;
+    const menAlive = u.men.filter(m => m.alive);
+    const shouldBeUp = Math.min(menAlive.length, Math.floor(u.ladderT / 1.4));
+    menAlive.forEach((m, i) => {
+      if (i < shouldBeUp) {
+        const slot = formationSlots(u)[m.slotIdx] || {x:0,z:0};
+        m.x = u.ladderX + slot.x*.55; m.z = u.ladderZ + slot.z*.4;
+        m.y = groundH(m.x,m.z) + WALL_H;
+      } else if (i === shouldBeUp) {
+        const frac = (u.ladderT % 1.4) / 1.4;
+        m.x = u.ladderX; m.z = u.ladderZ + 4.2 - frac*4.2;
+        m.y = groundH(m.x,m.z) + WALL_H * frac;
+      }
+    });
+    u.climbed = shouldBeUp;
+    if (shouldBeUp >= Math.max(8, menAlive.length * .62)) {
+      u.onWall = true; u.ladderT = 0; u.x = u.ladderX; u.z = u.ladderZ;
+      u.hasDest = false; u.order = 'idle';
+      toast(`${u.name} is on the wall walk!`, u.side===playerSide && !aiVsAi ? 'good' : 'bad');
+    }
+    return;
+  }
+  // on-wall units move along the walk only (x), stay at wall z
+  if (u.onWall && u.hasDest) { u.destZ = u.z; }
   let tx = u.x, tz = u.z, wantMove = false, wantRun = u.run;
   if (u.state === 'routing') {
     const homeNorthA = ['rovine','vaslui','calugareni','plevna'].includes(scenario.id);
@@ -1582,7 +1643,7 @@ function updateUnitMovement(u: Unit, dt: number) {
     const maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt;
     if (d > .03) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
     if (nearBlocking || nearTrees) resolveFeatureCollision(m, u.def.mounted ? .75 : .5, nearBlocking, nearTrees);
-    m.y = groundH(m.x, m.z);
+    m.y = groundH(m.x, m.z) + (u.onWall ? WALL_H : 0);
   });
   // guns follow battery slots
   if (u.def.artillery) {
@@ -1651,7 +1712,7 @@ function updateFire(u: Unit, dt: number) {
   else target = nearestEnemy(u, Math.min(w.range*1.2, vis));
   if (!target) return;
   const d = Math.hypot(target.x-u.x, target.z-u.z);
-  const heightRange = w.range * clamp(1 + (groundH(u.x,u.z)-groundH(target.x,target.z))*.008, .85, 1.2);
+  const heightRange = w.range * clamp(1 + (groundH(u.x,u.z)+(u.onWall?WALL_H:0)-groundH(target.x,target.z)-(target.onWall?WALL_H:0))*.008, .85, 1.2);
   if (d > heightRange || d > vis) return;
   const ang = Math.abs(angDiff(Math.atan2(target.x-u.x, -(target.z-u.z)), u.facing));
   if (ang > 1.15 && u.formation !== 'square') return;
@@ -1728,7 +1789,8 @@ function updateMeleeAndCharges(dt: number) {
       const eAng = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
       if (eAng > 2.35) power *= 1.7; else if (eAng > 1.25) power *= 1.35;
       // height melee: +2%/m above defender, cap +25%
-      power *= clamp(1 + (groundH(u.x,u.z)-groundH(e.x,e.z))*.02, .78, 1.25);
+      power *= clamp(1 + (groundH(u.x,u.z)+(u.onWall?WALL_H:0)-groundH(e.x,e.z)-(e.onWall?WALL_H:0))*.02, .78, 1.25);
+      if (u.ladderT > 0) power *= .2; // climbers defenseless
       // spears vs mounted / vs infantry
       if (!u.def.mounted && u.def.weapon==='spear') power *= e.def.mounted ? 1.6 : .9;
       if (u.formation==='loose') power *= .75;
@@ -1806,6 +1868,22 @@ function updateAI(u: Unit, dt: number) {
   }
   const dirToEnemy = Math.sign(enemy.z - u.z) || (u.side === 'a' ? -1 : 1);
   switch (u.plan) {
+    case 'wall': {
+      // man the parapet: shoot, shift along wall toward nearest enemy sector
+      if (u.def.missile) { u.target = enemy; u.order = 'attack'; }
+      else if (dEnemy < 40) orderAttack(u, enemy, true, true);
+      return;
+    }
+    case 'ladder': {
+      if (u.onWall) { orderAttack(u, enemy, true, true); return; }
+      // head for wall face below objective, ladders trigger on arrival
+      const wx = clamp(u.x, -100, 100);
+      const wall = features.find(f => f.def.kind==='wall' && !f.destroyed && Math.abs(f.def.z+70)<3) ||
+                   features.find(f => f.def.kind==='wall' && !f.destroyed);
+      const wz = wall ? wall.def.z : -70;
+      orderMove(u, wx, wz - 16, 0, 0, true); u.run = dEnemy < 120;
+      return;
+    }
     case 'hold': case 'defend': {
       if (dEnemy < 46 && !u.def.missile) orderAttack(u, enemy, true, true);
       else if (u.def.missile && dEnemy < WEAPONS[u.def.missile].range) { u.target = enemy; u.order='attack'; }
@@ -1961,6 +2039,15 @@ function updateBoxOverlay() {
   }
 }
 function objectiveText(): string {
+  const gate = features.find(f => f.def.kind==='gate');
+  const walls = features.filter(f => f.def.kind==='wall' && !(f.def.label||'').includes('Stone wall'));
+  if ((scenario.id==='siege' || scenario.id==='sarmizegetusa') && gate) {
+    const weakest = walls.filter(w=>!w.destroyed).sort((a,b)=>a.hp-b.hp)[0];
+    const breach = walls.some(w=>w.destroyed);
+    return scenario.objective[playerSide==='a'?'textA':'textB'] +
+      ` Gate ${gate.destroyed?'FORCED':Math.max(0,Math.round(gate.hp/520*100))+'%'} · ` +
+      (breach ? 'BREACH OPEN' : weakest ? `weakest wall ${Math.round(weakest.hp/900*100)}%` : '');
+  }
   const o = scenario.objective;
   const base = playerSide === 'a' ? o.textA : o.textB;
   if (scenario.id === 'targoviste')
@@ -2118,6 +2205,7 @@ function checkObjectives(dt: number) {
   void genA; void genB;
 }
 
+const WALL_H = 5.4; // wall-walk height above ground
 const perfMs: Record<string, number> = {};
 let sepAcc = 0;
 let simming = false;
@@ -2829,6 +2917,15 @@ function wireUI() {
     toast('Test Battle: select units, right-click to move or attack. Boxes shows collision footprints.', 'good');
   };
   $('testBtn').addEventListener('click', startTest);
+  const startSiege = async (side: Side) => {
+    audio.unlock(); await ensureRapier(); difficulty = 'normal';
+    startBattle(SIEGE, side, false);
+    toast(side==='a' ? 'Siege Test: force the gate, ladder the walls (order infantry beyond them), or breach with ballistae.'
+                     : 'Siege Test: your archers man the parapet (55% cover, height bonus). Shift the reserve to the threatened sector.', 'good');
+  };
+  $('siegeAtkBtn').addEventListener('click', () => startSiege('a'));
+  $('siegeDefBtn').addEventListener('click', () => startSiege('b'));
+  if (new URLSearchParams(location.search).has('siege')) startSiege('a');
   if (new URLSearchParams(location.search).has('test')) startTest();
   $('boxesBtn').addEventListener('click', () => {
     showBoxes = !showBoxes;
@@ -3187,16 +3284,16 @@ function getState() {
     casualties: (initialMen.a-sideStrength('a').total) + (initialMen.b-sideStrength('b').total),
     focus: focusUnit ? { x: focusUnit.x, z: focusUnit.z } : { x: 0, z: 0 },
     units: units.map(u => ({ name:u.name, side:u.side, men:aliveMen(u), morale:Math.round(u.morale),
-      state:u.state, x:Math.round(u.x), z:Math.round(u.z), hidden:u.hidden&&!u.revealed })),
+      state:u.state, x:Math.round(u.x), z:Math.round(u.z), hidden:u.hidden&&!u.revealed, onWall:u.onWall, climbed:u.climbed })),
   };
 }
 (window as any).__game = {
   version: '1.0.0',
-  listScenarios: () => SCENARIOS.map(s => s.id),
+  listScenarios: () => [...SCENARIOS.map(s => s.id), 'siege'],
   openBriefing: (id: string) => openBriefing(id),
   startScenario: async (id: string, side: string) => {
     await ensureRapier();
-    const sc = SCENARIOS.find(s => s.id===id) || SCENARIOS[0];
+    const sc = id==='siege' ? SIEGE : SCENARIOS.find(s => s.id===id) || SCENARIOS[0];
     if (side === 'ai') startBattle(sc, 'a', true);
     else startBattle(sc, side === 'b' ? 'b' : 'a', false);
     return getState();
