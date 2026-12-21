@@ -1036,7 +1036,7 @@ function fireVolley(u: Unit, target: Unit) {
   const wkey = u.def.missile!;
   const w = WEAPONS[wkey];
   const shooters = u.men.filter(m => m.alive);
-  const frac = u.formation === 'loose' ? .95 : u.def.mounted ? .8 : .68;
+  const frac = u.formation === 'loose' ? .95 : u.formation==='square' ? .34 : u.formation==='column' ? .4 : u.def.mounted ? .8 : .68;
   const nShoot = Math.max(3, Math.floor(shooters.length * frac));
   const targetsAll: Soldier[] = [];
   for (const e of units) {
@@ -1053,7 +1053,7 @@ function fireVolley(u: Unit, target: Unit) {
   if (scenario.weather === 'night') quality *= .6;
   if (u.speedNow > .6) quality *= .62;
   const heightAdv = groundH(u.x,u.z) - groundH(target.x,target.z);
-  quality *= clamp(1 + heightAdv*.012, .82, 1.22);
+  quality *= clamp(1 + heightAdv*.012, .75, 1.3);
   const travel = range / w.speed;
   let hits = 0;
   for (let s = 0; s < nShoot; s++) {
@@ -1522,6 +1522,7 @@ function updateUnitMovement(u: Unit, dt: number) {
     const aligned = Math.abs(angDiff(wantFacing, u.facing)) < .85;
     let speed = u.def.speed * (wantRun ? (u.def.mounted ? 1.62 : 1.95) : 1);
     if (u.formation === 'square' || u.formation === 'shieldwall' || u.formation === 'testudo') speed *= .52;
+    if (u.formation === 'column') speed *= 1.12;
     if (u.def.artillery) speed = Math.min(speed, 1.5);
     speed *= terrainSpeedFactor(u, u.x, u.z);
     speed *= clamp(1 - u.fatigue*.0035, .62, 1);
@@ -1647,10 +1648,11 @@ function updateFire(u: Unit, dt: number) {
   const w = WEAPONS[u.def.missile];
   const vis = visibilityRange();
   if (u.target && (u.order==='attack') && u.target.state!=='destroyed') target = u.target;
-  else target = nearestEnemy(u, Math.min(w.range, vis));
+  else target = nearestEnemy(u, Math.min(w.range*1.2, vis));
   if (!target) return;
   const d = Math.hypot(target.x-u.x, target.z-u.z);
-  if (d > w.range || d > vis) return;
+  const heightRange = w.range * clamp(1 + (groundH(u.x,u.z)-groundH(target.x,target.z))*.008, .85, 1.2);
+  if (d > heightRange || d > vis) return;
   const ang = Math.abs(angDiff(Math.atan2(target.x-u.x, -(target.z-u.z)), u.facing));
   if (ang > 1.15 && u.formation !== 'square') return;
   if (w.arc < .4 && !hasLOS(u.x,u.z,target.x,target.z)) return;
@@ -1682,15 +1684,30 @@ function updateMeleeAndCharges(dt: number) {
         cav.chargeCd = 16; stats.charges++;
         const ang = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
         const flank = ang > 1.25;
-        const inWoodsOrMarsh = inWoods(def.x,def.z) || zoneAt(def.x,def.z,'marsh');
+        const inWoodsOrMarsh = inWoods(def.x,def.z) || zoneAt(def.x,def.z,'marsh') || inWoods(cav.x,cav.z) || zoneAt(cav.x,cav.z,'marsh');
+        // braced spears: stationary spear infantry facing the charge
+        const bracedSpears = !def.def.mounted && def.def.weapon==='spear' && def.speedNow < .55 && ang < .7;
+        // stakes in front of defender
+        const onStakes = features.some(f => !f.destroyed && f.def.kind==='stakes' &&
+          Math.abs(def.x-f.def.x) < f.def.w/2+6 && Math.abs(def.z-f.def.z) < f.def.d/2+9) && ang < 1.0;
+        const heightDrop = groundH(cav.x,cav.z) - groundH(def.x,def.z);
+        let chargeScale = clamp(cav.def.charge/1.25, .55, 1.6);       // def.charge wired
+        if (cav.formation === 'wedge') chargeScale *= 1.3;              // wedge mass
+        chargeScale *= clamp(1 + heightDrop*.03, .55, 1.5);             // downhill/uphill
+        if (bracedSpears) chargeScale *= .2;
+        if (onStakes) chargeScale *= .1;
         const impact = chargeImpact({
-          cavMen: aliveMen(cav), speed: cav.speedNow*1.85 * (inWoodsOrMarsh ? .45 : 1),
+          cavMen: aliveMen(cav), speed: cav.speedNow*1.85 * (inWoodsOrMarsh ? .45 : 1) * chargeScale,
           defenderMen: aliveMen(def), square: effectiveFormation(def)==='square' || effectiveFormation(def)==='shieldwall',
           flank, volleyAtPointBlank: battleTime - def.lastFiredAt < 5,
           defenderQuality: def.def.quality * (def.def.armor+.55),
         });
         const defCas = Math.round(impact.casualties * (0.75+rng()*.5));
-        const cavCas = Math.round(impact.cavCasualties * (0.75+rng()*.5));
+        let cavCas = Math.round(impact.cavCasualties * (0.75+rng()*.5));
+        if (bracedSpears) cavCas += Math.round(aliveMen(cav)*.16);
+        if (onStakes) cavCas += Math.round(aliveMen(cav)*.22);
+        if (bracedSpears || onStakes) toast(`${cav.name} breaks on ${onStakes?'the stakes':'braced spears'}: ${cavCas} horsemen down!`,
+          cav.side===playerSide && !aiVsAi ? 'bad' : 'good');
         applyCasualties(def, defCas, cav); applyCasualties(cav, cavCas, def);
         def.morale -= impact.moraleShock;
         cav.speedNow *= .3; cav.hasDest = false; cav.order = 'melee'; cav.target = def;
@@ -1707,6 +1724,16 @@ function updateMeleeAndCharges(dt: number) {
       let power = u.def.melee * u.def.quality * (1-u.fatigue*.004) * (u.state==='routing' ? .35 : 1);
       if (u.def.mounted && effectiveFormation(e)==='square') power *= .45;
       if (effectiveFormation(e)==='shieldwall' || effectiveFormation(e)==='testudo') power *= .72;
+      // flank / rear melee multiplier
+      const eAng = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
+      if (eAng > 2.35) power *= 1.7; else if (eAng > 1.25) power *= 1.35;
+      // height melee: +2%/m above defender, cap +25%
+      power *= clamp(1 + (groundH(u.x,u.z)-groundH(e.x,e.z))*.02, .78, 1.25);
+      // spears vs mounted / vs infantry
+      if (!u.def.mounted && u.def.weapon==='spear') power *= e.def.mounted ? 1.6 : .9;
+      if (u.formation==='loose') power *= .75;
+      if (zoneAt(u.x,u.z,'marsh')) power *= u.def.mounted ? .65 : .8;
+      if (inRiver(u.x,u.z)) power *= .7;
       power *= (1 - e.def.armor*.42);
       const rate = Math.min(men, 34) * .0082 * power * clamp(emen/Math.max(12,men), .55, 1.5);
       u.casAcc += rate * dt * (0.8+rng()*.4);
@@ -2402,6 +2429,7 @@ function startBattle(sc: ScenarioDef, side: Side, ai = false) {
   const foeCz = foeUnits.reduce((s,u)=>s+u.z,0)/Math.max(1,foeUnits.length);
   cam.yaw = foeCz > cz ? Math.PI : 0; // camera behind player army, looking at enemy
   cam.dist = clamp(Math.hypot(cx-foeCx0, cz-foeCz0)*0.95, 145, 225); cam.pitch = .74;
+  if (innerWidth < innerHeight) cam.dist = Math.min(300, cam.dist*1.55); // portrait: pull back so own army is in frame
   if (sc.id === 'posada') { cam.x = 0; cam.z = playerSide==='a' ? 40 : -40; cam.dist = 215; }
   if (sc.id === 'targoviste') { cam.dist = 165; }
   // UI
@@ -2506,13 +2534,13 @@ function formationLabel(f: string): string {
 }
 function formationTip(u: Unit, f: string): string {
   const tips: Record<string,string> = {
-    line: 'Line: maximum firepower and frontage, weak flanks',
-    column: 'Column: fast marching, poor firepower, good for roads and passes',
-    loose: 'Loose order: hard to hit with missiles, weak in melee, good in woods',
-    square: 'Square: breaks cavalry charges, but a dense target for guns and volleys, moves slowly',
-    shieldwall: 'Shieldwall: strong vs missiles and cavalry from the front, slow',
-    testudo: 'Testudo: shields overhead, excellent vs arrows, slow and weak in melee',
-    wedge: 'Wedge: punches into a line at one point',
+    line: 'Line: 68% of men fire each volley, full frontage. Flank melee against you x1.35, rear x1.7',
+    column: 'Column: +12% march speed, only 40% fire. Good for roads, passes, redeploying',
+    loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed, melee power x0.75',
+    square: 'Square: cavalry charge impact ~x0.15 once formed (7s), only 34% fire, speed x0.52, dense artillery target',
+    shieldwall: 'Shieldwall: frontal missile cover + charge blunted once formed (5s), speed x0.52. Braced spears: frontal charge x0.2, melee vs cavalry x1.6',
+    testudo: 'Testudo: heavy missile cover once formed (5s), speed x0.52, weak if caught in melee from flank/rear (x1.35/x1.7)',
+    wedge: 'Wedge: charge impact x1.3, punches into a line at one point',
   };
   return tips[f] || f;
 }
@@ -3225,6 +3253,11 @@ function getState() {
       }
     }
     return { men, overlapPairs, severe, overlapPer100Men: men ? +(overlapPairs/men*100).toFixed(2) : 0 };
+  },
+  debugMorale: (unitIndex: number, side: string = 'a') => {
+    const u = units.filter(u2 => u2.side===side && u2.state!=='destroyed')[unitIndex];
+    if (u) { u.morale = 100; if (u.state==='routing') u.state='steady'; }
+    return u ? u.morale : null;
   },
   debugTeleport: (unitIndex: number, x: number, z: number, side: string = 'a') => {
     const u = units.filter(u2 => u2.side===side && u2.state!=='destroyed')[unitIndex];
