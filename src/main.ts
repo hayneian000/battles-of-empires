@@ -12,7 +12,7 @@ type UnitState = 'steady' | 'wavering' | 'routing' | 'destroyed' | 'escaped';
 interface Soldier {
   unit: Unit; x: number; y: number; z: number; alive: boolean; deadT: number;
   phase: number; slotX: number; slotZ: number; flingX: number; flingY: number; flingZ: number;
-  renderIdx: number;
+  renderIdx: number; slotIdx: number;
 }
 interface Gun { x: number; z: number; group: THREE.Group; recoil: number; barrel: THREE.Object3D | null }
 interface Unit {
@@ -714,7 +714,8 @@ function buildPhysics() {
     else if (f.kind==='gate') h = 6; else if (f.kind==='tent') h = 4; else if (f.kind==='fence') h = 1.4;
     else if (f.kind==='redoubt') h = 3; else if (f.kind==='trench') h = 1.8; else if (f.kind==='supply') h = 2.4;
     if (!h) continue;
-    const body = rapierWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(f.x, y+h/2, f.z));
+    const body = rapierWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(f.x, y+h/2, f.z)
+      .setRotation({ x: 0, y: Math.sin((f.rot||0)/2), z: 0, w: Math.cos((f.rot||0)/2) }));
     rapierWorld.createCollider(
       RAPIER.ColliderDesc.cuboid(Math.max(.4,f.w/2), h/2, Math.max(.4,f.d/2)).setRestitution(.35).setFriction(.7), body);
   }
@@ -838,7 +839,7 @@ function createUnits() {
     };
     for (let i = 0; i < count; i++) {
       u.men.push({ unit: u, x: u.x, y: groundH(u.x,u.z), z: u.z, alive: true, deadT: 0,
-        phase: rng()*Math.PI*2, slotX: 0, slotZ: 0, flingX:0, flingY:0, flingZ:0, renderIdx: renderIdx++ });
+        phase: rng()*Math.PI*2, slotX: 0, slotZ: 0, flingX:0, flingY:0, flingZ:0, renderIdx: renderIdx++, slotIdx: i });
     }
     const slots = formationSlots(u);
     u.men.forEach((m, i) => {
@@ -1520,11 +1521,32 @@ function updateUnitMovement(u: Unit, dt: number) {
     }
   }
   u.x = clamp(u.x, -232, 232); u.z = clamp(u.z, -172, 172);
+  resolveFeatureCollision(u, 2.2);
   // soldiers to slots
   const slots = formationSlots(u);
   const aliveMenList = u.men.filter(m => m.alive);
-  aliveMenList.forEach((m, i) => {
-    const s = slots[i] || {x:0,z:0};
+  // stable slot assignment: when formation shape/count changes, each man
+  // takes the nearest free slot instead of reshuffling by list index
+  const assignKey = u.slotsKey + '|' + aliveMenList.length;
+  if ((u as any)._assignKey !== assignKey) {
+    (u as any)._assignKey = assignKey;
+    const free = new Set(slots.map((_, i) => i));
+    const cosF = Math.cos(-u.facing), sinF = Math.sin(-u.facing);
+    const order = [...aliveMenList].sort((a,b) =>
+      Math.hypot(a.x-u.x, a.z-u.z) - Math.hypot(b.x-u.x, b.z-u.z));
+    for (const m of order) {
+      const dx = m.x-u.x, dz = m.z-u.z;
+      const lx = dx*cosF - dz*sinF, lz = dx*sinF + dz*cosF;
+      let best = -1, bestD = 1e9;
+      for (const i of free) {
+        const d = (slots[i].x-lx)**2 + (slots[i].z-lz)**2;
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      if (best >= 0) { m.slotIdx = best; free.delete(best); }
+    }
+  }
+  aliveMenList.forEach((m) => {
+    const s = slots[m.slotIdx] || slots[0] || {x:0,z:0};
     m.slotX = s.x; m.slotZ = s.z;
     const w = slotWorld(u, s);
     const dx = w.x-m.x, dz = w.z-m.z, d = Math.hypot(dx,dz);
@@ -3071,7 +3093,7 @@ function loop(now: number) {
   applyCamera();
   const menuPhase = phase==='menu' || phase==='briefing';
   if (worldGroup && !menuPhase) { renderMen(); updateBoxOverlay(); }
-  if (menuPhase && (frameCount++ % 3 !== 0)) return; // scenic backdrop at ~20fps, keep UI responsive
+  if (menuPhase && (frameCount++ % 6 !== 0)) return; // scenic backdrop at ~20fps, keep UI responsive
   hudTimer -= frameDt;
   if (hudTimer <= 0 && (phase==='battle' || phase==='results')) { hudTimer = .22; updateHUD(); updateSelPanel(); }
   renderer.render(scene, camera);
