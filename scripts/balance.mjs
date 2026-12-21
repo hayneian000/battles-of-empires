@@ -32,7 +32,7 @@ await page.route('**/*',async route=>{const u=new URL(route.request().url());
   const body=await new Promise((resolve,reject)=>{http.get({host:'127.0.0.1',port:PORT,path:u.pathname+u.search,headers:route.request().headers()},r=>{const c=[];r.on('data',d=>c.push(d));r.on('end',()=>resolve({status:r.statusCode,headers:{'content-type':r.headers['content-type']},body:Buffer.concat(c)}));}).on('error',reject);});
   await route.fulfill(body);} else await route.continue().catch(()=>{});});
 await page.goto('https://example.com/?quality=low');
-await page.waitForFunction(()=>window.__game,null,{timeout:90000,polling:500});
+for(let i=0;i<60;i++){const ok=await page.evaluate(()=>!!window.__game).catch(()=>false); if(ok)break; await new Promise(r=>setTimeout(r,2000));}
 const ids = process.argv[2] ? process.argv[2].split(',')
   : ['custom','sarmizegetusa','posada','rovine','targoviste','vaslui','calugareni','plevna'];
 let failures=0;

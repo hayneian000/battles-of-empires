@@ -2094,8 +2094,10 @@ function checkObjectives(dt: number) {
   }
   switch (o.type) {
     case 'rout': {
-      if (battleTime > 30 && A.fighting < initialMen.a*.2) return endBattle('b', 'Your army is routed.');
-      if (battleTime > 30 && B.fighting < initialMen.b*.2) return endBattle('a', 'The enemy army is routed.');
+      if (battleTime > 30 && A.fighting < initialMen.a*.28) return endBattle('b', 'Your army is routed.');
+      if (battleTime > 30 && B.fighting < initialMen.b*.28) return endBattle('a', 'The enemy army is routed.');
+      if (battleTime > 720) return endBattle(A.fighting >= B.fighting ? 'a' : 'b',
+        'Dusk ends the battle; the stronger army holds the field.');
       break;
     }
     case 'capture': case 'captureHold': {
