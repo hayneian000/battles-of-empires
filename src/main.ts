@@ -68,6 +68,7 @@ let suppliesBurned = 0, sultanTentStruck = false, decoyActiveUntil = 0, ambushSp
 let initialMen: Record<Side, number> = { a: 0, b: 0 };
 let stats = { shotsFired: 0, cannonFired: 0, charges: 0 };
 let trees: { x:number; z:number; s:number; rot:number; fallT:number; fallDir:number }[] = [];
+let treeGrid = new Map<string, typeof trees>();
 let scheduledHits: { at:number; soldier:Soldier; shooter:Unit; killChance:number }[] = [];
 let gunQueue: { at:number; unit:Unit; gun:Gun; target:Unit }[] = [];
 let markers: { mesh: THREE.Mesh; life: number }[] = [];
@@ -491,6 +492,11 @@ function buildTrees(group: THREE.Group) {
       const a = r()*Math.PI*2, d = Math.sqrt(r())*zn.r;
       trees.push({ x: zn.x+Math.cos(a)*d, z: zn.z+Math.sin(a)*d, s: .52+r()*.48, rot: r()*6, fallT: 0, fallDir: 0 });
     }
+  }
+  treeGrid = new Map();
+  for (const t of trees) {
+    const k = Math.floor(t.x/4) + ',' + Math.floor(t.z/4);
+    const arr = treeGrid.get(k); if (arr) arr.push(t); else treeGrid.set(k, [t]);
   }
   const count = Math.max(1, trees.length);
   const trunkGeo = new THREE.CylinderGeometry(.22,.34,3.2,6); trunkGeo.translate(0,1.6,0);
@@ -1371,18 +1377,23 @@ function resolveFeatureCollision(m: {x:number;z:number}, radius: number) {
       m.z = f.def.z + lx*s2 + lz*c2;
     }
   }
-  // tree trunks (static spatial check via coarse distance)
-  for (const t of trees) {
-    const dx = m.x - t.x, dz = m.z - t.z;
-    if (Math.abs(dx) > 1.6 || Math.abs(dz) > 1.6) continue;
-    const d2 = dx*dx + dz*dz, rr = radius + .34*t.s;
-    if (d2 < rr*rr && d2 > 0.0001) {
-      const d = Math.sqrt(d2);
-      m.x = t.x + dx/d*rr; m.z = t.z + dz/d*rr;
+  // tree trunks via static spatial hash (cell 4m)
+  const tcx = Math.floor(m.x/4), tcz = Math.floor(m.z/4);
+  for (let gx = tcx-1; gx <= tcx+1; gx++) for (let gz = tcz-1; gz <= tcz+1; gz++) {
+    const arr = treeGrid.get(gx+','+gz); if (!arr) continue;
+    for (const t of arr) {
+      if (t.fallT > 0) continue;
+      const dx = m.x - t.x, dz = m.z - t.z;
+      if (Math.abs(dx) > 1.6 || Math.abs(dz) > 1.6) continue;
+      const d2 = dx*dx + dz*dz, rr = radius + .34*t.s;
+      if (d2 < rr*rr && d2 > 0.0001) {
+        const d = Math.sqrt(d2);
+        m.x = t.x + dx/d*rr; m.z = t.z + dz/d*rr;
+      }
     }
   }
 }
-function soldierRadius(u: Unit): number { return u.def.mounted ? 1.05 : .52; }
+function soldierRadius(u: Unit): number { return u.def.mounted ? .82 : .38; } // diameter < formation spacing (.82m files, 1.7m horse files)
 function applySeparation(dt: number) {
   // spatial hash, cell 2.4m
   const cell = 2.4;
@@ -3173,8 +3184,8 @@ function getState() {
           if (n.renderIdx <= m.renderIdx) continue;
           const d = Math.hypot(n.x-m.x, n.z-m.z);
           const rr = soldierRadius(m.unit) + soldierRadius(n.unit);
-          if (d < rr*.82) overlapPairs++;
-          if (d < rr*.45) severe++;
+          if (d < rr*.85) overlapPairs++;
+          if (d < rr*.5) severe++;
         }
       }
     }
