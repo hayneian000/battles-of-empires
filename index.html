@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Battles of Empires: Romania 106-1877</title>
+<style>
+  :root{--ink:#f3e9d2;--ink-dim:#cbbd9c;--panel:rgba(24,20,14,.88);--panel2:rgba(38,31,20,.92);--brass:#c9a24b;--brass2:#8a6d2f;--red:#b03a2e;--blue:#2e5aa8;--good:#7fb069;--bad:#e4572e}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0e0c08;font-family:Georgia,'Times New Roman',serif;color:var(--ink)}
+  #app{position:fixed;inset:0}
+  #app canvas{display:block}
+  button{font-family:inherit;cursor:pointer}
+  .hidden{display:none!important}
+  /* ---------- tooltips ---------- */
+  [data-tip]{position:relative}
+  [data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#14100a;color:var(--ink);border:1px solid var(--brass2);border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.35;width:max-content;max-width:240px;white-space:normal;z-index:200;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.6)}
+  /* ---------- setup ---------- */
+  #setup{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 35%,rgba(60,48,26,.55),rgba(8,6,3,.88) 75%);padding:14px;overflow:auto}
+  .setup-card{background:var(--panel);border:1px solid var(--brass2);border-radius:14px;max-width:680px;width:100%;padding:26px 30px 22px;box-shadow:0 18px 60px rgba(0,0,0,.7);text-align:center}
+  .setup-card h1{margin:0;font-size:40px;letter-spacing:2px;color:var(--brass);font-variant:small-caps}
+  .setup-card .sub{color:var(--ink-dim);font-style:italic;margin:4px 0 18px;font-size:15px}
+  .opt-row{display:flex;align-items:center;gap:10px;margin:10px 0;text-align:left}
+  .opt-row label{width:128px;flex:none;color:var(--ink-dim);font-variant:small-caps;letter-spacing:1px;font-size:14px}
+  .seg{display:flex;gap:6px;flex-wrap:wrap}
+  .seg button{background:#2a2214;color:var(--ink-dim);border:1px solid #57451f;border-radius:8px;padding:8px 13px;font-size:14px}
+  .seg button.on{background:var(--brass);color:#1d1608;border-color:var(--brass);font-weight:bold}
+  #diffNote{font-size:13px;color:var(--ink-dim);min-height:34px;margin:6px 0 2px;line-height:1.4}
+  #startBtn{background:linear-gradient(#a93226,#7c241a);color:#ffe9c9;border:1px solid #d98c6a;border-radius:10px;font-size:22px;padding:14px 44px;margin-top:14px;letter-spacing:1px;font-variant:small-caps;box-shadow:0 6px 20px rgba(0,0,0,.55)}
+  #startBtn:hover{filter:brightness(1.15)}
+  .setup-help{text-align:left;font-size:13.5px;line-height:1.55;color:var(--ink-dim);margin-top:18px;border-top:1px solid #4a3a1c;padding-top:12px}
+  .setup-help b{color:var(--ink)}
+  /* ---------- HUD ---------- */
+  #topbar{position:fixed;top:0;left:0;right:0;z-index:30;display:flex;align-items:center;gap:10px;padding:7px 12px;background:linear-gradient(rgba(16,12,7,.92),rgba(16,12,7,.75));border-bottom:1px solid var(--brass2);font-size:14px}
+  #balanceWrap{flex:1;min-width:120px}
+  #balanceBar{display:flex;height:14px;border:1px solid #000;border-radius:7px;overflow:hidden;background:#333}
+  #balPlayer{background:linear-gradient(#d2543f,#93301f);transition:width .5s}
+  #balEnemy{background:linear-gradient(#4a79c4,#2c4f8f);flex:1;transition:width .5s}
+  #balText{display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink-dim);margin-top:2px}
+  #clock{font-variant-numeric:tabular-nums;color:var(--brass);font-size:16px;min-width:52px;text-align:center}
+  #fps{color:var(--ink-dim);font-size:12px;min-width:64px;text-align:right;font-variant-numeric:tabular-nums}
+  .tbtn{background:#2a2214;color:var(--ink);border:1px solid #57451f;border-radius:7px;padding:6px 10px;font-size:14px;min-width:36px}
+  .tbtn.on{background:var(--brass);color:#1d1608;font-weight:bold}
+  .tbtn:hover{filter:brightness(1.2)}
+  #toasts{position:fixed;top:58px;left:12px;z-index:29;display:flex;flex-direction:column;gap:6px;max-width:min(360px,80vw);pointer-events:none}
+  .toast{background:var(--panel2);border-left:4px solid var(--brass);border-radius:6px;padding:8px 12px;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.5);animation:tin .25s ease-out}
+  .toast.bad{border-left-color:var(--bad)} .toast.good{border-left-color:var(--good)}
+  @keyframes tin{from{opacity:0;transform:translateX(-12px)}to{opacity:1}}
+  #minimapWrap{position:fixed;top:58px;right:12px;z-index:29;background:var(--panel);border:1px solid var(--brass2);border-radius:8px;padding:4px}
+  #minimap{display:block;width:176px;height:128px;border-radius:5px;cursor:pointer}
+  /* unit cards */
+  #unitCards{position:fixed;left:50%;transform:translateX(-50%);bottom:8px;z-index:30;display:flex;gap:6px;max-width:98vw;overflow-x:auto;padding:4px;scrollbar-width:thin}
+  .unit-card{flex:none;width:86px;background:var(--panel);border:1px solid #57451f;border-radius:9px;padding:6px 7px 7px;color:var(--ink);text-align:left}
+  .unit-card.sel{border-color:var(--brass);box-shadow:0 0 0 1px var(--brass),0 4px 14px rgba(0,0,0,.5)}
+  .unit-card.routing{border-color:var(--bad)}
+  .unit-card.dead{opacity:.38}
+  .uc-name{font-size:11.5px;line-height:1.15;min-height:27px;font-variant:small-caps;letter-spacing:.3px}
+  .uc-men{font-size:12px;color:var(--ink-dim)}
+  .bar{height:6px;background:#241c10;border-radius:3px;overflow:hidden;margin-top:3px;border:1px solid rgba(0,0,0,.6)}
+  .bar>i{display:block;height:100%}
+  .bar.hp>i{background:var(--good)} .bar.mo>i{background:var(--brass)}
+  .uc-state{font-size:11px;margin-top:3px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* selected panel */
+  #selPanel{position:fixed;left:12px;bottom:118px;z-index:30;width:262px;background:var(--panel);border:1px solid var(--brass2);border-radius:11px;padding:11px 13px}
+  #selName{font-size:17px;color:var(--brass);font-variant:small-caps;letter-spacing:.5px}
+  #selStats{font-size:13px;line-height:1.5;color:var(--ink-dim);margin:5px 0 8px}
+  #selStats b{color:var(--ink)}
+  #orderBtns{display:flex;flex-wrap:wrap;gap:6px}
+  .obtn{background:#2a2214;color:var(--ink);border:1px solid #57451f;border-radius:7px;padding:7px 9px;font-size:13px}
+  .obtn.on{background:var(--brass);color:#1d1608;font-weight:bold}
+  .obtn:disabled{opacity:.4;cursor:default}
+  #banner{position:fixed;top:22%;left:50%;transform:translate(-50%,-50%);z-index:40;font-size:44px;letter-spacing:3px;font-variant:small-caps;color:var(--brass);text-shadow:0 3px 18px #000;pointer-events:none;text-align:center}
+  /* overlays */
+  .overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(6,4,2,.72);padding:14px}
+  .overlay .card{background:var(--panel);border:1px solid var(--brass2);border-radius:14px;max-width:620px;width:100%;max-height:92vh;overflow:auto;padding:24px 28px}
+  .overlay h2{margin:0 0 10px;color:var(--brass);font-variant:small-caps;letter-spacing:1px;font-size:30px;text-align:center}
+  .overlay table{width:100%;border-collapse:collapse;font-size:15px;margin:10px 0}
+  .overlay td,.overlay th{padding:6px 8px;border-bottom:1px solid #453619;text-align:center}
+  .overlay td:first-child{text-align:left;color:var(--ink-dim)}
+  .big-btn{background:linear-gradient(#a93226,#7c241a);color:#ffe9c9;border:1px solid #d98c6a;border-radius:9px;font-size:18px;padding:11px 30px;margin:8px 6px 0;font-variant:small-caps}
+  .ghost-btn{background:#2a2214;color:var(--ink);border:1px solid #57451f;border-radius:9px;font-size:16px;padding:11px 22px;margin:8px 6px 0}
+  .help-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px;font-size:14px;line-height:1.5;color:var(--ink-dim)}
+  .help-grid b{color:var(--ink)}
+  #dragBox{position:fixed;z-index:25;border:1px solid var(--brass);background:rgba(201,162,75,.14);pointer-events:none}
+  #hint{position:fixed;bottom:118px;right:12px;z-index:28;background:var(--panel);border:1px solid #57451f;border-radius:8px;padding:7px 11px;font-size:12.5px;color:var(--ink-dim);max-width:250px;line-height:1.45}
+
+  #menu{position:fixed;inset:0;z-index:50;overflow:auto;background:radial-gradient(ellipse at 50% 20%,rgba(70,54,28,.6),rgba(8,6,3,.92) 78%);padding:22px 14px 40px}
+  .menu-inner{max-width:920px;margin:0 auto;text-align:center}
+  .menu-inner h1{margin:6px 0 0;font-size:52px;letter-spacing:3px;color:var(--brass);font-variant:small-caps;text-shadow:0 4px 24px #000}
+  .menu-sub{color:var(--ink-dim);font-style:italic;margin:4px 0 20px;font-size:16px}
+  #scenarioList{display:grid;grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:12px;text-align:left}
+  .sc-card{background:var(--panel);border:1px solid #57451f;border-radius:12px;padding:14px 16px;color:var(--ink);cursor:pointer}
+  .sc-card:hover{border-color:var(--brass);filter:brightness(1.12)}
+  .sc-year{color:var(--brass);font-size:13px;letter-spacing:1px;font-variant:small-caps}
+  .sc-title{font-size:21px;font-variant:small-caps;margin:2px 0}
+  .sc-hook{color:var(--ink-dim);font-size:13.5px;line-height:1.45;min-height:58px}
+  .sc-meta{font-size:12.5px;color:var(--ink-dim);margin-top:7px;display:flex;justify-content:space-between}
+  .stars{color:var(--brass);letter-spacing:2px}
+  #customCard{margin-top:14px;background:var(--panel2);border:1px dashed var(--brass2);border-radius:12px;padding:16px;text-align:left}
+  #briefing{position:fixed;inset:0;z-index:55;overflow:auto;background:rgba(6,4,2,.86);padding:18px 12px 40px}
+  .brief-card{max-width:980px;margin:0 auto;background:var(--panel);border:1px solid var(--brass2);border-radius:14px;padding:24px 28px}
+  .brief-card h2{margin:0;color:var(--brass);font-variant:small-caps;font-size:34px;text-align:center;letter-spacing:1px}
+  .brief-dateline{text-align:center;color:var(--ink-dim);font-style:italic;margin:4px 0 14px}
+  .brief-cols{display:grid;grid-template-columns:1.25fr 1fr;gap:22px}
+  .brief-cols p{font-size:14.5px;line-height:1.58;color:#e6dbc2;margin:0 0 10px}
+  .brief-cols h3{color:var(--brass);font-variant:small-caps;margin:14px 0 5px;font-size:16px;letter-spacing:.6px}
+  #deployCanvas{width:100%;border:1px solid #57451f;border-radius:10px;background:#20281a}
+  .brief-note{font-size:12.5px;color:var(--ink-dim);line-height:1.45}
+  #objectiveBar{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:29;background:var(--panel);border:1px solid var(--brass2);border-radius:9px;padding:7px 16px;font-size:14px;text-align:center;max-width:min(640px,92vw);box-shadow:0 4px 14px rgba(0,0,0,.5)}
+  #objectiveBar b{color:var(--brass);font-variant:small-caps;letter-spacing:.5px}
+  #alarmWrap{height:7px;background:#241c10;border-radius:4px;margin-top:5px;overflow:hidden}
+  #alarmFill{height:100%;background:linear-gradient(#e4572e,#b03a2e);width:0%}
+  @media (max-width:760px){.menu-inner h1{font-size:36px}.brief-cols{grid-template-columns:1fr}.brief-card{padding:16px}#objectiveBar{top:104px;font-size:12.5px}}
+  @media (max-width:760px){
+    .setup-card{padding:18px 16px}.setup-card h1{font-size:30px}
+    .opt-row label{width:92px}
+    #minimap{width:104px;height:76px}
+    #selPanel{width:212px;bottom:112px;left:8px;padding:9px 10px}
+    #hint{display:none}
+    #banner{font-size:30px}
+    .unit-card{width:74px}
+    #fps{display:none}
+    .help-grid{grid-template-columns:1fr}
+    #balText{font-size:11px}
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="dragBox" class="hidden"></div>
+
+<div id="menu"><div class="menu-inner">
+  <h1>Battles of Empires</h1>
+  <div class="menu-sub">Start with the test battle to learn the controls, then play seven battles of Romanian history, 106 to 1877. Command either side.</div>
+  <div id="customCard" style="border-color:#c9a227">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div><div class="sc-year">Start here &middot; generic field battle, c. 1750</div>
+      <div class="sc-title">Test Battle</div>
+      <div class="sc-hook">Redcoats vs Bluecoats on open ground with a hill, woods, fences and a farm. Line volleys, square vs cavalry, round shot and canister, morale and routing. One click, no briefing. Press <b>Boxes</b> in battle to see collision footprints.</div></div>
+      <button class="big-btn" id="testBtn" style="font-size:19px;padding:14px 26px">Play Test Battle</button>
+    </div>
+  </div>
+  <div class="sc-year" style="text-align:left;margin:18px 0 8px">Romanian battles campaign (work in progress, playable)</div>
+  <div id="scenarioList"></div>
+  <div id="customCard">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div><div class="sc-year">Custom Battle &middot; c. 1750</div>
+      <div class="sc-title">Line of Battle: 1700s</div>
+      <div class="sc-hook">Redcoats vs Bluecoats: line volleys, square against cavalry, round shot and canister. Pick difficulty, army size, and ground.</div></div>
+      <button class="big-btn" id="customBtn">Set Up Custom Battle</button>
+    </div>
+  </div>
+  <div class="brief-note" style="margin-top:16px">Real-time battles with 3D terrain, physics artillery, morale and routing. Laptop recommended; touch works. Sound starts after your first click.</div>
+</div></div>
+
+<div id="briefing" class="hidden"><div class="brief-card">
+  <h2 id="briefTitle"></h2>
+  <div class="brief-dateline" id="briefDateline"></div>
+  <div class="brief-cols">
+    <div id="briefText"></div>
+    <div>
+      <canvas id="deployCanvas" width="640" height="470"></canvas>
+      <div class="brief-note" id="briefMapNote" style="margin-top:6px"></div>
+      <h3>Your side</h3>
+      <div class="seg" id="briefSide"></div>
+      <h3>Difficulty</h3>
+      <div class="seg" id="briefDiff">
+        <button data-v="easy" data-tip="Enemy: 15% fewer men, worse shooting/morale, slower reactions">Easy</button>
+        <button data-v="normal" class="on" data-tip="As designed. Underdogs win by their historical mechanism">Normal</button>
+        <button data-v="hard" data-tip="Enemy: 15% more men, +15% accuracy and morale, fast reactions">Hard</button>
+      </div>
+      <div style="text-align:center;margin-top:16px">
+        <button id="briefStart" class="big-btn" style="font-size:21px;padding:13px 38px">To Battle</button>
+        <button id="briefBack" class="ghost-btn">Back</button>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<div id="setup" class="hidden">
+  <div class="setup-card">
+    <h1 style="font-size:32px">Custom Battle</h1>
+    <div class="sub">1700s line battle: muskets, cannon, cavalry, and morale. The engine proving ground.</div>
+    <div class="opt-row"><label>Difficulty</label><div class="seg" id="optDiff">
+      <button data-v="easy" data-tip="Enemy fields 15% fewer men, shoots 20% worse, reacts slowly">Easy</button>
+      <button data-v="normal" class="on" data-tip="Even armies, even skill. The honest fight">Normal</button>
+      <button data-v="hard" data-tip="Enemy fields 15% more men, +15% accuracy and morale, reacts fast">Hard</button>
+    </div></div>
+    <div class="opt-row"><label>Army size</label><div class="seg" id="optSize">
+      <button data-v="small" data-tip="About 320 men a side. Fast, sharp little action">Small</button>
+      <button data-v="standard" class="on" data-tip="About 480 men a side, 12 units each">Standard</button>
+      <button data-v="large" data-tip="About 720 men a side. Needs a decent laptop">Large</button>
+    </div></div>
+    <div class="opt-row"><label>Battlefield</label><div class="seg" id="optTerrain">
+      <button data-v="0" class="on" data-tip="Rolling ground, a hill worth taking, woods, walls, a farm">Rolling Fields</button>
+      <button data-v="1" data-tip="The enemy holds a ridge. Take the high ground from them">The Ridge</button>
+      <button data-v="2" data-tip="A stream valley cuts the field. Crossings matter">Stream Valley</button>
+    </div></div>
+    <div class="opt-row"><label>Your army</label><div class="seg" id="optSide">
+      <button data-v="red" class="on" data-tip="Redcoats: steady line infantry, strong volleys">Redcoats</button>
+      <button data-v="blue" data-tip="Bluecoats: same order of battle, blue coats">Bluecoats</button>
+    </div></div>
+    <div class="opt-row"><label>Graphics</label><div class="seg" id="optQuality">
+      <button data-v="high" class="on" data-tip="Shadows and full resolution">High</button>
+      <button data-v="low" data-tip="No shadows, lower resolution. For slower machines">Low</button>
+    </div></div>
+    <div id="diffNote"></div>
+    <button id="startBtn">Start Battle</button> <button class="ghost-btn" id="customBackBtn">Back</button>
+    <div class="setup-help">
+      <b>Command:</b> left-click / drag-box to select &middot; right-click to move or attack &middot; right-drag to set facing &amp; line width &middot;
+      <b>WASD</b> pan, <b>Q/E</b> rotate, wheel zoom. <b>Space</b> pause.
+      Form <b>square</b> against cavalry, use <b>canister</b> up close, keep your general near wavering troops, and watch morale &mdash; armies rout before they are annihilated.
+    </div>
+  </div>
+</div>
+
+<div id="topbar" class="hidden">
+  <div id="balanceWrap" data-tip="Army strength: men still fighting (not routing) on each side">
+    <div id="balanceBar"><div id="balPlayer" style="width:50%"></div><div id="balEnemy"></div></div>
+    <div id="balText"><span id="balPlayerText">You: 0</span><span id="balMid"></span><span id="balEnemyText">Enemy: 0</span></div>
+  </div>
+  <div id="clock" data-tip="Battle clock">0:00</div>
+  <button class="tbtn" id="pauseBtn" data-tip="Pause / resume (Space)">&#10073;&#10073;</button>
+  <button class="tbtn" id="speedBtn" data-tip="Battle speed: 0.5x, 1x, 2x, 3x">1x</button>
+  <button class="tbtn" id="soundBtn" data-tip="Sound on / off">Sound</button>
+  <button class="tbtn" id="qualityBtn" data-tip="Toggle graphics quality (shadows, resolution)">High</button>
+  <button class="tbtn" id="helpBtn" data-tip="Controls and how battles are won">?</button>
+  <button class="tbtn" id="boxesBtn" data-tip="Show collision boxes: unit footprints and separation radii">Boxes</button>
+  <button class="tbtn" id="restartBtn" data-tip="Restart this battle from deployment">Restart</button>
+  <button class="tbtn" id="menuBtn" data-tip="Abandon this battle and return to setup">Menu</button>
+  <div id="fps" data-tip="Frames per second">-- fps</div>
+</div>
+<div id="toasts"></div>
+<div id="objectiveBar" class="hidden"><b>Objective</b> <span id="objectiveText"></span><div id="alarmWrap" class="hidden"><div id="alarmFill"></div></div></div>
+<div id="minimapWrap" class="hidden"><canvas id="minimap" width="352" height="256" data-tip="Minimap: click to jump the camera. Red/blue dots are units, white is your view"></canvas></div>
+<div id="banner" class="hidden"></div>
+<div id="selPanel" class="hidden"></div>
+<div id="hint" class="hidden">Left-click select &middot; right-click move/attack &middot; right-drag facing<br>WASD pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Tap a unit card below to select. Press ? for all controls.</div>
+<div id="unitCards" class="hidden"></div>
+
+<div id="help" class="overlay hidden"><div class="card">
+  <h2>How to Command</h2>
+  <div class="help-grid">
+    <div><b>Select</b> left-click, drag a box, click a unit card, or Ctrl+1..9 to set a group, 1..9 to recall</div>
+    <div><b>Move / attack</b> right-click ground to march, right-click an enemy to attack it</div>
+    <div><b>Facing &amp; width</b> hold right mouse and drag: the line forms where you drag</div>
+    <div><b>Camera</b> WASD / arrows pan, Q/E rotate, wheel zoom, middle-drag pan, minimap click jumps</div>
+    <div><b>Pause / speed</b> Space, and the 1x button (0.5x to 3x)</div>
+    <div><b>Run</b> R or the Run button: faster, but tires men and shakes formation</div>
+    <div><b>Hold fire</b> H: save the volley for point-blank. Fire at will is the default</div>
+    <div><b>Square</b> G: infantry square breaks cavalry charges, but is a fat target for guns</div>
+    <div><b>Melee</b> V: order selected troops to charge into hand-to-hand</div>
+    <div><b>Canister</b> C: artillery switches round shot / canister (devastating under 90m)</div>
+    <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom, drag to pan</div>
+    <div><b>Winning</b> break the enemy army: when most of it is routing or destroyed, it quits the field. Morale, flanks, and your general matter more than body count</div>
+  </div>
+  <div style="text-align:center"><button class="big-btn" id="helpClose">Back to Battle</button></div>
+</div></div>
+
+<div id="results" class="overlay hidden"><div class="card">
+  <h2 id="resTitle">Victory</h2>
+  <div id="resSub" style="text-align:center;color:var(--ink-dim);font-style:italic"></div>
+  <table id="resTable"></table>
+  <div style="text-align:center">
+    <button class="big-btn" id="rematchBtn">Rematch</button>
+    <button class="ghost-btn" id="newBattleBtn">New Battle</button>
+  </div>
+</div></div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

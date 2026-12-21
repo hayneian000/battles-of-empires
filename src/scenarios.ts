@@ -1,0 +1,418 @@
+// Scenario definitions: maps, deployments, objectives, AI plans, weather.
+// The engine (main.ts) is generic; battles are data. Coordinates: metres,
+// x east, z south (so -z is north, up on the minimap). Battlefield roughly
+// x -220..220, z -160..160, compressed from real ground (see briefings).
+
+export type Side = 'a' | 'b';
+export type AIPlan = 'advance'|'hold'|'defend'|'ambush'|'column'|'escape'|'skirmish'|'flank'|'reserve'|'assault'|'raid'|'counterattack'|'screen'|'decoy';
+export interface UnitSpawn {
+  def: string; side: Side; x: number; z: number; facing: number; // radians, 0 = north(-z), clockwise
+  name?: string; plan?: AIPlan; formation?: string; hidden?: boolean; tag?: string; scale?: number;
+}
+export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply';
+export interface Feature { kind: FeatureKind; x: number; z: number; w: number; d: number; rot?: number; label?: string; tag?: string }
+export interface Zone { x: number; z: number; r: number; kind: 'marsh'|'woods'|'rough'|'stream' }
+export interface ObjectiveDef {
+  type: 'rout'|'capture'|'hold'|'escape'|'destroy'|'raid'|'survive'|'checkWithdraw'|'captureHold';
+  x?: number; z?: number; r?: number; seconds?: number;
+  textA: string; textB: string;
+}
+export interface ScenarioDef {
+  id: string; title: string; year: string; era: string;
+  factionA: string; factionB: string; commanderA: string; commanderB: string;
+  bannerA: string; bannerB: string; // glyph keys: eagle aurochs crescent cross dragon sun lion
+  colorA: number; colorB: number;
+  terrain: number; // base variant
+  terrainKind: 'fields'|'fortress'|'pass'|'marsh'|'camp'|'valley'|'river'|'redoubt';
+  weather: 'clear'|'fog'|'night'|'dawn'|'overcast'|'winter';
+  fogDensity: number; sunAngle: number; // radians azimuth
+  objective: ObjectiveDef;
+  features: Feature[]; zones: Zone[];
+  river?: { x1:number; z1:number; x2:number; z2:number; width:number }[];
+  road?: { x1:number; z1:number; x2:number; z2:number }[];
+  units: UnitSpawn[];
+  aiNotes: string;
+  signature: string; // signature mechanism, shown in briefing
+}
+const N = 0, S = Math.PI, E = Math.PI/2, W = -Math.PI/2;
+function line(def:string, side:Side, xs:number[], z:number, facing:number, plan:AIPlan, extra:Partial<UnitSpawn>={}): UnitSpawn[] {
+  return xs.map(x => ({ def, side, x, z, facing, plan, ...extra }));
+}
+
+export const SCENARIOS: ScenarioDef[] = [
+// ---------------------------------------------------------------- 106
+{
+  id:'sarmizegetusa', title:'Sarmizegetusa', year:'106 AD', era:'Ancient',
+  factionA:'Roman Empire', factionB:'Dacian Kingdom', commanderA:'Trajan', commanderB:'Decebalus',
+  bannerA:'eagle', bannerB:'dragon', colorA:0xa52a22, colorB:0x5d6b4a,
+  terrain:0, terrainKind:'fortress', weather:'clear', fogDensity:0.0016, sunAngle:0.7,
+  objective:{ type:'capture', x:0, z:-118, r:34,
+    textA:'Storm the fortress: hold the citadel terrace (marked) with infantry, or break the Dacian army.',
+    textB:'Hold the citadel terrace and break the Roman assault. If the citadel falls, the kingdom falls.' },
+  signature:'Testudo under arrow fire, ballistae, falxmen, terraced walls and a gate.',
+  aiNotes:'Romans advance in column then deploy; Dacians hold walls, sally with falxmen.',
+  features:[
+    {kind:'wall',x:-70,z:-92,w:110,d:5,label:'Fortress wall'},{kind:'wall',x:70,z:-92,w:110,d:5},
+    {kind:'wall',x:-128,z:-118,w:5,d:58},{kind:'wall',x:128,z:-118,w:5,d:58},
+    {kind:'wall',x:0,z:-146,w:260,d:5},
+    {kind:'gate',x:0,z:-92,w:16,d:6,label:'Main gate'},
+    {kind:'tower',x:-128,z:-92,w:12,d:12},{kind:'tower',x:128,z:-92,w:12,d:12},
+    {kind:'tower',x:-60,z:-92,w:10,d:10},{kind:'tower',x:60,z:-92,w:10,d:10},
+    {kind:'building',x:-45,z:-122,w:26,d:16,label:'Citadel buildings'},{kind:'building',x:42,z:-126,w:22,d:15},
+    {kind:'building',x:0,z:-136,w:30,d:14,label:'Sanctuary terrace'},
+    {kind:'woods',x:-165,z:-30,w:70,d:90},{kind:'woods',x:168,z:-20,w:66,d:96},
+    {kind:'woods',x:-150,z:80,w:80,d:70},{kind:'woods',x:155,z:90,w:76,d:66},
+    {kind:'fence',x:-40,z:30,w:60,d:2},{kind:'fence',x:55,z:18,w:52,d:2},
+  ],
+  zones:[{x:-165,z:-30,r:48,kind:'woods'},{x:168,z:-20,r:48,kind:'woods'},{x:-150,z:80,r:44,kind:'woods'},{x:155,z:90,r:42,kind:'woods'}],
+  road:[{x1:0,z1:160,x2:0,z2:-92}],
+  units:[
+    ...line('legionary','a',[-66,-22,22,66],78,N,'assault'),
+    ...line('auxilia','a',[-96,96],92,N,'advance'),
+    {def:'romanArcher',side:'a',x:-44,z:104,facing:N,plan:'screen'},
+    {def:'romanArcher',side:'a',x:44,z:104,facing:N,plan:'screen'},
+    {def:'ballistaCrew',side:'a',x:-30,z:118,facing:N,plan:'hold'},
+    {def:'scorpionCrew',side:'a',x:30,z:118,facing:N,plan:'hold'},
+    {def:'romanCavalry',side:'a',x:-118,z:86,facing:N,plan:'flank'},
+    {def:'romanCavalry',side:'a',x:118,z:86,facing:N,plan:'flank'},
+    {def:'romanGeneral',side:'a',x:0,z:126,facing:N,plan:'reserve',name:'Trajan & Guard',tag:'general'},
+    ...line('dacianWarrior','b',[-80,-40,40,80],-84,S,'defend'),
+    {def:'dacianArcher',side:'b',x:-58,z:-98,facing:S,plan:'hold'},
+    {def:'dacianArcher',side:'b',x:58,z:-98,facing:S,plan:'hold'},
+    {def:'dacianArcher',side:'b',x:0,z:-104,facing:S,plan:'hold'},
+    {def:'falxman',side:'b',x:-24,z:-108,facing:S,plan:'counterattack'},
+    {def:'falxman',side:'b',x:24,z:-108,facing:S,plan:'counterattack'},
+    {def:'dacianNoble',side:'b',x:0,z:-122,facing:S,plan:'reserve'},
+    {def:'dacianCavalry',side:'b',x:-104,z:-70,facing:S,plan:'flank'},
+    {def:'dacianCavalry',side:'b',x:104,z:-70,facing:S,plan:'flank'},
+    {def:'decebalus',side:'b',x:0,z:-132,facing:S,plan:'reserve',name:'Decebalus & Retinue',tag:'general'},
+  ],
+},
+// ---------------------------------------------------------------- 1330
+{
+  id:'posada', title:'Posada', year:'1330', era:'Medieval',
+  factionA:'Wallachia', factionB:'Kingdom of Hungary', commanderA:'Basarab I', commanderB:'Charles I',
+  bannerA:'eagle', bannerB:'cross', colorA:0x2e4a7a, colorB:0xa03028,
+  terrain:0, terrainKind:'pass', weather:'overcast', fogDensity:0.0022, sunAngle:2.2,
+  objective:{ type:'escape', x:0, z:150, r:26,
+    textA:'Destroy or rout the Hungarian column in the pass. Do not let the king escape north to Transylvania.',
+    textB:'Fight through the pass and get King Charles out to the north (marked), home toward Transylvania. The column is expendable; the king is not.' },
+  signature:'Hidden archers on the heights, rockfalls and logs as physics hazards, a column strung out in a defile.',
+  aiNotes:'Hungarians march in column, then fight to break out; Wallachians ambush from heights.',
+  features:[
+    {kind:'woods',x:-95,z:-90,w:90,d:80},{kind:'woods',x:95,z:-70,w:90,d:90},
+    {kind:'woods',x:-100,z:40,w:86,d:100},{kind:'woods',x:100,z:60,w:86,d:90},
+    {kind:'rockpile',x:-52,z:-40,w:14,d:10,tag:'rocks',label:'Rockfall'}, {kind:'rockpile',x:52,z:6,w:14,d:10,tag:'rocks'},
+    {kind:'rockpile',x:-52,z:52,w:14,d:10,tag:'rocks'}, {kind:'rockpile',x:52,z:-86,w:14,d:10,tag:'rocks'},
+    {kind:'fence',x:0,z:96,w:44,d:3,label:'Barricade of felled trees'},
+  ],
+  zones:[{x:-95,z:-40,r:70,kind:'rough'},{x:95,z:-20,r:70,kind:'rough'},{x:-100,z:60,r:66,kind:'woods'},{x:100,z:70,r:62,kind:'woods'}],
+  road:[{x1:0,z1:-160,x2:0,z2:160}],
+  units:[
+    {def:'wallachianArcher',side:'a',x:-58,z:-70,facing:E,plan:'ambush',hidden:true},
+    {def:'wallachianArcher',side:'a',x:58,z:-28,facing:W,plan:'ambush',hidden:true},
+    {def:'wallachianArcher',side:'a',x:-58,z:22,facing:E,plan:'ambush',hidden:true},
+    {def:'wallachianArcher',side:'a',x:58,z:66,facing:W,plan:'ambush',hidden:true},
+    {def:'peasantMilitia',side:'a',x:-56,z:-16,facing:E,plan:'ambush',hidden:true},
+    {def:'peasantMilitia',side:'a',x:56,z:34,facing:W,plan:'ambush',hidden:true},
+    {def:'wallachianInf',side:'a',x:-30,z:104,facing:N,plan:'defend'},
+    {def:'wallachianInf',side:'a',x:30,z:104,facing:N,plan:'defend'},
+    {def:'boyarCavalry',side:'a',x:0,z:128,facing:N,plan:'reserve'},
+    {def:'voivode',side:'a',x:-66,z:86,facing:E,plan:'reserve',name:'Basarab I & Guard',tag:'general'},
+    {def:'knight',side:'b',x:0,z:-128,facing:S,plan:'column',formation:'column'},
+    {def:'hungarianInf',side:'b',x:0,z:-104,facing:S,plan:'column',formation:'column'},
+    {def:'hungarianArcher',side:'b',x:-8,z:-84,facing:S,plan:'column',formation:'column'},
+    {def:'kingGuard',side:'b',x:0,z:-66,facing:S,plan:'escape',formation:'column',name:'Charles I & Royal Guard',tag:'general'},
+    {def:'knight',side:'b',x:6,z:-44,facing:S,plan:'column',formation:'column'},
+    {def:'hungarianInf',side:'b',x:-6,z:-22,facing:S,plan:'column',formation:'column'},
+    {def:'crossbowman',side:'b',x:0,z:0,facing:S,plan:'column',formation:'column'},
+    {def:'hungarianInf',side:'b',x:4,z:22,facing:S,plan:'column',formation:'column'},
+  ],
+},
+// ---------------------------------------------------------------- 1395
+{
+  id:'rovine', title:'Rovine', year:'1395 (or 1394)', era:'Medieval',
+  factionA:'Wallachia', factionB:'Ottoman Empire', commanderA:'Mircea cel Bătrân', commanderB:'Bayezid I',
+  bannerA:'eagle', bannerB:'crescent', colorA:0x2e4a7a, colorB:0x2e6b5d,
+  terrain:2, terrainKind:'marsh', weather:'overcast', fogDensity:0.003, sunAngle:1.1,
+  objective:{ type:'survive', seconds:540,
+    textA:'Use the marsh: break the Ottoman attack or survive with your army intact until they give up the field.',
+    textB:'Force the marsh and destroy Mircea\u2019s army before your men bog down and lose heart.' },
+  signature:'Marsh that slows and disorders cavalry and formed units; Ottoman numbers against chosen ground.',
+  aiNotes:'Ottomans advance across marsh; Wallachians hold firm ground and countercharge bogged units.',
+  features:[
+    {kind:'woods',x:-160,z:60,w:80,d:90},{kind:'woods',x:162,z:66,w:76,d:84},
+    {kind:'woods',x:-150,z:-96,w:84,d:70},{kind:'woods',x:154,z:-92,w:80,d:74},
+    {kind:'building',x:-92,z:118,w:22,d:15,label:'Village edge'},{kind:'building',x:-64,z:126,w:18,d:13},
+    {kind:'fence',x:-40,z:52,w:64,d:2},{kind:'fence',x:48,z:48,w:58,d:2},
+    {kind:'stakes',x:0,z:34,w:90,d:4,label:'Stakes in the marsh edge'},
+  ],
+  zones:[{x:0,z:-6,r:86,kind:'marsh'},{x:-70,z:16,r:52,kind:'marsh'},{x:76,z:10,r:54,kind:'marsh'},
+         {x:-160,z:60,r:46,kind:'woods'},{x:162,z:66,r:44,kind:'woods'}],
+  river:[{x1:-220,z1:-34,x2:220,z2:-18,width:13}],
+  road:[{x1:-30,z1:160,x2:6,z2:-160}],
+  units:[
+    ...line('wallachianInf','a',[-66,-22,22,66],66,N,'defend'),
+    {def:'wallachianArcher',side:'a',x:-44,z:52,facing:N,plan:'screen'},
+    {def:'wallachianArcher',side:'a',x:44,z:52,facing:N,plan:'screen'},
+    {def:'peasantMilitia',side:'a',x:0,z:84,facing:N,plan:'reserve'},
+    {def:'boyarCavalry',side:'a',x:-104,z:76,facing:N,plan:'flank'},
+    {def:'boyarCavalry',side:'a',x:104,z:76,facing:N,plan:'flank'},
+    {def:'lightCavalryMed',side:'a',x:0,z:96,facing:N,plan:'reserve'},
+    {def:'voivode',side:'a',x:0,z:108,facing:N,plan:'reserve',name:'Mircea cel Bătrân & Guard',tag:'general'},
+    ...line('azap','b',[-72,-24,24,72],-64,S,'advance'),
+    {def:'ottomanArcher',side:'b',x:-48,z:-82,facing:S,plan:'screen'},
+    {def:'ottomanArcher',side:'b',x:48,z:-82,facing:S,plan:'screen'},
+    ...line('janissaryBow','b',[-26,26],-96,S,'advance'),
+    {def:'sipahi',side:'b',x:-112,z:-78,facing:S,plan:'flank'},
+    {def:'sipahi',side:'b',x:112,z:-78,facing:S,plan:'flank'},
+    {def:'akinci',side:'b',x:-140,z:-52,facing:S,plan:'skirmish'},
+    {def:'akinci',side:'b',x:140,z:-52,facing:S,plan:'skirmish'},
+    {def:'sultanGuard',side:'b',x:0,z:-116,facing:S,plan:'reserve',name:'Bayezid I & Guard',tag:'general'},
+  ],
+},
+// ---------------------------------------------------------------- 1462
+{
+  id:'targoviste', title:'Night Attack at Târgoviște', year:'1462', era:'Late Medieval',
+  factionA:'Wallachia', factionB:'Ottoman Empire', commanderA:'Vlad Țepeș', commanderB:'Mehmed II',
+  bannerA:'eagle', bannerB:'crescent', colorA:0x3a3a4a, colorB:0x8a1f2e,
+  terrain:0, terrainKind:'camp', weather:'night', fogDensity:0.0042, sunAngle:4.0,
+  objective:{ type:'raid', x:24, z:-96, r:22,
+    textA:'Raid the camp: find and strike the sultan\u2019s tent (one of the grand tents), burn supplies, then get Vlad out south before the alarm overwhelms you.',
+    textB:'Protect the sultan, raise the alarm, and destroy or drive off the raiders before dawn.' },
+  signature:'Night, torches and campfires, stealth and an alarm meter, decoy grand tents, a raid not a set-piece battle.',
+  aiNotes:'Ottoman camp sleeps until alarm rises; then units rally to the sultan and hunt raiders.',
+  features:[
+    {kind:'tent',x:24,z:-96,w:20,d:16,tag:'sultanTent',label:'Grand tent'},
+    {kind:'tent',x:-58,z:-78,w:18,d:14,tag:'decoyTent',label:'Grand tent'},
+    {kind:'tent',x:86,z:-64,w:18,d:14,tag:'decoyTent',label:'Grand tent'},
+    {kind:'tent',x:-96,z:-40,w:14,d:11},{kind:'tent',x:-40,z:-52,w:14,d:11},{kind:'tent',x:8,z:-60,w:14,d:11},
+    {kind:'tent',x:56,z:-40,w:14,d:11},{kind:'tent',x:112,z:-30,w:14,d:11},{kind:'tent',x:-78,z:-8,w:14,d:11},
+    {kind:'tent',x:-18,z:-18,w:14,d:11},{kind:'tent',x:38,z:-12,w:14,d:11},{kind:'tent',x:94,z:2,w:14,d:11},
+    {kind:'tent',x:-110,z:22,w:14,d:11},{kind:'tent',x:0,z:16,w:14,d:11},{kind:'tent',x:70,z:28,w:14,d:11},
+    {kind:'supply',x:-64,z:-96,w:18,d:12,tag:'supply',label:'Supply park'},{kind:'supply',x:104,z:-96,w:18,d:12,tag:'supply'},
+    {kind:'campfire',x:-30,z:-34,w:4,d:4},{kind:'campfire',x:46,z:-26,w:4,d:4},{kind:'campfire',x:0,z:-78,w:4,d:4},
+    {kind:'campfire',x:-84,z:6,w:4,d:4},{kind:'campfire',x:82,z:14,w:4,d:4},
+    {kind:'fence',x:-70,z:44,w:120,d:2,label:'Camp palisade'},{kind:'fence',x:80,z:44,w:110,d:2},
+    {kind:'woods',x:-168,z:80,w:80,d:100},{kind:'woods',x:168,z:84,w:80,d:96},
+    {kind:'building',x:-150,z:-120,w:30,d:20,label:'Târgoviște edge'},{kind:'building',x:-112,z:-128,w:24,d:16},
+  ],
+  zones:[{x:-168,z:80,r:48,kind:'woods'},{x:168,z:84,r:46,kind:'woods'}],
+  road:[{x1:0,z1:160,x2:10,z2:-140}],
+  units:[
+    {def:'boyarCavalry',side:'a',x:-36,z:118,facing:N,plan:'raid',name:'Vlad\u2019s Horse'},
+    {def:'boyarCavalry',side:'a',x:36,z:118,facing:N,plan:'raid'},
+    {def:'lightCavalryMed',side:'a',x:-78,z:102,facing:N,plan:'raid'},
+    {def:'lightCavalryMed',side:'a',x:78,z:102,facing:N,plan:'raid'},
+    {def:'wallachianInf',side:'a',x:0,z:132,facing:N,plan:'raid'},
+    {def:'wallachianArcher',side:'a',x:-52,z:134,facing:N,plan:'raid'},
+    {def:'voivode',side:'a',x:0,z:106,facing:N,plan:'raid',name:'Vlad Țepeș & Guard',tag:'general'},
+    {def:'janissaryBow',side:'b',x:24,z:-82,facing:S,plan:'defend',name:'Sultan\u2019s Janissaries'},
+    {def:'janissaryBow',side:'b',x:-58,z:-64,facing:S,plan:'hold'},
+    {def:'ottomanInf',side:'b',x:-88,z:-24,facing:S,plan:'hold'},
+    {def:'ottomanInf',side:'b',x:66,z:-26,facing:S,plan:'hold'},
+    {def:'azap',side:'b',x:-24,z:2,facing:S,plan:'hold'},
+    {def:'azap',side:'b',x:44,z:8,facing:S,plan:'hold'},
+    {def:'sipahi',side:'b',x:-118,z:-58,facing:S,plan:'reserve'},
+    {def:'sipahi',side:'b',x:124,z:-52,facing:S,plan:'reserve'},
+    {def:'akinci',side:'b',x:0,z:34,facing:S,plan:'screen',name:'Camp pickets'},
+    {def:'sultanGuard',side:'b',x:24,z:-108,facing:S,plan:'defend',name:'Mehmed II & Guard',tag:'general'},
+  ],
+},
+// ---------------------------------------------------------------- 1475
+{
+  id:'vaslui', title:'Vaslui', year:'1475', era:'Late Medieval',
+  factionA:'Moldavia', factionB:'Ottoman Empire', commanderA:'Ștefan cel Mare', commanderB:'Hadım Suleiman Pasha',
+  bannerA:'aurochs', bannerB:'crescent', colorA:0x7a2e2e, colorB:0x2e6b5d,
+  terrain:2, terrainKind:'valley', weather:'fog', fogDensity:0.0048, sunAngle:1.4,
+  objective:{ type:'rout',
+    textA:'Break the larger Ottoman army: fog, marsh, guns, and the flank charge are your weapons. Rout them.',
+    textB:'Push through the fog and marsh and destroy Stephen\u2019s army. Beware signals in the mist.' },
+  signature:'Fog cutting visibility, marshy valley, decoy trumpets drawing the Ottomans, artillery and a cavalry flank charge.',
+  aiNotes:'Ottomans advance toward decoy signals then the real line; Moldavians hold, shoot, then charge flanks.',
+  features:[
+    {kind:'woods',x:-150,z:30,w:90,d:130},{kind:'woods',x:152,z:26,w:88,d:126},
+    {kind:'woods',x:-140,z:-110,w:90,d:70},{kind:'woods',x:144,z:-108,w:86,d:72},
+    {kind:'fence',x:-34,z:44,w:56,d:2},{kind:'fence',x:40,z:42,w:52,d:2},
+    {kind:'stakes',x:0,z:30,w:96,d:4,label:'Stakes and pits'},
+    {kind:'bridge',x:0,z:-45,w:13,d:30,label:'Podul Înalt (High Bridge)'},
+    {kind:'building',x:96,z:112,w:20,d:14,label:'Village'},{kind:'building',x:122,z:122,w:16,d:12},
+  ],
+  zones:[{x:0,z:-16,r:80,kind:'marsh'},{x:-64,z:6,r:48,kind:'marsh'},{x:68,z:2,r:50,kind:'marsh'},
+         {x:-150,z:30,r:52,kind:'woods'},{x:152,z:26,r:50,kind:'woods'}],
+  river:[{x1:-220,z1:-52,x2:220,z2:-38,width:12}],
+  road:[{x1:14,z1:160,x2:-8,z2:-160}],
+  units:[
+    ...line('moldavianInf','a',[-58,-20,20,58],62,N,'defend'),
+    {def:'moldavianArcher',side:'a',x:-40,z:48,facing:N,plan:'screen'},
+    {def:'moldavianArcher',side:'a',x:40,z:48,facing:N,plan:'screen'},
+    {def:'handgunner',side:'a',x:0,z:50,facing:N,plan:'screen'},
+    {def:'cannonCrewMed',side:'a',x:-26,z:76,facing:N,plan:'hold'},
+    {def:'cannonCrewMed',side:'a',x:26,z:76,facing:N,plan:'hold'},
+    {def:'boyarCavalry',side:'a',x:-104,z:70,facing:N,plan:'flank',hidden:true},
+    {def:'boyarCavalry',side:'a',x:104,z:70,facing:N,plan:'flank',hidden:true},
+    {def:'lightCavalryMed',side:'a',x:0,z:92,facing:N,plan:'decoy',name:'Decoy trumpeters',tag:'decoy'},
+    {def:'voivode',side:'a',x:0,z:104,facing:N,plan:'reserve',name:'Ștefan cel Mare & Guard',tag:'general'},
+    ...line('azap','b',[-78,-40,0,40,78],-78,S,'advance'),
+    {def:'ottomanArcher',side:'b',x:-56,z:-96,facing:S,plan:'screen'},
+    {def:'ottomanArcher',side:'b',x:56,z:-96,facing:S,plan:'screen'},
+    ...line('janissaryBow','b',[-28,28],-108,S,'advance'),
+    {def:'sipahi',side:'b',x:-118,z:-88,facing:S,plan:'flank'},
+    {def:'sipahi',side:'b',x:118,z:-88,facing:S,plan:'flank'},
+    {def:'akinci',side:'b',x:-96,z:-60,facing:S,plan:'skirmish'},
+    {def:'akinci',side:'b',x:96,z:-60,facing:S,plan:'skirmish'},
+    {def:'bombardCrew',side:'b',x:0,z:-124,facing:S,plan:'hold'},
+    {def:'sultanGuard',side:'b',x:0,z:-136,facing:S,plan:'reserve',name:'Suleiman Pasha & Guard',tag:'general'},
+  ],
+},
+// ---------------------------------------------------------------- 1595
+{
+  id:'calugareni', title:'Călugăreni', year:'1595', era:'Renaissance',
+  factionA:'Wallachia', factionB:'Ottoman Empire', commanderA:'Mihai Viteazul', commanderB:'Sinan Pasha',
+  bannerA:'eagle', bannerB:'crescent', colorA:0x2e4a7a, colorB:0x2e6b5d,
+  terrain:2, terrainKind:'river', weather:'clear', fogDensity:0.0018, sunAngle:2.6,
+  objective:{ type:'checkWithdraw', seconds:420, x:0, z:132, r:40,
+    textA:'Check the Ottoman crossing, countercharge, then withdraw north toward the mountains in good order (marked) with your army intact. Capturing guns is a bonus.',
+    textB:'Force the Neajlov bridge, crush Michael\u2019s army, and stop his withdrawal.' },
+  signature:'River, bridge and marsh chokepoint; phased objective: check, countercharge, withdraw in order.',
+  aiNotes:'Ottomans funnel over bridge then deploy; Wallachians hold bridgehead, charge, then retire.',
+  features:[
+    {kind:'bridge',x:0,z:-18,w:14,d:34,label:'Bridge over the Neajlov'},
+    {kind:'woods',x:-148,z:44,w:92,d:110},{kind:'woods',x:150,z:48,w:90,d:106},
+    {kind:'woods',x:-138,z:-104,w:96,d:76},{kind:'woods',x:142,z:-100,w:92,d:78},
+    {kind:'building',x:-84,z:96,w:22,d:15,label:'Călugăreni village'},{kind:'building',x:-56,z:106,w:18,d:13},
+    {kind:'fence',x:-42,z:26,w:58,d:2},{kind:'fence',x:46,z:24,w:54,d:2},
+    {kind:'stakes',x:0,z:12,w:70,d:4,label:'Bridgehead stakes'},
+  ],
+  zones:[{x:-80,z:-18,r:62,kind:'marsh'},{x:82,z:-18,r:62,kind:'marsh'},{x:0,z:22,r:36,kind:'marsh'},
+         {x:-148,z:44,r:50,kind:'woods'},{x:150,z:48,r:48,kind:'woods'}],
+  river:[{x1:-220,z1:-26,x2:220,z2:-10,width:16}],
+  road:[{x1:0,z1:160,x2:0,z2:-160}],
+  units:[
+    ...line('wallachianInf','a',[-52,-18,18,52],38,N,'defend'),
+    {def:'wallachianArcher',side:'a',x:-36,z:24,facing:N,plan:'screen'},
+    {def:'handgunner',side:'a',x:36,z:24,facing:N,plan:'screen'},
+    {def:'cannonCrewMed',side:'a',x:0,z:54,facing:N,plan:'hold',name:'Wallachian guns'},
+    {def:'boyarCavalry',side:'a',x:-92,z:56,facing:N,plan:'flank'},
+    {def:'boyarCavalry',side:'a',x:92,z:56,facing:N,plan:'flank'},
+    {def:'lightCavalryMed',side:'a',x:0,z:74,facing:N,plan:'reserve'},
+    {def:'voivode',side:'a',x:0,z:88,facing:N,plan:'counterattack',name:'Mihai Viteazul & Guard',tag:'general'},
+    {def:'azap',side:'b',x:0,z:-52,facing:S,plan:'advance',formation:'column'},
+    {def:'janissary',side:'b',x:-16,z:-74,facing:S,plan:'advance',formation:'column'},
+    {def:'janissary',side:'b',x:16,z:-74,facing:S,plan:'advance',formation:'column'},
+    {def:'ottomanInf',side:'b',x:-52,z:-88,facing:S,plan:'advance'},
+    {def:'ottomanInf',side:'b',x:52,z:-88,facing:S,plan:'advance'},
+    {def:'ottomanArcher',side:'b',x:-84,z:-70,facing:S,plan:'screen'},
+    {def:'ottomanArcher',side:'b',x:84,z:-70,facing:S,plan:'screen'},
+    {def:'sipahi',side:'b',x:-104,z:-96,facing:S,plan:'flank'},
+    {def:'sipahi',side:'b',x:104,z:-96,facing:S,plan:'flank'},
+    {def:'akinci',side:'b',x:0,z:-104,facing:S,plan:'skirmish'},
+    {def:'bombardCrew',side:'b',x:-30,z:-118,facing:S,plan:'hold',tag:'guns'},
+    {def:'bombardCrew',side:'b',x:30,z:-118,facing:S,plan:'hold',tag:'guns'},
+    {def:'sultanGuard',side:'b',x:0,z:-132,facing:S,plan:'reserve',name:'Sinan Pasha & Guard',tag:'general'},
+  ],
+},
+// ---------------------------------------------------------------- 1877
+{
+  id:'plevna', title:'Plevna: Grivița Redoubt', year:'1877', era:'Industrial',
+  factionA:'Romania (with Russia)', factionB:'Ottoman Empire', commanderA:'Prince Carol I (overall)', commanderB:'Osman Pasha',
+  bannerA:'eagle', bannerB:'crescent', colorA:0x2e3a5d, colorB:0x2e2e3a,
+  terrain:0, terrainKind:'redoubt', weather:'clear', fogDensity:0.0015, sunAngle:0.9,
+  objective:{ type:'captureHold', x:0, z:-86, r:36, seconds:150,
+    textA:'Storm the Grivița redoubt (marked), then hold it against the counterattack.',
+    textB:'Hold the redoubt. If it falls, counterattack and take it back before the Romanians consolidate.' },
+  signature:'Trenches and earthworks, breech-loading rifles at long range, artillery preparation, capture and hold.',
+  aiNotes:'Romanians bombard then assault in waves; Ottomans hold works, then counterattack with reserves.',
+  features:[
+    {kind:'redoubt',x:0,z:-86,w:110,d:44,label:'Grivița redoubt'},
+    {kind:'trench',x:-92,z:-62,w:74,d:7},{kind:'trench',x:92,z:-62,w:74,d:7},
+    {kind:'trench',x:-70,z:-118,w:90,d:7,label:'Support trench'},{kind:'trench',x:76,z:-118,w:84,d:7},
+    {kind:'trench',x:-60,z:66,w:96,d:7,label:'Romanian start trench'},{kind:'trench',x:64,z:66,w:92,d:7},
+    {kind:'stakes',x:0,z:-52,w:120,d:5,label:'Abatis and stakes'},
+    {kind:'building',x:-128,z:-126,w:26,d:17,label:'Grivița village edge'},{kind:'building',x:-96,z:-136,w:20,d:14},
+    {kind:'building',x:138,z:104,w:22,d:15},{kind:'woods',x:-166,z:20,w:74,d:110},{kind:'woods',x:168,z:16,w:72,d:106},
+    {kind:'fence',x:-46,z:8,w:62,d:2},{kind:'fence',x:52,z:2,w:58,d:2},
+  ],
+  zones:[{x:-166,z:20,r:44,kind:'woods'},{x:168,z:16,r:42,kind:'woods'},{x:0,z:-86,r:44,kind:'rough'}],
+  road:[{x1:26,z1:160,x2:-16,z2:-160}],
+  units:[
+    ...line('romanianInf1877','a',[-72,-24,24,72],84,N,'assault'),
+    {def:'romanianHunter1877',side:'a',x:-44,z:66,facing:N,plan:'assault'},
+    {def:'romanianHunter1877',side:'a',x:44,z:66,facing:N,plan:'assault'},
+    {def:'russianInf1877',side:'a',x:-112,z:92,facing:N,plan:'advance',name:'Russian Infantry'},
+    {def:'russianInf1877',side:'a',x:112,z:92,facing:N,plan:'advance',name:'Russian Infantry'},
+    {def:'artillery1877Ro',side:'a',x:-34,z:112,facing:N,plan:'hold'},
+    {def:'artillery1877Ro',side:'a',x:34,z:112,facing:N,plan:'hold'},
+    {def:'cavalry1877',side:'a',x:-132,z:76,facing:N,plan:'flank'},
+    {def:'commander1877Ro',side:'a',x:0,z:126,facing:N,plan:'reserve',name:'Romanian Command',tag:'general'},
+    ...line('ottomanInf1877','b',[-44,0,44],-84,S,'defend'),
+    {def:'ottomanInf1877',side:'b',x:-92,z:-62,facing:S,plan:'defend'},
+    {def:'ottomanInf1877',side:'b',x:92,z:-62,facing:S,plan:'defend'},
+    {def:'artillery1877Ot',side:'b',x:-24,z:-102,facing:S,plan:'hold'},
+    {def:'artillery1877Ot',side:'b',x:24,z:-102,facing:S,plan:'hold'},
+    {def:'ottomanReserve1877',side:'b',x:-56,z:-132,facing:S,plan:'counterattack'},
+    {def:'ottomanReserve1877',side:'b',x:56,z:-132,facing:S,plan:'counterattack'},
+    {def:'commander1877Ot',side:'b',x:0,z:-140,facing:S,plan:'reserve',name:'Osman Pasha & Staff',tag:'general'},
+  ],
+},
+];
+
+
+// Factual orientation pass (see docs/BATTLE_RESEARCH.md): these battles are
+// authored attacker-south for convenience, then mirrored so north is up and
+// approach axes match history: Hungarians escape north at Posada; Ottomans
+// advance north at Rovine, Vaslui, and Calugareni (Michael withdraws north);
+// Romanians attack south at Grivita.
+function flipNS(sc: ScenarioDef): void {
+  for (const u of sc.units) { u.z = -u.z; u.facing = Math.PI - u.facing; }
+  for (const f of sc.features) f.z = -f.z;
+  for (const z of sc.zones) z.z = -z.z;
+  if (sc.river) for (const r of sc.river) { r.z1 = -r.z1; r.z2 = -r.z2; }
+  if (sc.road) for (const r of sc.road) { r.z1 = -r.z1; r.z2 = -r.z2; }
+  if (sc.objective.z !== undefined) sc.objective.z = -sc.objective.z;
+}
+for (const id of ['posada','rovine','vaslui','calugareni','plevna']) {
+  const sc = SCENARIOS.find(s => s.id === id);
+  if (sc) flipNS(sc);
+}
+
+export function customBattleScenario(sizeScale: number, terrain: number, playerBlue: boolean, enemyScale: number): ScenarioDef {
+  const red = !playerBlue;
+  const p = red ? 'Red' : 'Blue', e = red ? 'Blue' : 'Red';
+  const mk = (side: Side, suf: string, scale: number): UnitSpawn[] => {
+    const f = side === 'a' ? N : S, z0 = side === 'a' ? 92 : -92, dz = side === 'a' ? 1 : -1;
+    const plan: AIPlan = side === 'a' ? 'hold' : 'advance';
+    const list: UnitSpawn[] = [
+      ...[-78,-26,26,78].map(x => ({ def:'lineInf'+suf, side, x, z:z0, facing:f, plan, scale })),
+      { def:'grenadier'+suf, side, x:0, z:z0+20*dz, facing:f, plan:'reserve', scale },
+      { def:'lightInf'+suf, side, x:-52, z:z0-22*dz, facing:f, plan:'screen', formation:'loose', scale },
+      { def:'lightInf'+suf, side, x:52, z:z0-22*dz, facing:f, plan:'screen', formation:'loose', scale },
+      { def:'heavyCav'+suf, side, x:-118, z:z0+6*dz, facing:f, plan:'flank', scale },
+      { def:'hussar'+suf, side, x:118, z:z0+6*dz, facing:f, plan:'flank', scale },
+      { def:'artillery'+suf, side, x:-34, z:z0+16*dz, facing:f, plan:'hold', scale },
+      { def:'artillery'+suf, side, x:34, z:z0+16*dz, facing:f, plan:'hold', scale },
+      { def:'general'+suf, side, x:0, z:z0+34*dz, facing:f, plan:'reserve', name:'General & Staff', tag:'general', scale },
+    ];
+    return list;
+  };
+  return {
+    id:'custom', title:'Custom Battle: Line of Battle, 1700s', year:'c. 1750', era:'1700s',
+    factionA: red?'Redcoats':'Bluecoats', factionB: red?'Bluecoats':'Redcoats',
+    commanderA:'You', commanderB:'Enemy general', bannerA:'cross', bannerB:'sun',
+    colorA: red?0xa52a22:0x2e4a8a, colorB: red?0x2e4a8a:0xa52a22,
+    terrain, terrainKind:'fields', weather:'clear', fogDensity:0.0016, sunAngle:0.8,
+    objective:{ type:'rout', textA:'Break the enemy army: rout or destroy most of it.', textB:'Break the enemy army.' },
+    signature:'Line volleys, square vs cavalry, round shot and canister, morale and routing.',
+    aiNotes:'Classic 1700s AI: guns open, line advances to volley range, cavalry seeks flanks.',
+    features:[
+      {kind:'woods',x:-158,z:-10,w:80,d:110},{kind:'woods',x:160,z:6,w:78,d:104},
+      {kind:'building',x:88,z:-34,w:24,d:16,label:'Farm'},{kind:'building',x:112,z:-20,w:17,d:12},
+      {kind:'fence',x:-44,z:6,w:70,d:2},{kind:'fence',x:38,z:-8,w:60,d:2},
+      {kind:'wall',x:-96,z:34,w:52,d:3,label:'Stone wall'},
+    ],
+    zones:[{x:-158,z:-10,r:48,kind:'woods'},{x:160,z:6,r:46,kind:'woods'}],
+    river: terrain===2 ? [{x1:-220,z1:4,x2:220,z2:-8,width:11}] : undefined,
+    road:[{x1:-120,z1:150,x2:90,z2:-150}],
+    units:[...mk('a',p,sizeScale), ...mk('b',e,sizeScale*enemyScale)],
+  };
+}

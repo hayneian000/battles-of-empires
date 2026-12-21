@@ -1,0 +1,9 @@
+// Entry point for `node --test tests/` (the package.json test script).
+// Node 24's test runner does not search a bare directory argument - it
+// resolves it as a module - so tests/package.json points "main" here and
+// this file imports every suite. Add new *.test.mjs files to this list.
+// (Running a suite directly, e.g. `node --test tests/physics.test.mjs`,
+// also works and does not need this file.)
+import './physics.test.mjs';
+import './combat.test.mjs';
+import './terrain.test.mjs';
