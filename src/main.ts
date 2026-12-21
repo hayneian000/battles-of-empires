@@ -1454,8 +1454,17 @@ function applySeparation(dt: number) {
       const pushAmt = Math.min((minD-d)*.5, 3.2*dt + .05);
       const ux = dx/d, uz = dz/d;
       const aFree = a.state!=='routing', bFree = b.state!=='routing';
-      if (aFree) { a.x -= ux*pushAmt; a.z -= uz*pushAmt; }
-      if (bFree) { b.x += ux*pushAmt; b.z += uz*pushAmt; }
+      if (friendly) {
+        // passage of lines: shoulder laterally past each other (opposite
+        // offsets) instead of deadlocking head-on; slight slowdown via
+        // separation while files interleave
+        const px = -uz, pz = ux;
+        if (aFree) { a.x += px*pushAmt*1.15 - ux*pushAmt*.25; a.z += pz*pushAmt*1.15 - uz*pushAmt*.25; }
+        if (bFree) { b.x -= px*pushAmt*1.15 + ux*pushAmt*.25; b.z -= pz*pushAmt*1.15 + uz*pushAmt*.25; }
+      } else {
+        if (aFree) { a.x -= ux*pushAmt; a.z -= uz*pushAmt; }
+        if (bFree) { b.x += ux*pushAmt; b.z += uz*pushAmt; }
+      }
     }
   }
   // gates can be forced by infantry at close quarters
@@ -3216,6 +3225,12 @@ function getState() {
       }
     }
     return { men, overlapPairs, severe, overlapPer100Men: men ? +(overlapPairs/men*100).toFixed(2) : 0 };
+  },
+  debugTeleport: (unitIndex: number, x: number, z: number, side: string = 'a') => {
+    const u = units.filter(u2 => u2.side===side && u2.state!=='destroyed')[unitIndex];
+    if (u) { u.x = x; u.z = z; u.morale = 100;
+      for (const m of u.men) { m.x = x + (m.slotX||0); m.z = z + (m.slotZ||0); m.y = groundH(m.x,m.z); } }
+    return u ? { name: u.name, x: u.x, z: u.z } : null;
   },
   debugOrder: (unitIndex: number, x: number, z: number, side: string = 'a') => {
     const list = units.filter(u => u.side===side && u.state!=='destroyed');
