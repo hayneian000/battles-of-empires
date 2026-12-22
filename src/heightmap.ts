@@ -42,10 +42,14 @@ export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
   // Camp south of the capital on a flat foothill plain; ground rises
   // gently north toward Targoviste/the hills Vlad raids from (batch 2).
   targoviste: { slopeZ: -0.006, hills: [[-160,-120,3,90]] },
-  vaslui: { slopeZ: -0.028, hills: [[-120,-40,4,80],[120,-40,4,80]] },
+  // Semi-oval valley rim: wooded slopes + Stephen's rim 6-10m over the
+  // marsh floor (spec acceptance); valley damp in shapedHeight trims it.
+  vaslui: { slopeZ: -0.045, hills: [[-140,-40,7,85],[140,-40,7,85],[0,-140,5,85]] },
   // Billiard-flat floodplain: marsh and frontage, not elevation (batch 2).
-  calugareni: { slopeZ: -0.008, hills: [[-140,-60,2.2,90],[140,-60,2.2,90]] },
-  plevna: { slopeZ: 0.014, hills: [[0,86,5,58],[-90,70,2.5,60],[90,70,2.5,60]] },
+  calugareni: { slopeZ: -0.004, hills: [[-140,-60,1.2,90],[140,-60,1.2,90]] },
+  // Bare downs rising to BOTH Grivita redoubts (No.1 (-40,88), No.2
+  // (62,40)); assault start ~0m, abatis 4-6m, redoubt ground 7-9m.
+  plevna: { slopeZ: 0.012, hills: [[-40,88,4.8,58],[62,40,5.6,55],[-120,90,2,60]] },
   siege: { slopeZ: -0.008, hills: [[-160,40,3,90],[160,40,3,90]] },
   // Senlac ridge (audit Hastings fixes): crest plateau at the shieldwall
   // (z=-72) ~11m, slope break just south of the wall, steep front slope

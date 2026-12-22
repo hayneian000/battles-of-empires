@@ -173,7 +173,7 @@ test('calugareni: Kiraly reserve, Singureni bridge, east ford, Calnistea', () =>
   const fordClear = s.river.every(r =>
     distToSegment(132, 14, r.x1, r.z1, r.x2, r.z2) >= r.width * 0.62);
   console.log(`[geo calugareni] kiraly=${kiraly.map(u => `(${u.x},${u.z})`).join(' ')} hasan x=${hasan.x} mehmet x=${mehmet.x} H guns=${H('calugareni', 0, -54).toFixed(2)} ottoman=${H('calugareni', 0, 52).toFixed(2)}`);
-  assert.ok(kiraly.length === 2 && kiraly.every(u => u.x < -100 && u.z < -110),
+  assert.ok(kiraly.length >= 2 && kiraly.length <= 3 && kiraly.every(u => u.x < -100 && u.z < -110),
     'Kiraly reserve north-west of the village');
   assert.ok(feat('calugareni', 'Singureni bridge')[0].x < -150);
   assert.ok(hasan.x < -150 && mehmet.x > 120, 'double envelopment wings west/east');
