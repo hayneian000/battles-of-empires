@@ -1,0 +1,1842 @@
+{
+  "ok": false,
+  "final": true,
+  "date": "2026-12-22T09:56:08.818Z",
+  "simSecondsPerScenario": 8,
+  "listedScenarios": [
+    "sarmizegetusa",
+    "posada",
+    "rovine",
+    "targoviste",
+    "vaslui",
+    "calugareni",
+    "plevna",
+    "hastings",
+    "bannockburn",
+    "crecy",
+    "grunwald",
+    "agincourt",
+    "siege",
+    "custom"
+  ],
+  "passed": 204,
+  "failed": 1,
+  "checks": [
+    {
+      "name": "page loads, window.__game ready",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "menu visible with scenario cards",
+      "ok": true,
+      "detail": "cards=12 listScenarios=[\"sarmizegetusa\",\"posada\",\"rovine\",\"targoviste\",\"vaslui\",\"calugareni\",\"plevna\",\"hastings\",\"bannockburn\",\"crecy\",\"grunwald\",\"agincourt\",\"siege\",\"custom\"]"
+    },
+    {
+      "name": "menu: no horizontal overflow (640px)",
+      "ok": true,
+      "detail": "scrollWidth=640"
+    },
+    {
+      "name": "briefing opens (vaslui)",
+      "ok": true,
+      "detail": "Vaslui \u00b7 1475"
+    },
+    {
+      "name": "sarmizegetusa: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=sarmizegetusa men=628v628 units=13v13"
+    },
+    {
+      "name": "sarmizegetusa: scenario id is sarmizegetusa",
+      "ok": true,
+      "detail": "got sarmizegetusa"
+    },
+    {
+      "name": "sarmizegetusa: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot sarmizegetusa-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "461179 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "396119 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "405595 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-feature-3.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "376252 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-feature-4.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "455447 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-feature-5.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "456196 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-feature-6.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "441793 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-feature-7.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "454103 bytes"
+    },
+    {
+      "name": "screenshot sarmizegetusa-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "537186 bytes"
+    },
+    {
+      "name": "roman-melee: melee engaged with casualties",
+      "ok": true,
+      "detail": "\"Legionaries\" (line) vs \"Dacian Warriors\" (line), sim=7s cas=28"
+    },
+    {
+      "name": "roman-melee: collision overlap bounded",
+      "ok": true,
+      "detail": "men=1228 overlapPairs=56 severe=3 per100=4.56"
+    },
+    {
+      "name": "roman-melee: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot proof-roman-melee.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "552885 bytes"
+    },
+    {
+      "name": "hastings: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=hastings men=616v578 units=11v14"
+    },
+    {
+      "name": "hastings: scenario id is hastings",
+      "ok": true,
+      "detail": "got hastings"
+    },
+    {
+      "name": "hastings: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot hastings-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "468765 bytes"
+    },
+    {
+      "name": "screenshot hastings-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "414660 bytes"
+    },
+    {
+      "name": "screenshot hastings-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "519233 bytes"
+    },
+    {
+      "name": "proof-tilt: nothing selected at press (right-drag = tilt)",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "name": "proof-tilt: right-drag changed pitch and yaw",
+      "ok": true,
+      "detail": "pitch 0.92->0.32 yaw 3.14->3.57"
+    },
+    {
+      "name": "proof-tilt: drag issued no order, selected nothing",
+      "ok": true,
+      "detail": "orders 1->1, selected=none"
+    },
+    {
+      "name": "screenshot proof-camera-tilt.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "393438 bytes"
+    },
+    {
+      "name": "screenshot proof-flag-closeup.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "534126 bytes"
+    },
+    {
+      "name": "proof-order: unit selected",
+      "ok": true,
+      "detail": "Fyrd Spearmen"
+    },
+    {
+      "name": "proof-order: selected unit has move order",
+      "ok": true,
+      "detail": "[{\"name\":\"Fyrd Spearmen\",\"meleeMode\":false,\"order\":\"move\",\"target\":null,\"x\":-124,\"z\":-72,\"men\":76,\"morale\":74}]"
+    },
+    {
+      "name": "screenshot proof-order-lines.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "489878 bytes"
+    },
+    {
+      "name": "hastings: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=hastings men=616v578 units=11v14"
+    },
+    {
+      "name": "hastings: scenario id is hastings",
+      "ok": true,
+      "detail": "got hastings"
+    },
+    {
+      "name": "hastings: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "shieldwall: formation set",
+      "ok": true,
+      "detail": "Fyrd Spearmen"
+    },
+    {
+      "name": "shieldwall-melee: melee engaged with casualties",
+      "ok": true,
+      "detail": "\"Fyrd Spearmen\" (shieldwall) vs \"Norman Knights\" (line), sim=7s cas=13"
+    },
+    {
+      "name": "shieldwall-melee: collision overlap bounded",
+      "ok": true,
+      "detail": "men=1181 overlapPairs=55 severe=5 per100=4.66"
+    },
+    {
+      "name": "shieldwall-melee: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot proof-shieldwall-melee.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "547395 bytes"
+    },
+    {
+      "name": "agincourt: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=agincourt men=484v632 units=10v14"
+    },
+    {
+      "name": "agincourt: scenario id is agincourt",
+      "ok": true,
+      "detail": "got agincourt"
+    },
+    {
+      "name": "agincourt: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot agincourt-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "443002 bytes"
+    },
+    {
+      "name": "screenshot agincourt-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "442099 bytes"
+    },
+    {
+      "name": "screenshot agincourt-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "433119 bytes"
+    },
+    {
+      "name": "screenshot agincourt-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "502918 bytes"
+    },
+    {
+      "name": "proof-arrow: longbow/archer units present",
+      "ok": true,
+      "detail": "Longbowmen, Longbowmen, Longbowmen, Longbowmen, Longbowmen, Longbowmen"
+    },
+    {
+      "name": "proof-arrow: forceVolley fired missile units",
+      "ok": true,
+      "detail": "fired=7"
+    },
+    {
+      "name": "screenshot proof-arrow-trails.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "472829 bytes"
+    },
+    {
+      "name": "custom: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=custom men=564v526 units=13v12"
+    },
+    {
+      "name": "custom: scenario id is custom",
+      "ok": true,
+      "detail": "got custom"
+    },
+    {
+      "name": "custom: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot custom-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "455409 bytes"
+    },
+    {
+      "name": "screenshot custom-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "393177 bytes"
+    },
+    {
+      "name": "screenshot custom-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "380547 bytes"
+    },
+    {
+      "name": "screenshot custom-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "540743 bytes"
+    },
+    {
+      "name": "cav-vs-square: formation set",
+      "ok": true,
+      "detail": "Line Infantry"
+    },
+    {
+      "name": "cav-vs-square: enemy cavalry present",
+      "ok": true,
+      "detail": "Heavy Cavalry, Dragoons, General & Staff"
+    },
+    {
+      "name": "cav-vs-square: melee engaged with casualties",
+      "ok": true,
+      "detail": "\"Line Infantry\" (square) vs \"Heavy Cavalry\" (line), sim=11s cas=49"
+    },
+    {
+      "name": "cav-vs-square: collision overlap bounded",
+      "ok": true,
+      "detail": "men=1041 overlapPairs=16 severe=5 per100=1.54"
+    },
+    {
+      "name": "cav-vs-square: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot proof-cav-vs-square.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "545141 bytes"
+    },
+    {
+      "name": "custom: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=custom men=564v526 units=13v12"
+    },
+    {
+      "name": "custom: scenario id is custom",
+      "ok": true,
+      "detail": "got custom"
+    },
+    {
+      "name": "custom: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cav-vs-line: formation set",
+      "ok": true,
+      "detail": "Line Infantry"
+    },
+    {
+      "name": "cav-vs-line: enemy cavalry present",
+      "ok": true,
+      "detail": "Heavy Cavalry, Dragoons, General & Staff"
+    },
+    {
+      "name": "cav-vs-line: melee engaged with casualties",
+      "ok": true,
+      "detail": "\"Line Infantry\" (line) vs \"Heavy Cavalry\" (line), sim=11s cas=53"
+    },
+    {
+      "name": "cav-vs-line: collision overlap bounded",
+      "ok": true,
+      "detail": "men=1037 overlapPairs=1 severe=0 per100=0.1"
+    },
+    {
+      "name": "cav-vs-line: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot proof-cav-vs-line.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "552268 bytes"
+    },
+    {
+      "name": "posada: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=posada men=508v352 units=10v8"
+    },
+    {
+      "name": "posada: scenario id is posada",
+      "ok": true,
+      "detail": "got posada"
+    },
+    {
+      "name": "posada: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot posada-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "435678 bytes"
+    },
+    {
+      "name": "screenshot posada-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "525279 bytes"
+    },
+    {
+      "name": "screenshot posada-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "505891 bytes"
+    },
+    {
+      "name": "posada: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=506v344 cas=10 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-posada.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "484649 bytes"
+    },
+    {
+      "name": "rovine: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=rovine men=532v650 units=11v13"
+    },
+    {
+      "name": "rovine: scenario id is rovine",
+      "ok": true,
+      "detail": "got rovine"
+    },
+    {
+      "name": "rovine: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot rovine-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "408546 bytes"
+    },
+    {
+      "name": "screenshot rovine-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "387773 bytes"
+    },
+    {
+      "name": "screenshot rovine-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "391837 bytes"
+    },
+    {
+      "name": "screenshot rovine-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "500982 bytes"
+    },
+    {
+      "name": "rovine: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=529v650 cas=3 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-rovine.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "453201 bytes"
+    },
+    {
+      "name": "targoviste: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=targoviste men=268v508 units=7v10"
+    },
+    {
+      "name": "targoviste: scenario id is targoviste",
+      "ok": true,
+      "detail": "got targoviste"
+    },
+    {
+      "name": "targoviste: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot targoviste-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "319510 bytes"
+    },
+    {
+      "name": "screenshot targoviste-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "319492 bytes"
+    },
+    {
+      "name": "screenshot targoviste-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "324097 bytes"
+    },
+    {
+      "name": "screenshot targoviste-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "442165 bytes"
+    },
+    {
+      "name": "targoviste: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=266v508 cas=2 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-targoviste.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "378240 bytes"
+    },
+    {
+      "name": "vaslui: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=vaslui men=542v738 units=13v15"
+    },
+    {
+      "name": "vaslui: scenario id is vaslui",
+      "ok": true,
+      "detail": "got vaslui"
+    },
+    {
+      "name": "vaslui: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot vaslui-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "349544 bytes"
+    },
+    {
+      "name": "screenshot vaslui-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "378860 bytes"
+    },
+    {
+      "name": "screenshot vaslui-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "396088 bytes"
+    },
+    {
+      "name": "screenshot vaslui-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "502874 bytes"
+    },
+    {
+      "name": "vaslui: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=538v735 cas=7 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-vaslui.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "411212 bytes"
+    },
+    {
+      "name": "calugareni: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=calugareni men=474v576 units=11v13"
+    },
+    {
+      "name": "calugareni: scenario id is calugareni",
+      "ok": true,
+      "detail": "got calugareni"
+    },
+    {
+      "name": "calugareni: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot calugareni-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "451266 bytes"
+    },
+    {
+      "name": "screenshot calugareni-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "400694 bytes"
+    },
+    {
+      "name": "screenshot calugareni-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "404899 bytes"
+    },
+    {
+      "name": "screenshot calugareni-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "534836 bytes"
+    },
+    {
+      "name": "calugareni: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=465v571 cas=14 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-calugareni.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "484583 bytes"
+    },
+    {
+      "name": "plevna: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=plevna men=578v504 units=12v10"
+    },
+    {
+      "name": "plevna: scenario id is plevna",
+      "ok": true,
+      "detail": "got plevna"
+    },
+    {
+      "name": "plevna: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot plevna-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "448981 bytes"
+    },
+    {
+      "name": "screenshot plevna-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "388879 bytes"
+    },
+    {
+      "name": "screenshot plevna-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "435373 bytes"
+    },
+    {
+      "name": "screenshot plevna-feature-3.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "352768 bytes"
+    },
+    {
+      "name": "screenshot plevna-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "507871 bytes"
+    },
+    {
+      "name": "plevna: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=560v466 cas=56 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-plevna.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "468647 bytes"
+    },
+    {
+      "name": "bannockburn: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=bannockburn men=446v560 units=8v13"
+    },
+    {
+      "name": "bannockburn: scenario id is bannockburn",
+      "ok": true,
+      "detail": "got bannockburn"
+    },
+    {
+      "name": "bannockburn: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot bannockburn-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "437895 bytes"
+    },
+    {
+      "name": "screenshot bannockburn-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "431898 bytes"
+    },
+    {
+      "name": "screenshot bannockburn-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "523222 bytes"
+    },
+    {
+      "name": "bannockburn: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=434v555 cas=17 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-bannockburn.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "500082 bytes"
+    },
+    {
+      "name": "crecy: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=crecy men=512v642 units=11v15"
+    },
+    {
+      "name": "crecy: scenario id is crecy",
+      "ok": true,
+      "detail": "got crecy"
+    },
+    {
+      "name": "crecy: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot crecy-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "446781 bytes"
+    },
+    {
+      "name": "screenshot crecy-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "430477 bytes"
+    },
+    {
+      "name": "screenshot crecy-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "519156 bytes"
+    },
+    {
+      "name": "crecy: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=504v630 cas=20 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-crecy.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "477311 bytes"
+    },
+    {
+      "name": "grunwald: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=grunwald men=630v552 units=17v14"
+    },
+    {
+      "name": "grunwald: scenario id is grunwald",
+      "ok": true,
+      "detail": "got grunwald"
+    },
+    {
+      "name": "grunwald: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot grunwald-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "484164 bytes"
+    },
+    {
+      "name": "screenshot grunwald-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "522297 bytes"
+    },
+    {
+      "name": "screenshot grunwald-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "545333 bytes"
+    },
+    {
+      "name": "grunwald: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=627v542 cas=13 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-grunwald.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "498827 bytes"
+    },
+    {
+      "name": "sarmizegetusa: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=sarmizegetusa men=628v628 units=13v13"
+    },
+    {
+      "name": "sarmizegetusa: scenario id is sarmizegetusa",
+      "ok": true,
+      "detail": "got sarmizegetusa"
+    },
+    {
+      "name": "sarmizegetusa: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sarmizegetusa: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=627v628 cas=1 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-sarmizegetusa.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "466979 bytes"
+    },
+    {
+      "name": "hastings: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=hastings men=616v578 units=11v14"
+    },
+    {
+      "name": "hastings: scenario id is hastings",
+      "ok": true,
+      "detail": "got hastings"
+    },
+    {
+      "name": "hastings: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hastings: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=613v577 cas=4 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-hastings.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "488826 bytes"
+    },
+    {
+      "name": "agincourt: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=agincourt men=484v632 units=10v14"
+    },
+    {
+      "name": "agincourt: scenario id is agincourt",
+      "ok": true,
+      "detail": "got agincourt"
+    },
+    {
+      "name": "agincourt: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "agincourt: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=484v628 cas=4 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-agincourt.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "474089 bytes"
+    },
+    {
+      "name": "custom: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=custom men=564v526 units=13v12"
+    },
+    {
+      "name": "custom: scenario id is custom",
+      "ok": true,
+      "detail": "got custom"
+    },
+    {
+      "name": "custom: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "custom: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=560v524 cas=6 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-custom.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "483162 bytes"
+    },
+    {
+      "name": "siege: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=siege men=464v336 units=11v8"
+    },
+    {
+      "name": "siege: scenario id is siege",
+      "ok": true,
+      "detail": "got siege"
+    },
+    {
+      "name": "siege: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screenshot siege-start.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "462800 bytes"
+    },
+    {
+      "name": "screenshot siege-feature.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "397099 bytes"
+    },
+    {
+      "name": "screenshot siege-feature-2.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "402614 bytes"
+    },
+    {
+      "name": "screenshot siege-feature-3.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "351165 bytes"
+    },
+    {
+      "name": "screenshot siege-feature-4.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "460879 bytes"
+    },
+    {
+      "name": "screenshot siege-feature-5.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "459031 bytes"
+    },
+    {
+      "name": "screenshot siege-feature-6.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "457395 bytes"
+    },
+    {
+      "name": "screenshot siege-feature-7.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "460560 bytes"
+    },
+    {
+      "name": "screenshot siege-unit.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "533044 bytes"
+    },
+    {
+      "name": "siege: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=464v336 cas=0 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-siege.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "460227 bytes"
+    },
+    {
+      "name": "siege: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=siege men=336v464 units=8v11"
+    },
+    {
+      "name": "siege: scenario id is siege",
+      "ok": true,
+      "detail": "got siege"
+    },
+    {
+      "name": "siege: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "siege-defender: simulate(15s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=15s men=320v463 cas=17 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-siege-defender.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "488809 bytes"
+    },
+    {
+      "name": "test: page reloads, __game ready",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "qa-proof2 run completed without exception",
+      "ok": false,
+      "detail": "page.waitForTimeout: Target page, context or browser has been closed"
+    },
+    {
+      "name": "zero console/page errors",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "name": "page loads, window.__game ready",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "menu visible with scenario cards",
+      "ok": true,
+      "detail": "cards=12 listScenarios=[\"sarmizegetusa\",\"posada\",\"rovine\",\"targoviste\",\"vaslui\",\"calugareni\",\"plevna\",\"hastings\",\"bannockburn\",\"crecy\",\"grunwald\",\"agincourt\",\"siege\",\"custom\"]"
+    },
+    {
+      "name": "menu: no horizontal overflow (640px)",
+      "ok": true,
+      "detail": "scrollWidth=640"
+    },
+    {
+      "name": "briefing opens (vaslui)",
+      "ok": true,
+      "detail": "Vaslui \u00b7 1475"
+    },
+    {
+      "name": "test: page reloads, __game ready",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "test: battle running",
+      "ok": true,
+      "detail": "phase=battle scenario=custom men=564v526 units=13v12"
+    },
+    {
+      "name": "test: scenario id is custom",
+      "ok": true,
+      "detail": "got custom"
+    },
+    {
+      "name": "test: no NaN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "test: simulate(8s) advances clock, no NaN",
+      "ok": true,
+      "detail": "t=8s men=558v525 cas=7 routing=0 winner=-"
+    },
+    {
+      "name": "screenshot qa-test.png non-blank (>20KB)",
+      "ok": true,
+      "detail": "486425 bytes"
+    },
+    {
+      "name": "zero console/page errors",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "posada",
+      "startMen": {
+        "player": 508,
+        "enemy": 352
+      },
+      "endMen": {
+        "player": 506,
+        "enemy": 344
+      },
+      "battleTime": 8,
+      "casualties": 10,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 73068
+    },
+    {
+      "id": "rovine",
+      "startMen": {
+        "player": 532,
+        "enemy": 650
+      },
+      "endMen": {
+        "player": 529,
+        "enemy": 650
+      },
+      "battleTime": 8,
+      "casualties": 3,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 99357
+    },
+    {
+      "id": "targoviste",
+      "startMen": {
+        "player": 268,
+        "enemy": 508
+      },
+      "endMen": {
+        "player": 266,
+        "enemy": 508
+      },
+      "battleTime": 8,
+      "casualties": 2,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 85162
+    },
+    {
+      "id": "vaslui",
+      "startMen": {
+        "player": 542,
+        "enemy": 738
+      },
+      "endMen": {
+        "player": 538,
+        "enemy": 735
+      },
+      "battleTime": 8,
+      "casualties": 7,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 35305
+    },
+    {
+      "id": "calugareni",
+      "startMen": {
+        "player": 474,
+        "enemy": 576
+      },
+      "endMen": {
+        "player": 465,
+        "enemy": 571
+      },
+      "battleTime": 8,
+      "casualties": 14,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 33046
+    },
+    {
+      "id": "plevna",
+      "startMen": {
+        "player": 578,
+        "enemy": 504
+      },
+      "endMen": {
+        "player": 560,
+        "enemy": 466
+      },
+      "battleTime": 8,
+      "casualties": 56,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 25548
+    },
+    {
+      "id": "bannockburn",
+      "startMen": {
+        "player": 446,
+        "enemy": 560
+      },
+      "endMen": {
+        "player": 434,
+        "enemy": 555
+      },
+      "battleTime": 8,
+      "casualties": 17,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 29275
+    },
+    {
+      "id": "crecy",
+      "startMen": {
+        "player": 512,
+        "enemy": 642
+      },
+      "endMen": {
+        "player": 504,
+        "enemy": 630
+      },
+      "battleTime": 8,
+      "casualties": 20,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 35146
+    },
+    {
+      "id": "grunwald",
+      "startMen": {
+        "player": 630,
+        "enemy": 552
+      },
+      "endMen": {
+        "player": 627,
+        "enemy": 542
+      },
+      "battleTime": 8,
+      "casualties": 13,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 37692
+    },
+    {
+      "id": "sarmizegetusa",
+      "startMen": {
+        "player": 628,
+        "enemy": 628
+      },
+      "endMen": {
+        "player": 627,
+        "enemy": 628
+      },
+      "battleTime": 8,
+      "casualties": 1,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 35623
+    },
+    {
+      "id": "hastings",
+      "startMen": {
+        "player": 616,
+        "enemy": 578
+      },
+      "endMen": {
+        "player": 613,
+        "enemy": 577
+      },
+      "battleTime": 8,
+      "casualties": 4,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 66703
+    },
+    {
+      "id": "agincourt",
+      "startMen": {
+        "player": 484,
+        "enemy": 632
+      },
+      "endMen": {
+        "player": 484,
+        "enemy": 628
+      },
+      "battleTime": 8,
+      "casualties": 4,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 53114
+    },
+    {
+      "id": "custom",
+      "startMen": {
+        "player": 564,
+        "enemy": 526
+      },
+      "endMen": {
+        "player": 560,
+        "enemy": 524
+      },
+      "battleTime": 8,
+      "casualties": 6,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 46252
+    },
+    {
+      "id": "siege",
+      "startMen": {
+        "player": 464,
+        "enemy": 336
+      },
+      "endMen": {
+        "player": 464,
+        "enemy": 336
+      },
+      "battleTime": 8,
+      "casualties": 0,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 19099
+    },
+    {
+      "id": "siege-defender",
+      "startMen": {
+        "player": 336,
+        "enemy": 464
+      },
+      "endMen": {
+        "player": 320,
+        "enemy": 463
+      },
+      "battleTime": 15,
+      "casualties": 17,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 48038
+    },
+    {
+      "id": "test",
+      "startMen": {
+        "player": 564,
+        "enemy": 526
+      },
+      "endMen": {
+        "player": 558,
+        "enemy": 525
+      },
+      "battleTime": 8,
+      "casualties": 7,
+      "routing": 0,
+      "winner": null,
+      "nan": false,
+      "wallMs": 38648
+    }
+  ],
+  "contactSheet": [
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-start.png",
+      "label": "sarmizegetusa start, battle zoom (190m), yaw 0.00 pitch 0.92",
+      "bytes": 461179
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-feature.png",
+      "label": "sarmizegetusa building \"Sanctuary terrace\" at (0,-136) 30x14, cam 63m, yaw 0.00 pitch 0.92",
+      "bytes": 396119
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-feature-2.png",
+      "label": "sarmizegetusa building \"Citadel buildings\" at (-45,-122) 26x16, cam 55m, yaw 0.00 pitch 0.92",
+      "bytes": 405595
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-feature-3.png",
+      "label": "sarmizegetusa building at (42,-126) 22x15, cam 46m, yaw 0.00 pitch 0.92",
+      "bytes": 376252
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-feature-4.png",
+      "label": "sarmizegetusa tower at (-128,-92) 12x12, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 455447
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-feature-5.png",
+      "label": "sarmizegetusa tower at (128,-92) 12x12, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 456196
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-feature-6.png",
+      "label": "sarmizegetusa tower at (-60,-92) 10x10, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 441793
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-feature-7.png",
+      "label": "sarmizegetusa tower at (60,-92) 10x10, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 454103
+    },
+    {
+      "id": "sarmizegetusa",
+      "file": "sarmizegetusa-unit.png",
+      "label": "sarmizegetusa unit \"Legionaries\" at (-66,78), cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 537186
+    },
+    {
+      "id": "hastings",
+      "file": "hastings-start.png",
+      "label": "hastings start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 468765
+    },
+    {
+      "id": "hastings",
+      "file": "hastings-feature.png",
+      "label": "hastings building \"Telham Hill farms\" at (150,108) 20x14, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 414660
+    },
+    {
+      "id": "hastings",
+      "file": "hastings-unit.png",
+      "label": "hastings unit \"Fyrd Spearmen\" at (-124,-72), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 519233
+    },
+    {
+      "id": "agincourt",
+      "file": "agincourt-start.png",
+      "label": "agincourt start, battle zoom (190m), yaw 0.00 pitch 0.92",
+      "bytes": 443002
+    },
+    {
+      "id": "agincourt",
+      "file": "agincourt-feature.png",
+      "label": "agincourt building \"Maisoncelle\" at (-70,146) 26x16, cam 55m, yaw 0.00 pitch 0.92",
+      "bytes": 442099
+    },
+    {
+      "id": "agincourt",
+      "file": "agincourt-feature-2.png",
+      "label": "agincourt building \"Azincourt village\" at (0,-138) 24x16, cam 50m, yaw 0.00 pitch 0.92",
+      "bytes": 433119
+    },
+    {
+      "id": "agincourt",
+      "file": "agincourt-unit.png",
+      "label": "agincourt unit \"Longbowmen\" at (-84,66), cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 502918
+    },
+    {
+      "id": "custom",
+      "file": "custom-start.png",
+      "label": "custom start, battle zoom (190m), yaw 0.00 pitch 0.92",
+      "bytes": 455409
+    },
+    {
+      "id": "custom",
+      "file": "custom-feature.png",
+      "label": "custom building \"Farm\" at (88,-34) 24x16, cam 50m, yaw 0.00 pitch 0.92",
+      "bytes": 393177
+    },
+    {
+      "id": "custom",
+      "file": "custom-feature-2.png",
+      "label": "custom building at (112,-20) 17x12, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 380547
+    },
+    {
+      "id": "custom",
+      "file": "custom-unit.png",
+      "label": "custom unit \"Line Infantry\" at (-78,92), cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 540743
+    },
+    {
+      "id": "posada",
+      "file": "posada-start.png",
+      "label": "posada start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 435678
+    },
+    {
+      "id": "posada",
+      "file": "posada-feature.png",
+      "label": "posada rockpile \"Rockfall\" at (-52,40) 14x10, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 525279
+    },
+    {
+      "id": "posada",
+      "file": "posada-unit.png",
+      "label": "posada unit \"Wallachian Archers\" at (-58,70), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 505891
+    },
+    {
+      "id": "rovine",
+      "file": "rovine-start.png",
+      "label": "rovine start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 408546
+    },
+    {
+      "id": "rovine",
+      "file": "rovine-feature.png",
+      "label": "rovine building \"Village edge\" at (-92,-118) 22x15, cam 46m, yaw 3.14 pitch 0.92",
+      "bytes": 387773
+    },
+    {
+      "id": "rovine",
+      "file": "rovine-feature-2.png",
+      "label": "rovine building at (-64,-126) 18x13, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 391837
+    },
+    {
+      "id": "rovine",
+      "file": "rovine-unit.png",
+      "label": "rovine unit \"Wallachian Infantry\" at (-66,-66), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 500982
+    },
+    {
+      "id": "targoviste",
+      "file": "targoviste-start.png",
+      "label": "targoviste start, battle zoom (190m), yaw 0.00 pitch 0.92",
+      "bytes": 319510
+    },
+    {
+      "id": "targoviste",
+      "file": "targoviste-feature.png",
+      "label": "targoviste building \"T\u00e2rgovi\u0219te edge\" at (-150,-120) 30x20, cam 63m, yaw 0.00 pitch 0.92",
+      "bytes": 319492
+    },
+    {
+      "id": "targoviste",
+      "file": "targoviste-feature-2.png",
+      "label": "targoviste building at (-112,-128) 24x16, cam 50m, yaw 0.00 pitch 0.92",
+      "bytes": 324097
+    },
+    {
+      "id": "targoviste",
+      "file": "targoviste-unit.png",
+      "label": "targoviste unit \"Vlad\u2019s Horse\" at (-36,118), cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 442165
+    },
+    {
+      "id": "vaslui",
+      "file": "vaslui-start.png",
+      "label": "vaslui start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 349544
+    },
+    {
+      "id": "vaslui",
+      "file": "vaslui-feature.png",
+      "label": "vaslui building \"Village\" at (96,-112) 20x14, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 378860
+    },
+    {
+      "id": "vaslui",
+      "file": "vaslui-feature-2.png",
+      "label": "vaslui building at (122,-122) 16x12, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 396088
+    },
+    {
+      "id": "vaslui",
+      "file": "vaslui-unit.png",
+      "label": "vaslui unit \"Moldavian Infantry\" at (-58,-62), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 502874
+    },
+    {
+      "id": "calugareni",
+      "file": "calugareni-start.png",
+      "label": "calugareni start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 451266
+    },
+    {
+      "id": "calugareni",
+      "file": "calugareni-feature.png",
+      "label": "calugareni building \"C\u0103lug\u0103reni village\" at (-84,-96) 22x15, cam 46m, yaw 3.14 pitch 0.92",
+      "bytes": 400694
+    },
+    {
+      "id": "calugareni",
+      "file": "calugareni-feature-2.png",
+      "label": "calugareni building at (-56,-106) 18x13, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 404899
+    },
+    {
+      "id": "calugareni",
+      "file": "calugareni-unit.png",
+      "label": "calugareni unit \"Wallachian Infantry\" at (-52,-38), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 534836
+    },
+    {
+      "id": "plevna",
+      "file": "plevna-start.png",
+      "label": "plevna start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 448981
+    },
+    {
+      "id": "plevna",
+      "file": "plevna-feature.png",
+      "label": "plevna building \"Grivi\u021ba village edge\" at (-128,126) 26x17, cam 55m, yaw 3.14 pitch 0.92",
+      "bytes": 388879
+    },
+    {
+      "id": "plevna",
+      "file": "plevna-feature-2.png",
+      "label": "plevna building at (138,-104) 22x15, cam 46m, yaw 3.14 pitch 0.92",
+      "bytes": 435373
+    },
+    {
+      "id": "plevna",
+      "file": "plevna-feature-3.png",
+      "label": "plevna building at (-96,136) 20x14, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 352768
+    },
+    {
+      "id": "plevna",
+      "file": "plevna-unit.png",
+      "label": "plevna unit \"Romanian Infantry\" at (-72,-84), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 507871
+    },
+    {
+      "id": "bannockburn",
+      "file": "bannockburn-start.png",
+      "label": "bannockburn start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 437895
+    },
+    {
+      "id": "bannockburn",
+      "file": "bannockburn-feature.png",
+      "label": "bannockburn building \"Road to Stirling\" at (-40,-140) 22x15, cam 46m, yaw 3.14 pitch 0.92",
+      "bytes": 431898
+    },
+    {
+      "id": "bannockburn",
+      "file": "bannockburn-unit.png",
+      "label": "bannockburn unit \"Moray\u2019s Schiltron\" at (-84,-52), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 523222
+    },
+    {
+      "id": "crecy",
+      "file": "crecy-start.png",
+      "label": "crecy start, battle zoom (190m), yaw 3.14 pitch 0.92",
+      "bytes": 446781
+    },
+    {
+      "id": "crecy",
+      "file": "crecy-feature.png",
+      "label": "crecy building \"Windmill (Edward\\u2019s post)\" at (0,-112) 18x16, cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 430477
+    },
+    {
+      "id": "crecy",
+      "file": "crecy-unit.png",
+      "label": "crecy unit \"Longbowmen\" at (-104,-44), cam 42m, yaw 3.14 pitch 0.92",
+      "bytes": 519156
+    },
+    {
+      "id": "grunwald",
+      "file": "grunwald-start.png",
+      "label": "grunwald start, battle zoom (190m), yaw 0.00 pitch 0.92",
+      "bytes": 484164
+    },
+    {
+      "id": "grunwald",
+      "file": "grunwald-feature.png",
+      "label": "grunwald stakes \"Concealed pits and stakes\" at (-44,-34) 76x4, cam 95m, yaw 0.00 pitch 0.92",
+      "bytes": 522297
+    },
+    {
+      "id": "grunwald",
+      "file": "grunwald-unit.png",
+      "label": "grunwald unit \"Polish Knight Banners\" at (-108,62), cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 545333
+    },
+    {
+      "id": "siege",
+      "file": "siege-start.png",
+      "label": "siege start, battle zoom (190m), yaw 0.00 pitch 0.92",
+      "bytes": 462800
+    },
+    {
+      "id": "siege",
+      "file": "siege-feature.png",
+      "label": "siege building \"Citadel keep\" at (-38,-112) 28x17, cam 59m, yaw 0.00 pitch 0.92",
+      "bytes": 397099
+    },
+    {
+      "id": "siege",
+      "file": "siege-feature-2.png",
+      "label": "siege building \"Hall\" at (40,-114) 24x15, cam 50m, yaw 0.00 pitch 0.92",
+      "bytes": 402614
+    },
+    {
+      "id": "siege",
+      "file": "siege-feature-3.png",
+      "label": "siege building \"Chapel\" at (0,-104) 20x12, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 351165
+    },
+    {
+      "id": "siege",
+      "file": "siege-feature-4.png",
+      "label": "siege tower at (-114,-70) 12x12, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 460879
+    },
+    {
+      "id": "siege",
+      "file": "siege-feature-5.png",
+      "label": "siege tower at (114,-70) 12x12, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 459031
+    },
+    {
+      "id": "siege",
+      "file": "siege-feature-6.png",
+      "label": "siege tower at (-52,-70) 10x10, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 457395
+    },
+    {
+      "id": "siege",
+      "file": "siege-feature-7.png",
+      "label": "siege tower at (52,-70) 10x10, cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 460560
+    },
+    {
+      "id": "siege",
+      "file": "siege-unit.png",
+      "label": "siege unit \"Ladder Teams\" at (-58,52), cam 42m, yaw 0.00 pitch 0.92",
+      "bytes": 533044
+    }
+  ],
+  "proofShots": [
+    {
+      "file": "proof-roman-melee.png",
+      "label": "roman-melee: \"Legionaries\" (line, 71 men) vs \"Dacian Warriors\" (40 men), cas=28, overlap severe=3/1228, yaw 0.00 pitch 0.92",
+      "bytes": 552885
+    },
+    {
+      "file": "proof-camera-tilt.png",
+      "label": "hastings after right-drag tilt, pitch 0.32 yaw 3.57 dist 42m, yaw 3.57 pitch 0.32",
+      "bytes": 393438
+    },
+    {
+      "file": "proof-flag-closeup.png",
+      "label": "hastings flag closeup, unit \"Fyrd Spearmen\" at (-124,-72), cam 22m, flagMode=obvious, yaw 3.57 pitch 0.92",
+      "bytes": 534126
+    },
+    {
+      "file": "proof-order-lines.png",
+      "label": "hastings order line, \"Fyrd Spearmen\" (-124,-72) -> (-99,-147), cam 135m, yaw 3.57 pitch 0.92",
+      "bytes": 489878
+    },
+    {
+      "file": "proof-shieldwall-melee.png",
+      "label": "shieldwall-melee: \"Fyrd Spearmen\" (shieldwall, 76 men) vs \"Norman Knights\" (26 men), cas=13, overlap severe=5/1181, yaw 3.14 pitch 0.92",
+      "bytes": 547395
+    },
+    {
+      "file": "proof-arrow-trails.png",
+      "label": "agincourt longbow volley trails, shooter (-84,66) target (-26,-34), fired=7, yaw 0.00 pitch 0.92",
+      "bytes": 472829
+    },
+    {
+      "file": "proof-cav-vs-square.png",
+      "label": "cav-vs-square: \"Line Infantry\" (square, 58 men) vs \"Heavy Cavalry\" (17 men), cas=49, overlap severe=5/1041, yaw 0.00 pitch 0.92",
+      "bytes": 545141
+    },
+    {
+      "file": "proof-cav-vs-line.png",
+      "label": "cav-vs-line: \"Line Infantry\" (line, 64 men) vs \"Heavy Cavalry\" (19 men), cas=53, overlap severe=0/1037, yaw 0.00 pitch 0.92",
+      "bytes": 552268
+    }
+  ],
+  "melee": [
+    {
+      "label": "roman-melee",
+      "friend": "Legionaries",
+      "foe": "Dacian Warriors",
+      "formation": "line",
+      "menBefore": {
+        "friend": 72,
+        "foe": 64
+      },
+      "menAfter": {
+        "friend": 71,
+        "foe": 40
+      },
+      "engaged": true,
+      "casualties": 28,
+      "simSeconds": 7,
+      "collision": {
+        "men": 1228,
+        "overlapPairs": 56,
+        "severe": 3,
+        "overlapPer100Men": 4.56
+      },
+      "shot": "proof-roman-melee.png"
+    },
+    {
+      "label": "shieldwall-melee",
+      "friend": "Fyrd Spearmen",
+      "foe": "Norman Knights",
+      "formation": "shieldwall",
+      "menBefore": {
+        "friend": 76,
+        "foe": 34
+      },
+      "menAfter": {
+        "friend": 76,
+        "foe": 26
+      },
+      "engaged": true,
+      "casualties": 13,
+      "simSeconds": 7,
+      "collision": {
+        "men": 1181,
+        "overlapPairs": 55,
+        "severe": 5,
+        "overlapPer100Men": 4.66
+      },
+      "shot": "proof-shieldwall-melee.png"
+    },
+    {
+      "label": "cav-vs-square",
+      "friend": "Line Infantry",
+      "foe": "Heavy Cavalry",
+      "formation": "square",
+      "menBefore": {
+        "friend": 64,
+        "foe": 36
+      },
+      "menAfter": {
+        "friend": 58,
+        "foe": 17
+      },
+      "engaged": true,
+      "casualties": 49,
+      "simSeconds": 11,
+      "collision": {
+        "men": 1041,
+        "overlapPairs": 16,
+        "severe": 5,
+        "overlapPer100Men": 1.54
+      },
+      "shot": "proof-cav-vs-square.png"
+    },
+    {
+      "label": "cav-vs-line",
+      "friend": "Line Infantry",
+      "foe": "Heavy Cavalry",
+      "formation": "line",
+      "menBefore": {
+        "friend": 64,
+        "foe": 36
+      },
+      "menAfter": {
+        "friend": 64,
+        "foe": 19
+      },
+      "engaged": true,
+      "casualties": 53,
+      "simSeconds": 11,
+      "collision": {
+        "men": 1037,
+        "overlapPairs": 1,
+        "severe": 0,
+        "overlapPer100Men": 0.1
+      },
+      "shot": "proof-cav-vs-line.png"
+    }
+  ],
+  "errors": [],
+  "wallMs": 7196928,
+  "notes": "Proof-first order (melee/collision, field contact+QA, siege/test last). Single session; mobile/touch = qa-double.mjs; FPS not measured (rAF throttled). Main run (QA_PHASE=all) died on VM restart during the final test-battle menu reload (the single failed check: browser closed); test battle rerun alone (QA_PHASE=test) passed 11/11 in 94s and is merged here. Contact/proof/melee from main run."
+}

@@ -1,7 +1,7 @@
 // debug.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { ensureRapier, startBattle } from './battle';
-import { fireGun, fireVolley, nearestEnemy } from './combat';
+import { fireGun, fireVolley, nearestEnemy, setFormation } from './combat';
 import { $, ALL_SCENARIOS, G, type Soldier } from './core';
 import { ARTILLERY, WEAPONS } from './data';
 import { FLAG_INFO, drawFlag, type FlagKey } from './flags';
@@ -14,7 +14,7 @@ import { objectiveText } from './objectives';
 import { orderMove } from './orders';
 import { renderMen, updateBoxOverlay } from './render';
 import { SIEGE, customBattleScenario } from './scenarios';
-import { applyCamera, camera, renderer } from './scene';
+import { applyCamera, camera, renderer, scene } from './scene';
 import { wallOccupant } from './siege';
 import { perfMs, stepSim } from './sim';
 import { groundH } from './terrain';
@@ -169,6 +169,27 @@ export function getState() {
     const u = list[unitIndex];
     if (u) { u.revealed = true; orderMove(u, x, z, null, 0, true); }
     return u ? { name: u.name, x: u.x, z: u.z } : null;
+  },
+  // Synchronous one-frame PNG snapshot for QA under VM contention: renders
+  // in the caller's task and reads the drawing buffer before compositing,
+  // so capture does not depend on rAF scheduling or CDP surface capture
+  // (both starved for minutes at load 18-34, Dec 22 2026). Canvas only,
+  // no HUD DOM. Additive only.
+  snapshotPng: () => {
+    renderMen(); applyCamera(); renderer.render(scene, camera);
+    return renderer.domElement.toDataURL('image/png');
+  },
+  // Melee/collision proof probes (qa-proof2): formation state + setter so
+  // shieldwall/square proof does not need HUD clicks. Additive only.
+  formationInfo: () => G.units.filter(u => u.state!=='destroyed').map(u => ({
+    name: u.name, side: u.side, formation: u.formation, mounted: !!u.def.mounted,
+    engaged: u.engaged, men: aliveMen(u), state: u.state,
+    x: Math.round(u.x), z: Math.round(u.z) })),
+  debugSetFormation: (unitIndex: number, formation: string, side: string = 'a') => {
+    const u = G.units.filter(x => x.side===side && x.state!=='destroyed')[unitIndex];
+    if (u && u.def.formations.includes(formation)) setFormation(u, formation);
+    return u ? { name: u.name, formation: u.formation,
+      allowed: u.def.formations.slice() } : null;
   },
   forceVolley: () => {
     let fired = 0;

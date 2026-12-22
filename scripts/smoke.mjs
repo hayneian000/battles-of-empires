@@ -1,22 +1,14 @@
 #!/usr/bin/env node
-// Full QA for Battles of Empires against the local dist/ build.
+// Minimal smoke harness for Battles of Empires against the local dist/
+// build: page load + __game ready, then hastings/siege/sarmizegetusa
+// started and simulate(6)-fast-forwarded, two screenshots, zero
+// console/page errors. This is the fallback when full QA (scripts/qa.mjs)
+// starves under VM contention - it is NOT full coverage. For the full
+// sweep + contact sheet + proof shots in one session see
+// scripts/qa-proof2.mjs.
 //
-// Run:  npm run build && node scripts/qa.mjs
-// Env:  QA_SIM_SECONDS=25   sim-seconds fast-forwarded per scenario (default 25;
-//                     simulate() costs ~1 wall-s per sim-s on this VM)
-//       QA_ONLY=id,id       only run these scenario ids (menu/mobile still run)
-//       QA_PORT=4188        local static-server port
-//
-// Covers: menu load, briefing, every scenario id returned by
-// __game.listScenarios() (so future battles auto-include) plus the test
-// battle (#testBtn) and custom battle (__game.startBattle), each started,
-// simulate()-fast-forwarded and screenshotted to
-// docs/qa/screenshots/qa-<id>.png at desktop 1280x800. Mobile 390x844
-// portrait + 844x390 landscape: menu/test/siege screenshots, horizontal
-// overflow, tap-to-start, tap-select (unit card), tap-move (canvas tap),
-// one-finger drag pan and two-finger pinch via CDP touch events.
-// Asserts zero console/page errors; reports FPS; prints a JSON summary
-// after the QA_JSON_SUMMARY marker; exit code nonzero on any failure.
+// Run:  npm run build && QA_PORT=4188 node scripts/smoke.mjs
+// Env:  QA_PORT=4188        local static-server port
 //
 // Headless-Chrome harness (see ~/workspace/browser-fix/README.md):
 // playwright-core from ~/workspace/browser-fix drives
@@ -121,8 +113,14 @@ for (const id of ['hastings', 'siege', 'sarmizegetusa']) {
   await page.evaluate(() => window.__game.simulate(6));
   const st2 = await page.evaluate(() => window.__game.getState()).catch(() => null);
   console.log(id, 'after sim6 units', st2.units.length, 'men', st2.units.reduce((a,u)=>a+u.men,0), 't', st2.time ?? st2.battleTime);
-  if (id === 'hastings') await page.screenshot({ path: path.join(SHOTS, 'smoke-hastings.png') });
-  if (id === 'siege') await page.screenshot({ path: path.join(SHOTS, 'smoke-siege.png') });
+  // CDP capture, not page.screenshot(): the latter stalls ~85s/shot under
+  // SwiftShader (docs/QA_PROCESS.md).
+  if (id === 'hastings' || id === 'siege') {
+    const cdp = await page.context().newCDPSession(page);
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    await cdp.detach().catch(() => {});
+    writeFileSync(path.join(SHOTS, `smoke-${id}.png`), Buffer.from(data, 'base64'));
+  }
 }
 console.log('errors', JSON.stringify(errors));
 await browser.close(); server.close(); fwd.kill();
