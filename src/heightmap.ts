@@ -64,21 +64,31 @@ export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
     hills: [[0,-150,1.6,95],[150,125,2.8,75],[-20,26,-0.8,68]],
     ridge: {
       westX: -110, eastX: 110,
-      heightWest: 10, heightEast: 11.4,
+      heightWest: 10.6, heightEast: 11.8,
       breakZWest: -22, breakZEast: -32,
       softWest: 21, softEast: 14,
       flankStart: 125, flankEnd: 195, flankDrop: 0.55,
-      riseWest: 4.6, riseEast: 7.4, riseZ: 104, riseSoft: 27,
+      riseWest: 6.5, riseEast: 9.5, riseZ: 98, riseSoft: 27,
     },
   },
-  // Scots on the Dryfield/New Park terrace, English low on the wet
-  // Carse; gentle descent, not a hill assault (batch 2).
-  bannockburn: { slopeZ: -0.02, hills: [[-70,-75,2.6,90],[130,95,-1,90]] },
+  // Scots west on the Dryfield/New Park terrace facing east, English
+  // low on the wet Carse (specs-western.md s3: schiltrons h~3-4.5,
+  // knights h~0.8-2.3, gentle descent, no hill assault either way).
+  // Rotated Day-2 axis: terrace is a western gaussian, not a z-slope.
+  bannockburn: { slopeZ: 0, hills: [[-85,0,3.4,85],[60,0,-0.3,90],[0,0,0.6,180]] },
   // Gentle slope (~1:12 west/right easing east/left), Vallee des Clercs
-  // dip in front, windmill knoll behind the line the highest ground.
-  crecy: { slopeZ: -0.028, hills: [[0,-58,2.2,95],[-95,-55,1.4,65],[0,28,-1,50],[0,-112,1.2,55]] },
-  grunwald: { slopeZ: 0.004, hills: [[-160,-40,1.2,90],[160,40,1.2,90]] },
-  agincourt: { slopeZ: 0.018, hills: [[0,72,1.8,85],[0,-82,1.1,85],[0,0,-1.1,62]] },
+  // dip in front, windmill knoll behind the Prince the highest ground
+  // (specs-western.md s4: windmill h~8, line h~6-7, valley h~1.5-2).
+  crecy: { slopeZ: -0.016, hills: [[0,-58,2.0,95],[-95,-55,1.4,65],[0,28,-1,50],[-30,-100,1.7,50],[0,-20,1.5,140],[-60,-60,1.0,70],[60,-60,0.5,70]] },
+  // Rolling near-flat (specs-western.md s5: Order h~3-4, allies
+  // h~1.5-2.5, Jagiełło knoll h~4 viewpoint; no dominant hill).
+  grunwald: { slopeZ: -0.008, hills: [[0,-40,1.9,110],[0,0,1.0,180],[-20,116,2.6,42]] },
+  // Gentle rises both ends, shallow dip between, nothing above h~3.8
+  // and that in the woods (specs-western.md s1: Maisoncelle h~3.4,
+  // English line h~3.0, dip h~1.2, French vanguard h~2.8, rear h~3.2;
+  // English centre is not the lowest ground, French final approach
+  // slightly uphill into the press). Not a hill position.
+  agincourt: { slopeZ: 0.002, hills: [[-130,95,1.55,85],[130,95,1.55,85],[-130,-95,1.75,85],[130,-95,1.75,85],[-55,0,-1.6,58],[55,0,-1.6,58],[0,0,1.95,300],[0,82,0.8,50],[0,-88,0.55,62]] },
   test: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
   custom: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
 };

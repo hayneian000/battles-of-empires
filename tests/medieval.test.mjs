@@ -187,3 +187,139 @@ test('unitValue follows the points formula and caps are exported', () => {
   assert.equal(POINTS.artilleryCap, 3);
   console.log(`[medieval] values: fyrd=${unitValue(MEDIEVAL_UNITS.fyrd)} longbowman=${unitValue(MEDIEVAL_UNITS.longbowman)} teutonicBrother=${unitValue(MEDIEVAL_UNITS.teutonicBrother)} housecarl=${unitValue(MEDIEVAL_UNITS.housecarl)}`);
 });
+
+// ---- Western spec gate (empire-reference/specs-western.md, Dec 22) ----
+// Geography/troops relationships that must survive compression, per
+// battle. Coordinates are the spec's target deployment tables.
+const byId = () => Object.fromEntries(MEDIEVAL_SCENARIOS.map(s => [s.id, s]));
+const labels = sc => sc.features.map(f => f.label || '');
+const spanX = units => Math.max(...units.map(u => u.x)) - Math.min(...units.map(u => u.x));
+
+test('agincourt gate: funnel, villages, wider French, Henry in line (spec s1)', () => {
+  const sc = byId().agincourt;
+  // Funnel: wood inner edges wider at French (north) end than English.
+  const woods = sc.features.filter(f => f.kind === 'woods');
+  const westEdge = z => Math.max(...woods.filter(f => f.x < 0 && Math.abs(f.z - z) < 50).map(f => f.x + f.w / 2));
+  const eastEdge = z => Math.min(...woods.filter(f => f.x > 0 && Math.abs(f.z - z) < 50).map(f => f.x - f.w / 2));
+  const gapNorth = eastEdge(-95) - westEdge(-95);
+  const gapSouth = eastEdge(75) - westEdge(75);
+  console.log(`[agincourt gate] funnel gap north=${gapNorth}m south=${gapSouth}m`);
+  assert.ok(gapNorth > gapSouth + 30, 'funnel narrows toward the English end');
+  assert.ok(labels(sc).some(l => /Azincourt/.test(l) && sc.features.find(f => f.label === l).x < 0), 'Azincourt wood west');
+  assert.ok(labels(sc).some(l => /Tramecourt/.test(l) && sc.features.find(f => f.label === l).x > 0), 'Tramecourt wood east');
+  // Villages: Maisoncelle south behind English, Azincourt NW, Tramecourt
+  // NE, and no centre-north village.
+  const village = name => sc.features.find(f => f.label === name);
+  assert.ok(village('Maisoncelle').z > 120, 'Maisoncelle behind English');
+  assert.ok(village('Azincourt').x < -80 && village('Azincourt').z < -100, 'Azincourt NW');
+  assert.ok(village('Tramecourt').x > 80 && village('Tramecourt').z < -100, 'Tramecourt NE');
+  assert.ok(!sc.features.some(f => f.kind === 'building' && Math.abs(f.x) < 60 && f.z < -80),
+    'no centre-north village');
+  assert.ok(!sc.river, 'no river on the Agincourt field');
+  assert.ok(sc.road.some(r => r.x1 === 0 && r.x2 === 0), 'Calais road N-S through defile');
+  // French vanguard wider than the English line; horns forward at edges.
+  const vanguard = sc.units.filter(u => u.def === 'frenchManAtArms1415' && u.z === -58);
+  const englishLine = sc.units.filter(u => u.side === 'a' && u.z >= 60 && u.z <= 72);
+  assert.ok(spanX(vanguard) > spanX(englishLine),
+    `vanguard span ${spanX(vanguard)} wider than English ${spanX(englishLine)}`);
+  const horns = sc.units.filter(u => /Mounted Horn/.test(u.name || ''));
+  assert.equal(horns.length, 2);
+  assert.ok(horns.every(u => u.z > -58 && Math.abs(u.x) >= 80), 'horns forward at wood edges');
+  // Crossbows/guns behind the men-at-arms; rearguard behind that.
+  const missile = sc.units.filter(u => u.side === 'b' && (u.def === 'crossbowman' || u.def === 'bombardCrewWest'));
+  assert.ok(missile.every(u => u.z <= -100), 'French missile troops stuck behind');
+  // Henry in the centre line, York east, Camoys west, stakes before wings.
+  const henry = sc.units.find(u => u.def === 'henryV');
+  assert.ok(Math.abs(henry.x) < 5 && henry.z >= 70 && henry.z <= 80, 'Henry in the line, not reserve');
+  assert.ok(sc.units.some(u => /York/.test(u.name || '') && u.x > 0), 'York east/right');
+  assert.ok(sc.units.some(u => /Camoys/.test(u.name || '') && u.x < 0), 'Camoys west/left');
+  const stakes = sc.features.filter(f => f.kind === 'stakes');
+  assert.equal(stakes.length, 2);
+  assert.ok(stakes.every(f => f.z < 62 && Math.abs(f.x) >= 40), 'stakes before archer wings only');
+  // Archer-heavy English, French more men overall.
+  const menOf = (side, defs) => sc.units.filter(u => u.side === side && defs.includes(u.def))
+    .reduce((a, u) => a + (MEDIEVAL_UNITS[u.def] || UNITS[u.def]).men, 0);
+  const archers = menOf('a', ['longbowman']);
+  const menAtArms = menOf('a', ['englishManAtArms1415', 'henryV']);
+  console.log(`[agincourt gate] archers=${archers} men-at-arms=${menAtArms} ratio=${(archers / menAtArms).toFixed(1)}:1`);
+  assert.ok(archers / menAtArms >= 3.5, 'archer-heavy English composition');
+});
+
+test('hastings spec: no crest fence, archers behind wall, named divisions (spec s2)', () => {
+  const sc = byId().hastings;
+  assert.ok(!sc.features.some(f => f.kind === 'fence'), 'no invented crest fence');
+  const archers = sc.units.filter(u => u.def === 'saxonArcher');
+  assert.ok(archers.every(u => u.z < -72), 'Saxon archers behind the shieldwall');
+  const harold = sc.units.find(u => u.def === 'harold');
+  assert.ok(Math.abs(harold.z + 72) <= 5, 'Harold in the centre line');
+  for (const name of ['Breton', 'Norman', 'French'])
+    assert.ok(sc.units.some(u => (u.name || '').includes(name)), `${name} division named`);
+  assert.ok(labels(sc).some(l => /Telham/.test(l)), 'Telham labelled south');
+  assert.ok(sc.river && sc.river[0].z1 >= 20, 'stream at the slope foot');
+});
+
+test('bannockburn spec: real W-E axis, burns flank, none bisected (spec s3)', () => {
+  const sc = byId().bannockburn;
+  const scots = sc.units.filter(u => u.side === 'a');
+  const english = sc.units.filter(u => u.side === 'b');
+  assert.ok(scots.every(u => u.x < 0 && Math.abs(u.facing - Math.PI / 2) < 0.01), 'Scots west facing east');
+  assert.ok(english.every(u => u.x > 0 && Math.abs(u.facing + Math.PI / 2) < 0.01), 'English east facing west');
+  assert.equal(sc.river.length, 3, 'Bannock Burn, Pelstream, Forth');
+  // Every English spawn between the burns (south burn z at x, north burn).
+  for (const u of english) {
+    const t = (u.x + 170) / 360;
+    const zSouth = 100 + (55 - 100) * t, zNorth = -100 + (-55 + 100) * t;
+    assert.ok(u.z < zSouth - 5 && u.z > zNorth + 5, `${u.def} (${u.x},${u.z}) between burns`);
+  }
+  const camp = sc.features.find(f => /English camp/.test(f.label || ''));
+  assert.ok(camp.x > 80, 'camp east with the army, same side of burns');
+  assert.ok(labels(sc).some(l => /Stirling/.test(l) && sc.features.find(f => f.label === l).z < -100), 'Stirling NW');
+  const keith = sc.units.find(u => /Keith/.test(u.name || ''));
+  assert.ok(keith.x < -60 && keith.z > 50, 'Keith south-west');
+  const welsh = sc.units.filter(u => u.def === 'englishArcher1314');
+  assert.ok(welsh.every(u => u.z > 20), 'Welsh archers flank-offset, Keith-reachable');
+});
+
+test('crecy spec: English guns, anchors, three battles in depth (spec s4)', () => {
+  const sc = byId().crecy;
+  const guns = sc.units.filter(u => (MEDIEVAL_UNITS[u.def] || {}).artillery === 'bombard');
+  assert.ok(guns.length >= 1 && guns.every(u => u.side === 'a'), 'bombards English, never French');
+  assert.ok(sc.river && sc.river[0].x1 < -150, 'Maye down the west edge');
+  const at = name => sc.features.find(f => (f.label || '').startsWith(name));
+  assert.ok(at('Crécy').x < 0 && at('Crécy').z < 0, 'Crecy behind right flank');
+  assert.ok(at('Wadicourt').x > 0 && at('Wadicourt').z < 0, 'Wadicourt behind left flank');
+  assert.ok(at('Windmill').z < -80, 'windmill behind the line');
+  assert.ok(labels(sc).some(l => /Wagon park/.test(l)), 'wagon park ringed behind');
+  const prince = sc.units.find(u => u.def === 'blackPrince');
+  const edward = sc.units.find(u => u.def === 'edwardIII');
+  assert.ok(prince.x < 0 && edward.x < 0 && edward.z < prince.z, 'Edward reserve behind the Prince');
+  const arundel = sc.units.filter(u => u.def === 'englishManAtArms1346' && u.x > 0);
+  const princeMen = sc.units.filter(u => u.def === 'englishManAtArms1346' && u.x < 0);
+  assert.ok(Math.min(...arundel.map(u => u.z)) < Math.max(...princeMen.map(u => u.z)) - 5,
+    'Arundel battle back, Prince battle forward');
+  assert.ok(sc.units.some(u => u.def === 'welshSpearman'), 'Welsh spearmen present');
+  assert.ok(sc.road.every(r => r.z2 > 0), 'French road ends at slope foot, no through-road');
+  assert.ok(!sc.features.some(f => f.kind === 'fence' && f.z > 0), 'no unexplained approach fences');
+});
+
+test('grunwald spec: labels, lake, Czech centre, Tatars open (spec s5)', () => {
+  const sc = byId().grunwald;
+  const at = name => sc.features.find(f => f.label === name);
+  assert.ok(at('Grunwald').x < -100, 'Grunwald village west');
+  assert.ok(at('Stębark').x > 100 && at('Stębark').z < -100, 'Stebark NE');
+  assert.ok(at('Łodwigowo').z > 120, 'Lodwigowo south');
+  assert.ok(labels(sc).some(l => /toward Grunwald/.test(l)), 'west woods label correct');
+  assert.ok(labels(sc).some(l => /toward Stębark/.test(l)), 'NE woods label correct');
+  assert.ok(labels(sc).some(l => /one chronicle/.test(l)), 'pits labelled one-chronicle');
+  const czech = sc.units.filter(u => u.def === 'czechMercenary');
+  assert.ok(czech.every(u => Math.abs(u.x) <= 25 && u.z < 55), 'Czech mercenaries centre');
+  const tatars = sc.units.filter(u => u.def === 'tatarAuxiliary');
+  const woods = sc.features.filter(f => f.kind === 'woods');
+  assert.ok(tatars.every(u => !woods.some(f =>
+    Math.abs(u.x - f.x) < f.w / 2 && Math.abs(u.z - f.z) < f.d / 2)), 'Tatars not in woods');
+  assert.ok(sc.zones.some(z => z.kind === 'marsh' && z.x > 120 && z.z > 60), 'Lake Lubien marsh SE');
+  assert.equal(sc.units.filter(u => u.def === 'smolenskBanner').length, 3, 'three Smolensk banners');
+  const ulrich = sc.units.find(u => u.def === 'ulrich');
+  assert.ok(ulrich.z > -100, 'Ulrich reserve off the wagon fence');
+  assert.ok(sc.road.every(r => Math.min(r.x1, r.x2) > 100), 'edge road only, no diagonal through-road');
+});

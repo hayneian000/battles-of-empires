@@ -9,18 +9,32 @@ import { HEIGHT_PROFILES, profileHeight } from '../src/heightmap.ts';
 
 const h = (id, x, z) => profileHeight(x, z, HEIGHT_PROFILES[id]);
 
-test('agincourt: English end above the mid-field dip, French end not higher', () => {
-  const english = h('agincourt', 0, 72);
+test('agincourt: gentle rises both ends, shallow dip, no hill (spec s1)', () => {
+  // specs-western.md s1.2 target transect: Maisoncelle ~3.4, English
+  // line ~3.0, stakes ~2.6, dip ~1.2, French vanguard ~2.8, rear ~3.2,
+  // nothing above ~3.5 on the open field.
+  const maisoncelle = h('agincourt', 0, 145);
+  const english = h('agincourt', 0, 70);
+  const stakes = h('agincourt', 0, 52);
   const dip = h('agincourt', 0, 0);
-  const french = h('agincourt', 0, -82);
+  const vanguard = h('agincourt', 0, -58);
+  const rear = h('agincourt', 0, -110);
   console.log(
-    `[heightmap agincourt] english(0,72)=${english.toFixed(2)}m ` +
-    `dip(0,0)=${dip.toFixed(2)}m french(0,-82)=${french.toFixed(2)}m`,
+    `[heightmap agincourt] maisoncelle=${maisoncelle.toFixed(2)}m english=${english.toFixed(2)}m ` +
+    `stakes=${stakes.toFixed(2)}m dip=${dip.toFixed(2)}m vanguard=${vanguard.toFixed(2)}m rear=${rear.toFixed(2)}m`,
   );
-  assert.ok(english > dip,
-    `English end ${english}m should stand above mid-field dip ${dip}m`);
-  assert.ok(french <= english,
-    `French end ${french}m should not be higher than English end ${english}m`);
+  assert.ok(english > dip + 0.8, 'English centre above the dip, not the lowest ground');
+  assert.ok(vanguard > dip + 0.8, 'French vanguard on its own gentle rise');
+  assert.ok(Math.abs(english - vanguard) < 0.8, 'both ends comparable rises, neither a hill');
+  assert.ok(rear > vanguard, 'French rear slightly above vanguard');
+  assert.ok(maisoncelle > english, 'Maisoncelle rise behind the English line');
+  assert.ok(stakes < english && stakes > dip, 'stake line on the forward slope');
+  // Final French approach slightly uphill into the press.
+  assert.ok(english - dip >= 0.8 && english - dip <= 2.2, 'approach rise gentle, not a slope defence');
+  let max = -Infinity;
+  for (let x = -100; x <= 100; x += 2)
+    for (let z = -160; z <= 160; z += 2) max = Math.max(max, h('agincourt', x, z));
+  assert.ok(max < 3.9, `open-field max ${max}m stays low (spec ~3.5)`);
 });
 
 test('plevna: redoubt hill above the assault start', () => {
@@ -38,17 +52,17 @@ test('hastings: Senlac crest reads as a hill above the marsh foot', () => {
   const crest = h('hastings', 0, -72);
   const crestW = h('hastings', -94, -72);
   const crestE = h('hastings', 94, -72);
-  const harold = h('hastings', 0, -86);
+  const harold = h('hastings', 0, -75);
   const foot = h('hastings', 0, 20);
   const valley = h('hastings', 0, 38);
   const william = h('hastings', 0, 108);
-  const telham = h('hastings', 150, 108);
+  const telham = h('hastings', 118, 118);
   console.log(
     `[heightmap hastings] crest(0,-72)=${crest.toFixed(2)}m ` +
     `crestW(-94,-72)=${crestW.toFixed(2)}m crestE(94,-72)=${crestE.toFixed(2)}m ` +
-    `harold(0,-86)=${harold.toFixed(2)}m foot(0,20)=${foot.toFixed(2)}m ` +
+    `harold(0,-75)=${harold.toFixed(2)}m foot(0,20)=${foot.toFixed(2)}m ` +
     `valley(0,38)=${valley.toFixed(2)}m william(0,108)=${william.toFixed(2)}m ` +
-    `telhamFarms(150,108)=${telham.toFixed(2)}m`,
+    `telham(118,118)=${telham.toFixed(2)}m`,
   );
   // Readable relief, not the old ~5m uniform ramp (audit scale ~11m).
   assert.ok(crest - foot >= 8,
@@ -77,11 +91,16 @@ test('hastings: Senlac crest reads as a hill above the marsh foot', () => {
     `Telham farms ${telham}m should rise above valley ${valley}m`);
   assert.ok(william > valley + 2,
     `William ${william}m should stand on the Telham rise above valley ${valley}m`);
-  assert.ok(crest > telham + 3,
+  assert.ok(crest > telham + 1,
     `Senlac crest ${crest}m should remain the high ground over Telham ${telham}m`);
+  assert.ok(telham > 7, `Telham rise ${telham}m is a real hill (spec h~8-10)`);
 });
 
-test('grunwald: near-flat, no fake hill', () => {
+test('grunwald: rolling near-flat, Order rise small, knoll viewpoint (spec s5)', () => {
+  // specs-western.md s5: Order line h~3-4, allied line h~1.5-2.5,
+  // Jagiełło knoll h~4, no dominant hill (was a 12m Crécy transplant).
+  const order = h('grunwald', 0, -56), allies = h('grunwald', 0, 62);
+  const knoll = h('grunwald', -20, 116);
   let min = Infinity, max = -Infinity;
   for (let x = -220; x <= 220; x += 2) {
     for (let z = -160; z <= 160; z += 2) {
@@ -90,11 +109,13 @@ test('grunwald: near-flat, no fake hill', () => {
     }
   }
   console.log(
-    `[heightmap grunwald] field range ${min.toFixed(2)}m .. ${max.toFixed(2)}m ` +
-    `(relief ${(max - min).toFixed(2)}m)`,
+    `[heightmap grunwald] order=${order.toFixed(2)}m allies=${allies.toFixed(2)}m knoll=${knoll.toFixed(2)}m ` +
+    `field range ${min.toFixed(2)}m .. ${max.toFixed(2)}m (relief ${(max - min).toFixed(2)}m)`,
   );
-  assert.ok(max - min < 3,
-    `Grunwald relief ${max - min}m should stay under 3m`);
+  assert.ok(order > allies && order - allies < 2.5, 'Order chosen ground is a gentle rise only');
+  assert.ok(knoll > allies + 0.8, 'Jagiełło knoll is a viewpoint over the allied line');
+  assert.ok(max < 4.5, `no point is a hill (max ${max}m)`);
+  assert.ok(max - min < 5.5, `Grunwald relief ${max - min}m stays rolling, not a ridge`);
 });
 
 test('all profiles finite over the battlefield grid', () => {
@@ -162,25 +183,31 @@ test('targoviste: flat camp plain, foothill rise to the north', () => {
   assert.ok(ialomita < centre - 0.5, 'Ialomita carved below the plain');
 });
 
-test('crecy: gentle slope, west steeper than east, windmill highest', () => {
-  const men = h('crecy', 0, -52), bowW = h('crecy', -76, -44), bowE = h('crecy', 76, -44);
-  const edward = h('crecy', 0, -94), windmill = h('crecy', 0, -112);
-  const pits = h('crecy', 0, -18), valley = h('crecy', 0, 28), knights = h('crecy', 0, 76);
-  console.log(`[heightmap crecy] men=${men.toFixed(2)} bowW=${bowW.toFixed(2)} bowE=${bowE.toFixed(2)} edward=${edward.toFixed(2)} windmill=${windmill.toFixed(2)} pits=${pits.toFixed(2)} valley=${valley.toFixed(2)} knights=${knights.toFixed(2)}`);
-  assert.ok(windmill > edward && edward > men, 'windmill lookout above the front line');
+test('crecy: gentle slope, west steeper than east, windmill highest (spec s4)', () => {
+  // specs-western.md s4: windmill h~8 highest, English line h~6-7,
+  // pits h~5, Vallee des Clercs h~1.5-2, French foot h~0.5-2.
+  const prince = h('crecy', -55, -38), arundel = h('crecy', 42, -52);
+  const bowW = h('crecy', -92, -40), bowE = h('crecy', 92, -48);
+  const edward = h('crecy', -55, -82), windmill = h('crecy', -30, -100);
+  const pits = h('crecy', 0, -18), valley = h('crecy', 0, 25), knights = h('crecy', 0, 76);
+  console.log(`[heightmap crecy] windmill=${windmill.toFixed(2)} edward=${edward.toFixed(2)} prince=${prince.toFixed(2)} arundel=${arundel.toFixed(2)} bowW=${bowW.toFixed(2)} bowE=${bowE.toFixed(2)} pits=${pits.toFixed(2)} valley=${valley.toFixed(2)} knights=${knights.toFixed(2)}`);
+  assert.ok(windmill > edward && edward > prince, 'windmill lookout above reserve above front line');
+  assert.ok(windmill > 7.5, 'windmill is the highest point, not in a dip');
   assert.ok(bowW > bowE + 0.5, 'west/right wing higher and steeper than east/left');
-  assert.ok(men - knights >= 4 && men - knights <= 9,
-    `drop ${men - knights}m gentle (was ~12.6m)`);
+  assert.ok(prince - knights >= 4 && prince - knights <= 8,
+    `drop ${prince - knights}m gentle (was ~12.6m)`);
   assert.ok(valley < pits - 2, 'Vallee des Clercs dip in front of the position');
 });
 
-test('bannockburn: Scots terrace above the wet Carse, Bruce not in a dip', () => {
-  const schiltron = h('bannockburn', -28, -40), bruce = h('bannockburn', 0, -100);
-  const knights = h('bannockburn', 0, 34), foot = h('bannockburn', -78, 86);
-  const camp = h('bannockburn', 70, 128);
+test('bannockburn: Scots terrace west above wet Carse east (spec s3)', () => {
+  // Rotated Day-2 axis: Scots west facing east. specs-western.md s3:
+  // schiltrons h~3-4.5, English knights h~0.8-2.3, carse near flat.
+  const schiltron = h('bannockburn', -55, -15), bruce = h('bannockburn', -95, 0);
+  const knights = h('bannockburn', 35, 0), foot = h('bannockburn', 80, 0);
+  const camp = h('bannockburn', 125, 20);
   console.log(`[heightmap bannockburn] schiltron=${schiltron.toFixed(2)} bruce=${bruce.toFixed(2)} knights=${knights.toFixed(2)} foot=${foot.toFixed(2)} camp=${camp.toFixed(2)}`);
-  assert.ok(schiltron > knights + 2, 'gentle Scots downhill attack');
-  assert.ok(schiltron - knights < 6, 'terrace, not a hill assault');
-  assert.ok(bruce >= schiltron, 'Bruce behind his reserve, not below it');
+  assert.ok(schiltron > knights + 0.8, 'gentle Scots downhill attack eastward');
+  assert.ok(schiltron - knights < 3, 'terrace, not a hill assault');
+  assert.ok(bruce >= schiltron, 'Bruce reserve not in a dip');
   assert.ok(camp < foot && foot < knights, 'English camp lowest, on the Carse');
 });

@@ -78,7 +78,7 @@ export const MEDIEVAL_UNITS: Record<string, UnitDef> = {
 
   // ---- Bannockburn 1314: Scots ----
   schiltronSpearman: u({ name: 'Schiltron Spearmen', men: 80, morale: 80, quality: 1.05, armor: .25, shield: .3, melee: 1.15, charge: .4, speed: 1.35,
-    formations: ['square', 'line', 'column'], coat: 0x3a5d8a, legs: 0xd8d2c0, hat: 'helmet', hatColor: 0x9aa0a8,
+    formations: ['schiltron', 'square', 'line', 'column'], coat: 0x3a5d8a, legs: 0xd8d2c0, hat: 'helmet', hatColor: 0x9aa0a8,
     shieldType: 'round', shieldColor: 0x2e4a7a, weapon: 'spear', // 12-ft spear; no pike visual exists
     note: 'Dense spear blocks, spears about twelve feet in Barbour\u2019s telling, drilled by Bruce to advance in echelon. Cavalry cannot break them frontally; archery and flank attacks can. Static schiltrons died at Falkirk; moving ones won here.' }),
   scotsArcher: u({ name: 'Scots Archers', men: 40, morale: 66, quality: .95, armor: .1, melee: .5, missile: 'bow', speed: 1.75,
@@ -110,10 +110,15 @@ export const MEDIEVAL_UNITS: Record<string, UnitDef> = {
     formations: ['line', 'column', 'shieldwall'], coat: 0xb8bcc2, legs: 0x9aa0a8, hat: 'helmet', hatColor: 0xc8ccd2,
     shieldType: 'kite', shieldColor: 0xa52a22, weapon: 'sword', // pollaxe would be ideal; no such visual
     note: 'Dismounted by order: bascinet, mail and early plate, fighting on foot between the longbow wings. The anvil the French charges broke on at Crecy.' }),
-  englishManAtArms1415: u({ name: 'Men-at-Arms (1415)', men: 44, morale: 86, quality: 1.3, armor: .88, shield: .35, melee: 1.55, charge: .8,
+  englishManAtArms1415: u({ name: 'Men-at-Arms (1415)', men: 28, morale: 86, quality: 1.3, armor: .88, shield: .35, melee: 1.55, charge: .8,
     formations: ['line', 'column', 'shieldwall'], coat: 0xc2c6cc, legs: 0xa8adb4, hat: 'helmet', hatColor: 0xd0d4da,
     shieldType: 'none', shieldColor: 0xa52a22, weapon: 'sword', // pollaxe; closest visual
     note: 'Full plate harness, shield mostly abandoned. Perhaps a thousand of them held Henry\u2019s centre at Agincourt, hungry and sick from Harfleur, and did not break.' }),
+
+  welshSpearman: u({ name: 'Welsh Spearmen', men: 44, morale: 72, quality: 1.0, armor: .25, shield: .5, melee: 1.0,
+    formations: ['line', 'column', 'shieldwall'], coat: 0x6b5a3a, legs: 0xd8d2c0, hat: 'cap', hatColor: 0x4a3a2a,
+    shieldType: 'round', shieldColor: 0x6b5a3a, weapon: 'spear',
+    note: 'Welsh spearmen behind each English battle at Crecy, second rank to the dismounted men-at-arms and a guard for the longbow wings.' }),
 
   // ---- Crecy / Agincourt: French ----
   genoeseCrossbowman: u({ name: 'Genoese Crossbowmen', men: 44, morale: 66, quality: 1.15, armor: .3, shield: .45, melee: .6, missile: 'arbalest', speed: 1.55,
@@ -371,8 +376,12 @@ function line(def: string, side: Side, xs: number[], z: number, facing: number, 
 
 export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
 // ------------------------------------------------------------ 1066 Hastings
-// English on the Senlac ridge in the north facing south; Normans attack
-// south-to-north uphill. Marshy ground at the foot, woods behind Harold.
+// Spec: empire-reference/specs-western.md s2. English east-west along the
+// Senlac crest (z=-72) astride the Hastings-London road, facing south;
+// Normans advance south-to-north uphill from Telham Hill. West slope
+// gentlest (Bretons), marshy stream at the slope foot, Weald/Caldbec
+// behind Harold, no crest fence (audit: invented obstacle), Saxon
+// archers behind the wall, never a forward screen.
 {
   id: 'hastings', title: 'Hastings', year: '1066', era: 'Medieval',
   factionA: 'Anglo-Saxon England', factionB: 'Normandy', commanderA: 'Harold Godwinson', commanderB: 'William of Normandy',
@@ -382,93 +391,140 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     textA: 'Hold the Senlac ridge to dusk. The wall wins by refusing to chase: every pursuit thins it. If William cannot break you today, he cannot winter in a hostile Sussex.',
     textB: 'Break the shieldwall before dusk: shoot, pin, charge, and above all manufacture pursuits. Kill or capture Harold, or rout his army off the crest.' },
   signature: 'Shieldwall integrity against feigned retreat: near-immune frontally on the crest, beaten by thinning, fatigue and indiscipline.',
-  aiNotes: 'Normans cycle archery, infantry pin and cavalry charges, switching to high-angle fire late; English hold the crest and counter-push only disordered attackers.',
+  aiNotes: 'Normans cycle archery, infantry pin and cavalry charges, switching to high-angle fire late; English hold the crest and counter-push only disordered attackers. The Breton west division, on the gentlest slope, makes contact and wavers first.',
   features: [
-    { kind: 'woods', x: -120, z: -128, w: 150, d: 56, label: 'Andredsweald (the Weald)' },
-    { kind: 'woods', x: 128, z: -128, w: 140, d: 56 },
+    { kind: 'woods', x: -120, z: -128, w: 150, d: 56, label: 'Caldbec Hill / Andredsweald' },
+    { kind: 'woods', x: 128, z: -128, w: 140, d: 56, label: 'Andredsweald (the Weald)' },
     { kind: 'woods', x: -186, z: -40, w: 60, d: 110 }, { kind: 'woods', x: 188, z: -36, w: 58, d: 104 },
-    { kind: 'fence', x: 0, z: -58, w: 220, d: 2, label: 'Senlac ridge crest' },
-    { kind: 'tent', x: -60, z: 132, w: 16, d: 12, label: 'Norman camp' }, { kind: 'tent', x: 54, z: 136, w: 16, d: 12 },
-    { kind: 'supply', x: 0, z: 140, w: 20, d: 12, tag: 'supply' },
-    { kind: 'building', x: 150, z: 108, w: 20, d: 14, label: 'Telham Hill farms' },
+    { kind: 'rockpile', x: -90, z: -118, w: 22, d: 14, label: 'Malfosse (site disputed)' },
+    { kind: 'tent', x: -40, z: 128, w: 16, d: 12, label: 'Telham baggage' }, { kind: 'tent', x: 40, z: 128, w: 16, d: 12 },
+    { kind: 'supply', x: 0, z: 142, w: 20, d: 12, tag: 'supply' },
+    { kind: 'building', x: 118, z: 118, w: 20, d: 14, label: 'Telham Hill' },
   ],
   zones: [
-    // Flank marshes guarding the wings, plus the marshy stream foot of
-    // the front slope (audit: marsh/stream at the foot, centre-south;
-    // sized so no Norman spawn starts in the marsh).
-    { x: -152, z: -6, r: 52, kind: 'marsh' }, { x: 154, z: -2, r: 52, kind: 'marsh' },
-    { x: 0, z: 16, r: 26, kind: 'marsh' },
-    { x: -95, z: 8, r: 28, kind: 'marsh' }, { x: 100, z: 6, r: 28, kind: 'marsh' },
+    // Marsh/stream at the foot of the front slope (spec s2.1), sized so
+    // Norman spawns start south of the wet ground, not in it.
+    { x: 0, z: 24, r: 38, kind: 'marsh' },
+    { x: -110, z: 14, r: 34, kind: 'marsh' }, { x: 115, z: 10, r: 34, kind: 'marsh' },
+    { x: -160, z: -20, r: 40, kind: 'marsh' }, { x: 160, z: -20, r: 40, kind: 'marsh' },
+    { x: -90, z: -118, r: 30, kind: 'rough' },
     { x: -120, z: -128, r: 52, kind: 'woods' }, { x: 128, z: -128, r: 50, kind: 'woods' },
     { x: -186, z: -40, r: 42, kind: 'woods' }, { x: 188, z: -36, r: 40, kind: 'woods' },
   ],
-  river: [{ x1: -205, z1: 22, x2: 205, z2: 12, width: 6 }], // stream at the slope foot
+  river: [{ x1: -220, z1: 34, x2: 220, z2: 22, width: 8 }], // marshy stream at the slope foot
   road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }],
   units: [
-    // English: housecarls centre, fyrd wings, all on foot in shieldwall.
-    ...line('fyrd', 'a', [-124, -94, 94, 124], -72, S, 'defend', { formation: 'shieldwall' }),
-    ...line('housecarl', 'a', [-62, -32, 32, 62], -72, S, 'defend', { formation: 'shieldwall' }),
-    { def: 'saxonArcher', side: 'a', x: -16, z: -56, facing: S, plan: 'screen' },
-    { def: 'saxonArcher', side: 'a', x: 16, z: -56, facing: S, plan: 'screen' },
-    { def: 'harold', side: 'a', x: 0, z: -86, facing: S, plan: 'reserve', name: 'Harold & Housecarl Guard', tag: 'general' },
-    // Normans: three divisions (Bretons west, Normans centre, French east),
-    // each layered archers, infantry, knights.
-    ...line('normanArcher', 'b', [-80, -16, 16, 80], 38, N, 'screen'),
-    ...line('normanInfantry', 'b', [-80, 0, 80], 58, N, 'advance'),
-    ...line('normanKnight', 'b', [-98, -62, -18, 18, 62, 98], 84, N, 'flank'),
+    // English on the crest z=-72, facing south: fyrd wings (Gyrth west,
+    // Leofwine east), housecarls centre closed around the standards,
+    // Harold in the line, few archers behind the wall.
+    { def: 'fyrd', side: 'a', x: -94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (Gyrth, west)' },
+    { def: 'fyrd', side: 'a', x: -62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (west)' },
+    { def: 'fyrd', side: 'a', x: 62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (east)' },
+    { def: 'fyrd', side: 'a', x: 94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (Leofwine, east)' },
+    ...line('housecarl', 'a', [-32, 0, 32], -72, S, 'defend', { formation: 'shieldwall' }),
+    { def: 'saxonArcher', side: 'a', x: -16, z: -80, facing: S, plan: 'screen' },
+    { def: 'saxonArcher', side: 'a', x: 16, z: -80, facing: S, plan: 'screen' },
+    { def: 'harold', side: 'a', x: 0, z: -75, facing: S, plan: 'defend', name: 'Harold & Housecarl Guard', tag: 'general' },
+    // Normans south, facing north: three named divisions (Bretons west
+    // under Alan Rufus, Normans centre, French/Flemish east under
+    // Eustace), each layered archers, spear infantry, knights.
+    { def: 'normanArcher', side: 'b', x: -80, z: 38, facing: N, plan: 'screen', name: 'Breton Archers' },
+    { def: 'normanArcher', side: 'b', x: -16, z: 38, facing: N, plan: 'screen', name: 'Norman Archers' },
+    { def: 'normanArcher', side: 'b', x: 16, z: 38, facing: N, plan: 'screen', name: 'Norman Crossbowmen' },
+    { def: 'normanArcher', side: 'b', x: 80, z: 38, facing: N, plan: 'screen', name: 'French Archers' },
+    { def: 'normanInfantry', side: 'b', x: -80, z: 58, facing: N, plan: 'advance', name: 'Breton Infantry (Alan Rufus)' },
+    { def: 'normanInfantry', side: 'b', x: 0, z: 58, facing: N, plan: 'advance', name: 'Norman Infantry' },
+    { def: 'normanInfantry', side: 'b', x: 80, z: 58, facing: N, plan: 'advance', name: 'French & Flemish Infantry (Eustace)' },
+    { def: 'normanKnight', side: 'b', x: -98, z: 84, facing: N, plan: 'flank', name: 'Breton Knights' },
+    { def: 'normanKnight', side: 'b', x: -62, z: 84, facing: N, plan: 'flank', name: 'Breton Knights' },
+    ...line('normanKnight', 'b', [-18, 18], 84, N, 'flank'),
+    { def: 'normanKnight', side: 'b', x: 62, z: 84, facing: N, plan: 'flank', name: 'French Knights' },
+    { def: 'normanKnight', side: 'b', x: 98, z: 84, facing: N, plan: 'flank', name: 'French Knights' },
     { def: 'william', side: 'b', x: 0, z: 108, facing: N, plan: 'reserve', name: 'William & Household Knights', tag: 'general' },
   ],
 },
 // --------------------------------------------------------- 1314 Bannockburn
-// Scots hold the New Park woods in the north-west facing south; English
-// approach north up the road, camp on the wet Carse. Day 2 dawn attack.
+// Spec: empire-reference/specs-western.md s3, Day 2 dawn on the real
+// axis: Scots WEST on the New Park/Dryfield terrace facing EAST, English
+// EAST on the Carse facing WEST, Bannock Burn south flank, Pelstream
+// Burn north flank, burns converging east to the Forth, marsh tongue
+// behind the English, Stirling NW. No unit, camp or supply across a
+// burn from its army (the old N-S layout bisected the English army).
 {
   id: 'bannockburn', title: 'Bannockburn', year: '1314', era: 'Medieval',
   factionA: 'Scotland', factionB: 'England', commanderA: 'Robert the Bruce', commanderB: 'Edward II',
   bannerA: 'cross', bannerB: 'cross', colorA: 0x2e4a7a, colorB: 0xa52a22, // saltire not in glyph set; cross on blue
-  terrain: 2, terrainKind: 'marsh', weather: 'dawn', fogDensity: 0.002, sunAngle: 1.2,
+  terrain: 2, terrainKind: 'fields', weather: 'dawn', fogDensity: 0.002, sunAngle: 1.2,
   objective: { type: 'rout',
-    textA: 'Advance the schiltrons in echelon and break the English army against the burn and the marsh. Stirling Castle surrenders if not relieved today; make sure it is not relieved.',
-    textB: 'Relieve Stirling: break the schiltrons or get a formed body north past the park. Deploy the Welsh archers behind a guard, and do not charge spear hedges piecemeal.' },
-  signature: 'The moving schiltron: spear blocks that keep cohesion while advancing, pits on the road, marsh and burn at the English back.',
-  aiNotes: 'Scots advance schiltrons in echelon, Keith held for the archers; English AI charges cavalry first and deploys archers late, as history did.',
+    textA: 'Advance the schiltrons east in echelon and break the English army against the burns and the marsh. Stirling Castle surrenders if not relieved today; make sure it is not relieved.',
+    textB: 'Relieve Stirling: break the schiltrons or get a formed body west past the New Park to the castle road. Deploy the Welsh archers behind a guard, and do not charge spear hedges piecemeal.' },
+  signature: 'The moving schiltron: spear blocks that keep cohesion while advancing downhill, pits beside the road, water on three sides of the English camp.',
+  aiNotes: 'Scots advance schiltrons east in echelon, Keith held south-west for the archers; English AI charges cavalry first and deploys archers late and unguarded, as history did.',
   features: [
-    { kind: 'woods', x: -140, z: -104, w: 130, d: 84, label: 'New Park' },
-    { kind: 'woods', x: 150, z: -116, w: 110, d: 64 },
-    { kind: 'woods', x: -176, z: 30, w: 70, d: 120 },
-    { kind: 'stakes', x: -34, z: -6, w: 44, d: 4, label: 'Covered pits' },
-    { kind: 'stakes', x: 36, z: -6, w: 44, d: 4, label: 'Covered pits' },
-    { kind: 'tent', x: 70, z: 128, w: 18, d: 13, label: 'English camp on the Carse' },
-    { kind: 'tent', x: 108, z: 118, w: 15, d: 11 }, { kind: 'supply', x: 36, z: 138, w: 18, d: 12, tag: 'supply' },
-    { kind: 'building', x: -40, z: -140, w: 22, d: 15, label: 'Road to Stirling' },
+    { kind: 'woods', x: -165, z: 0, w: 90, d: 190, label: 'New Park / Dryfield' },
+    { kind: 'woods', x: -150, z: -118, w: 100, d: 64 },
+    { kind: 'building', x: -130, z: -145, w: 26, d: 16, label: 'Stirling Castle' },
+    { kind: 'building', x: -72, z: -122, w: 20, d: 13, label: 'St Ninians' },
+    // Day-1 covered pits flanking the Falkirk-Stirling road at the park
+    // edge, road running through the gap between them.
+    { kind: 'stakes', x: -56, z: 100, w: 38, d: 4, rot: 0.35, label: 'Covered pits (Day 1)' },
+    { kind: 'stakes', x: -84, z: 128, w: 38, d: 4, rot: 0.35, label: 'Covered pits (Day 1)' },
+    { kind: 'tent', x: 122, z: 8, w: 18, d: 13, label: 'English camp on the Carse' },
+    { kind: 'tent', x: 132, z: 36, w: 15, d: 11 }, { kind: 'supply', x: 118, z: -22, w: 18, d: 12, tag: 'supply' },
   ],
   zones: [
-    { x: 120, z: 30, r: 74, kind: 'marsh' }, { x: 60, z: 92, r: 58, kind: 'marsh' },
-    { x: -34, z: -6, r: 26, kind: 'rough' }, { x: 36, z: -6, r: 26, kind: 'rough' },
-    { x: -140, z: -104, r: 54, kind: 'woods' }, { x: -176, z: 30, r: 46, kind: 'woods' },
+    // Wet Carse tongue between the burns, behind the English army:
+    // rout hazard, not a spawn trap for the fighting line.
+    { x: 155, z: 0, r: 50, kind: 'marsh' }, { x: 168, z: 48, r: 40, kind: 'marsh' },
+    { x: 168, z: -48, r: 40, kind: 'marsh' },
+    { x: -70, z: 114, r: 28, kind: 'rough' },
+    { x: -165, z: 0, r: 58, kind: 'woods' }, { x: -150, z: -118, r: 44, kind: 'woods' },
   ],
-  river: [{ x1: -220, z1: 66, x2: 220, z2: 118, width: 12 }], // Bannock Burn, south-east
-  road: [{ x1: -24, z1: 160, x2: -40, z2: -160 }],
+  river: [
+    { x1: -170, z1: 100, x2: 190, z2: 55, width: 12 },   // Bannock Burn, south flank
+    { x1: -170, z1: -100, x2: 190, z2: -55, width: 10 }, // Pelstream Burn, north flank
+    { x1: 198, z1: -160, x2: 198, z2: 160, width: 16 },  // River Forth, east edge
+  ],
+  road: [
+    { x1: 170, z1: 150, x2: -40, z2: 122 },   // Falkirk-Stirling road, SE approach
+    { x1: -40, z1: 122, x2: -128, z2: 60 },   // past the park edge, through the pits
+    { x1: -128, z1: 60, x2: -130, z2: -138 }, // north to Stirling
+  ],
   units: [
-    // Scots: four schiltrons in echelon plus a reserve, Keith on the flank.
-    { def: 'schiltronSpearman', side: 'a', x: -84, z: -52, facing: S, plan: 'advance', formation: 'square', name: 'Moray\u2019s Schiltron' },
-    { def: 'schiltronSpearman', side: 'a', x: -28, z: -40, facing: S, plan: 'advance', formation: 'square', name: 'Edward Bruce\u2019s Schiltron' },
-    { def: 'schiltronSpearman', side: 'a', x: 28, z: -52, facing: S, plan: 'advance', formation: 'square', name: 'Douglas\u2019s Schiltron' },
-    { def: 'schiltronSpearman', side: 'a', x: 0, z: -78, facing: S, plan: 'reserve', formation: 'square', name: 'Bruce\u2019s Schiltron' },
-    { def: 'scotsArcher', side: 'a', x: -58, z: -24, facing: S, plan: 'screen' },
-    { def: 'scotsArcher', side: 'a', x: 58, z: -24, facing: S, plan: 'screen' },
-    { def: 'scotsLightHorse', side: 'a', x: -118, z: -66, facing: S, plan: 'flank', name: 'Keith\u2019s Light Horse' },
-    { def: 'bruce', side: 'a', x: 0, z: -100, facing: S, plan: 'reserve', name: 'Robert the Bruce & Guard', tag: 'general' },
-    // English: knights forward, archers and foot behind, camp at their back.
-    ...line('englishKnight1314', 'b', [-88, -44, 0, 44, 88], 34, N, 'assault'),
-    ...line('englishArcher1314', 'b', [-56, 0, 56], 62, N, 'screen'),
-    ...line('englishInfantry1314', 'b', [-78, -26, 26, 78], 86, N, 'advance'),
-    { def: 'edwardII', side: 'b', x: 0, z: 112, facing: N, plan: 'reserve', name: 'Edward II & Household', tag: 'general' },
+    // Scots west, facing east: four schiltrons in echelon, Bruce reserve
+    // second line, Keith south-west held for the archers, few archers
+    // beside the schiltrons, never a screen.
+    { def: 'schiltronSpearman', side: 'a', x: -45, z: -50, facing: E, plan: 'advance', formation: 'schiltron', name: 'Moray\u2019s Schiltron (St Ninians side)' },
+    { def: 'schiltronSpearman', side: 'a', x: -55, z: -15, facing: E, plan: 'advance', formation: 'schiltron', name: 'Edward Bruce\u2019s Schiltron' },
+    { def: 'schiltronSpearman', side: 'a', x: -55, z: 25, facing: E, plan: 'advance', formation: 'schiltron', name: 'Douglas & Stewart\u2019s Schiltron' },
+    { def: 'schiltronSpearman', side: 'a', x: -95, z: 0, facing: E, plan: 'reserve', formation: 'schiltron', name: 'Bruce\u2019s Schiltron (reserve)' },
+    { def: 'scotsArcher', side: 'a', x: -75, z: -35, facing: E, plan: 'screen' },
+    { def: 'scotsArcher', side: 'a', x: -75, z: 35, facing: E, plan: 'screen' },
+    { def: 'scotsLightHorse', side: 'a', x: -85, z: 80, facing: E, plan: 'flank', name: 'Keith\u2019s Light Horse' },
+    { def: 'bruce', side: 'a', x: -98, z: -16, facing: E, plan: 'reserve', name: 'Robert the Bruce & Guard', tag: 'general' },
+    // English east, facing west, all on the same side of both burns:
+    // heavy cavalry forward, Welsh archers offset on the south flank
+    // where Keith can reach them, foot compressed behind, Edward II
+    // and the camp on the carse tongue behind that.
+    ...[-52, -26, 0, 26, 52].map(z => ({ def: 'englishKnight1314', side: 'b' as Side, x: 35, z, facing: W, plan: 'assault' as AIPlan })),
+    { def: 'englishArcher1314', side: 'b', x: 56, z: 26, facing: W, plan: 'screen', name: 'Welsh Archers' },
+    { def: 'englishArcher1314', side: 'b', x: 64, z: 46, facing: W, plan: 'screen', name: 'Welsh Archers' },
+    { def: 'englishArcher1314', side: 'b', x: 56, z: 64, facing: W, plan: 'screen', name: 'Welsh Archers' },
+    ...[-40, -13, 13, 40].map(z => ({ def: 'englishInfantry1314', side: 'b' as Side, x: 80, z, facing: W, plan: 'advance' as AIPlan })),
+    { def: 'englishInfantry1314', side: 'b', x: 92, z: -27, facing: W, plan: 'reserve' },
+    { def: 'englishInfantry1314', side: 'b', x: 92, z: 27, facing: W, plan: 'reserve' },
+    { def: 'edwardII', side: 'b', x: 100, z: 0, facing: W, plan: 'reserve', name: 'Edward II & Household', tag: 'general' },
   ],
 },
 // --------------------------------------------------------------- 1346 Crecy
-// English on the slope in the north facing south-east (compressed to
-// south); French arrive strung out on the road from the south.
+// Spec: empire-reference/specs-western.md s4, traditional slope (site
+// disputed, briefing says so). English north-west on the slope facing
+// south-east, compressed to facing south; three dismounted battles in
+// depth, Prince west/right forward, Arundel east/left back, Edward
+// reserve behind the Prince, windmill highest point. Maye west, Crecy
+// behind the right, Wadicourt behind the left, wagon park ringed
+// behind, pits before the position, French road ends at the slope foot.
+// Bombards are ENGLISH (audit: they were on the French side).
 {
   id: 'crecy', title: 'Crécy', year: '1346', era: 'Late Medieval',
   factionA: 'England', factionB: 'France', commanderA: 'Edward III', commanderB: 'Philip VI',
@@ -480,39 +536,61 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
   signature: 'Arrow storm management: longbow range and rate against finite arrows, pits on the slope, French divisions arriving in road column.',
   aiNotes: 'French AI is proud and piecemeal at normal difficulty: Genoese first, then mounted charges as divisions arrive. English hold the herse and shoot horses.',
   features: [
-    { kind: 'woods', x: -172, z: -70, w: 76, d: 110, label: 'Woods toward the Maye' },
-    { kind: 'woods', x: 174, z: -62, w: 72, d: 104, label: 'Woods toward Wadicourt' },
-    { kind: 'stakes', x: -52, z: -18, w: 84, d: 4, label: 'Pits before the position' },
-    { kind: 'stakes', x: 52, z: -18, w: 84, d: 4, label: 'Pits before the position' },
-    { kind: 'building', x: 0, z: -112, w: 18, d: 16, label: 'Windmill (Edward\u2019s post)' },
-    { kind: 'supply', x: -40, z: -104, w: 20, d: 12, tag: 'supply', label: 'Arrow wagons' },
-    { kind: 'supply', x: 42, z: -102, w: 20, d: 12, tag: 'supply' },
-    { kind: 'fence', x: -96, z: 40, w: 60, d: 2 }, { kind: 'fence', x: 100, z: 30, w: 56, d: 2 },
+    { kind: 'building', x: -150, z: -55, w: 26, d: 16, label: 'Crécy-en-Ponthieu' },
+    { kind: 'building', x: 152, z: -60, w: 22, d: 14, label: 'Wadicourt' },
+    { kind: 'woods', x: -128, z: -30, w: 44, d: 60, label: 'Copse (right anchor)' },
+    { kind: 'woods', x: 130, z: -26, w: 40, d: 56, label: 'Copse (left anchor)' },
+    { kind: 'stakes', x: -46, z: -18, w: 88, d: 4, label: 'Pits before the position' },
+    { kind: 'stakes', x: 46, z: -18, w: 88, d: 4, label: 'Pits before the position' },
+    { kind: 'building', x: -30, z: -100, w: 16, d: 14, label: 'Windmill (Edward\u2019s post)' },
+    { kind: 'supply', x: -78, z: -92, w: 20, d: 12, tag: 'supply', label: 'Arrow wagons' },
+    // Fortified wagon park ringed behind the position, horses inside.
+    { kind: 'supply', x: 8, z: -128, w: 24, d: 13, tag: 'supply', label: 'Wagon park' },
+    { kind: 'fence', x: 8, z: -143, w: 76, d: 2 }, { kind: 'fence', x: 8, z: -113, w: 76, d: 2 },
+    { kind: 'fence', x: -30, z: -128, w: 2, d: 30 }, { kind: 'fence', x: 46, z: -128, w: 2, d: 30 },
   ],
   zones: [
-    { x: -52, z: -18, r: 34, kind: 'rough' }, { x: 52, z: -18, r: 34, kind: 'rough' },
-    { x: -172, z: -70, r: 46, kind: 'woods' }, { x: 174, z: -62, r: 44, kind: 'woods' },
-    { x: 0, z: 60, r: 70, kind: 'rough' }, // wet, churned approach slope
+    { x: -46, z: -18, r: 30, kind: 'rough' }, { x: 46, z: -18, r: 30, kind: 'rough' },
+    { x: -128, z: -30, r: 34, kind: 'woods' }, { x: 130, z: -26, r: 32, kind: 'woods' },
+    { x: 0, z: 8, r: 42, kind: 'rough' }, // wet Vallee des Clercs floor
   ],
-  road: [{ x1: 30, z1: 160, x2: -10, z2: -160 }],
+  river: [{ x1: -185, z1: -160, x2: -165, z2: 160, width: 10 }], // River Maye, west edge
+  road: [{ x1: 70, z1: 160, x2: 15, z2: 35 }], // Abbeville road ends at the slope foot
   units: [
-    // English: three dismounted battles, longbow wings in herse salients.
-    ...line('longbowman', 'a', [-104, -76, -48], -44, S, 'screen'),
-    ...line('longbowman', 'a', [48, 76, 104], -44, S, 'screen'),
-    ...line('englishManAtArms1346', 'a', [-28, 0, 28], -52, S, 'defend'),
-    { def: 'blackPrince', side: 'a', x: -28, z: -72, facing: S, plan: 'defend', name: 'Edward, Prince of Wales' },
-    { def: 'edwardIII', side: 'a', x: 0, z: -94, facing: S, plan: 'reserve', name: 'Edward III & Reserve', tag: 'general' },
-    // French: Genoese forward without pavises, knights behind, foot in column.
-    ...line('genoeseCrossbowman', 'b', [-52, 0, 52], 44, N, 'screen'),
-    ...line('frenchKnight1346', 'b', [-96, -58, -20, 20, 58, 96], 76, N, 'assault'),
-    ...line('frenchInfantry', 'b', [-66, -22, 22, 66], 112, N, 'column', { formation: 'column' }),
-    { def: 'bombardCrewWest', side: 'b', x: -30, z: 96, facing: N, plan: 'hold', name: 'Ribauldequins' },
-    { def: 'philipVI', side: 'b', x: 24, z: 128, facing: N, plan: 'reserve', name: 'Philip VI & Royal Household', tag: 'general' },
+    // English north, facing south. Prince of Wales battle west/right
+    // and forward with its own longbow herse wings; Arundel battle
+    // east/left slightly back; Welsh spearmen behind each battle.
+    ...line('longbowman', 'a', [-92, -80], -40, S, 'screen'),
+    { def: 'longbowman', side: 'a', x: -24, z: -40, facing: S, plan: 'screen' },
+    ...line('englishManAtArms1346', 'a', [-62, -46], -38, S, 'defend'),
+    { def: 'welshSpearman', side: 'a', x: -54, z: -26, facing: S, plan: 'defend', name: 'Welsh Spearmen' },
+    { def: 'blackPrince', side: 'a', x: -55, z: -50, facing: S, plan: 'defend', name: 'Edward, Prince of Wales' },
+    { def: 'longbowman', side: 'a', x: 12, z: -48, facing: S, plan: 'screen' },
+    ...line('longbowman', 'a', [80, 92], -48, S, 'screen'),
+    ...line('englishManAtArms1346', 'a', [34, 50], -52, S, 'defend'),
+    { def: 'welshSpearman', side: 'a', x: 42, z: -40, facing: S, plan: 'defend', name: 'Welsh Spearmen' },
+    // Early English guns in front, noise effect, presence disputed.
+    { def: 'bombardCrewWest', side: 'a', x: -14, z: -26, facing: S, plan: 'hold', name: 'Ribauldequins (disputed)' },
+    { def: 'bombardCrewWest', side: 'a', x: 14, z: -26, facing: S, plan: 'hold', name: 'Ribauldequins (disputed)' },
+    { def: 'edwardIII', side: 'a', x: -55, z: -82, facing: S, plan: 'reserve', name: 'Edward III & Reserve', tag: 'general' },
+    // French south, facing north, arrival-column shape: Genoese van
+    // without pavises, Alencon mounted battle, second wave behind,
+    // communal foot trailing, Philip in the rearguard.
+    ...line('genoeseCrossbowman', 'b', [-48, -16, 16, 48], 44, N, 'screen'),
+    ...line('frenchKnight1346', 'b', [-75, -45, -15, 15, 45, 75], 76, N, 'assault'),
+    ...line('frenchKnight1346', 'b', [-45, -15, 15, 45], 98, N, 'assault'),
+    ...line('frenchInfantry', 'b', [-54, -18, 18, 54], 118, N, 'column', { formation: 'column' }),
+    { def: 'philipVI', side: 'b', x: 24, z: 132, facing: N, plan: 'reserve', name: 'Philip VI & Royal Household', tag: 'general' },
   ],
 },
 // ------------------------------------------------------------ 1410 Grunwald
-// Allies south-west facing north-east (compressed to north): Poles west,
-// Lithuanians east. Order on prepared ground, wagon camp behind.
+// Spec: empire-reference/specs-western.md s5. NE-SW axis compressed to
+// north: allies south-west (Polish heavy left, Czech mercenary centre,
+// Smolensk hinge, Lithuanian/Tatar right on open ground), Order
+// north-east on near-flat chosen ground (no 12m ridge), villages
+// Grunwald west / Stebark NE / Lodwigowo south, Lake Lubien marsh SE
+// behind the Lithuanians, wagon camp behind the Order toward Grunwald,
+// pits labelled one-chronicle, no diagonal through-road.
 {
   id: 'grunwald', title: 'Grunwald', year: '1410', era: 'Late Medieval',
   factionA: 'Poland-Lithuania', factionB: 'Teutonic Order', commanderA: 'Władysław Jagiełło & Vytautas', commanderB: 'Ulrich von Jungingen',
@@ -524,87 +602,130 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
   signature: 'Two-wing coordination and the army-scale feigned retreat: a withdrawal that looks like rout, a rally off the flank, a return on your timing.',
   aiNotes: 'Order AI holds the prepared line and pursues a withdrawing wing aggressively; allied AI feints with Vytautas, pins with the Poles, times the reserves.',
   features: [
-    { kind: 'woods', x: -168, z: -30, w: 80, d: 130, label: 'Woods toward Stębark' },
-    { kind: 'woods', x: 172, z: -20, w: 76, d: 120, label: 'Woods toward Łodwigowo' },
-    { kind: 'woods', x: -60, z: 118, w: 90, d: 56, label: 'Woods edge (Jagiełło\u2019s post)' },
-    { kind: 'stakes', x: -44, z: -34, w: 76, d: 4, label: 'Concealed pits and stakes' },
-    { kind: 'stakes', x: 44, z: -34, w: 76, d: 4, label: 'Concealed pits and stakes' },
-    { kind: 'tent', x: -36, z: -122, w: 20, d: 14, label: 'Wagon camp' },
-    { kind: 'tent', x: 30, z: -126, w: 18, d: 13 }, { kind: 'supply', x: 0, z: -108, w: 22, d: 12, tag: 'supply' },
-    { kind: 'fence', x: -40, z: -96, w: 110, d: 2, label: 'Wagon fort line' },
-    { kind: 'fence', x: 52, z: -96, w: 96, d: 2 },
+    { kind: 'woods', x: -165, z: 10, w: 70, d: 110, label: 'Woods toward Grunwald' },
+    { kind: 'woods', x: 165, z: -115, w: 80, d: 70, label: 'Woods toward Stębark' },
+    { kind: 'building', x: -175, z: -55, w: 24, d: 15, label: 'Grunwald' },
+    { kind: 'building', x: 150, z: -140, w: 24, d: 15, label: 'Stębark' },
+    { kind: 'building', x: -30, z: 150, w: 24, d: 15, label: 'Łodwigowo' },
+    { kind: 'stakes', x: 0, z: -34, w: 60, d: 4, label: 'Pits (one chronicle)' },
+    { kind: 'tent', x: -70, z: -125, w: 20, d: 14, label: 'Wagon camp' },
+    { kind: 'tent', x: -35, z: -132, w: 18, d: 13 },
+    { kind: 'supply', x: -52, z: -112, w: 22, d: 12, tag: 'supply' },
+    { kind: 'fence', x: -52, z: -104, w: 84, d: 2, label: 'Wagon fort line' },
   ],
   zones: [
-    { x: -44, z: -34, r: 30, kind: 'rough' }, { x: 44, z: -34, r: 30, kind: 'rough' },
-    { x: 118, z: 46, r: 48, kind: 'marsh' }, { x: -122, z: 58, r: 44, kind: 'marsh' },
-    { x: -168, z: -30, r: 48, kind: 'woods' }, { x: 172, z: -20, r: 46, kind: 'woods' },
+    { x: 0, z: -34, r: 26, kind: 'rough' },
+    { x: 165, z: 95, r: 55, kind: 'marsh' }, // Lake Lubien marsh, SE behind Lithuanians
+    { x: -140, z: 70, r: 34, kind: 'marsh' }, // marshy hollow, allied left rear
+    { x: -165, z: 10, r: 46, kind: 'woods' }, { x: 165, z: -115, r: 44, kind: 'woods' },
   ],
-  road: [{ x1: -90, z1: 160, x2: 60, z2: -160 }],
+  road: [{ x1: 138, z1: 160, x2: 150, z2: -140 }], // edge road Lodwigowo-Stebark, east
   units: [
-    // Allies: Polish banners west/centre, Smolensk hinge, Lithuanians east.
-    ...line('polishKnight', 'a', [-108, -72, -36, 0], 62, N, 'advance'),
-    { def: 'polishKnight', side: 'a', x: -54, z: 92, facing: N, plan: 'reserve', name: 'Great Banner of Kraków' },
-    ...line('czechMercenary', 'a', [-88, -18], 38, N, 'screen'),
-    ...line('smolenskBanner', 'a', [34, 66], 58, N, 'defend'),
+    // Allies south, facing north: Polish banners left, Czech/Moravian
+    // mercenaries centre screen, three Smolensk banners the hinge,
+    // Lithuanian light horse and Tatar horse archers right on open
+    // ground (not in the woods), second/third lines behind.
+    ...line('polishKnight', 'a', [-102, -78, -54, -30], 62, N, 'advance'),
+    { def: 'polishKnight', side: 'a', x: -66, z: 62, facing: N, plan: 'advance', name: 'Great Banner of Kraków' },
+    ...line('czechMercenary', 'a', [-6, 14], 44, N, 'screen'),
+    ...line('smolenskBanner', 'a', [34, 50, 66], 58, N, 'defend'),
     ...line('lithuanianHorse', 'a', [92, 122], 52, N, 'flank'),
-    ...line('lithuanianHorse', 'a', [104, 134], 84, N, 'reserve'),
-    ...line('tatarAuxiliary', 'a', [142, 162], 30, N, 'skirmish'),
-    { def: 'vytautas', side: 'a', x: 118, z: 66, facing: N, plan: 'flank', name: 'Vytautas & Retinue' },
+    ...line('tatarAuxiliary', 'a', [110, 128], 30, N, 'skirmish'),
+    ...line('polishKnight', 'a', [-52, -8, 36], 90, N, 'reserve'),
+    { def: 'lithuanianHorse', side: 'a', x: 112, z: 84, facing: N, plan: 'reserve' },
+    { def: 'vytautas', side: 'a', x: 105, z: 72, facing: N, plan: 'flank', name: 'Vytautas & Retinue' },
     { def: 'jagiello', side: 'a', x: -20, z: 116, facing: N, plan: 'reserve', name: 'Jagiełło & Royal Guard', tag: 'general' },
-    // Order: brother-knights and foot on the prepared line, guns, camp behind.
-    ...line('teutonicBrother', 'b', [-88, -44, 0, 44, 88], -56, S, 'defend'),
-    ...line('teutonicInfantry', 'b', [-66, -22, 22, 66], -76, S, 'defend'),
-    ...line('crossbowman', 'b', [-34, 34], -44, S, 'screen'),
-    ...line('bombardCrewWest', 'b', [-58, 58], -88, S, 'hold'),
-    { def: 'ulrich', side: 'b', x: 0, z: -98, facing: S, plan: 'reserve', name: 'Ulrich von Jungingen & Guard', tag: 'general' },
+    // Order north, facing south: crossbow/foot screen, brother-knight
+    // and service banners with Wallenrode massed east against the
+    // Lithuanians, foot behind, damp-powder bombards, Ulrich with the
+    // sixteen-banner reserve behind the line, off the wagon fence.
+    ...line('crossbowman', 'b', [-60, -20, 20, 60], -44, S, 'screen'),
+    ...line('teutonicBrother', 'b', [-90, -58, -26, 6, 38, 70], -56, S, 'defend'),
+    { def: 'teutonicBrother', side: 'b', x: 92, z: -66, facing: S, plan: 'defend', name: 'Wallenrode\u2019s Banners' },
+    ...line('teutonicInfantry', 'b', [-48, 0, 48], -76, S, 'defend'),
+    ...line('bombardCrewWest', 'b', [-20, 20], -88, S, 'hold'),
+    ...line('teutonicBrother', 'b', [-36, 36], -92, S, 'reserve'),
+    { def: 'ulrich', side: 'b', x: 0, z: -92, facing: S, plan: 'reserve', name: 'Ulrich von Jungingen & Guard', tag: 'general' },
   ],
 },
 // ----------------------------------------------------------- 1415 Agincourt
-// English south at Maisoncelle facing north; French block the Calais road
-// in the north. Narrow corridor between woods, ploughed mud between.
+// Spec: empire-reference/specs-western.md s1 (cinematic gate). English
+// south at Maisoncelle facing north, French north blocking the Calais
+// road facing south. Funnel woods stepped/tapered narrowing toward the
+// English end (gap ~194m at the French line, ~150m at the English),
+// Azincourt wood west, Tramecourt east, gentle rises both ends with a
+// shallow dip between (heightmap profile), mud corridor centre, road
+// N-S, no river. French vanguard wider than the English line, mounted
+// horns forward at the wood edges, crossbows/guns behind the
+// men-at-arms; Henry in the centre line, York east, Camoys west,
+// longbow wings angled forward behind stakes, baggage at Maisoncelle.
 {
   id: 'agincourt', title: 'Agincourt', year: '1415', era: 'Late Medieval',
   factionA: 'England', factionB: 'France', commanderA: 'Henry V', commanderB: 'Charles d\u2019Albret, Constable of France',
   bannerA: 'cross', bannerB: 'sun', colorA: 0xa52a22, colorB: 0x243a7a, // fleur-de-lis not in glyph set; sun on blue
-  terrain: 2, terrainKind: 'marsh', weather: 'overcast', fogDensity: 0.002, sunAngle: 2.0,
+  terrain: 2, terrainKind: 'fields', weather: 'overcast', fogDensity: 0.002, sunAngle: 2.0,
   objective: { type: 'rout',
     textA: 'Break the French vanguard and main battle and open the Calais road north. You cannot wait: advance into longbow range, replant the stakes, and make the mud fight for you.',
     textB: 'Destroy Henry\u2019s army or capture Henry. Or simply hold the road to nightfall: a starving English army that cannot pass has already lost. Patience is the winning plan.' },
-  signature: 'Mud and frontage: armour weight against rain-soaked plough, a corridor too narrow for French numbers, stakes before the archers.',
-  aiNotes: 'French AI crowds the vanguard with lords, charges cavalry at the archers early, feeds the second line into the press; English advance, stake, shoot horses, convert archers to melee.',
+  signature: 'Mud and frontage: armour weight against rain-soaked plough, a funnel too narrow for French numbers, stakes before the archers.',
+  aiNotes: 'French AI crowds the vanguard with lords, charges the mounted horns at the archers early, feeds the second line into the press; English advance, stake, shoot horses, convert archers to melee.',
   features: [
-    // funnel: woods converge toward the English (south), Azincourt west,
-    // Tramecourt east; Maisoncelle behind the English line
-    { kind: 'woods', x: -142, z: -10, w: 104, d: 270, rot: 0.1, label: 'Woods of Azincourt' },
-    { kind: 'woods', x: 144, z: -10, w: 100, d: 270, rot: -0.1, label: 'Woods of Tramecourt' },
-    { kind: 'building', x: -70, z: 146, w: 26, d: 16, label: 'Maisoncelle' },
-    { kind: 'stakes', x: -64, z: 52, w: 64, d: 4, label: 'Archers\u2019 stakes' },
-    { kind: 'stakes', x: 64, z: 52, w: 64, d: 4, label: 'Archers\u2019 stakes' },
-    { kind: 'supply', x: 0, z: 138, w: 22, d: 13, tag: 'supply', label: 'English baggage' },
-    { kind: 'tent', x: -44, z: 132, w: 15, d: 11 }, { kind: 'tent', x: 46, z: 134, w: 15, d: 11 },
-    { kind: 'building', x: 0, z: -138, w: 24, d: 16, label: 'Azincourt village' },
+    // Funnel woods, stepped segments (spec s1.2): west edge x=-95 at
+    // the French end narrowing to x=-73 at the English end, east
+    // mirrored x=99 to x=77.
+    { kind: 'woods', x: -150, z: -95, w: 110, d: 90, label: 'Woods of Azincourt' },
+    { kind: 'woods', x: -140, z: -10, w: 110, d: 90 },
+    { kind: 'woods', x: -128, z: 75, w: 110, d: 90 },
+    { kind: 'woods', x: 152, z: -95, w: 106, d: 90, label: 'Woods of Tramecourt' },
+    { kind: 'woods', x: 142, z: -10, w: 106, d: 90 },
+    { kind: 'woods', x: 130, z: 75, w: 106, d: 90 },
+    { kind: 'building', x: -122, z: -140, w: 24, d: 15, label: 'Azincourt' },
+    { kind: 'building', x: 124, z: -136, w: 24, d: 15, label: 'Tramecourt' },
+    { kind: 'building', x: 0, z: 145, w: 26, d: 15, label: 'Maisoncelle' },
+    { kind: 'supply', x: -30, z: 132, w: 20, d: 12, tag: 'supply', label: 'English baggage' },
+    { kind: 'tent', x: -54, z: 140, w: 14, d: 10 }, { kind: 'tent', x: 40, z: 140, w: 14, d: 10 },
+    { kind: 'stakes', x: -50, z: 52, w: 56, d: 4, label: 'Archers\u2019 stakes' },
+    { kind: 'stakes', x: 50, z: 52, w: 56, d: 4, label: 'Archers\u2019 stakes' },
   ],
   zones: [
-    { x: 0, z: -6, r: 78, kind: 'marsh' }, { x: -46, z: 22, r: 48, kind: 'marsh' },
-    { x: 46, z: 22, r: 48, kind: 'marsh' }, { x: 0, z: -64, r: 56, kind: 'marsh' },
-    { x: -148, z: 0, r: 62, kind: 'woods' }, { x: 150, z: 0, r: 60, kind: 'woods' },
+    // Mud corridor centre and French approach (core.ts converts these
+    // marsh zones to mud for Agincourt); English men-at-arms centre on
+    // firmer rising ground south of the mud, archer wings at its edge.
+    { x: 0, z: -2, r: 62, kind: 'marsh' }, { x: 0, z: -42, r: 50, kind: 'marsh' },
+    { x: -52, z: 28, r: 38, kind: 'marsh' }, { x: 52, z: 28, r: 38, kind: 'marsh' },
+    { x: -140, z: -40, r: 52, kind: 'woods' }, { x: -132, z: 60, r: 48, kind: 'woods' },
+    { x: 142, z: -40, r: 50, kind: 'woods' }, { x: 134, z: 60, r: 46, kind: 'woods' },
   ],
-  road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }],
+  road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }], // Calais road through the defile
   units: [
-    // English: thin men-at-arms centre, longbow wings behind stakes.
-    ...line('longbowman', 'a', [-84, -58, -34], 66, N, 'screen'),
-    ...line('longbowman', 'a', [34, 58, 84], 66, N, 'screen'),
-    ...line('englishManAtArms1415', 'a', [-20, 0, 20], 72, N, 'defend'),
-    { def: 'henryV', side: 'a', x: 0, z: 90, facing: N, plan: 'reserve', name: 'Henry V & Household', tag: 'general' },
-    // French: mounted wings, two dismounted lines, missile troops behind.
-    { def: 'frenchKnight1346', side: 'b', x: -72, z: -44, facing: S, plan: 'flank', name: 'Mounted Wing' },
-    { def: 'frenchKnight1346', side: 'b', x: 72, z: -44, facing: S, plan: 'flank', name: 'Mounted Wing' },
-    ...line('frenchManAtArms1415', 'b', [-68, -24, 24, 68], -58, S, 'advance'),
-    ...line('frenchManAtArms1415', 'b', [-34, 34], -88, S, 'reserve'),
-    ...line('crossbowman', 'b', [-62, 62], -104, S, 'screen'),
-    ...line('frenchInfantry', 'b', [-28, 28], -112, S, 'reserve'),
-    { def: 'bombardCrewWest', side: 'b', x: 0, z: -104, facing: S, plan: 'hold', name: 'French Guns (in the mud)' },
-    { def: 'frenchCommander1415', side: 'b', x: 0, z: -76, facing: S, plan: 'advance', name: 'Constable d\u2019Albret & Guard', tag: 'general' },
+    // English south, facing north: men-at-arms in three battles
+    // (Camoys west/left, Henry centre in the line, York east/right),
+    // longbow wings angled forward behind the stakes, second archer
+    // echelon behind each wing. Archers outnumber men-at-arms about
+    // four to one in game, five to one in the historical estimate.
+    { def: 'longbowman', side: 'a', x: -62, z: 62, facing: N, plan: 'screen', name: 'Longbow Wing (west)' },
+    { def: 'longbowman', side: 'a', x: -44, z: 66, facing: N, plan: 'screen' },
+    { def: 'longbowman', side: 'a', x: 44, z: 66, facing: N, plan: 'screen' },
+    { def: 'longbowman', side: 'a', x: 62, z: 62, facing: N, plan: 'screen', name: 'Longbow Wing (east)' },
+    ...line('longbowman', 'a', [-54, -36, 36, 54], 80, N, 'screen'),
+    { def: 'englishManAtArms1415', side: 'a', x: -24, z: 70, facing: N, plan: 'defend', name: 'Camoys\u2019 Battle (left)' },
+    { def: 'englishManAtArms1415', side: 'a', x: 0, z: 70, facing: N, plan: 'defend', name: 'Centre Battle' },
+    { def: 'englishManAtArms1415', side: 'a', x: 24, z: 70, facing: N, plan: 'defend', name: 'York\u2019s Battle (right)' },
+    { def: 'henryV', side: 'a', x: 0, z: 77, facing: N, plan: 'defend', name: 'Henry V & Household', tag: 'general' },
+    // French north, facing south: mounted horns slightly forward at
+    // both wood edges, dismounted vanguard five blocks wider than the
+    // English line, main battle a bowshot behind, crossbowmen and
+    // guns pushed behind the men-at-arms for lack of room, mounted
+    // rearguard and valets behind that.
+    { def: 'frenchKnight1346', side: 'b', x: -86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Richemont, west)' },
+    { def: 'frenchKnight1346', side: 'b', x: 86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Vendôme, east)' },
+    ...line('frenchManAtArms1415', 'b', [-72, -36, 0, 36, 72], -58, S, 'advance'),
+    { def: 'frenchCommander1415', side: 'b', x: 0, z: -68, facing: S, plan: 'advance', name: 'Constable d\u2019Albret & Guard', tag: 'general' },
+    ...line('frenchManAtArms1415', 'b', [-54, -18, 18, 54], -88, S, 'reserve'),
+    { def: 'crossbowman', side: 'b', x: -62, z: -104, facing: S, plan: 'screen', name: 'Crossbowmen (no room)' },
+    { def: 'crossbowman', side: 'b', x: 62, z: -104, facing: S, plan: 'screen', name: 'Crossbowmen (no room)' },
+    { def: 'bombardCrewWest', side: 'b', x: 0, z: -104, facing: S, plan: 'hold', name: 'French Guns (stuck behind)' },
+    ...line('frenchInfantry', 'b', [-40, 0, 40], -120, S, 'reserve'),
   ],
 },
 ];
@@ -638,8 +759,8 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
     },
     dateLine: 'Saturday 14 October 1066, about 09:00 to dusk, an all-day battle',
     placeLine: 'Senlac ridge by modern Battle, East Sussex, about 50.915 N, 0.488 W',
-    geography: 'A ridge running east-west astride the Hastings-London road, steep short front slope with marshy ground at its foot, sharply falling flanks, and the Andredsweald forest and ravines behind the English. Battle Abbey, founded on William\u2019s order, stands on the ridge.',
-    deployment: 'English along the crest facing south, housecarls centre, fyrd wings, Harold at the standards. Normans advance north uphill from Telham Hill in three divisions, each archers first, then infantry, then knights.',
+    geography: 'A ridge running east-west astride the Hastings-London road, steep short front slope with marshy ground and a stream at its foot, sharply falling flanks, Caldbec Hill and the Andredsweald forest behind the English, and Telham Hill opposite to the south, where William formed up. The west slope, facing the Bretons, is the gentlest. Battle Abbey, founded on William\u2019s order, stands on the ridge; there was no abbey or village on the field in 1066.',
+    deployment: 'English along the crest facing south, housecarls centre, fyrd wings under Gyrth and Leofwine, Harold in the line at the standards, few archers behind the wall. Normans advance north uphill from Telham Hill in three named divisions, Bretons west, Normans centre, French and Flemish east, each archers first, then infantry, then knights.',
     compression: 'The game compresses a ridge frontage of several hundred metres and a full day\u2019s fighting into one field and one clock. Division structure, slope, marshy foot and forest at the English back are real; exact unit positions are reconstruction.',
   },
   bannockburn: {
@@ -650,7 +771,7 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
     hook: 'Spearmen who learned to walk, against knights who would not wait.',
     briefing: [
       'Stirling Castle would surrender unless relieved by 24 June 1314, under an agreement between its constable and Edward Bruce. Edward II marched north with the largest English army of the war to relieve it, and was told on arrival that battle was unnecessary. He fought anyway.',
-      'Robert the Bruce held the New Park, a wooded royal hunting preserve astride the road, with covered pits dug to force English cavalry off firm ground and the Bannock Burn and marshes on his flank. His army was mostly spearmen in schiltrons, dense blocks he had drilled to advance, the Falkirk lesson learned: static schiltrons die to archery.',
+      'Robert the Bruce held the New Park, a wooded royal hunting preserve astride the road, with covered pits dug beside it to force English cavalry off firm ground. On Day 2 the Scots stood west on the terrace facing east, the English east on the wet Carse between the Bannock Burn to the south and the Pelstream Burn to the north, water on three sides. His army was mostly spearmen in schiltrons, dense blocks he had drilled to advance, the Falkirk lesson learned: static schiltrons die to archery.',
       'On 23 June the English vanguard was checked on the road, Henry de Bohun was killed charging Bruce personally, and Moray\u2019s schiltron broke a flanking cavalry force. The English camped on the wet Carse. At dawn on 24 June Bruce attacked.',
       'Advance the schiltrons before the Welsh archers deploy properly, and use Keith\u2019s light horse on them when they do. As England, refuse the trap: guard your archers and stop charging spear hedges.',
     ],
@@ -669,9 +790,9 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
     },
     dateLine: 'Afternoon 23 June and dawn to midday 24 June 1314, St John\u2019s Day',
     placeLine: 'South of Stirling, about 56.093 N, 3.935 W; exact Day 2 site disputed',
-    geography: 'The New Park woods astride the Falkirk-Stirling road, Bannock Burn and marshy ground to the south and east, and the Carse of Stirling, low poorly drained Forth floodplain with pools, where the English camped. Prepared pits flanked the road.',
-    deployment: 'Scots face south and east from the park, schiltrons in echelon, Bruce with the reserve. English approach north up the road, camp on the Carse, and on Day 2 are attacked downhill from the park before they can deploy.',
-    compression: 'Two days are compressed into one dawn battle on the Carse reconstruction, which is contested. Pits, burn, marsh, park and road are real features; exact schiltron positions are not recoverable.',
+    geography: 'New Park woods and the Dryfield terrace in the west, the Falkirk-Stirling road passing the park edge toward Stirling Castle in the north-west, and the Carse of Balquhiderock in the east: low, poorly drained Forth floodplain between the Bannock Burn south and the Pelstream Burn north, the burns converging east to the Forth. Prepared pits flanked the road. St Ninians guards the Scots north flank.',
+    deployment: 'Day 2 dawn, real axis: Scots west facing east, Moray north by St Ninians, Edward Bruce and Douglas centre, Bruce reserve behind, Keith\u2019s horse south-west held for the archers. English east facing west on the Carse, knights forward, Welsh archers offset on the south flank, foot and Edward II and the camp behind, all on the same side of both burns.',
+    compression: 'Two days are compressed into the Day 2 dawn battle on the Carse reconstruction, which is contested, at the real west-east axis. Pits, both burns, marsh, park, road and Stirling are real features; exact schiltron positions are not recoverable.',
   },
   crecy: {
     id: 'crecy',
@@ -701,8 +822,8 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
     },
     dateLine: 'Late afternoon and evening, 26 August 1346, after a thunderstorm',
     placeLine: 'Traditional field between Crécy-en-Ponthieu and Wadicourt, Picardy, about 50.256 N, 1.888 E; site disputed',
-    geography: 'A slope facing south-east over the Vallee des Clercs, English right toward the Maye valley, left toward Wadicourt, woods and terraces breaking the ground, pits dug before the position. The Domvast alternative site lies by the Forest of Crecy.',
-    deployment: 'English in three dismounted battles on the slope, longbow wings forward in herse, Edward in reserve by the windmill. French arrive from the south in road column and deploy, or fail to, as they come up.',
+    geography: 'A gentle slope facing south-east over the Vallee des Clercs, steeper before the English right than the left, River Maye and Crecy village behind the right flank, Wadicourt behind the left, copses inside the anchors, pits dug before the position, wagon park ringed behind, windmill on the highest ground behind the line. The French road from Abbeville ends at the foot of the slope. The Domvast alternative site lies by the Forest of Crecy.',
+    deployment: 'English in three dismounted battles in depth: the Prince west and forward with his own longbow herse wings, Arundel east and slightly back, Welsh spearmen behind each battle, Edward in reserve behind the Prince below the windmill, small English bombards in front if they were there at all. French arrive from the south-east in road column, Genoese van first, and deploy, or fail to, as they come up.',
     compression: 'Arrival waves, thunderstorm and dusk are compressed into one evening battle on the traditional site. The slope, pits, woods and herse deployment follow the standard reconstruction; the site itself is contested and the briefing says so.',
   },
   grunwald: {
@@ -722,7 +843,7 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
     whyItMatters: 'Marienburg held through a 57-day siege and the Peace of Thorn in 1411 took little land, but the Order never recovered its power or its leadership. By most reckonings it was the largest battle of the era in northern and eastern Europe.',
     aftermathWin: 'The Order\u2019s army and leadership are destroyed, as on 15 July 1410. The honest sequel: Marienburg still holds, Thorn gives you little land, and the victory works by crippling the Order, not annexing it.',
     aftermathLose: 'The Order breaks a wing, kills a king or duke, or holds its line to dusk. Historically Ulrich\u2019s reserve charge nearly reached Jagiełło; an Order win here keeps Prussia a crusader state with its teeth.',
-    uncertainty: 'Feigned or real: Dlugosz, writing some seventy years later from the Polish court, calls the Lithuanian withdrawal flight; the near-contemporary Cronica conflictus reads differently, and many modern historians see a planned feint while others object it does not fit the pattern. This game lets the player choose. Exact lines are reconstruction, and who killed Ulrich is named differently in the sources.',
+    uncertainty: 'Feigned or real: Dlugosz, writing some seventy years later from the Polish court, calls the Lithuanian withdrawal flight; the near-contemporary Cronica conflictus reads differently, and many modern historians see a planned feint while others object it does not fit the pattern. This game lets the player choose. Exact lines are reconstruction, the concealed pits rest on one chronicle and are labelled as such on the map, and who killed Ulrich is named differently in the sources.',
     commanders: { a: 'Władysław Jagiełło of Poland and Vytautas of Lithuania', b: 'Ulrich von Jungingen, Grand Master' },
     unitNotes: {
       polishKnight: 'Banner heavy cavalry; the great banner of Krakow fell and was recovered in the centre fight.',
@@ -734,8 +855,8 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
     },
     dateLine: '15 July 1410, standoff to about noon in summer heat, fighting into the evening',
     placeLine: 'Fields between Grunwald, Stębark and Łodwigowo, now northern Poland, about 53.485 N, 20.087 E',
-    geography: 'Rolling ground of about 4 square kilometres with woods, lakes, marshy hollows and a brook. The allied line faced north-east, Polish horse left, Lithuanian right, Jagiełło\u2019s post behind the centre; the Teutonic wagon camp stood near Grunwald.',
-    deployment: 'Allies south-west, Poles west, Smolensk hinge centre, Lithuanians and Tatars east, Jagiełło in reserve. Order north-east on prepared ground with pits and bombards in some accounts, wagon fort behind.',
+    geography: 'Rolling, near-flat ground of about 4 square kilometres with patchy woods, marshy hollows and Lake Lubien south-east behind the Lithuanian wing. Grunwald village west, Stebark north-east, Lodwigowo south behind the allies. No hill will save anyone: the Order\u2019s chosen ground is a gentle rise, Jagiełło\u2019s post a viewpoint knoll.',
+    deployment: 'Allies south-west, Polish banners west, Czech mercenaries centre, three Smolensk banners the hinge, Lithuanians and Tatars east on open ground, second and third lines behind, Jagiełło on his knoll. Order north-east: crossbow screen, banners with Wallenrode massed against the Lithuanians, foot behind, bombards, Ulrich and the reserve banners behind the line, wagon camp toward Grunwald.',
     compression: 'A 4-square-kilometre, ten-hour battle of banner units is compressed to one field; banner names mark the units that mattered. Exact lines are reconstruction and the feigned-retreat question is left to the player, as the sources leave it to historians.',
   },
   agincourt: {
@@ -750,12 +871,12 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
       'So the archers pulled their stakes, advanced into longbow range, replanted them, and opened fire. French mounted wings broke on stakes and arrows and panicked back through their own advancing vanguard, which then crossed the mud in full armour into a press where men could barely swing a weapon.',
       'Make the mud and the corridor fight for you. As France, the winning plan is patience: hold the road, refuse the defile, and let hunger do the work.',
     ],
-    forces: 'The numbers are the briefing centrepiece. Chroniclers give the French several times the English. Anne Curry, from administrative records, argues about 9,000 English against 12,000 French; Barker, Rogers and Sumption put the English at 6,000-9,000, mostly archers with 1,000-1,500 men-at-arms, against 12,000-15,000 or more French with far more men-at-arms. This scenario fields that shape, not a settled count.',
+    forces: 'The numbers are the briefing centrepiece. Chroniclers give the French several times the English. Anne Curry, from administrative records, argues about 9,000 English against 12,000 French; Barker, Rogers and Sumption put the English at 6,000-9,000, mostly archers with 1,000-1,500 men-at-arms, against 12,000-15,000 or more French with far more men-at-arms. A popular video account puts the English at about 5,900, the low end of the modern range. This scenario fields the shape, roughly four archers to one man-at-arms in game, not a settled count.',
     whatHappened: 'English archery provoked the mounted wings, whose panic disordered the dismounted vanguard crossing the mud. The vanguard reached the English men-at-arms and pushed the thin line back; Henry was nearly beaten down and the Duke of York killed. Archers shot the flanks at close range, then dropped their bows and attacked with hatchets, swords and mallets as arrows ran out and the French press became a crush. The second line fed into the same press; French leaders were killed or captured wholesale. A raid on the English baggage and a seeming French regrouping then led Henry to order most prisoners killed, sparing the highest rank; the killing stopped when the threat passed.',
     whyItMatters: 'French nobility was decimated, the road to the conquest of Normandy and the Treaty of Troyes in 1420 opened, and Shakespeare\u2019s Henry V fixed the myth. The St Crispin speech is Shakespeare, not a transcript, and the numbers in the play are not the record.',
     aftermathWin: 'The vanguard and main battle break in the mud and the Calais road opens, as on 25 October 1415. The honest frame includes the prisoner killing after the baggage raid: exceptional even by contemporary standards, recorded with unease by chroniclers, and never a rewarded action here.',
     aftermathLose: 'France holds the road to nightfall or destroys Henry\u2019s army in the defile. Historically French patience was the winning plan and French pride refused it; losing as England to a patient France is the plausible alternate history.',
-    uncertainty: 'Army sizes remain contested between Curry\u2019s administrative-records case and higher traditional estimates, and exact deployments within the defile are reconstruction, though the woods-and-mud geometry is not in doubt. How many prisoners were killed is unknown. Erpingham\u2019s thrown baton is tradition.',
+    uncertainty: 'Army sizes remain contested between Curry\u2019s administrative-records case and higher traditional estimates; the exact site is disputed, with no battle archaeology on the traditional field, and the woods\u2019 1415 extent is unrecoverable, though the funnel, mud and narrow English end are common ground in every reconstruction. Whether archers also stood between the battles, whether the French guns were present at all, and how many prisoners were killed are all unresolved. Erpingham\u2019s thrown baton and the Burgundian two-fingers story are tradition, labelled as such.',
     commanders: { a: 'Henry V of England', b: 'Charles d\u2019Albret, Constable of France, with Marshal Boucicaut' },
     unitNotes: {
       longbowman: 'Stakes, arrow storm, then hatchet and mallet when the sheaves ran out.',
@@ -766,8 +887,8 @@ export const MEDIEVAL_HISTORY: Record<string, BattleHistory> = {
     },
     dateLine: '25 October 1415, St Crispin\u2019s Day, wet night, advance late morning',
     placeLine: 'Between Azincourt and Tramecourt, Pas-de-Calais, about 50.463 N, 2.141 E',
-    geography: 'A narrow open field, frontage roughly 750-900 metres, between two woods larger in 1415 than today, freshly ploughed and rain-soaked. English at Maisoncelle in the south, French blocking the Calais road in the north.',
-    deployment: 'English face north: men-at-arms centre, longbow wings behind stakes. French face south: mounted wings, two dismounted lines crowded with lords, crossbowmen and guns behind.',
+    geography: 'A narrow open field, frontage roughly 750-900 metres, between the Woods of Azincourt west and Tramecourt east, larger in 1415 than today and narrowing toward the English end like a funnel, freshly ploughed and rain-soaked. Gentle rises at both ends with a shallow dip between: the English are not on a hill and not in the lowest ground. Maisoncelle and the baggage behind the English in the south, Azincourt north-west, Tramecourt north-east, Calais road through the defile, no river on the field.',
+    deployment: 'English south facing north: men-at-arms in three battles, Camoys west, Henry in the centre line, York east, longbow wings angled forward behind stakes. French north facing south: mounted horns forward at the wood edges, a dismounted vanguard wider than the English line, main battle a bowshot behind, crossbowmen and guns pushed behind the men-at-arms for lack of room, rearguard and valets behind that.',
     compression: 'The corridor, mud and stake line are the battle and are modelled directly; army sizes follow the contested modern range in shape rather than as settled counts. The prisoner killing is narrated history, never a player action.',
   },
 };
