@@ -23,7 +23,7 @@ export default defineBattle({
     features:[
       {kind:'woods',x:-120,z:0,w:80,d:90},{kind:'woods',x:110,z:70,w:76,d:84},
       {kind:'woods',x:-150,z:-96,w:84,d:70},{kind:'woods',x:170,z:-100,w:72,d:74},
-      {kind:'building',x:150,z:130,w:22,d:15,label:'Scorched village'},{kind:'building',x:122,z:140,w:18,d:13},
+      {kind:'building',x:150,z:130,w:22,d:15,label:'Scorched village'},{kind:'building',x:98,z:140,w:18,d:13}, // Lane G: was x:122, on the Lane D river ribbon
       {kind:'stakes',x:0,z:-134,w:70,d:4,label:'Sultan\u2019s camp stakes'},
       {kind:'tent',x:-30,z:-140,w:16,d:12,label:'Sultan\u2019s camp'},
       {kind:'supply',x:30,z:-140,w:16,d:11,tag:'supply'},

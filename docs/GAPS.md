@@ -129,6 +129,27 @@ timing, smoke bank density, musket crack layering by distance.
 ## Terrain parity (Ian go Dec 22, spec empire-reference/TERRAIN_PARITY_SPEC.md)
 Core implemented this iteration: Lane A bake/API first alone, then B surface,
 C woods, D water/roads, E pathfinding parallel, F combat/AI, G QA A/B.
+Lane G sign-off: docs/qa/terrain-signoff.md. A-F PASS headless (B/E/F with
+named cosmetics/perf/balance notes); A/B s6 green except 6.8 hedge and
+6.12 ruled-out weather; 18/18 observer games resolved, no NaN/errors.
+**No parity claim until Ian's iPhone 17 / 16-inch MacBook device retest**
+(spec s7) - bake/order hitch and frame cost are unmeasured on device.
+Still open after sign-off:
+- Hedge gameplay (spec s3.4/s6.8): parcel hedge scrub is visual only; no
+  hedge cover/crossing disorder/cavalry block. Unimplemented core, NOT
+  stretch-ruled-out - needs a lane or an explicit Ian ruling.
+- Perf: A* synchronous on order issue (worst cross-map ~220ms VM CPU at
+  low load), no 2ms/frame queue (spec s5); bake at/over 150ms budget on
+  VM CPU for several battles; grids 3.2MB vs ~1MB estimate.
+- Balance inversions for the balance lane (no retune in Lane G): Crecy
+  France 3/3, Bannockburn England 2/3, Hastings Saxon 3/3; Plevna/Vaslui
+  long tails (840/720s) with milling; missile/screen circling (Crecy 45
+  episodes one seed).
+- Artillery dense-wood/marsh reload penalty instead of unlimber refusal.
+- Visual cosmetics: marsh disc edges, hedge scrub ellipses, tree tips
+  through roofs (no building-footprint exclusion), straight river banks,
+  very rectangular parcels. Agincourt missing from Lane G contact sheet.
+- terrain-field.ts 1193 lines over the 1000 size-fail line (report-only).
 Stretch RULED OUT next iteration (explicit): forest/building fire spread,
 building garrisoning, ice crack risk, demolition, seasonal leaf simulation,
 vault animations, dynamic tracks/trampling, weather gameplay beyond existing
