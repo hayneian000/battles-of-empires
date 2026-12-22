@@ -110,3 +110,77 @@ test('all profiles finite over the battlefield grid', () => {
     console.log(`[heightmap ${id}] ${samples} samples, all finite`);
   }
 });
+
+// ---- Geography batch 2: shaped heights (groundH branch) + profiles ----
+// Medieval scenarios (bannockburn/crecy) live in src/medieval.ts, owned
+// elsewhere; their height profiles are pinned here, their feature/unit
+// geography is not editable from this branch.
+import { shapedHeight } from '../src/heightmap.ts';
+const shaped = (id, kind, x, z, zones = [], river = undefined) =>
+  shapedHeight(x, z, h(id, x, z), kind, zones, river);
+
+test('posada: gorge cross-section, ambushers high over a narrow floor', () => {
+  const road = shaped('posada', 'pass', 0, 0);
+  const floorEdge = shaped('posada', 'pass', 16, 0);
+  const rockpile = shaped('posada', 'pass', 46, 0);
+  const archer = shaped('posada', 'pass', 58, 0);
+  const edge = shaped('posada', 'pass', 220, 0);
+  console.log(`[heightmap posada] road=${road.toFixed(2)} floorEdge=${floorEdge.toFixed(2)} rockpile=${rockpile.toFixed(2)} archer=${archer.toFixed(2)} edge=${edge.toFixed(2)}`);
+  assert.ok(Math.abs(floorEdge - road) < 1, '32m flat floor');
+  assert.ok(archer - road >= 15 && archer - road <= 26,
+    `ambush bench ${archer - road}m over road (was ~7m)`);
+  assert.ok(rockpile - road >= 8 && rockpile - road <= 16, 'rockfall lip above road');
+  assert.ok(edge < 45, `map edge ${edge}m capped (was ~518m)`);
+  // Slope floor->bench is unclimbable-steep, not a valley side.
+  assert.ok((archer - floorEdge) / 42 > 0.35, 'gorge wall gradient');
+});
+
+test('sarmizegetusa: stepped terraces, summit does not dip behind south wall', () => {
+  const romans = shaped('sarmizegetusa', 'fortress', 0, 78);
+  const lower = shaped('sarmizegetusa', 'fortress', -30, -70);
+  const wall = shaped('sarmizegetusa', 'fortress', -30, -88);
+  const citadel = shaped('sarmizegetusa', 'fortress', -30, -118);
+  const northWall = shaped('sarmizegetusa', 'fortress', -30, -136);
+  const sanctuary = shaped('sarmizegetusa', 'fortress', 110, -108);
+  console.log(`[heightmap sarmizegetusa] romans=${romans.toFixed(2)} lower=${lower.toFixed(2)} wall=${wall.toFixed(2)} citadel=${citadel.toFixed(2)} northWall=${northWall.toFixed(2)} sanctuary=${sanctuary.toFixed(2)}`);
+  assert.ok(romans < lower && lower < wall, 'two terrace steps up');
+  assert.ok(citadel >= wall, 'citadel is the summit, no northward dip');
+  assert.ok(northWall >= wall - 0.5, 'north wall not in a hollow');
+  assert.ok(sanctuary >= citadel - 1, 'sanctuary terrace at citadel height');
+});
+
+test('targoviste: flat camp plain, foothill rise to the north', () => {
+  const river = [{ x1: 185, z1: 160, x2: 168, z2: 20, width: 12 },
+                 { x1: 168, z1: 20, x2: 178, z2: -120, width: 12 }];
+  const vlad = shaped('targoviste', 'camp', -60, -138);
+  const tent = shaped('targoviste', 'camp', 24, -55);
+  const centre = shaped('targoviste', 'camp', 0, 30);
+  const ialomita = shaped('targoviste', 'camp', 173, 20, [], river);
+  console.log(`[heightmap targoviste] vlad=${vlad.toFixed(2)} tent=${tent.toFixed(2)} centre=${centre.toFixed(2)} ialomita=${ialomita.toFixed(2)}`);
+  assert.ok(Math.abs(centre) < 1 && Math.abs(tent) < 1, 'camp on a plain, no invented knoll');
+  assert.ok(vlad > centre + 1.5, 'Vlad starts on the northern foothill rise');
+  assert.ok(ialomita < centre - 0.5, 'Ialomita carved below the plain');
+});
+
+test('crecy: gentle slope, west steeper than east, windmill highest', () => {
+  const men = h('crecy', 0, -52), bowW = h('crecy', -76, -44), bowE = h('crecy', 76, -44);
+  const edward = h('crecy', 0, -94), windmill = h('crecy', 0, -112);
+  const pits = h('crecy', 0, -18), valley = h('crecy', 0, 28), knights = h('crecy', 0, 76);
+  console.log(`[heightmap crecy] men=${men.toFixed(2)} bowW=${bowW.toFixed(2)} bowE=${bowE.toFixed(2)} edward=${edward.toFixed(2)} windmill=${windmill.toFixed(2)} pits=${pits.toFixed(2)} valley=${valley.toFixed(2)} knights=${knights.toFixed(2)}`);
+  assert.ok(windmill > edward && edward > men, 'windmill lookout above the front line');
+  assert.ok(bowW > bowE + 0.5, 'west/right wing higher and steeper than east/left');
+  assert.ok(men - knights >= 4 && men - knights <= 9,
+    `drop ${men - knights}m gentle (was ~12.6m)`);
+  assert.ok(valley < pits - 2, 'Vallee des Clercs dip in front of the position');
+});
+
+test('bannockburn: Scots terrace above the wet Carse, Bruce not in a dip', () => {
+  const schiltron = h('bannockburn', -28, -40), bruce = h('bannockburn', 0, -100);
+  const knights = h('bannockburn', 0, 34), foot = h('bannockburn', -78, 86);
+  const camp = h('bannockburn', 70, 128);
+  console.log(`[heightmap bannockburn] schiltron=${schiltron.toFixed(2)} bruce=${bruce.toFixed(2)} knights=${knights.toFixed(2)} foot=${foot.toFixed(2)} camp=${camp.toFixed(2)}`);
+  assert.ok(schiltron > knights + 2, 'gentle Scots downhill attack');
+  assert.ok(schiltron - knights < 6, 'terrace, not a hill assault');
+  assert.ok(bruce >= schiltron, 'Bruce behind his reserve, not below it');
+  assert.ok(camp < foot && foot < knights, 'English camp lowest, on the Carse');
+});

@@ -29,7 +29,7 @@ export function objectiveText(): string {
   if (G.scenario.id === 'targoviste')
     return `${base} Alarm ${Math.round(G.alarm)}%. Supplies burned: ${G.suppliesBurned}. ${G.sultanTentStruck ? 'Sultan\u2019s tent struck!' : ''}`;
   if (G.scenario.id === 'calugareni') {
-    const phases = ['Phase 1: check the crossing.', 'Phase 2: countercharge, then prepare to withdraw.', 'Phase 3: withdraw south in good order.'];
+    const phases = ['Phase 1: check the crossing.', 'Phase 2: countercharge, then prepare to withdraw.', 'Phase 3: withdraw north-west in good order.'];
     return `${base} ${phases[G.objectivePhase] || ''}`;
   }
   if (o.type === 'capture' || o.type === 'captureHold')
@@ -138,7 +138,7 @@ export function checkObjectives(dt: number) {
       }
       G.alarm = clamp(G.alarm + dt * (G.units.some(u => u.side==='a' && u.engaged) ? 1.25 : .07), 0, 100);
       const vlad = genA;
-      const vladOut = vlad && (vlad.state==='escaped' || vlad.z > 152);
+      const vladOut = vlad && (vlad.state==='escaped' || vlad.z < -152);
       const raidersLeft = A.fighting;
       if (genB?.generalDead) return endBattle('a', 'Mehmed is dead in his camp. Alternate history: Vlad missed him in 1462.');
       if (vlad && (vlad.state==='destroyed' || vlad.generalDead))

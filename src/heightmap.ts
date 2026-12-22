@@ -39,9 +39,12 @@ export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
   sarmizegetusa: { slopeZ: -0.01, hills: [[-140,-60,6,90],[140,-60,6,90]] },
   posada: { slopeZ: 0.01, hills: [] },
   rovine: { slopeZ: 0, hills: [[-150,0,2,80],[150,0,2,80]] },
-  targoviste: { slopeZ: 0.004, hills: [[-160,-120,3,90]] },
+  // Camp south of the capital on a flat foothill plain; ground rises
+  // gently north toward Targoviste/the hills Vlad raids from (batch 2).
+  targoviste: { slopeZ: -0.006, hills: [[-160,-120,3,90]] },
   vaslui: { slopeZ: -0.028, hills: [[-120,-40,4,80],[120,-40,4,80]] },
-  calugareni: { slopeZ: -0.014, hills: [[-140,-60,3,90],[140,-60,3,90]] },
+  // Billiard-flat floodplain: marsh and frontage, not elevation (batch 2).
+  calugareni: { slopeZ: -0.008, hills: [[-140,-60,2.2,90],[140,-60,2.2,90]] },
   plevna: { slopeZ: 0.014, hills: [[0,86,5,58],[-90,70,2.5,60],[90,70,2.5,60]] },
   siege: { slopeZ: -0.008, hills: [[-160,40,3,90],[160,40,3,90]] },
   // Senlac ridge (audit Hastings fixes): crest plateau at the shieldwall
@@ -64,8 +67,12 @@ export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
       riseWest: 4.6, riseEast: 7.4, riseZ: 104, riseSoft: 27,
     },
   },
-  bannockburn: { slopeZ: -0.024, hills: [[-80,-80,2.5,90],[120,90,-1.5,90]] },
-  crecy: { slopeZ: -0.03, hills: [[0,-58,2.4,95],[-150,60,2,80]] },
+  // Scots on the Dryfield/New Park terrace, English low on the wet
+  // Carse; gentle descent, not a hill assault (batch 2).
+  bannockburn: { slopeZ: -0.02, hills: [[-70,-75,2.6,90],[130,95,-1,90]] },
+  // Gentle slope (~1:12 west/right easing east/left), Vallee des Clercs
+  // dip in front, windmill knoll behind the line the highest ground.
+  crecy: { slopeZ: -0.028, hills: [[0,-58,2.2,95],[-95,-55,1.4,65],[0,28,-1,50],[0,-112,1.2,55]] },
   grunwald: { slopeZ: 0.004, hills: [[-160,-40,1.2,90],[160,40,1.2,90]] },
   agincourt: { slopeZ: 0.018, hills: [[0,72,1.8,85],[0,-82,1.1,85],[0,0,-1.1,62]] },
   test: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
@@ -74,6 +81,15 @@ export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t);
+};
+
+export function distToSegment(px: number, pz: number, x1: number, z1: number, x2: number, z2: number): number {
+  const dx = x2 - x1, dz = z2 - z1, L2 = dx * dx + dz * dz || 1;
+  const t = clamp01(((px - x1) * dx + (pz - z1) * dz) / L2);
+  return Math.hypot(px - (x1 + dx * t), pz - (z1 + dz * t));
+}
 
 // Exactly the profile branch of groundH: slope + micro-noise + gaussians
 // (+ optional ridge escarpment / opposing rise).
@@ -93,6 +109,50 @@ export function profileHeight(x: number, z: number, profile: HeightProfile): num
     const soft = lerp(r.softWest, r.softEast, t);
     h += crestH / (1 + Math.exp((z - breakZ) / soft));
     h += lerp(r.riseWest, r.riseEast, t) / (1 + Math.exp(-(z - r.riseZ) / r.riseSoft));
+  }
+  return h;
+}
+
+// Terrain-kind shaping layered on profileHeight: exactly the shaping
+// branch of groundH (terrain.ts), kept pure here so height/slope claims
+// are unit-testable in node. Geography batch 2 (audit fixes):
+// - pass (Posada): 32m flat floor, ambush benches ~19m over the road,
+//   height capped ~38m (was 76m floor, archers 7m up, 518m map edge).
+// - fortress (Sarmizegetusa): two stepped terraces, summit does not dip
+//   northward behind the south wall.
+// - camp (Targoviste): flat plain, gentle foothill rise only far north.
+// - marsh/valley/river: damp relief, marsh zones pulled to -0.7m.
+export interface ShapeZone { x: number; z: number; r: number; kind: string }
+export interface ShapeRiver { x1: number; z1: number; x2: number; z2: number; width: number }
+
+export function shapedHeight(
+  x: number, z: number, base: number, kind: string,
+  zones: ShapeZone[] = [], river?: ShapeRiver[],
+): number {
+  let h = base;
+  if (kind === 'pass') {
+    const side = Math.max(0, Math.abs(x) - 16);
+    const wall = Math.pow(side / 34, 2) * 14;
+    h = h * 0.25 + 38 * Math.tanh(wall / 38)
+      + Math.sin(z * 0.05 + Math.abs(x) * 0.04) * Math.min(3, side * 0.05);
+  } else if (kind === 'fortress') {
+    const t1 = smoothstep(-40, -70, z);  // lower terrace, +6m
+    const t2 = smoothstep(-70, -95, z);  // citadel terrace, +7m more
+    const t = Math.max(t1, t2);
+    h = h * (1 - t * 0.55) + t1 * 6 + t2 * 7;
+    h += smoothstep(120, 210, Math.abs(x)) * 9;
+  } else if (kind === 'marsh' || kind === 'valley' || kind === 'river') {
+    h *= 0.62;
+    for (const zn of zones) if (zn.kind === 'marsh') {
+      const d = Math.hypot(x - zn.x, z - zn.z);
+      if (d < zn.r) h = lerp(h, -0.7, (1 - d / zn.r) * 0.75);
+    }
+  } else if (kind === 'camp') {
+    h = h * 0.3 + smoothstep(-110, -160, z) * 2.5;
+  }
+  if (river) for (const r of river) {
+    const d = distToSegment(x, z, r.x1, r.z1, r.x2, r.z2);
+    if (d < r.width) h = lerp(h, -1.5, (1 - d / r.width) * 0.85);
   }
   return h;
 }

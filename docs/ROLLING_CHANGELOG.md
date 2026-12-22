@@ -46,3 +46,14 @@ screenshot, contact sheet completion (Crecy/Grunwald/Agincourt/test/siege
 starts missing - visual-QA agent died in VM restart; 40 before-shots saved).
 Balance re-check owed for Hastings relief + thinner lines. Ian device
 re-test is the release gate for mobile gestures.
+
+## Dec 22, 2026 - geography batch 2 (field battles; sieges deprioritized per Ian)
+Targoviste axis corrected (Vlad raids from north, exits north, Ialomita east,
+no palisade), Sarmizegetusa compact summit + sanctuary outside east gate +
+circumvallation, Vaslui decoy centre + Szekely + Birlad N-S, Calugareni
+Kiraly reserve/Singureni bridge/eastern ford, Posada gorge 32m floor/21m
+benches/both ends barricaded, Rovine valley-axis river + Serbian vassals,
+Crecy/Bannockburn height profiles. 79/79 tests, numeric height proof.
+Owed: Bannockburn river/axis + Crecy guns (medieval.ts owner), balance lane
+for added contingents, screenshot sweep. Melee collision/hand-to-hand is
+top priority lane in flight.
