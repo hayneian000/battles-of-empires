@@ -18,7 +18,8 @@ conflict source.
 | src/main.ts | integrator | frame loop + init wiring only (~80 lines). Nobody else edits. |
 | src/core.ts | integrator (contract) | shared state `G` + `GameState`, core types (Unit/Soldier/...), utils, trait mods. Adding a `G` field or changing a type = contract change. (Data merge/patches removed in phase 2 - see src/data/.) |
 | src/terrain.ts | terrain/geography | height profiles, groundH, zones (river/woods/marsh) |
-| src/terrain-field.ts | terrain/geography | terrain bake + query API (Lane A) |
+| src/terrain-field.ts | terrain/geography | terrain bake + query API (Lane A; Lane C woods + Lane D water/roads bake) |
+| src/woods.ts | terrain/geography | Lane C species/density data + pure woods math (cover/conceal/spotting/charge/speed, tree plan); type-only import from data/types |
 | src/heightmap.ts | terrain/geography | pure heightmap math (unit-tested, imports nothing) |
 | src/cinematic.ts | rendering/art | cinematic intro camera + sound design |
 | src/contracts/*.ts | integrator (contract) | typed event bus etc.; imports nothing, additive-only between batches |

@@ -101,7 +101,8 @@
                 "src/terrain.ts",
                 "src/terrain-field.ts",
                 "src/units.ts",
-                "src/walls.ts"
+                "src/walls.ts",
+                "src/woods.ts"
             ]
         },
         "tests": {

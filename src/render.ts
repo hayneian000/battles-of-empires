@@ -5,7 +5,7 @@ import { contactDepth, contactRank, contactRole, knockdownPitch, meleePoseFor } 
 import { G, angDiff, clamp, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { soldierRadius, riderlessHorse } from './movement';
-import { scene } from './scene';
+import { scene, treePlan } from './scene';
 import { WALL_H } from './sim';
 import { groundH } from './terrain';
 import { PHASE_GROUPS, aliveMen, formationSlots, poseFor, slotWorld, unitVisible, unitWidth } from './units';
@@ -770,7 +770,8 @@ export function renderMen() {
           dummy.rotation.set(Math.cos(t.fallDir)*t.fallT*1.45, t.rot, Math.sin(t.fallDir)*t.fallT*1.45);
           dummy.scale.setScalar(t.s); dummy.updateMatrix();
           trunkIM.setMatrixAt(i, dummy.matrix);
-          if (i%3!==0) pineIM.setMatrixAt(i, dummy.matrix); else leafIM.setMatrixAt(i, dummy.matrix);
+          // Lane C: species shape from the tree plan, not i%3.
+          if (treePlan[i]?.shape === 'pine') pineIM.setMatrixAt(i, dummy.matrix); else leafIM.setMatrixAt(i, dummy.matrix);
         }
       });
       if (dirty) { trunkIM.instanceMatrix.needsUpdate = true; pineIM.instanceMatrix.needsUpdate = true; leafIM.instanceMatrix.needsUpdate = true; }

@@ -7,7 +7,8 @@ import { emitToast } from './contracts/events';
 import { haltUnit } from './orders';
 import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';
 import { WALL_H } from './sim';
-import { distToSegment, groundH, inRiver, inWoods, zoneAt } from './terrain';
+import { canopyAt, distToSegment, groundH, inRiver, zoneAt } from './terrain';
+import { rectDepth, woodsSpeedFactor } from './woods';
 import { aliveMen, formationSlots, slotWorld, unitVisible, unitWidth } from './units';
 import { segmentAt } from './walls';
 import * as THREE from 'three';
@@ -21,7 +22,11 @@ export function terrainSpeedFactor(u: Unit, x: number, z: number): number {
   if (zoneAt(x,z,'mud')) f *= u.def.mounted ? .35 : .55;
   if (zoneAt(x,z,'marsh')) f *= u.def.mounted ? .42 : .62;
   if (onRoad(x,z) && !zoneAt(x,z,'mud') && !zoneAt(x,z,'marsh')) f *= 1.18;
-  if (inWoods(x,z)) f *= u.def.mounted ? .58 : .74;
+  // Lane C canopy gradient (was flat .74/.58 anywhere in a woods
+  // rect): edge ~full speed, deep oak ~.70 foot / .53 mounted,
+  // orchard ~.87/.79; artillery capped .45 in real canopy.
+  f *= woodsSpeedFactor(canopyAt(x, z),
+    { mounted: !!u.def.mounted, artillery: !!u.def.artillery });
   if (inRiver(x,z)) f *= .4;
   if (zoneAt(x,z,'rough')) f *= .66;
   for (const ft of G.features) {
@@ -1196,9 +1201,14 @@ export function updateUnitMovement(u: Unit, dt: number) {
   u.x = clamp(u.x, -232, 232); u.z = clamp(u.z, -172, 172);
   const nearBlocking = G.features.some(f => !f.destroyed && BLOCKING.has(f.def.kind) &&
     Math.abs(u.x-f.def.x) < f.def.w/2 + 26 && Math.abs(u.z-f.def.z) < f.def.d/2 + 26);
+  // Rotated woods rects honoured (Lane C report item 2): signed
+  // rectDepth, not the axis-aligned box - a rotated wood's corners
+  // reach past w/2+24, and its trees there still need trunk
+  // collision. rectDepth outside a corner overstates closeness
+  // (min-axis, not Euclidean), which only costs a few hash probes.
   const nearTrees = G.scenario.zones.some(zn => zn.kind==='woods' &&
       Math.hypot(u.x-zn.x, u.z-zn.z) < zn.r + 24) ||
-    G.features.some(f => f.def.kind==='woods' && Math.abs(u.x-f.def.x) < f.def.w/2+24 && Math.abs(u.z-f.def.z) < f.def.d/2+24);
+    G.features.some(f => f.def.kind==='woods' && rectDepth(f.def, u.x, u.z) > -24);
   // on-wall centre sits inside the wall rect on purpose; collision would
   // eject it to rect edge + 2.2, dragging the whole formation off the walk
   if (nearBlocking && !onWalk(u)) resolveFeatureCollision(u, 2.2, true, false);

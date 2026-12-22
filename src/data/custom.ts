@@ -84,12 +84,12 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
     signature:'Line volleys, square vs cavalry, round shot and canister, morale and routing.',
     aiNotes:'Classic 1700s AI: guns open, line advances to volley range, cavalry seeks flanks.',
     features:[
-      {kind:'woods',x:-158,z:-10,w:80,d:110},{kind:'woods',x:160,z:6,w:78,d:104},
+      {kind:'woods',x:-158,z:-10,w:80,d:110},{kind:'woods',x:160,z:6,w:78,d:104,woods:{species:'orchard'}}, // farm orchard by the buildings (Lane C)
       {kind:'building',x:88,z:-34,w:24,d:16,label:'Farm'},{kind:'building',x:112,z:-20,w:17,d:12},
       {kind:'fence',x:-44,z:6,w:70,d:2},{kind:'fence',x:38,z:-8,w:60,d:2},
       {kind:'wall',x:-96,z:34,w:52,d:3,label:'Stone wall'},
     ],
-    zones:[{x:-158,z:-10,r:48,kind:'woods'},{x:160,z:6,r:46,kind:'woods'}],
+    zones:[{x:-158,z:-10,r:48,kind:'woods'},{x:160,z:6,r:46,kind:'woods',woods:{species:'orchard'}}],
     // Lane D: deep river variant, ford where the road crosses.
     river: terrain===2 ? [
       {x1:-220,z1:4,x2:-140,z2:0,width:10,width2:12,depth:1.3,depth2:1.5,current:0.35}, {x1:-140,z1:0,x2:-60,z2:3,width:12,width2:11,depth:1.5,depth2:1.4,current:0.35},

@@ -10,6 +10,7 @@ import { updateRotateHint } from './hud';
 import { type Feature, type Side } from './data/types';
 import { WALL_H } from './sim';
 import { distToSegment, groundH, inWoods, terrainField, zoneAt } from './terrain';
+import { planTrees, type PlannedTree } from './woods';
 import * as THREE from 'three';
 
 // ============================================================ three setup
@@ -683,22 +684,22 @@ export function buildFeature(f: Feature): FeatureRT {
            destroyed: false, burned: false };
 }
 
+/** Species/shape per G.trees index (Lane C): render.ts falling-tree
+ *  update and combat.ts trunk colliders read this instead of the old
+ *  i%3 pine/leaf guess. Parallel to G.trees, rebuilt in buildTrees. */
+export let treePlan: PlannedTree[] = [];
+
 export function buildTrees(group: THREE.Group) {
-  G.trees = [];
-  const r = mulberry32(2024);
-  for (const f of G.scenario.features) if (f.kind === 'woods') {
-    const n = Math.floor(f.w * f.d / 150);
-    for (let i = 0; i < n; i++) {
-      const x = f.x + (r()-.5) * f.w, z = f.z + (r()-.5) * f.d;
-      G.trees.push({ x, z, s: .52 + r()*.5, rot: r()*Math.PI*2, fallT: 0, fallDir: 0 });
-    }
-  }
-  for (const zn of G.scenario.zones) if (zn.kind === 'woods' && !G.scenario.features.some(f => f.kind==='woods' && Math.abs(f.x-zn.x)<8 && Math.abs(f.z-zn.z)<8)) {
-    for (let i = 0; i < 26; i++) {
-      const a = r()*Math.PI*2, d = Math.sqrt(r())*zn.r;
-      G.trees.push({ x: zn.x+Math.cos(a)*d, z: zn.z+Math.sin(a)*d, s: .52+r()*.48, rot: r()*6, fallT: 0, fallDir: 0 });
-    }
-  }
+  // Lane C (spec s3.2): placement is planned in woods.ts from species
+  // data - density by species (coppice stools pack, orchard rows
+  // space), edge rows denser, rotated rects honoured, undergrowth
+  // scrub instanced under the canopy. Visual density = the canopy
+  // density the bake charges for.
+  const plan = planTrees(G.scenario.features, G.scenario.zones, G.scenario.id);
+  treePlan = plan.trees;
+  G.trees = plan.trees.map(t => ({
+    x: t.x, z: t.z, s: t.s, rot: t.rot, fallT: 0, fallDir: 0,
+  }));
   G.treeGrid = new Map();
   for (const t of G.trees) {
     const k = Math.floor(t.x/4) + ',' + Math.floor(t.z/4);
@@ -725,18 +726,52 @@ export function buildTrees(group: THREE.Group) {
   trunkIM.castShadow = pineIM.castShadow = leafIM.castShadow = true;
   trunkIM.name = 'treeTrunks'; pineIM.name = 'treePines'; leafIM.name = 'treeLeafs';
   const dummy = new THREE.Object3D(); const col = new THREE.Color();
-  G.trees.forEach((t, i) => {
+  const field = terrainField();
+  const zero = new THREE.Matrix4().makeScale(0,0,0);
+  plan.trees.forEach((t, i) => {
     const y = groundH(t.x, t.z);
-    dummy.position.set(t.x, y, t.z); dummy.rotation.set(0, t.rot, 0); dummy.scale.setScalar(t.s);
+    // Lean downhill on slopes (spec s3.2), capped so trunks stay trees.
+    const g = field.gradientAt(t.x, t.z);
+    const lean = Math.min(0.12, Math.hypot(g.gx, g.gz) * 0.3);
+    const la = Math.atan2(-g.gx, g.gz); // descent heading
+    dummy.position.set(t.x, y, t.z);
+    dummy.rotation.set(Math.cos(la) * lean, t.rot, Math.sin(la) * lean);
+    // Species proportions on the shared meshes: pine tall/narrow,
+    // coppice/orchard low and wide, poplar tall/thin.
+    const wide = t.species === 'pine' ? 0.82 : t.species === 'poplar' ? 0.62
+      : t.species === 'coppice' ? 1.55 : t.species === 'orchard' ? 1.3 : 1.12;
+    const tall = t.species === 'pine' ? 1.18 : t.species === 'poplar' ? 1.3
+      : t.species === 'coppice' ? 0.85 : t.species === 'orchard' ? 0.85 : 1;
+    dummy.scale.set(t.s * wide, t.s * tall, t.s * wide);
     dummy.updateMatrix();
     trunkIM.setMatrixAt(i, dummy.matrix);
-    const pine = (i % 3 !== 0);
-    pineIM.setMatrixAt(i, pine ? dummy.matrix : new THREE.Matrix4().makeScale(0,0,0));
-    leafIM.setMatrixAt(i, pine ? new THREE.Matrix4().makeScale(0,0,0) : dummy.matrix);
-    col.setHSL(.29 + r()*.05, .36, .3 + r()*.13);
+    pineIM.setMatrixAt(i, t.shape === 'pine' ? dummy.matrix : zero);
+    leafIM.setMatrixAt(i, t.shape === 'pine' ? zero : dummy.matrix);
+    col.setHSL(t.hue, t.sat, t.light);
     pineIM.setColorAt(i, col); leafIM.setColorAt(i, col);
   });
   group.add(trunkIM, pineIM, leafIM);
+  // Undergrowth: instanced scrub blobs, no shadow casting (perf),
+  // count/habit from species (coppice thick, orchard bare).
+  const scrubCount = Math.max(1, plan.scrub.length);
+  const scrubGeo = new THREE.IcosahedronGeometry(0.85, 0);
+  scrubGeo.scale(1, 0.55, 1); scrubGeo.translate(0, 0.42, 0);
+  const scrubIM = new THREE.InstancedMesh(scrubGeo,
+    new THREE.MeshStandardMaterial({ color: 0x4a6238, roughness: 1, flatShading: true }),
+    scrubCount);
+  scrubIM.name = 'treeUndergrowth';
+  scrubIM.receiveShadow = true;
+  plan.scrub.forEach((b, i) => {
+    dummy.position.set(b.x, groundH(b.x, b.z), b.z);
+    dummy.rotation.set(0, b.rot, 0);
+    dummy.scale.setScalar(b.s);
+    dummy.updateMatrix();
+    scrubIM.setMatrixAt(i, dummy.matrix);
+    col.setHSL(b.hue, 0.42, 0.24 + (i % 7) * 0.012);
+    scrubIM.setColorAt(i, col);
+  });
+  if (!plan.scrub.length) scrubIM.setMatrixAt(0, zero);
+  group.add(scrubIM);
 }
 
 // ---- instanced soldier parts ----

@@ -38,12 +38,29 @@ export interface UnitSpawn {
 
 export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply';
 
+// Lane C woods authoring (spec s3.2). The spec type lives here with the
+// other authoring types so data/ imports nothing; src/woods.ts (sim)
+// holds the species numbers and re-exports these types. All optional:
+// absent species falls back to the scenario default (woods.ts
+// SCENARIO_SPECIES, injected at bake in terrain.ts), density is a
+// multiplier on species density (0.3 sparse .. 1.6 dense), undergrowth
+// overrides the species default (0..1).
+export type WoodsSpecies = 'pine'|'oak'|'beech'|'coppice'|'orchard'|'poplar';
+export interface WoodsSpec {
+  species?: WoodsSpecies;
+  density?: number;
+  undergrowth?: number;
+}
+
 export interface Feature {
   kind: FeatureKind; x: number; z: number; w: number; d: number; rot?: number; label?: string; tag?: string;
   // Lane D bridge data (spec s3.3): men abreast the deck carries,
   // deck height above water, hit points. `ford: true` = bridge-kind
   // feature that is really a ford sill (Bannockburn), no deck raised.
   capacity?: number; deckH?: number; hp?: number; ford?: boolean;
+  // Lane C woods only: species/density/undergrowth; absent = scenario
+  // default species.
+  woods?: WoodsSpec;
 }
 
 export interface Zone {
@@ -52,6 +69,11 @@ export interface Zone {
   // across `falloff` metres, peak `wetness` at the core). x/z/r stay
   // the legacy circle zoneAt consumers read.
   points?: [number, number][]; wetness?: number; falloff?: number;
+  // Lane C woods only: species/density/undergrowth. Author the same
+  // spec as the matching woods feature - the bake takes the max canopy
+  // of zone + feature, so a default-species zone would override an
+  // authored orchard/coppice feature.
+  woods?: WoodsSpec;
 }
 
 // Lane D water/roads data (spec s3.3/s3.4), baked by terrain-field.ts:

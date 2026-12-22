@@ -9,10 +9,11 @@ import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { emitSound, emitToast } from './contracts/events';
 import { unitContactInfo } from './movement';
-import { MAT, box } from './scene';
+import { MAT, box, treePlan } from './scene';
 import { WALL_H } from './sim';
-import { distToSegment, groundH, inRiver, inWoods, zoneAt } from './terrain';
-import { aliveMen, formationSlots, isConcealed, unitWidth, visibilityRange } from './units';
+import { canopyAt, distToSegment, groundH, inRiver, terrainField, zoneAt } from './terrain';
+import { woodsChargeFactor, woodsMissileBlock } from './woods';
+import { aliveMen, formationSlots, isConcealed, spottingRangeFor, unitWidth, visibilityRange } from './units';
 import * as THREE from 'three';
 
 // ---- physics world ----
@@ -49,11 +50,13 @@ export function buildPhysics() {
     G.rapierWorld.createCollider(
       G.RAPIER.ColliderDesc.cuboid(Math.max(.4,f.w/2), h/2, Math.max(.4,f.d/2)).setRestitution(.35).setFriction(.7), body);
   }
-  // tree trunk colliders (subset for perf)
+  // tree trunk colliders (subset for perf; radius by species, Lane C:
+  // oak .35 stops round shot, coppice stems .16 mostly do not)
   G.trees.forEach((t, i) => {
     if (i % 3 !== 0) return;
     const body = G.rapierWorld!.createRigidBody(G.RAPIER.RigidBodyDesc.fixed().setTranslation(t.x, groundH(t.x,t.z)+2.5, t.z));
-    G.rapierWorld!.createCollider(G.RAPIER.ColliderDesc.cylinder(2.5,.32).setRestitution(.3), body);
+    G.rapierWorld!.createCollider(
+      G.RAPIER.ColliderDesc.cylinder(2.5, treePlan[i]?.trunkR ?? .32).setRestitution(.3), body);
   });
 }
 
@@ -94,7 +97,19 @@ export function setFormation(u: Unit, f: string) {
   u.slotsKey = '';
 }
 
-export function coverFor(target: Unit, fromX: number, fromZ: number): number {
+export interface CoverDetail {
+  /** Total cover 0..1 (max of other cover and woods cover, as before). */
+  cover: number;
+  /** Cover from works/formation/surface only (arcing fire partly over it). */
+  otherCover: number;
+  /** Woods cover from the canopy-depth integral (Lane C gradient:
+   *  edge ~0.15-0.25, deep ~0.6; replaces the old flat 0.38). */
+  woodsCover: number;
+  /** Raw canopy-depth integral 0..1 along the shot line. */
+  canopyDepth: number;
+}
+
+export function coverDetailFor(target: Unit, fromX: number, fromZ: number): CoverDetail {
   let cover = 0;
   const mx = (target.x+fromX)/2, mz = (target.z+fromZ)/2;
   for (const f of G.features) {
@@ -112,9 +127,8 @@ export function coverFor(target: Unit, fromX: number, fromZ: number): number {
     else if (d.kind === 'trench' || d.kind === 'redoubt') cover = Math.max(cover, nearTarget ? .68 : .25);
     else if (d.kind === 'fence' || d.kind === 'stakes') cover = Math.max(cover, .34);
     else if (d.kind === 'tent' || d.kind === 'supply') cover = Math.max(cover, .3);
-    else if (d.kind === 'woods') cover = Math.max(cover, .38);
+    // woods: no flat feature cover - canopy integral below (Lane C)
   }
-  if (inWoods(target.x, target.z)) cover = Math.max(cover, .38);
   if (zoneAt(target.x, target.z, 'marsh')) cover = Math.max(cover, .1);
   if (zoneAt(target.x, target.z, 'mud')) cover = Math.max(cover, .05);
   // frontal shield formations
@@ -128,7 +142,19 @@ export function coverFor(target: Unit, fromX: number, fromZ: number): number {
     if (!shooterUnit?.onWall && frontal) cover = Math.max(cover, .55); // parapet only vs fire from below/front
   }
   if (effectiveFormation(target) === 'square') cover = Math.min(cover, .08); // dense target
-  return cover;
+  // Woods cover depth gradient (spec s3.2): integral of canopy along
+  // the shot line, shooter-end 6m exempt, so edge != deep and a shot
+  // through a wood to a target beyond it is covered too.
+  const canopyDepth = terrainField().canopyDepth(target.x, target.z, fromX, fromZ);
+  const woodsCover = woodsMissileBlock(canopyDepth, 0);
+  return {
+    cover: Math.max(cover, woodsCover),
+    otherCover: cover, woodsCover, canopyDepth,
+  };
+}
+
+export function coverFor(target: Unit, fromX: number, fromZ: number): number {
+  return coverDetailFor(target, fromX, fromZ).cover;
 }
 
 export function hasLOS(x1:number,z1:number,x2:number,z2:number): boolean {
@@ -142,6 +168,12 @@ export function hasLOS(x1:number,z1:number,x2:number,z2:number): boolean {
     if ((f.def.kind==='building'||f.def.kind==='tower') &&
         distToSegment(f.def.x, f.def.z, x1, z1, x2, z2) < Math.max(f.def.w,f.def.d)*.42) return false;
   }
+  // Canopy LOS block (Lane C, spec s3.2): dense canopy stops eye-level
+  // sight, 6m exempt at both ends so a wood-edge unit sees out and is
+  // seen, while deep wood (>~12m in) cannot be flat-fire targeted
+  // from outside. Height/cover stay on the tolerant rule above -
+  // full exposure LOS is Lane F.
+  if (terrainField().losBlocker(x1, z1, x2, z2)?.kind === 'canopy') return false;
   return true;
 }
 
@@ -151,7 +183,7 @@ export function nearestEnemy(u: Unit, maxDist: number, visibleOnly = true): Unit
     if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
     if (visibleOnly && e.hidden && !e.revealed) continue;
     const d = Math.hypot(e.x-u.x, e.z-u.z);
-    if (visibleOnly && d > 55 && isConcealed(e)) continue;
+    if (visibleOnly && isConcealed(e) && d > spottingRangeFor(e)) continue;
     if (d < bd) { bd = d; best = e; }
   }
   return best;
@@ -192,7 +224,12 @@ export function fireVolley(u: Unit, target: Unit) {
   }
   if (!targetsAll.length) return;
   const manTargets = targetsAll.map(m => ({ x: m.x, y: m.y, z: m.z, alive: true }));
-  const cover = coverFor(target, u.x, u.z);
+  const coverDetail = coverDetailFor(target, u.x, u.z);
+  // Arcing fire partly over works/formation cover, but canopy blocks
+  // arrows falling through crowns (Lane C): combine as independent
+  // absorbers instead of discounting the whole cover by arc.
+  const cover = 1 - (1 - coverDetail.otherCover * (w.arc > .6 ? .45 : 1))
+    * (1 - woodsMissileBlock(coverDetail.canopyDepth, w.arc));
   const range = Math.hypot(u.x-target.x, u.z-target.z);
   let quality = u.def.quality / w.sigma * (traitMods(u.side).missileQuality || 1);
   if (G.smokeBank) quality *= clamp(1 - G.smokeBank.densityAt(new THREE.Vector3((u.x+target.x)/2, groundH(u.x,u.z)+2, (u.z+target.z)/2), G.battleTime) * .16, .55, 1);
@@ -213,7 +250,7 @@ export function fireVolley(u: Unit, target: Unit) {
   for (let s = 0; s < nShoot; s++) {
     const shooter = shooters[Math.floor(s * shooters.length / nShoot)];
     if (w.smoke > 0 && G.rng() < .07) continue; // misfire
-    if (cover > 0 && G.rng() < cover * (w.arc > .6 ? .45 : 1)) continue; // cover absorbs (arcing fire partly over it)
+    if (cover > 0 && G.rng() < cover) continue; // cover absorbs (arc split above)
     const aim = targetsAll[Math.floor(G.rng()*targetsAll.length)];
     const idx = resolveMusketShot(shooter.x, shooter.y+1.45, shooter.z,
       aim.x, aim.y+1.02, aim.z, manTargets, quality, u.fatigue, G.rng);
@@ -510,6 +547,7 @@ export function updateFire(u: Unit, dt: number) {
       if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
       if (e.hidden && !e.revealed) continue;
       const d = Math.hypot(e.x - u.x, e.z - u.z);
+      if (isConcealed(e) && d > spottingRangeFor(e)) continue;
       if (d > w.range * .92 || d >= bestD) continue;
       const face = squareFaceIndex(Math.atan2(e.x - u.x, -(e.z - u.z)), u.facing);
       if (faces[face] > 0) continue;
@@ -533,6 +571,7 @@ export function updateFire(u: Unit, dt: number) {
       for (const e of G.units) {
         if (e.side===u.side || e.state==='destroyed' || e.state==='escaped' || (e.hidden&&!e.revealed)) continue;
         const d = Math.hypot(e.x-u.x, e.z-u.z);
+        if (isConcealed(e) && d > spottingRangeFor(e)) continue;
         if (d > art.range || d < 26) continue;
         const score = aliveMen(e) / (1 + d/160) * (e.formation==='square' ? 1.5 : 1);
         if (score > bestScore) { bestScore = score; target = e; }
@@ -712,7 +751,11 @@ export function updateMeleeAndCharges(dt: number) {
       }
       const ang = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
       const flank = ang > 1.25;
-      const inWoodsOrMarsh = inWoods(def.x,def.z) || zoneAt(def.x,def.z,'marsh') || inWoods(cav.x,cav.z) || zoneAt(cav.x,cav.z,'marsh');
+      const inMarsh = zoneAt(def.x,def.z,'marsh') || zoneAt(cav.x,cav.z,'marsh');
+      // Charge through canopy graded by density (Lane C): deep oak
+      // 0.45 (old flat factor), edge 0.87, orchard 0.75.
+      const chargeGround = inMarsh ? .45
+        : woodsChargeFactor(Math.max(canopyAt(def.x,def.z), canopyAt(cav.x,cav.z)));
       // braced spears: stationary spear infantry facing the charge
       const bracedSpears = !def.def.mounted && def.def.weapon==='spear' && ang < .7 && (def.speedNow < .55 || effectiveFormation(def)==='schiltron');
       // stakes in front of defender
@@ -732,7 +775,7 @@ export function updateMeleeAndCharges(dt: number) {
       const squareLike = isSquareLike(def);
       const track = chargeTracks.get(cav);
       const impact = chargeImpact({
-        cavMen: aliveMen(cav), speed: cav.speedNow * (inWoodsOrMarsh ? .45 : 1) * chargeScale,
+        cavMen: aliveMen(cav), speed: cav.speedNow * chargeGround * chargeScale,
         defenderMen: aliveMen(def),
         square: effectiveFormation(def)==='square' || effectiveFormation(def)==='shieldwall' || effectiveFormation(def)==='schiltron',
         flank, volleyAtPointBlank: G.battleTime - def.lastFiredAt < 5,

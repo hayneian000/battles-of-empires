@@ -1,4 +1,5 @@
 // terrain-field.ts - Terrain parity Lane A keystone + Lane D water/roads
+// + Lane C woods canopy/concealment bake.
 // (TERRAIN_PARITY_SPEC s2.1, s3.1, s3.3, s3.4, s3.5, s6, s7). Lane D:
 // river meander/width/depth per vertex, ford/wade/deep classes, banks,
 // water level following terrain, marsh polygon wetness gradient, road
@@ -46,8 +47,17 @@ export const MOVE_CLASSES: readonly MoveClass[] =
 /** moveCost sentinel for cells a class cannot enter (deep water, walls). */
 export const IMPASSABLE = Infinity;
 
+/** Woods authoring (Lane C, spec s3.2): species/density/undergrowth.
+ *  Structural twin of data/types WoodsSpec - this file stays import-free
+ *  for node --test, so the species numbers are duplicated in
+ *  WOODS_BAKE_TABLE below; tests/woods.test.mjs pins them in sync. */
+export interface BakeWoodsSpec {
+  species?: string; density?: number; undergrowth?: number;
+}
 export interface BakeZone {
   x: number; z: number; r: number; kind: string;
+  /** Lane C woods species/density (kind 'woods' only). */
+  woods?: BakeWoodsSpec;
   /** Lane D marsh/mud polygon (bake only; x/z/r stay the legacy zone
    *  circle for zoneAt consumers). Wetness fades across `falloff`. */
   points?: [number, number][];
@@ -85,6 +95,8 @@ export interface BakeRoadSeg {
 }
 export interface BakeFeature {
   kind: string; x: number; z: number; w: number; d: number; rot?: number;
+  /** Lane C woods species/density (kind 'woods' only). */
+  woods?: BakeWoodsSpec;
   /** Bridge only: men abreast the deck carries (capacity bottleneck
    *  cost); absent = wide legacy deck, no bottleneck. */
   capacity?: number;
@@ -515,6 +527,27 @@ export class TerrainField {
     return this.losBlocker(ax, az, bx, bz, eyeH, targetH, opts) === null;
   }
 
+  /** Canopy-depth integral along the shot line (fx,fz)->(tx,tz),
+   *  capped at 30m of canopy (spec s3.2), 0..1. The first 6m at the
+   *  shooter end are exempt (wood-edge rule, as losClear): an edge
+   *  unit shoots out unpenalised, a deep-wood shooter is blinded by
+   *  his own trees, and a deep target is covered by the integral
+   *  over the last stretch. Cover = .15 + .45*depth (woods.ts). */
+  canopyDepth(tx: number, tz: number, fx: number, fz: number): number {
+    const dist = Math.hypot(tx - fx, tz - fz);
+    if (dist < 1e-6) return 0;
+    let integral = 0;
+    const step = this.cell;
+    // Midpoint sampling incl. the final partial segment, so a target
+    // 2m inside the edge still gets its edge cover (not step-aligned 0).
+    for (let d = Math.max(step, 6); d < dist; d += step) {
+      const seg = Math.min(step, dist - d);
+      const t = (d + seg / 2) / dist;
+      integral += this.canopyAt(fx + (tx - fx) * t, fz + (tz - fz) * t) * seg;
+    }
+    return clamp01(integral / 30);
+  }
+
   /** Exposure of a target to flat fire from a shooter (spec s3.5):
    *  clear fraction over the sampled rank line (frontage x 3 heights,
    *  so hull-down behind a crest is a gradient, not binary) times
@@ -545,15 +578,7 @@ export class TerrainField {
       }
     }
     const clearFrac = clear / total;
-    // Canopy depth integral along the shot line, capped at 30m (s3.2).
-    const dist = Math.hypot(tx - fx, tz - fz);
-    let integral = 0;
-    const step = this.cell;
-    for (let d = step; d < dist; d += step) {
-      const t = d / dist;
-      integral += this.canopyAt(fx + (tx - fx) * t, fz + (tz - fz) * t) * step;
-    }
-    const canopyDepth = clamp01(integral / 30);
+    const canopyDepth = this.canopyDepth(tx, tz, fx, fz);
     const canopyCover = canopyDepth > 0 ? 0.15 + 0.45 * canopyDepth : 0;
     const surf = this.surfaceAt(tx, tz);
     const surfaceCover = surf === Surface.Marsh ? 0.10
@@ -567,6 +592,29 @@ export class TerrainField {
            opts: ExposureOptions = {}): number {
     return this.exposureDetail(tx, tz, fx, fz, opts).exposure;
   }
+}
+
+// ------------------------------------------------- woods species (Lane C)
+// Duplicated from woods.ts SPECIES (canopyPeak / concealMul /
+// undergrowth only - the bake needs nothing else). Keep in sync;
+// tests/woods.test.mjs bakes every species and checks the peaks.
+const WOODS_BAKE_TABLE: Record<string, [number, number, number]> = {
+  pine: [0.90, 1.00, 0.30], oak: [0.85, 1.00, 0.55],
+  beech: [0.80, 0.95, 0.35], coppice: [0.62, 1.40, 0.90],
+  orchard: [0.38, 0.55, 0.15], poplar: [0.55, 0.70, 0.40],
+};
+/** Effective canopy peak + deep concealment for a woods spec.
+ *  Absent spec = oak at density 1, but with the pre-Lane-C peak
+ *  0.85 / conceal 0.81 preserved exactly (oak row). */
+function woodsBake(spec?: BakeWoodsSpec): { peak: number; conceal: number } {
+  const [peak0, concealMul, under0] =
+    WOODS_BAKE_TABLE[spec?.species ?? 'oak'] ?? WOODS_BAKE_TABLE.oak;
+  const density = clamp(spec?.density ?? 1, 0.3, 1.6);
+  const undergrowth = clamp01(spec?.undergrowth ?? under0);
+  const peak = clamp(peak0 * density, 0.05, 0.97);
+  const conceal = clamp01(
+    peak * 0.95 * concealMul * Math.sqrt(density) + undergrowth * 0.12);
+  return { peak, conceal };
 }
 
 // ----------------------------------------------------------------- bake
@@ -763,6 +811,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   const macro = new Float32Array(n);
   const surface = new Uint8Array(n);
   const canopy = new Float32Array(n);
+  const woodsConceal = new Float32Array(n);
   const coverHeight = new Float32Array(n);
   const suppress = new Float32Array(n); // 1 = no micro-relief here
   const blocking = new Uint8Array(n);
@@ -805,7 +854,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       const i = iz * nx + ix;
       macro[i] = input.heightAt(x, z);
       let surf: SurfaceId = winter ? Surface.Snow : Surface.Grass;
-      let can = 0, cover = 0, supp = 0, block = 0, cross = 1;
+      let can = 0, wcon = 0, cover = 0, supp = 0, block = 0, cross = 1;
       let wetF = 0, wetPk = 0;
 
       for (const zn of activeZones) {
@@ -839,7 +888,14 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         if (zdx * zdx + zdz * zdz >= zn.r * zn.r) continue;
         const d = Math.sqrt(zdx * zdx + zdz * zdz);
         if (zn.kind === 'woods') {
-          can = Math.max(can, clamp01((zn.r - d) / 8) * 0.85);
+          // Lane C gradient: canopy (cover) ramps over 8m of depth,
+          // concealment over 4m - step in and you are hidden before
+          // you are protected; the edge keeps LOS out (losClear).
+          // (marsh/mud zones are handled by the Lane D branch above.)
+          const wb = woodsBake(zn.woods);
+          const depth = zn.r - d;
+          can = Math.max(can, clamp01(depth / 8) * wb.peak);
+          wcon = Math.max(wcon, clamp01(depth / 4) * wb.conceal);
         } else if (zn.kind === 'rough') surf = Surface.Scree;
         else if (zn.kind === 'stream') surf = Surface.ShallowWater;
       }
@@ -947,7 +1003,11 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         if (fdx * fdx + fdz * fdz > fr * fr) continue;
         const edge = inFeature(f, x, z);
         if (f.kind === 'woods') {
-          if (edge > -8) can = Math.max(can, clamp01(edge / 8) * 0.85);
+          if (edge > -8) {
+            const wb = woodsBake(f.woods);
+            can = Math.max(can, clamp01(edge / 8) * wb.peak);
+            wcon = Math.max(wcon, clamp01(edge / 4) * wb.conceal);
+          }
           continue;
         }
         if (f.kind === 'bridge') {
@@ -984,7 +1044,8 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         if (f.kind === 'trench' || f.kind === 'redoubt') { cross = Math.max(cross, 1.6); supp = 1; }
         if (f.kind === 'building' || f.kind === 'wall' || f.kind === 'tower') supp = 1;
       }
-      surface[i] = surf; canopy[i] = can; coverHeight[i] = cover;
+      surface[i] = surf; canopy[i] = can; woodsConceal[i] = wcon;
+      coverHeight[i] = cover;
       suppress[i] = supp; blocking[i] = block; crossing[i] = cross;
       wetFactor[i] = wetF; wetPeak[i] = wetPk;
     }
@@ -1083,7 +1144,9 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         wet = ROAD_CLASS_BY_ID[roadClassId[i]] === 'causeway' ? 0.3 : 0.15;
       if (surf === Surface.BridgeDeck) wet = 0.1;
       wetness[i] = clamp01(wet + rainWet);
-      conceal[i] = clamp01(Math.max(canopy[i] * 0.95,
+      // Lane C woods concealment (species/undergrowth, 4m ramp) vs
+      // Lane D marsh reeds graded by wetness - whichever hides more.
+      conceal[i] = clamp01(Math.max(woodsConceal[i],
         surf === Surface.Marsh ? 0.3 * Math.max(wetFactor[i], 0.35) : 0));
       // Scalar steepness penalty; directional grade is slopeAlong's job
       // (Lane E/F add it per heading - a scalar cannot encode uphill).

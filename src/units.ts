@@ -10,7 +10,8 @@ import { ZERO_MAT } from './render';
 import { type Side } from './data/types';
 import { buildBanner, buildGun } from './scene';
 import { WALL_H } from './sim';
-import { groundH, inWoods } from './terrain';
+import { concealAt, groundH, inWoods } from './terrain';
+import { spottingRange } from './woods';
 import * as THREE from 'three';
 
 export function aliveMen(u: Unit): number { let n = 0; for (const m of u.men) if (m.alive) n++; return n; }
@@ -18,18 +19,31 @@ export function aliveMen(u: Unit): number { let n = 0; for (const m of u.men) if
 export function isPlayer(u: Unit): boolean { return !G.aiVsAi && u.side === G.playerSide; }
 
 export function isConcealed(u: Unit): boolean {
-  // dynamic woods concealment: still, silent troops in woods are hidden
-  // beyond 55m until they move fast, shoot, or fight
-  return inWoods(u.x, u.z) && u.speedNow < 1.2 && !u.engaged &&
+  // Dynamic woods concealment (Lane C gradient): silent troops in
+  // woods are hidden beyond their spotting range (below) until they
+  // run/gallop, shoot (revealed 6s), or fight. Marching pace stays
+  // half-hidden at a longer spotting range, per spec s3.2.
+  return inWoods(u.x, u.z) && u.speedNow < 3.2 && !u.engaged &&
     G.battleTime - u.lastFiredAt > 6 && u.state !== 'routing';
+}
+
+/** Distance (m) at which this unit is spotted in its current ground:
+ *  deep oak ~48m, wood edge ~98m, orchard ~117m, marching x1.6,
+ *  cavalry/artillery conceal at half effect. See woods.spottingRange. */
+export function spottingRangeFor(u: Unit): number {
+  return spottingRange(concealAt(u.x, u.z), {
+    speed: u.speedNow, mounted: !!u.def.mounted,
+    artillery: !!u.def.artillery, loose: u.formation === 'loose',
+  });
 }
 
 export function unitVisible(u: Unit): boolean {
   if (u.side === G.playerSide || G.aiVsAi) return true;
   if (u.hidden && !u.revealed) return false;
   if (isConcealed(u)) {
+    const spot = spottingRangeFor(u);
     const near = G.units.some(f => f.side === G.playerSide && f.state !== 'destroyed' &&
-      Math.hypot(f.x-u.x, f.z-u.z) < 55);
+      Math.hypot(f.x-u.x, f.z-u.z) < spot);
     if (!near) return false;
   }
   return true;

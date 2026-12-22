@@ -8,6 +8,7 @@ import {
   type MoveClass, type TerrainField, type TerrainSample,
 } from './terrain-field';
 import type { ScenarioDef } from './data/types';
+import { rectDepth, resolveWoods } from './woods';
 
 // Pure profile data + math live in heightmap.ts (node-testable, no core.G);
 // re-exported here so existing imports from './terrain' keep working.
@@ -42,11 +43,18 @@ const fieldCache = new WeakMap<ScenarioDef, TerrainField>();
 
 export function bakeCurrentTerrain(): TerrainField {
   const sc = G.scenario;
+  // Lane C: woods without an authored spec get the scenario-default
+  // species, so bake canopy/conceal, tree placement (scene.ts) and
+  // combat cover all read the same species. Copies, never mutate sc.
+  const withWoods = <T extends { kind: string; woods?: object }>(list: T[]): T[] =>
+    list.map(f => f.kind === 'woods' && !f.woods
+      ? { ...f, woods: { species: resolveWoods(undefined, sc.id).species } }
+      : f);
   const field = bakeTerrainField({
     id: sc.id,
     heightAt: analyticGroundH,
-    zones: sc.zones, river: sc.river, road: sc.road,
-    features: sc.features, weather: sc.weather,
+    zones: withWoods(sc.zones), river: sc.river, road: sc.road,
+    features: withWoods(sc.features), weather: sc.weather,
   });
   fieldCache.set(sc, field);
   return field;
@@ -87,6 +95,14 @@ export function exposure(tx: number, tz: number, fx: number, fz: number,
 export function moveCostAt(x: number, z: number, cls: MoveClass): number {
   return terrainField().moveCostAt(x, z, cls);
 }
+/** Canopy density 0..~0.9 at a point (Lane C woods gradient). */
+export function canopyAt(x: number, z: number): number {
+  return terrainField().canopyAt(x, z);
+}
+/** Ground concealment 0..1 at a point (woods/reeds, Lane C). */
+export function concealAt(x: number, z: number): number {
+  return terrainField().concealAt(x, z);
+}
 
 export function zoneAt(x: number, z: number, kind: string): boolean {
   return G.scenario.zones.some(zn => zn.kind === kind && dist2(x, z, zn.x, zn.z) < zn.r * zn.r);
@@ -99,6 +115,8 @@ export function inRiver(x: number, z: number): boolean {
 }
 
 export function inWoods(x: number, z: number): boolean {
+  // Rotated woods rects honoured (Lane C): same rectDepth the bake
+  // and tree placement use, not the old axis-aligned box.
   return zoneAt(x, z, 'woods') || G.features.some(f => f.def.kind === 'woods' &&
-    Math.abs(x-f.def.x) < f.def.w/2 && Math.abs(z-f.def.z) < f.def.d/2);
+    rectDepth(f.def, x, z) > 0);
 }
