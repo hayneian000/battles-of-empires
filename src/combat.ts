@@ -1,14 +1,18 @@
 // combat.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
-import { chargeImpact, gaussian, resolveMusketShot } from './ballistics';
+import {
+  chargeBurstFactor, chargeBurstThrough, chargeImpact, chargeStallAllowance,
+  flankPressureRate, formationRanks, gaussian, hedgePowerFactor, laneCasualtyPool, meleeContactMen, meleePushFactor, resolveMusketShot, squareFaceIndex,
+} from './ballistics';
 import { G, angDiff, clamp, lerp, traitMods, type FeatureRT, type Gun, type PhysBody, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { toast } from './hud';
+import { unitContactInfo } from './movement';
 import { MAT, box } from './scene';
 import { WALL_H } from './sim';
 import { distToSegment, groundH, inRiver, inWoods, zoneAt } from './terrain';
-import { aliveMen, isConcealed, unitWidth, visibilityRange } from './units';
+import { aliveMen, formationSlots, isConcealed, unitWidth, visibilityRange } from './units';
 import * as THREE from 'three';
 
 // ---- physics world ----
@@ -171,7 +175,7 @@ export function fireVolley(u: Unit, target: Unit) {
   const wkey = u.def.missile!;
   const w = WEAPONS[wkey];
   const shooters = u.men.filter(m => m.alive);
-  let frac = u.formation === 'loose' ? .95 : u.formation==='square' ? .34 : u.formation==='column' ? .4 : u.def.mounted ? .8 : .68;
+  let frac = u.formation === 'loose' ? .95 : u.formation==='square' ? .27 : u.formation==='column' ? .4 : u.def.mounted ? .8 : .68;
   const platoon = u.fireDrill === 'platoon' && w.smoke > 0;
   if (platoon) frac *= .5; // platoons ripple: half the men, three times as often
   const nShoot = Math.max(3, Math.floor(shooters.length * frac));
@@ -484,13 +488,41 @@ export function updatePhysics(dt: number) {
   }
 }
 
+// Per-face square reloads: each face loaded independently, circling
+// cavalry meets a fresh face, opposite faces engage simultaneously.
+const squareFaceReload = new WeakMap<Unit, number[]>();
+
 export function updateFire(u: Unit, dt: number) {
+  u.chargeCd -= dt; // must tick in melee too, or a charge can never recharge
   if (u.order === 'melee') { u.reload -= dt; return; } // melee mode: close, don't stop to fire
   u.reload -= dt;
-  u.chargeCd -= dt;
   if (u.state === 'routing' || u.state === 'destroyed' || !u.awake) return;
-  if (!u.fireAtWill || u.ammo <= 0 || u.reload > 0) return;
-  if (u.formation === 'square' && u.def.missile) { /* square can still fire, fewer shooters via frac */ }
+  if (!u.fireAtWill || u.ammo <= 0) return;
+  if (effectiveFormation(u) === 'square' && u.def.missile && !u.def.artillery) {
+    const w = WEAPONS[u.def.missile];
+    let faces = squareFaceReload.get(u);
+    if (!faces) { faces = [0, 0, 0, 0]; squareFaceReload.set(u, faces); }
+    for (let i = 0; i < 4; i++) faces[i] -= dt;
+    if (u.speedNow > 1.1) return;
+    // nearest enemy on a loaded face, within effective range
+    let best: Unit | null = null, bestD = Infinity, bestFace = 0;
+    for (const e of G.units) {
+      if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
+      if (e.hidden && !e.revealed) continue;
+      const d = Math.hypot(e.x - u.x, e.z - u.z);
+      if (d > w.range * .92 || d >= bestD) continue;
+      const face = squareFaceIndex(Math.atan2(e.x - u.x, -(e.z - u.z)), u.facing);
+      if (faces[face] > 0) continue;
+      if (w.arc < .4 && !hasLOS(u.x, u.z, e.x, e.z)) continue;
+      best = e; bestD = d; bestFace = face;
+    }
+    if (!best) return;
+    fireVolley(u, best); // frac .27 = one face of muskets
+    faces[bestFace] = w.reload * (.92 + G.rng() * .16);
+    u.reload = 0; // global reload does not gate other faces
+    return;
+  }
+  if (u.reload > 0) return;
   let target: Unit | null = null;
   if (u.def.artillery) {
     const art = ARTILLERY[u.def.artillery];
@@ -532,65 +564,249 @@ export function updateFire(u: Unit, dt: number) {
   fireVolley(u, target);
 }
 
+// ============================================================ charge state
+// Module-local (no core contract change): run-up distance for the burst
+// gate and the stall anchor set at impact. Keyed by unit object, so a
+// new battle's units start clean.
+interface ChargeTrack { target: Unit | null; runUp: number; lastX: number; lastZ: number }
+const chargeTracks = new WeakMap<Unit, ChargeTrack>();
+interface StallAnchor {
+  def: Unit; x: number; z: number; dirX: number; dirZ: number;
+  allowance: number; defX: number; defZ: number; since: number; wrapSign: number;
+}
+const stallAnchors = new WeakMap<Unit, StallAnchor>();
+// Contact counts from last tick (surrounded power split) and the clash
+// audio accumulator. One tick of lag is invisible and avoids a pre-pass.
+const contactCounts = new WeakMap<Unit, number>();
+const squareContacts = new WeakMap<Unit, { count: number; lastAt: number }>();
+let clashTimer = 0;
+
+const MISSILE_FOOT = ['musket', 'rifle1877', 'arquebus', 'handgun', 'bow', 'compositeBow', 'crossbow'];
+/** Effective ranks of a unit as formed right now (width drag included). */
+export function ranksOf(u: Unit): number {
+  return formationRanks({
+    men: aliveMen(u), formation: effectiveFormation(u), width: u.width,
+    mounted: !!u.def.mounted,
+    missileFoot: !u.def.mounted && !!u.def.missile && MISSILE_FOOT.includes(u.def.missile),
+  });
+}
+function isSquareLike(u: Unit): boolean {
+  const f = effectiveFormation(u);
+  return f === 'square' || f === 'shieldwall' || f === 'schiltron' || f === 'testudo';
+}
+/** How far the formation's edge reaches from its centre toward (dx,dz). */
+function extentToward(u: Unit, dx: number, dz: number): number {
+  const sin = Math.sin(u.facing), cos = Math.cos(u.facing);
+  let best = 0;
+  for (const s of formationSlots(u)) {
+    // slotWorld rotation, terrain bend ignored (sub-metre)
+    const wx = s.x * cos + s.z * sin, wz = s.x * sin - s.z * cos;
+    const p = wx * dx + wz * dz;
+    if (p > best) best = p;
+  }
+  return best;
+}
+
+// Track distance covered at charge speed toward the ordered target.
+// Slowing below a trot (reform) or changing target resets the run-up,
+// so a charge started point-blank stays weak until it is re-run.
+function updateChargeTracking() {
+  for (const u of G.units) {
+    if (!u.def.mounted) continue;
+    let t = chargeTracks.get(u);
+    if (!t) { t = { target: null, runUp: 0, lastX: u.x, lastZ: u.z }; chargeTracks.set(u, t); }
+    const moved = Math.hypot(u.x - t.lastX, u.z - t.lastZ);
+    t.lastX = u.x; t.lastZ = u.z;
+    const charging = (u.order === 'attack' || u.order === 'melee') && !!u.target &&
+      u.target.state !== 'destroyed' && u.target.state !== 'escaped' && u.state !== 'routing';
+    if (!charging || t.target !== u.target) { t.target = charging ? u.target : null; t.runUp = 0; }
+    if (charging && u.speedNow > 3.1) t.runUp += moved;
+    else if (u.speedNow < 1.2) t.runUp = 0; // pulled out and reformed
+  }
+}
+
+// Physical stall: after impact into a formation that does not split,
+// the cavalry centre may not advance past anchor+allowance toward the
+// defender, however hard movement drives it at the defender's centre.
+// Released by a new order, the defender routing, or the defender being
+// shoved/retreating well away from the impact point (thin lines).
+function enforceStalls(dt: number) {
+  for (const u of G.units) {
+    const s = stallAnchors.get(u);
+    if (!s) continue;
+    const defGone = s.def.state === 'routing' || s.def.state === 'destroyed' ||
+      s.def.state === 'escaped' || aliveMen(s.def) === 0;
+    const released = defGone || u.state === 'routing' || u.state === 'destroyed' ||
+      u.order !== 'melee' || u.target !== s.def ||
+      Math.hypot(s.def.x - s.defX, s.def.z - s.defZ) > 7;
+    if (released) { stallAnchors.delete(u); continue; }
+    const proj = (u.x - s.x) * s.dirX + (u.z - s.z) * s.dirZ;
+    if (proj > s.allowance) {
+      u.x -= s.dirX * (proj - s.allowance);
+      u.z -= s.dirZ * (proj - s.allowance);
+    }
+    if (u.speedNow > 1.2) u.speedNow = 1.2; // stopped in the blob: grind, don't gallop
+    // Wrap: stalled cavalry that cannot break in flows around the
+    // nearer flank edge (never around a square - every face is front).
+    // Lateral drift only; the anchor still caps forward penetration.
+    const age = G.battleTime - s.since;
+    if (age > 4 && !isSquareLike(s.def) && ranksOf(s.def) >= 3) {
+      const latX = -s.dirZ, latZ = s.dirX;
+      const lat = (u.x - s.x) * latX + (u.z - s.z) * latZ;
+      const halfW = Math.min(26, unitWidth(s.def)) / 2;
+      if (!s.wrapSign) {
+        const relLat = (u.x - s.def.x) * latX + (u.z - s.def.z) * latZ;
+        s.wrapSign = relLat >= 0 ? 1 : -1;
+      }
+      const targetLat = s.wrapSign * Math.min(halfW + 1, 14);
+      const drift = clamp(targetLat - lat, -0.55 * dt, 0.55 * dt);
+      u.x += latX * drift; u.z += latZ * drift;
+    }
+  }
+}
+
 export function updateMeleeAndCharges(dt: number) {
+  updateChargeTracking();
+  enforceStalls(dt);
   for (const u of G.units) u.engaged = false;
+  const contactsNow = new Map<Unit, number>();
+  const nearestContact = new Map<Unit, { e: Unit; d: number }>();
+  let clashFighters = 0, clashDist = Infinity;
   for (let i = 0; i < G.units.length; i++) for (let j = i+1; j < G.units.length; j++) {
     const a = G.units[i], b = G.units[j];
     if (a.side === b.side) continue;
     if (a.state==='destroyed'||b.state==='destroyed'||a.state==='escaped'||b.state==='escaped') continue;
     const d = Math.hypot(a.x-b.x, a.z-b.z);
-    if (d > 30) continue;
+    if (d > 42) continue;
     // soldier contact sample
     // contact by footprint edge distance, not just sampled men: wide lines
     // fighting at their ends and surrounded units must engage
     const edge = d - (Math.min(unitWidth(a), 26) + Math.min(unitWidth(b), 26)) * .28;
     let contact = d < 13 || edge < 5;
-    if (!contact) {
+    if (!contact && d < 30) {
       const aMen = a.men.filter(m => m.alive), bMen = b.men.filter(m => m.alive);
       outer: for (let mi = 0; mi < aMen.length; mi += 2) { const m = aMen[mi];
         for (let ni = 0; ni < bMen.length; ni += 2) { const n = bMen[ni];
           if (Math.abs(m.x-n.x) < 3.4 && Math.abs(m.z-n.z) < 3.4) { contact = true; break outer; } } }
     }
+    // charges: impact only at true front contact (formation edges meet),
+    // not at the wide-line edge heuristic, which fired ~19 m out and then
+    // snowploughed. +5.5 m matches movement's melee stop distance, so
+    // the front-rank gap at impact is the same frontal, flank or square.
+    for (const [cav, def] of [[a,b],[b,a]] as [Unit,Unit][]) {
+      if (!cav.def.mounted || def.state === 'routing') continue;
+      const dirX = (def.x-cav.x)/(d||1), dirZ = (def.z-cav.z)/(d||1);
+      const frontGap = d - extentToward(cav, dirX, dirZ) - extentToward(def, -dirX, -dirZ);
+      // Refusal/check: AI cavalry will not impale itself on a steady
+      // formed square face - it checks, circles, takes fire, breaks
+      // off (below). Player-ordered cavalry charges and pays.
+      const aiCav = G.aiVsAi || cav.side !== G.playerSide;
+      if (aiCav && isSquareLike(def) && def.morale >= 38 && frontGap < 12 &&
+          cav.speedNow > 2.6) cav.speedNow = 2.6;
+      if (cav.speedNow <= 3.1 || cav.chargeCd > 0) continue;
+      if (frontGap > 5.5) continue;
+      cav.chargeCd = 16; G.stats.charges++;
+      if (isSquareLike(def)) {
+        const sc = squareContacts.get(cav) || { count: 0, lastAt: 0 };
+        sc.count++; sc.lastAt = G.battleTime; squareContacts.set(cav, sc);
+      }
+      const ang = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
+      const flank = ang > 1.25;
+      const inWoodsOrMarsh = inWoods(def.x,def.z) || zoneAt(def.x,def.z,'marsh') || inWoods(cav.x,cav.z) || zoneAt(cav.x,cav.z,'marsh');
+      // braced spears: stationary spear infantry facing the charge
+      const bracedSpears = !def.def.mounted && def.def.weapon==='spear' && ang < .7 && (def.speedNow < .55 || effectiveFormation(def)==='schiltron');
+      // stakes in front of defender
+      const onStakes = G.features.some(f => !f.destroyed && f.def.kind==='stakes' &&
+        Math.abs(def.x-f.def.x) < f.def.w/2+6 && Math.abs(def.z-f.def.z) < f.def.d/2+9) && ang < 1.0;
+      const heightDrop = groundH(cav.x,cav.z) - groundH(def.x,def.z);
+      // Charge stat is a bounded scalar on actual ground speed. The old
+      // speedNow*1.85*chargeScale (~22 m/s effective) saturated impact
+      // at the caps at every depth: depth, flank and wedge were invisible.
+      let chargeScale = clamp(.72 + .28*(cav.def.charge/1.25), .8, 1.25) * (traitMods(cav.side).chargeMult || 1);
+      if (cav.formation === 'wedge') chargeScale *= 1.2;              // wedge mass
+      chargeScale *= clamp(1 + heightDrop*.03, .7, 1.35);            // downhill/uphill
+      // Braced spears blunt via chargeImpact factors, not by zeroing
+      // speed (that made defender casualties exactly 0).
+      if (onStakes) chargeScale *= .1;
+      const defRanks = ranksOf(def);
+      const squareLike = isSquareLike(def);
+      const track = chargeTracks.get(cav);
+      const impact = chargeImpact({
+        cavMen: aliveMen(cav), speed: cav.speedNow * (inWoodsOrMarsh ? .45 : 1) * chargeScale,
+        defenderMen: aliveMen(def),
+        square: effectiveFormation(def)==='square' || effectiveFormation(def)==='shieldwall' || effectiveFormation(def)==='schiltron',
+        flank, volleyAtPointBlank: G.battleTime - def.lastFiredAt < 5,
+        defenderQuality: def.def.quality * (.85 + def.def.armor*.3),
+        defenderRanks: defRanks,
+        burstFactor: chargeBurstFactor(track && track.target === def ? track.runUp : 0),
+        bracedSpears, defenderAntiCav: def.def.weapon === 'spear',
+      });
+      const defMenBefore = aliveMen(def);
+      const defCas = Math.round(impact.casualties * (0.75+G.rng()*.5));
+      let cavCas = Math.round(impact.cavCasualties * (0.75+G.rng()*.5));
+      if (bracedSpears) cavCas += Math.round(aliveMen(cav)*.06); // + base anti-cav rate = ~11% impact
+      if (onStakes) cavCas += Math.round(aliveMen(cav)*.22);
+      if (bracedSpears || onStakes) toast(`${cav.name} breaks on ${onStakes?'the stakes':'braced spears'}: ${cavCas} horsemen down!`,
+        cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+      const burst = chargeBurstThrough({
+        defenderRanks: defRanks, squareLike, flank, bracedSpears,
+        impactCasualties: defCas, defenderMen: defMenBefore,
+      });
+      // Front ranks go down and are thrown along the charge direction,
+      // scaled by how hard the formation was hit (thin = bodies flying,
+      // square = a shove). Survivors flinch in render via casualty jump.
+      const fling = clamp(defMenBefore ? defCas/defMenBefore : 0, 0, .3) * 9;
+      applyCasualties(def, defCas, cav, fling, dirX, dirZ,
+        Math.min(14, unitWidth(cav)/2 + 2)); // lane-local: contacted files die
+      applyCasualties(cav, cavCas, def, bracedSpears || onStakes ? 1.4 : .5, -dirX, -dirZ);
+      def.morale -= impact.moraleShock;
+      if (track) track.runUp = 0; // next full charge needs a fresh run-up
+      if (burst) {
+        // Thin line splits: ride through and reform behind it instead
+        // of stopping to grind on the wreckage.
+        cav.hasDest = true; cav.order = 'move'; cav.target = null;
+        cav.destX = def.x + dirX*16; cav.destZ = def.z + dirZ*16;
+        cav.destFacing = Math.atan2(dirX, -dirZ);
+        stallAnchors.delete(cav);
+      } else {
+        cav.speedNow *= .3; cav.hasDest = false; cav.order = 'melee'; cav.target = def;
+        stallAnchors.set(cav, {
+          def, x: cav.x, z: cav.z, dirX, dirZ,
+          allowance: chargeStallAllowance({ defenderRanks: defRanks, squareLike, burstThrough: false }),
+          defX: def.x, defZ: def.z, since: G.battleTime, wrapSign: 0,
+        });
+      }
+      spawnParticles(def.x, groundH(def.x,def.z)+1, def.z, 16, 1, 5, 1.6, 1.8);
+      G.audio.thud(.8);
+      if (defCas >= 6) toast(`${cav.name} charges ${def.name}${flank?' in the flank':''}: ${defCas} down!`,
+        def.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+      contact = true;
+    }
     if (!contact) continue;
     a.engaged = b.engaged = true;
+    contactsNow.set(a, (contactsNow.get(a) || 0) + 1);
+    contactsNow.set(b, (contactsNow.get(b) || 0) + 1);
+    for (const [u, e] of [[a,b],[b,a]] as [Unit,Unit][]) {
+      const prev = nearestContact.get(u);
+      if (!prev || d < prev.d) nearestContact.set(u, { e, d });
+    }
+    clashFighters += Math.min(aliveMen(a), aliveMen(b));
+    clashDist = Math.min(clashDist,
+      Math.hypot((a.x+b.x)/2 - G.cam.x, (a.z+b.z)/2 - G.cam.z));
     if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + dt*7);
-    // charges
+    // Square/schiltron holds its ground even without a charge impact:
+    // cavalry centre stops at the face, never snowploughs through.
     for (const [cav, def] of [[a,b],[b,a]] as [Unit,Unit][]) {
-      if (cav.def.mounted && cav.speedNow > 3.1 && cav.chargeCd <= 0 && def.state !== 'routing') {
-        cav.chargeCd = 16; G.stats.charges++;
-        const ang = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
-        const flank = ang > 1.25;
-        const inWoodsOrMarsh = inWoods(def.x,def.z) || zoneAt(def.x,def.z,'marsh') || inWoods(cav.x,cav.z) || zoneAt(cav.x,cav.z,'marsh');
-        // braced spears: stationary spear infantry facing the charge
-        const bracedSpears = !def.def.mounted && def.def.weapon==='spear' && ang < .7 && (def.speedNow < .55 || effectiveFormation(def)==='schiltron');
-        // stakes in front of defender
-        const onStakes = G.features.some(f => !f.destroyed && f.def.kind==='stakes' &&
-          Math.abs(def.x-f.def.x) < f.def.w/2+6 && Math.abs(def.z-f.def.z) < f.def.d/2+9) && ang < 1.0;
-        const heightDrop = groundH(cav.x,cav.z) - groundH(def.x,def.z);
-        let chargeScale = clamp(cav.def.charge/1.25, .55, 1.6) * (traitMods(cav.side).chargeMult || 1);       // def.charge wired
-        if (cav.formation === 'wedge') chargeScale *= 1.3;              // wedge mass
-        chargeScale *= clamp(1 + heightDrop*.03, .55, 1.5);             // downhill/uphill
-        if (bracedSpears) chargeScale *= .2;
-        if (onStakes) chargeScale *= .1;
-        const impact = chargeImpact({
-          cavMen: aliveMen(cav), speed: cav.speedNow*1.85 * (inWoodsOrMarsh ? .45 : 1) * chargeScale,
-          defenderMen: aliveMen(def), square: effectiveFormation(def)==='square' || effectiveFormation(def)==='shieldwall' || effectiveFormation(def)==='schiltron',
-          flank, volleyAtPointBlank: G.battleTime - def.lastFiredAt < 5,
-          defenderQuality: def.def.quality * (def.def.armor+.55),
-        });
-        const defCas = Math.round(impact.casualties * (0.75+G.rng()*.5));
-        let cavCas = Math.round(impact.cavCasualties * (0.75+G.rng()*.5));
-        if (bracedSpears) cavCas += Math.round(aliveMen(cav)*.16);
-        if (onStakes) cavCas += Math.round(aliveMen(cav)*.22);
-        if (bracedSpears || onStakes) toast(`${cav.name} breaks on ${onStakes?'the stakes':'braced spears'}: ${cavCas} horsemen down!`,
-          cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
-        applyCasualties(def, defCas, cav); applyCasualties(cav, cavCas, def);
-        def.morale -= impact.moraleShock;
-        cav.speedNow *= .3; cav.hasDest = false; cav.order = 'melee'; cav.target = def;
-        spawnParticles(def.x, groundH(def.x,def.z)+1, def.z, 16, 1, 5, 1.6, 1.8);
-        G.audio.thud(.8);
-        if (defCas >= 6) toast(`${cav.name} charges ${def.name}${flank?' in the flank':''}: ${defCas} down!`,
-          def.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+      const f = effectiveFormation(def);
+      if (!cav.def.mounted || def.def.mounted || def.state === 'routing' || cav.state === 'routing') continue;
+      if (f !== 'square' && f !== 'schiltron') continue;
+      const halfSide = Math.max(9, Math.ceil(aliveMen(def)/4)*.85)/2;
+      const minD = halfSide + 3.5;
+      if (d > 0.01 && d < minD) {
+        const corr = Math.min(minD - d, Math.max(.35, 8*dt));
+        cav.x += (cav.x-def.x)/d * corr;
+        cav.z += (cav.z-def.z)/d * corr;
+        if (cav.speedNow > 1.2) cav.speedNow = 1.2;
       }
     }
     // melee grind
@@ -598,10 +814,20 @@ export function updateMeleeAndCharges(dt: number) {
       const men = aliveMen(u), emen = aliveMen(e);
       if (!men || !emen) continue;
       let power = u.def.melee * u.def.quality * (traitMods(u.side).meleeMult || 1) * (u.dismounted ? .9 : 1) * (1-u.fatigue*.004) * (u.state==='routing' ? .35 : 1);
-      if (u.def.mounted && effectiveFormation(e)==='square') power *= .45;
+      power *= hedgePowerFactor({
+        attackerMounted: !!u.def.mounted, defenderSquareLike: isSquareLike(e),
+        defenderMounted: !!e.def.mounted, attackerSquareLike: isSquareLike(u),
+      });
       if (effectiveFormation(e)==='shieldwall' || effectiveFormation(e)==='testudo') power *= .72;
-      // flank / rear melee multiplier
-      const eAng = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
+      // flank / rear melee multiplier, read from where the fighting
+      // actually is (contact centroid vs defender facing) when the
+      // centroid is meaningfully off-centre; centre direction otherwise
+      // (surrounded centroid sits mid-formation and reads no flank).
+      const eInfo = unitContactInfo(e);
+      const centOff = Math.hypot(eInfo.centroidX-e.x, eInfo.centroidZ-e.z);
+      const eAng = Math.abs(angDiff(
+        centOff > 2 ? Math.atan2(eInfo.centroidX-e.x, -(eInfo.centroidZ-e.z))
+                    : Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
       if (eAng > 2.35) power *= 1.7; else if (eAng > 1.25) power *= 1.35;
       // height melee: +2%/m above defender, cap +25%
       power *= clamp(1 + (groundH(u.x,u.z)+(u.onWall?WALL_H:0)-groundH(e.x,e.z)-(e.onWall?WALL_H:0))*.02, .78, 1.25);
@@ -614,26 +840,138 @@ export function updateMeleeAndCharges(dt: number) {
       if (effectiveFormation(u)==='schiltron' && e.def.mounted) power *= 1.25;
       if (inRiver(u.x,u.z)) power *= .7;
       power *= (1 - e.def.armor*.42*(1-(u.def.ap||0))); // armor-piercing (falx ap .65)
-      const rate = Math.min(men, 34) * .0082 * power * clamp(emen/Math.max(12,men), .55, 1.5);
+      // Fighters = men actually within weapon reach (movement contact
+      // cache, 10 Hz), shared across contacting enemies so a surrounded
+      // unit's effort splits and it takes losses from every side. The
+      // formation estimate is only a floor while men are still closing
+      // into reach (contact cache empty), at 30% rate.
+      const estimate = meleeContactMen({
+        men, ranks: ranksOf(u), formation: effectiveFormation(u),
+      });
+      const contactShare = unitContactInfo(u).contactMen /
+        Math.max(1, contactCounts.get(u) || 1);
+      const fighters = Math.min(40, contactShare > 0 ? contactShare : estimate * .3);
+      // Lance-to-sword: stalled/grinding lancers fight with swords.
+      // Per-man pose flag is the contract movement reads for reach
+      // (lance 2.05 m -> mounted sword 1.5 m); grind power dips too.
+      if (u.def.mounted && u.def.weapon === 'lance') {
+        power *= u.speedNow > 2.2 ? 1 : .92;
+        const swordOut = u.speedNow <= 2.2;
+        for (const m of u.men) if (m.alive) m.pose = swordOut ? 'sword' : undefined;
+      }
+      // ~0.2-0.35% strength/s matched (Attila eval); men-ratio clamp
+      // neutral in the square hedge (hollow square is not target density)
+      const density = (u.def.mounted && isSquareLike(e)) || (isSquareLike(u) && e.def.mounted)
+        ? 1 : clamp(emen/Math.max(12,men), .55, 1.5);
+      const rate = fighters * .010 * power * density;
+      // Stopped cavalry in deep/square foot grinds at a walk, it does
+      // not keep galloping in place (pose + re-charge gate read this).
+      if (u.def.mounted && !e.def.mounted && e.state !== 'routing' &&
+          (isSquareLike(e) || ranksOf(e) >= 4) && u.speedNow > 1.2) u.speedNow = 1.2;
       u.casAcc += rate * dt * (0.8+G.rng()*.4);
       if (u.casAcc >= 1) {
         const n = Math.floor(u.casAcc); u.casAcc -= n;
         applyCasualties(e, n, u);
       }
-      u.fatigue = clamp(u.fatigue + dt*1.7, 0, 100);
-      // push
-      const push = dt * .55 * clamp(men/Math.max(14,emen), .5, 1.7);
+      u.fatigue = clamp(u.fatigue + dt*.9, 0, 100); // Fresh->Winded over a long grind, not 1 min
+      // Wrapped defender morale: contact centroid on flank/rear face
+      // drains morale (infantry-depth eval target 4) - the wide unit
+      // wins the morale race before annihilating the narrow one.
+      if (e.state !== 'routing') {
+        const drain = flankPressureRate(eAng,
+          unitContactInfo(e).contactMen / Math.max(1, emen));
+        if (drain > 0) e.morale -= drain * dt;
+      }
+      // push: depth and square-like formations hold ground (square ~0
+      // vs cavalry, 6 ranks x0.25, thin line shoved at full rate)
+      const push = dt * .55 * clamp(men/Math.max(14,emen), .5, 1.7) * meleePushFactor({
+        defenderRanks: ranksOf(e), squareLike: isSquareLike(e), pusherMounted: !!u.def.mounted,
+      }) * clamp(1 - unitContactInfo(e).pressure * .35, .25, 1); // solver pressure holds ground
       const dx = e.x-u.x, dz = e.z-u.z, dd = Math.hypot(dx,dz)||1;
       if (e.state !== 'routing' && !e.def.artillery) { e.x += dx/dd*push; e.z += dz/dd*push; }
     }
   }
+  for (const u of G.units) contactCounts.set(u, contactsNow.get(u) || 0);
+  // Surrounded / contacted while idle: turn to face the nearest enemy
+  // and fight back instead of standing in march order. Explicit move
+  // orders are never overridden (pulling out of melee stays possible).
+  for (const u of G.units) {
+    if (!u.engaged || u.order !== 'idle' || u.def.artillery ||
+        u.state === 'routing' || u.state === 'destroyed') continue;
+    const near = nearestContact.get(u);
+    if (!near) continue;
+    u.target = near.e;
+    const want = Math.atan2(near.e.x-u.x, -(near.e.z-u.z));
+    u.facing += clamp(angDiff(want, u.facing), -dt*1.3, dt*1.3);
+  }
+  // AI cavalry breaks off a steady square after heavy loss or two
+  // failed contacts instead of grinding to destruction on the hedge.
+  for (const u of G.units) {
+    if (!u.def.mounted || u.state === 'routing' || u.state === 'destroyed') continue;
+    if (!G.aiVsAi && u.side === G.playerSide) continue;
+    const t = u.target;
+    if (!t || !isSquareLike(t) || t.morale < 38) continue;
+    const sc = squareContacts.get(u);
+    const lossFrac = u.initial > 0 ? 1 - aliveMen(u) / u.initial : 0;
+    if ((sc && sc.count >= 2 && G.battleTime - sc.lastAt > 5) || lossFrac >= .2) {
+      const dx = u.x - t.x, dz = u.z - t.z, dd = Math.hypot(dx, dz) || 1;
+      u.order = 'move'; u.hasDest = true; u.target = null;
+      u.destX = clamp(u.x + dx/dd * 52, -225, 225);
+      u.destZ = clamp(u.z + dz/dd * 52, -165, 165);
+      u.destFacing = Math.atan2(dx/dd, -dz/dd);
+      stallAnchors.delete(u);
+      if (sc) sc.count = 0;
+    }
+  }
+  // Clash texture, density by men in contact, volume by camera distance.
+  clashTimer -= dt;
+  if (clashFighters > 0 && clashTimer <= 0) {
+    clashTimer = 0.18;
+    G.audio.clash(clamp(1.1 - clashDist/240, .05, .9), clashFighters);
+  }
 }
 
-export function applyCasualties(u: Unit, n: number, by: Unit | null) {
+export function applyCasualties(u: Unit, n: number, by: Unit | null,
+                                fling = 0, dirX = 0, dirZ = 0, laneHalfWidth = 0) {
   const alive = u.men.filter(m => m.alive);
-  // front ranks die first: sort by distance to enemy-ish (use facing)
-  alive.sort((p,q) => (p.slotZ - q.slotZ));
-  for (let i = 0; i < Math.min(n, alive.length); i++) {
-    killSoldier(alive[Math.floor(G.rng()*Math.min(alive.length, Math.max(6, alive.length*.6)))], by);
+  if (laneHalfWidth > 0 && by && (dirX || dirZ)) {
+    // Charge lane: casualties from contacted files only (>=80% in
+    // lane), front-most first; expand only if lane runs out of men.
+    const laneIdx = laneCasualtyPool(alive, by.x, by.z, dirX, dirZ, laneHalfWidth);
+    const inLane = new Set(laneIdx);
+    const ordered = [...laneIdx.map(i => alive[i]),
+      ...alive.filter((_, i) => !inLane.has(i))
+        .sort((p, q) => Math.hypot(p.x-by.x, p.z-by.z) - Math.hypot(q.x-by.x, q.z-by.z))];
+    const pool = ordered.slice(0, Math.max(n, Math.ceil(laneIdx.length * .8)));
+    let laneLeft = Math.min(laneIdx.length, pool.length);
+    for (let i = 0; i < Math.min(n, pool.length); i++) {
+      // 90% of picks from the lane segment while it has men left
+      const idx = laneLeft > 0 && G.rng() < .9
+        ? Math.floor(G.rng() * laneLeft)
+        : Math.floor(G.rng() * pool.length);
+      if (idx < laneLeft) laneLeft--;
+      const m = pool.splice(idx, 1)[0];
+      killSoldier(m, by);
+      if (fling > 0) {
+        const f = fling * (.6 + G.rng()*.7);
+        m.flingX = dirX * f; m.flingZ = dirZ * f; m.flingY = f * .35;
+      }
+    }
+    return;
+  }
+  // Men nearest the attacker die first: front rank frontally, the
+  // threatened files from the flank, rear rank from behind. Rear ranks
+  // step up into the gaps via slot reassignment.
+  if (by) alive.sort((p,q) => Math.hypot(p.x-by.x, p.z-by.z) - Math.hypot(q.x-by.x, q.z-by.z));
+  else alive.sort((p,q) => (p.slotZ - q.slotZ));
+  const pool = alive.slice(0, Math.max(6, Math.ceil(alive.length * .55)));
+  for (let i = 0; i < Math.min(n, pool.length); i++) {
+    const idx = Math.floor(G.rng() * pool.length);
+    const m = pool.splice(idx, 1)[0];
+    killSoldier(m, by);
+    if (fling > 0 && (dirX || dirZ)) {
+      const f = fling * (.6 + G.rng()*.7);
+      m.flingX = dirX * f; m.flingZ = dirZ * f; m.flingY = f * .35;
+    }
   }
 }

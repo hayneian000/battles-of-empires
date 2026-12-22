@@ -3,7 +3,7 @@ export class BattleAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   muted = false;
-  private lastVolley = 0; private lastCannon = 0;
+  private lastVolley = 0; private lastCannon = 0; private lastClash = 0;
 
   unlock() {
     if (!this.ctx) {
@@ -88,6 +88,46 @@ export class BattleAudio {
       g.gain.setValueAtTime(0.16, t + 0.12); g.gain.linearRampToValueAtTime(0, t + 0.17);
       o.connect(g).connect(this.master!); o.start(t); o.stop(t + 0.2);
     });
+  }
+  /**
+   * Melee clash texture: short metallic pings + shield thumps, density
+   * scaled by how many men are in contact. Rate-capped so a whole
+   * battle line is a texture, not a machine gun. volume by camera dist.
+   */
+  clash(volume = 0.5, fighters = 20) {
+    if (!this.ctx || !this.master || this.muted) return;
+    const now = performance.now();
+    if (now - this.lastClash < 150) return;
+    this.lastClash = now;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    const n = Math.min(9, Math.max(2, Math.round(fighters / 7)));
+    for (let i = 0; i < n; i++) {
+      const t = t0 + Math.random() * 0.16;
+      if (Math.random() < 0.62) {
+        // blade/shield-metal ping: inharmonic partials, fast decay
+        const base = 1900 + Math.random() * 2600;
+        for (const mult of [1, 1.51, 2.32]) {
+          const o = ctx.createOscillator(); o.type = 'square';
+          o.frequency.value = base * mult;
+          const g = ctx.createGain();
+          const amp = (0.028 * volume) / mult;
+          g.gain.setValueAtTime(amp, t);
+          g.gain.exponentialRampToValueAtTime(0.0004, t + 0.09 + Math.random() * 0.06);
+          o.connect(g).connect(this.master);
+          o.start(t); o.stop(t + 0.18);
+        }
+      } else {
+        // shield/wood thump
+        const src = ctx.createBufferSource(); src.buffer = this.noiseBuffer(0.09);
+        const f = ctx.createBiquadFilter(); f.type = 'bandpass';
+        f.frequency.value = 380 + Math.random() * 420; f.Q.value = 1.1;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.11 * volume, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+        src.connect(f).connect(g).connect(this.master);
+        src.start(t); src.stop(t + 0.12);
+      }
+    }
   }
   thud(volume = 0.4) {
     if (!this.ctx || !this.master || this.muted) return;

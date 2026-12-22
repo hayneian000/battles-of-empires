@@ -1,7 +1,8 @@
 // render.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
-import { soldierGeometry } from './art/art';
-import { G, clamp, type Soldier, type Unit } from './core';
+import { soldierGeometry, type Pose } from './art/art';
+import { contactDepth, contactRank, contactRole, knockdownPitch, meleePoseFor } from './ballistics';
+import { G, angDiff, clamp, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data';
 import { soldierRadius, riderlessHorse } from './movement';
 import { scene } from './scene';
@@ -101,6 +102,87 @@ function ellipseRing(mesh: THREE.Mesh, rx: number, rz: number, thick: number) {
   mesh.geometry.dispose();
   mesh.geometry = geo;
   mesh.scale.set(1, 1, 1);
+}
+
+// ============================================================ melee contact poses
+// Contact-rank pose split (MELEE_ANIMATION.md fix #2): when a foot unit
+// is engaged, front-rank men fight with their weapon's attack set,
+// second rank thrusts/braces, rear ranks wait in ready sway and step
+// up as slots promote them. The phase-group meshes hold the main fight
+// pose; variant/block/support/ready men draw in extra instanced meshes
+// owned here (pose assignment only - positions still come from
+// movement, roles from slot depth toward the nearest two enemies, so
+// flank/rear/surrounded contact ranks fight on the threatened edge).
+interface RoleMeshSet {
+  alt: THREE.InstancedMesh; block: THREE.InstancedMesh;
+  supportA: THREE.InstancedMesh; supportB: THREE.InstancedMesh;
+  ready: THREE.InstancedMesh; litter: THREE.InstancedMesh;
+}
+const shieldLitterGeo = new THREE.BoxGeometry(.58, .8, .09);
+const roleMeshes = new WeakMap<Unit, RoleMeshSet>();
+const hash01 = (n: number) => { const v = Math.sin(n) * 43758.5453; return v - Math.floor(v); };
+const tmpColor = new THREE.Color();
+
+function ensureRoleMeshes(u: Unit, um: { aliveIms: THREE.InstancedMesh[]; kit: any }): RoleMeshSet | null {
+  const parent = um.aliveIms[0]?.parent;
+  if (!parent) return null;
+  let set = roleMeshes.get(u);
+  if (!set) {
+    const make = () => {
+      const im = new THREE.InstancedMesh(
+        soldierGeometry(um.kit, 'stand'), um.aliveIms[0].material, Math.max(1, u.men.length));
+      im.count = 0; im.frustumCulled = false;
+      im.castShadow = um.aliveIms[0].castShadow;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let i = 0; i < u.men.length; i++) im.setColorAt(i, tmpColor.setRGB(1, 1, 1));
+      parent.add(im);
+      return im;
+    };
+    const litter = new THREE.InstancedMesh(shieldLitterGeo,
+      new THREE.MeshLambertMaterial({ color: u.def.shieldColor }),
+      Math.max(1, u.men.length));
+    litter.count = 0; litter.frustumCulled = false;
+    litter.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    parent.add(litter);
+    set = { alt: make(), block: make(), supportA: make(), supportB: make(), ready: make(), litter };
+    roleMeshes.set(u, set);
+  }
+  for (const im of Object.values(set)) if (im.parent !== parent) parent.add(im);
+  return set;
+}
+function hideRoleMeshes(u: Unit) {
+  const set = roleMeshes.get(u);
+  if (set) for (const [k, im] of Object.entries(set))
+    if (k !== 'litter') { im.visible = false; im.count = 0; }
+}
+
+// Hit reactions: a casualty jump in the unit (charge impact, volley,
+// grind) makes nearby front/support men flinch; a big jump knocks a
+// fraction down and they get up over ~1.6 s (knockdownPitch).
+interface HitEvent { cas: number; at: number; mag: number }
+const hitEvents = new WeakMap<Unit, HitEvent>();
+
+// Death direction variety, captured the first frame a man is drawn
+// dead: flung men fall along the fling, others back / face-down /
+// side by hash, yaw jittered. Then frozen like every corpse.
+interface FallVar { facing: number; pitch: number; roll: number }
+const fallVars = new WeakMap<Soldier, FallVar>();
+function fallVarOf(m: Soldier): FallVar {
+  let v = fallVars.get(m);
+  if (v) return v;
+  const h = hash01(m.phase * 91.7 + m.unit.id * 13.1);
+  const fling = Math.hypot(m.flingX, m.flingZ);
+  if (fling > 0.5) {
+    v = { facing: Math.atan2(m.flingX, -m.flingZ), pitch: -(0.82 + h * 0.2), roll: (h - .5) * .5 };
+  } else if (h < 0.5) {
+    v = { facing: deadFacingOf(m) + (h - .25) * 1.1, pitch: 0.88 + h * .18, roll: (h - .25) * .4 };
+  } else if (h < 0.8) {
+    v = { facing: deadFacingOf(m) + (h - .65) * 1.4, pitch: -(0.85 + h * .15), roll: (h - .65) * .5 };
+  } else {
+    v = { facing: deadFacingOf(m) + (h - .9) * 2, pitch: (h - .9) * .8, roll: (h < .9 ? -1 : 1) * .92 };
+  }
+  fallVars.set(m, v);
+  return v;
 }
 
 // ============================================================ order overlays
@@ -298,7 +380,37 @@ export function renderMen() {
       // Animated poses cycle at their own frequency (matching art.ts
       // POSE_FREQ / gallop); aim/fire/stand/seated stay put - a volley line
       // fires together, standing men only sway (per-man, below).
-      const pose = poseFor(u);
+      let pose: Pose = poseFor(u);
+      // Charge state read: trot approach, burst posture inside 45 m,
+      // grind (horse standing, rider fighting) once stopped in melee -
+      // never gallop-in-place with a couched lance in a stationary blob.
+      if (u.def.mounted && u.state !== 'routing') {
+        if (u.engaged) pose = u.speedNow > 2.2 ? 'charge' : 'melee';
+        else if (u.target && (u.order === 'attack' || u.order === 'melee') && u.speedNow > 3.4) {
+          const td = Math.hypot(u.target.x - u.x, u.target.z - u.z);
+          pose = td > 45 ? 'march' : 'charge';
+        }
+      }
+      // Contact-rank split for engaged foot (see roleMeshes above).
+      const shield = u.def.shieldType !== 'none';
+      const braced = u.speedNow < .55;
+      const enemies: Unit[] = [];
+      if (u.engaged && !u.def.mounted && u.state !== 'routing' && visible) {
+        for (const e of G.units) {
+          if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
+          if (!aliveMen(e)) continue;
+          const d = Math.hypot(e.x - u.x, e.z - u.z);
+          if (d > 34) continue;
+          enemies.push(e);
+        }
+        enemies.sort((x, y) => Math.hypot(x.x-u.x, x.z-u.z) - Math.hypot(y.x-u.x, y.z-u.z));
+        enemies.length = Math.min(2, enemies.length); // surrounded: two threatened edges
+      }
+      const contactSplit = enemies.length > 0;
+      const enemyMounted = enemies.some(e => e.def.mounted);
+      const fightPose = meleePoseFor({ role: 'fight', weapon: u.def.weapon, shield,
+        formation: u.formation, braced, enemyMounted }) as Pose;
+      if (contactSplit) pose = fightPose;
       const cycleW = pose === 'rout' ? 11 : pose === 'melee' ? 7 : pose === 'thrust' ? 6
         : pose === 'reload' ? 5 : pose === 'charge' ? 9 : pose === 'march' ? 7.5 : 0;
       const phaseBucket = cycleW ? Math.floor(G.battleTime * cycleW / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS : 0;
@@ -309,51 +421,167 @@ export function renderMen() {
       for (const im of um.aliveIms) im.visible = visible;
       um.deadIm.visible = visible;
       if (um.deadHorseIm) um.deadHorseIm.visible = visible;
+      if (!visible || !contactSplit) hideRoleMeshes(u);
+      if (!visible) { const rs = roleMeshes.get(u); if (rs) rs.litter.visible = false; }
       if (visible) {
         const moving2 = u.speedNow > .25;
         const idle = !moving2 && (pose === 'stand' || pose === 'seated');
         const scale = u.def.general ? 1.38 : 1.3;
+        // hit-event tracking for flinch / knockdown
+        let hit = hitEvents.get(u);
+        if (!hit) { hit = { cas: u.casualties, at: -99, mag: 0 }; hitEvents.set(u, hit); }
+        if (u.casualties > hit.cas) {
+          hit.mag = u.casualties - hit.cas; hit.cas = u.casualties; hit.at = G.battleTime;
+        }
+        const hitAge = G.battleTime - hit.at;
+        // role-mesh setup
+        const roles = contactSplit ? ensureRoleMeshes(u, um) : null;
+        const roleCounts = { alt: 0, block: 0, supportA: 0, supportB: 0, ready: 0 };
+        const variantPose = meleePoseFor({ role: 'fight', weapon: u.def.weapon, shield,
+          formation: u.formation, braced, enemyMounted, variant: true }) as Pose;
+        if (roles) {
+          const bucketFor = (w: number) =>
+            Math.floor(G.battleTime * w / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS;
+          roles.alt.geometry = soldierGeometry(um.kit, variantPose,
+            bucketFor(variantPose === 'thrust' ? 6 : 7) / PHASE_GROUPS);
+          roles.block.geometry = soldierGeometry(um.kit, meleePoseFor({
+            role: 'fight', weapon: u.def.weapon, shield, formation: u.formation,
+            braced, enemyMounted, block: true }) as Pose);
+          const supportPose = meleePoseFor({ role: 'support', weapon: u.def.weapon, shield,
+            formation: u.formation, braced, enemyMounted }) as Pose;
+          const sb = bucketFor(supportPose === 'thrust' ? 6 : 7);
+          roles.supportA.geometry = soldierGeometry(um.kit, supportPose, sb / PHASE_GROUPS);
+          roles.supportB.geometry = soldierGeometry(um.kit, supportPose,
+            ((sb + 2) % PHASE_GROUPS) / PHASE_GROUPS); // half-cycle offset: no chorus
+          roles.ready.geometry = soldierGeometry(um.kit, meleePoseFor({
+            role: 'ready', weapon: u.def.weapon, shield, formation: u.formation }) as Pose,
+            bucketFor(1.7) / PHASE_GROUPS);
+        }
+        // enemy direction in unit-local slot space + contact edge per enemy
+        const rankGap = u.formation === 'loose' ? 2.4
+          : u.formation === 'shieldwall' || u.formation === 'testudo' ? .95 : 1.15;
+        const threats = enemies.map(e => {
+          const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1;
+          const wx = dx / d, wz = dz / d;
+          const cos = Math.cos(u.facing), sin = Math.sin(u.facing);
+          const dirX = wx * cos + wz * sin, dirZ = wx * sin - wz * cos;
+          let maxProj = -Infinity;
+          for (const m of u.men) if (m.alive)
+            maxProj = Math.max(maxProj, m.slotX * dirX + m.slotZ * dirZ);
+          return { e, wx, wz, dirX, dirZ, maxProj,
+            bearing: Math.atan2(dx, -dz) };
+        });
         u.men.forEach((m, i) => {
           const g = um.aliveGroupOf[i], slot = um.aliveIndexOf[i];
           if (m.alive) {
-            // Continuous phase of this man's group geometry, so bob/lean
-            // track his actual stride instead of an unrelated random phase.
             const ph = G.battleTime * (cycleW || 7.5) + g * (Math.PI*2 / PHASE_GROUPS);
-            const bob = moving2 ? Math.abs(Math.sin(ph))*.09
+            let bob = moving2 ? Math.abs(Math.sin(ph))*.09
               : idle ? Math.sin(G.battleTime*1.3 + m.phase)*.012 : 0;
-            // Small per-man idle sway / heading jitter; never on aim/fire.
-            const swayRoll = idle ? Math.sin(G.battleTime*1.3 + m.phase)*.022 : 0;
-            const swayPitch = idle ? Math.sin(G.battleTime*.9 + m.phase*1.7)*.016
+            let swayRoll = idle ? Math.sin(G.battleTime*1.3 + m.phase)*.022 : 0;
+            let swayPitch = idle ? Math.sin(G.battleTime*.9 + m.phase*1.7)*.016
               : moving2 ? Math.sin(ph)*.045 : 0;
             const yawJitter = (moving2 || idle) ? Math.sin(m.phase*3.1)*.04 : 0;
-            dummy.position.set(m.x, m.y + bob, m.z);
-            dummy.rotation.set(swayPitch, -u.facing + yawJitter, swayRoll, 'YXZ');
+            let yaw = -u.facing + yawJitter;
+            let offX = 0, offZ = 0;
+            let dest: THREE.InstancedMesh | null = null;
+            let destKey: keyof typeof roleCounts | null = null;
+            if (roles && threats.length) {
+              // rank from the nearest threatened edge (surrounded: best of two)
+              let bestRank = Infinity, threat = threats[0];
+              for (const t of threats) {
+                const rank = contactRank(
+                  contactDepth(m.slotX, m.slotZ, t.dirX, t.dirZ, t.maxProj), rankGap);
+                if (rank < bestRank) { bestRank = rank; threat = t; }
+              }
+              const role = contactRole({ rank: bestRank, formation: u.formation });
+              const h1 = hash01(m.phase * 12.9898 + u.id * 7.7);
+              const h2 = hash01(m.phase * 78.233 + u.id * 3.1);
+              // block/parry window interleaved between attacks, per man
+              const period = 2.3 + h1 * 1.4;
+              const cyc = ((G.battleTime / period) + h1 * 7) % 1;
+              const blocking = role === 'fight' && cyc < (shield ? .26 : .16);
+              // knockdown / flinch from the unit's last casualty jump
+              let knock = 0;
+              if (hitAge < 1.6 && hit.mag >= 3 && role !== 'ready' &&
+                  hash01(m.phase * 39.7 + hit.cas) <
+                    Math.min(.5, hit.mag / Math.max(8, aliveMen(u)) * 2.2))
+                knock = knockdownPitch(hitAge);
+              const flinch = hitAge < .35 && hit.mag >= 1 && role !== 'ready' &&
+                hash01(m.phase * 17.3 + hit.cas * 2.7) < .4
+                ? .22 * (1 - hitAge / .35) : 0;
+              // face the opponent, lunge into weapon reach by role
+              const yawBlend = role === 'fight' ? .8 : role === 'support' ? .45 : .15;
+              // Per-man facing contract (core Soldier.facing): contact
+              // men face their opponent, not the unit facing.
+              m.facing = u.facing +
+                clamp(angDiff(threat.bearing, u.facing), -.55, .55) * yawBlend;
+              m.pose = knock > 0 ? 'knockdown' : blocking ? 'block' : role;
+              m.poseT = G.battleTime;
+              yaw = -m.facing + Math.sin(m.phase * 3.1) * .05;
+              const lunge = knock > 0 ? 0
+                : role === 'fight' ? .2 + .16 * Math.sin(ph)
+                : role === 'support' ? .08 + .06 * Math.sin(ph + 1.3) : 0;
+              offX = threat.wx * lunge; offZ = threat.wz * lunge;
+              // Edge-first wavering: edge men shed backward before the
+              // unit state flips (pose flag for movement to take over).
+              if (u.state === 'wavering' && role !== 'fight' &&
+                  Math.abs(m.slotX) > unitWidth(u) * .38 &&
+                  hash01(m.phase * 61.7 + u.id) < .35) {
+                offX -= threat.wx * .9; offZ -= threat.wz * .9;
+                m.pose = 'runner';
+                yaw += Math.PI * .55; // turning away
+              }
+              swayPitch += knock + flinch +
+                (role === 'fight' ? Math.sin(ph) * .05
+                  : role === 'ready' ? Math.sin(G.battleTime * .9 + m.phase * 1.7) * .02 : 0);
+              if (role === 'ready') {
+                bob = Math.sin(G.battleTime * 1.3 + m.phase) * .012;
+                swayRoll = Math.sin(G.battleTime * 1.3 + m.phase) * .022;
+              }
+              if (knock > 0 || blocking) { dest = roles.block; destKey = 'block'; }
+              else if (role === 'fight' && variantPose !== fightPose && h2 < .45) {
+                dest = roles.alt; destKey = 'alt';
+              } else if (role === 'support') {
+                destKey = h2 < .5 ? 'supportA' : 'supportB';
+                dest = roles[destKey];
+              } else if (role === 'ready') { dest = roles.ready; destKey = 'ready'; }
+            }
+            if (!roles) { m.facing = undefined; if (!u.def.mounted) m.pose = undefined; }
+            dummy.position.set(m.x + offX, m.y + bob, m.z + offZ);
+            dummy.rotation.set(swayPitch, yaw, swayRoll, 'YXZ');
             dummy.scale.setScalar(scale);
             dummy.updateMatrix();
-            um.aliveIms[g].setMatrixAt(slot, dummy.matrix);
+            if (dest && destKey) {
+              const idx = roleCounts[destKey]++;
+              dest.setMatrixAt(idx, dummy.matrix);
+              const src = um.aliveIms[g].instanceColor;
+              if (src) dest.setColorAt(idx, tmpColor.setRGB(
+                src.array[slot*3], src.array[slot*3+1], src.array[slot*3+2]));
+              um.aliveIms[g].setMatrixAt(slot, ZERO_MAT);
+            } else {
+              um.aliveIms[g].setMatrixAt(slot, dummy.matrix);
+            }
             um.deadIm.setMatrixAt(i, ZERO_MAT);
             um.deadHorseIm?.setMatrixAt(i, ZERO_MAT);
           } else {
-            // Frozen body: deadFacing, no bob, static 'fall' limb geometry.
-            // flattenGroup strips the fall pose's baked root rotation, so
-            // the geometry is upright and the tip-over rotation is applied
-            // here, settling at -PI/2*.94 once deadT=1 (then fully static).
-            // Mounted riders topple sideways off the horse (+right by
-            // deadT) instead of lying under it.
-            const facing = deadFacingOf(m);
+            // Frozen body with death-direction variety (fallVarOf):
+            // flung men fall along the fling, others back/face/side.
+            // Mounted riders topple sideways off the horse.
+            const fv = fallVarOf(m);
+            const facing = u.def.mounted ? deadFacingOf(m) : fv.facing;
             const side = u.def.mounted ? .85 * m.deadT : 0;
             dummy.position.set(
               m.x + Math.cos(facing) * side,
               m.y + .12 * m.deadT,
               m.z + Math.sin(facing) * side);
-            dummy.rotation.set(-m.deadT * Math.PI/2 * .94, -facing, 0, 'YXZ');
+            dummy.rotation.set(
+              (u.def.mounted ? -Math.PI/2 * .94 : fv.pitch * Math.PI/2) * m.deadT,
+              -facing, fv.roll * m.deadT, 'YXZ');
             dummy.scale.setScalar(scale);
             dummy.updateMatrix();
             um.deadIm.setMatrixAt(i, dummy.matrix);
             um.aliveIms[g].setMatrixAt(slot, ZERO_MAT);
             if (um.deadHorseIm) {
-              // Riderless horse: stands where the rider fell, then wanders
-              // off grazing (movement.riderlessHorse state) once deadT=1.
               const rh = riderlessHorse(m);
               if (rh) {
                 dummy.position.set(rh.x, groundH(rh.x, rh.z), rh.z);
@@ -361,7 +589,7 @@ export function renderMen() {
               } else {
                 const a = horseAnchorOf(m);
                 dummy.position.set(a.x, a.y, a.z);
-                dummy.rotation.set(0, -facing, 0, 'YXZ');
+                dummy.rotation.set(0, -deadFacingOf(m), 0, 'YXZ');
               }
               dummy.scale.setScalar(scale);
               dummy.updateMatrix();
@@ -369,6 +597,34 @@ export function renderMen() {
             }
           }
         });
+        // Dropped-shield litter where shield men fell (Attila eval):
+        // cheap instanced shields marking where the fight travelled.
+        const litterSet = u.def.shieldType !== 'none' ? ensureRoleMeshes(u, um) : null;
+        if (litterSet) {
+          let ln = 0;
+          for (const m of u.men) {
+            if (m.alive || hash01(m.phase * 53.3 + u.id) > .7) continue;
+            dummy.position.set(m.x + Math.sin(m.phase * 9) * .5,
+              groundH(m.x, m.z) + .07, m.z + Math.cos(m.phase * 7) * .5);
+            dummy.rotation.set(-Math.PI/2 + (hash01(m.phase * 31) - .5) * .5,
+              m.phase * 3, 0, 'YXZ');
+            dummy.scale.setScalar(scale);
+            dummy.updateMatrix();
+            litterSet.litter.setMatrixAt(ln++, dummy.matrix);
+          }
+          litterSet.litter.count = ln;
+          litterSet.litter.visible = ln > 0;
+          litterSet.litter.instanceMatrix.needsUpdate = true;
+        }
+        if (roles) {
+          for (const key of Object.keys(roleCounts) as (keyof typeof roleCounts)[]) {
+            const im = roles[key];
+            im.count = roleCounts[key];
+            im.visible = roleCounts[key] > 0;
+            im.instanceMatrix.needsUpdate = true;
+            if (im.instanceColor) im.instanceColor.needsUpdate = true;
+          }
+        }
         for (const im of um.aliveIms) im.instanceMatrix.needsUpdate = true;
         um.deadIm.instanceMatrix.needsUpdate = true;
         if (um.deadHorseIm) um.deadHorseIm.instanceMatrix.needsUpdate = true;

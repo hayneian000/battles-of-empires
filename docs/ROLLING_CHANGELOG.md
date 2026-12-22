@@ -77,3 +77,14 @@ melee mode, formation dropdown, Esc/exit). Battlefield visible portrait
 steady 62.7% awake / 91.9% idle, landscape 63.6% / 93.2% (DOM harness).
 90/90 tests. Owed: real-app browser lane + Hastings balance on idle VM,
 Ian iPhone wake-tap ground truth.
+
+## Dec 22, 2026 - melee contact ranks + charge tuning (Ian top priority)
+Contact ranks front fight/2nd thrust-brace/rear fill, weapon variants,
+block/flinch/knockdown-getup/death direction, per-man facing/pose, clash
+audio, shield litter, edge runners. Charge ranks passed (was broken),
+burst gate, stall/wrap, lane-local casualties. Heavy cav vs 2/3/4/6 ranks
+cas 14.0/11.6/9.2/5.3 monotonic, 6-rank no rout, flank 1.66x. Cataphract
+swords 16.0% cav 2.0%, spears 5.6% cav 12.0%. Grind contactMen
+0.27-0.31%/s. Square push 0.33m/60s, per-face fire, AI cav check/breakoff.
+103/103 tests. Owed: proof clips (browser starved VM load), movement
+pose=sword reach + overhang fold, HUD meleeMoraleRead, art rider poses.
