@@ -75,9 +75,12 @@ test('splat: soft edges, road causeway, apron fades', () => {
   assert.ok(causeway.road > 0.9, `road crown over marsh ${causeway.road.toFixed(2)}`);
   const verge = splatWeights({ ...base, marshEdge: 30, roadDist: 6 });
   assert.ok(verge.wet > 0.85 && verge.road < 0.02, 'marsh verge beside road');
-  // Road feather: full inside 2.4m, gone by 4.6m.
+  // Road feather (QA-B defect 5, widened): full inside 2m, grass
+  // creeping in at 5m, gone by 6.5m - no hard ruled edge.
   assert.ok(splatWeights({ ...base, roadDist: 2 }).road > 0.9);
-  assert.ok(splatWeights({ ...base, roadDist: 5 }).road < 0.02);
+  const feather = splatWeights({ ...base, roadDist: 5 }).road;
+  assert.ok(feather > 0.02 && feather < 0.35, `road feather at 5m ${feather.toFixed(2)}`);
+  assert.ok(splatWeights({ ...base, roadDist: 6.5 }).road < 0.02);
   // Apron: detail fades to horizon grass, road runs on, scree stays.
   const far = apronFades(400);
   assert.equal(far.fade, 0);

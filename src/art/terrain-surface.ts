@@ -204,12 +204,14 @@ export function splatWeights(inp: SplatInput): SplatWeights {
   over('scree', inp.surface === SURF.Rock ? Math.max(steep, 0.92) : steep);
 
   // Road on top of everything (causeway over marsh, spec s3.4):
-  // full crown inside the authored corridor (Lane D width), feathered
-  // grassy edge ~1.2m past it, strength by class (track faint).
+  // full crown inside the authored corridor (Lane D width), strength
+  // by class (track faint). QA-B defect 5: feather widened (was
+  // +1.2/-0.9m, a hard ruled edge) so grass creeps into the margins
+  // and the road stops reading as a painted stripe.
   const halfW = inp.roadHalfWidth ?? 3.5;
   const strength = inp.roadStrength ?? 0.94;
   const roadA = strength
-    * smoothstep(halfW + 1.2, Math.max(0.6, halfW - 0.9), Math.abs(inp.roadDist))
+    * smoothstep(halfW + 2.4, Math.max(0.6, halfW - 1.7), Math.abs(inp.roadDist))
     * clamp01(inp.roadFade);
   over('road', inp.surface === SURF.Road || inp.surface === SURF.Track
     ? Math.max(roadA, 0.9 * strength * clamp01(inp.roadFade)) : roadA);
@@ -299,11 +301,13 @@ export function apronFades(distOut: number): { fade: number; roadFade: number } 
  *  road/causeway strong) so merging Lane B did not flatten Lane D. */
 export function roadClassVisual(cls: string | undefined):
     { strength: number; pale: boolean; defaultWidth: number } {
+  // QA-B defect 5: strengths toned down with the shader albedo so
+  // the corridor blends with churned earth instead of striping.
   switch (cls) {
-    case 'track': return { strength: 0.58, pale: false, defaultWidth: 6 };
-    case 'paved': return { strength: 0.96, pale: true, defaultWidth: 9 };
-    case 'causeway': return { strength: 0.97, pale: false, defaultWidth: 8 };
-    default: return { strength: 0.94, pale: false, defaultWidth: 8 };
+    case 'track': return { strength: 0.50, pale: false, defaultWidth: 6 };
+    case 'paved': return { strength: 0.90, pale: true, defaultWidth: 9 };
+    case 'causeway': return { strength: 0.90, pale: false, defaultWidth: 8 };
+    default: return { strength: 0.84, pale: false, defaultWidth: 8 };
   }
 }
 

@@ -325,7 +325,11 @@ export const MAT = {
   iron: new THREE.MeshStandardMaterial({ color: 0x33363c, roughness: .45, metalness: .75 }),
   bronze: new THREE.MeshStandardMaterial({ color: 0x8a6d3a, roughness: .4, metalness: .8 }),
   rock: new THREE.MeshStandardMaterial({ color: 0x7d7a72, roughness: 1, flatShading: true }),
-  water: new THREE.MeshStandardMaterial({ color: 0x3a6b7a, roughness: .15, metalness: .1, transparent: true, opacity: .86 }),
+  // QA-B defect 5: was saturated teal (0x3a6b7a) reading as a painted
+  // stripe. Desaturated green-grey, vertex colours darken the edges
+  // into the bank (see water ribbon), slightly rougher so the sun
+  // glint does not flatten it into a band.
+  water: new THREE.MeshStandardMaterial({ color: 0x4a6d64, roughness: .18, metalness: .05, transparent: true, opacity: .90, vertexColors: true }),
   trunk: new THREE.MeshStandardMaterial({ color: 0x5d4630, roughness: 1 }),
 };
 
@@ -560,9 +564,13 @@ export function buildTerrain(group: THREE.Group) {
         float rd = abs(vMisc.y - pale * 32.0);
         float rut = exp(-pow((rd - 0.95) / 0.30, 2.0)) * (1.0 - pale);
         float crown = exp(-pow(rd / 0.55, 2.0));
-        vec3 roadC = mix(dirtC * vec3(1.30, 1.15, 0.90),
-            screeC * vec3(1.22, 1.16, 1.02), pale)
-          * (1.0 - 0.36 * rut + 0.10 * crown);
+        // QA-B defect 5: road albedo was dirt x1.30 with a bright
+        // crown - a pale stripe down every battlefield. Toned to a
+        // worn dirt track barely lighter than churned earth; ruts
+        // still read, crown highlight nearly gone.
+        vec3 roadC = mix(dirtC * vec3(1.04, 1.00, 0.90),
+            screeC * vec3(1.08, 1.04, 0.97), pale)
+          * (1.0 - 0.30 * rut + 0.03 * crown);
         float grassW = max(0.0, 1.0 - vSplat.x - vSplat.y
           - vSplat.z - vSplat.w - vMisc.x);
         diffuseColor.rgb *= grassC * grassW + dirtC * vSplat.x
@@ -649,7 +657,15 @@ export function buildTerrain(group: THREE.Group) {
           else if (nearPt(r.x1, r.z1, headPt[0], headPt[1])) { chain.unshift({ r, flip: true }); used[ri] = true; grew = true; }
         });
       }
-      const posArr: number[] = [], uvArr: number[] = [], idxArr: number[] = [];
+      // QA-B defect 5: 4 verts across (edge/centre/centre/edge) with
+      // vertex colours darkening + a slight dip at the edges so the
+      // water tucks into the wet bank instead of ending in a hard
+      // straight line; a sub-metre centreline wiggle and width
+      // breathing break the ruled-band look without leaving the
+      // bake's banks (wiggle << half-width, ford reaches stay put).
+      const ACROSS = [-1, -.38, .38, 1];
+      const EDGE_TINT = [0.55, 1.18, 1.18, 0.55];
+      const posArr: number[] = [], uvArr: number[] = [], colArr: number[] = [], idxArr: number[] = [];
       let cum = 0, station = 0;
       for (const { r, flip } of chain) {
         const ax = flip ? r.x2 : r.x1, az = flip ? r.z2 : r.z1;
@@ -658,18 +674,29 @@ export function buildTerrain(group: THREE.Group) {
         const wb = flip ? r.width : (r.width2 ?? r.width);
         const len = Math.hypot(bx-ax, bz-az) || 1;
         const ux = (bx-ax)/len, uz = (bz-az)/len;
-        const steps = Math.max(1, Math.ceil(len/8));
+        const steps = Math.max(1, Math.ceil(len/6));
         for (let k = station === 0 ? 0 : 1; k <= steps; k++) {
           const t = k/steps;
-          const cx = ax + (bx-ax)*t, cz = az + (bz-az)*t;
-          const hw = (wa + (wb-wa)*t) * (r.ford ? .52 : .60);
+          const along = cum + len*t;
+          const wig = r.ford ? 0 : Math.sin(along * .045 + seed * .01) * .85
+            + Math.sin(along * .013 + 2.1) * .6;
+          const cx = ax + (bx-ax)*t - uz*wig, cz = az + (bz-az)*t + ux*wig;
+          const hw = (wa + (wb-wa)*t) * (r.ford ? .52 : .58)
+            * (1 + (r.ford ? 0 : Math.sin(along * .06 + 1.3) * .07));
           const wl = field.waterLevelAt(cx, cz);
           const y = Number.isNaN(wl) ? groundH(cx, cz) + .3 : wl;
-          posArr.push(cx - uz*hw, y, cz + ux*hw, cx + uz*hw, y, cz - ux*hw);
-          uvArr.push((cum + len*t)/12, 0, (cum + len*t)/12, 1);
+          for (let ai = 0; ai < 4; ai++) {
+            const o = ACROSS[ai] * hw;
+            const edgeDip = Math.abs(ACROSS[ai]) === 1 ? .14 : 0;
+            posArr.push(cx - uz*o, y - edgeDip, cz + ux*o);
+            uvArr.push(along/12, (ACROSS[ai]+1)/2);
+            const tint = EDGE_TINT[ai];
+            colArr.push(tint, tint, tint);
+          }
           if (station > 0) {
-            const a = (station-1)*2;
-            idxArr.push(a, a+2, a+1, a+1, a+2, a+3);
+            const a = (station-1)*4;
+            for (let ai = 0; ai < 3; ai++)
+              idxArr.push(a+ai, a+ai+1, a+4+ai, a+ai+1, a+5+ai, a+4+ai);
           }
           station++;
         }
@@ -678,6 +705,7 @@ export function buildTerrain(group: THREE.Group) {
       const wgeo = new THREE.BufferGeometry();
       wgeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
       wgeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+      wgeo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
       wgeo.setIndex(idxArr);
       wgeo.computeVertexNormals();
       const water = new THREE.Mesh(wgeo, MAT.water);
@@ -961,6 +989,85 @@ export function foundation(f: Feature): { floor: number; skirtBottom: number } {
   return { floor: hi - cy, skirtBottom: lo - cy - 1.5 };
 }
 
+// QA-B defect 3: earthworks were flat-topped boxes placed at centre
+// height - on Plevna's slopes the ends floated as slabs and the
+// vertical faces read as concrete. A parapet is now a ribbon swept
+// along its centreline: stations every ~3.5m sample the real ground
+// (rotation-aware, like foundation()), and the cross-section is a
+// proper field-work profile - ditch, glacis, crest, rear slope down
+// to a firing step, trench floor, rear lip - with each profile point
+// riding its own ground height, so the work hugs the hill. Ends
+// taper into the ground instead of ending in a slab face. Vertex
+// colours darken ditch/floor and lighten the crest (fresh earth).
+const earthworkMat = new THREE.MeshStandardMaterial({
+  map: earthTex, roughness: 1, vertexColors: true,
+});
+type ProfilePt = [off: number, h: number, tint: number];
+function parapetProfile(crestH: number): ProfilePt[] {
+  // off: metres from centreline, + toward the enemy (front).
+  return [
+    [8.2, -0.35, 0.72],        // ditch outer lip, buried
+    [6.4, -1.15, 0.55],        // ditch bottom
+    [4.6, -0.95, 0.60],
+    [3.4, 0.10, 0.82],         // glacis foot
+    [1.7, crestH * 0.82, 1.0], // front slope
+    [0.7, crestH, 1.12],       // crest (fresh earth, pale)
+    [-0.9, crestH * 0.94, 1.05],
+    [-2.3, crestH * 0.42, 0.88], // rear slope to firing step
+    [-3.4, -0.55, 0.62],       // trench floor behind the parapet
+    [-4.8, 0.05, 0.78],        // rear lip
+    [-6.4, -0.35, 0.85],       // skirt into the ground
+  ];
+}
+function earthworkRibbon(
+  f: Feature, cx: number, cz: number, dirX: number, dirZ: number,
+  length: number, crestH: number,
+): THREE.Mesh {
+  const cy = groundH(f.x, f.z);
+  const rot = f.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+  // Local (lx,lz) -> world, matching foundation()'s transform; the
+  // mesh lives in the feature group, so Y is relative to centre ground.
+  const groundAtLocal = (lx: number, lz: number) =>
+    groundH(f.x + lx*cos + lz*sin, f.z - lx*sin + lz*cos) - cy;
+  const profile = parapetProfile(crestH);
+  const stations = Math.max(2, Math.ceil(length / 3.5) + 1);
+  const pos: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
+  // Front normal: perpendicular to the run direction, pointing away
+  // from the feature centre (front parapet) - caller passes dir so
+  // that (-dirZ, dirX) is outward; see trench/redoubt case.
+  const nx = -dirZ, nz = dirX;
+  for (let si = 0; si < stations; si++) {
+    const t = si / (stations - 1);
+    const along = (t - .5) * length;
+    // End taper: crest melts into the hill over the last ~7m.
+    const taper = smoothstep(0, 7, Math.min(along + length/2, length/2 - along));
+    const px = cx + dirX * along, pz = cz + dirZ * along;
+    for (const [off, h, tint] of profile) {
+      const lx = px + nx * off, lz = pz + nz * off;
+      const y = groundAtLocal(lx, lz) + h * (h > 0 ? taper : Math.max(taper, .35)) - .06;
+      pos.push(lx, y, lz);
+      uv.push(along / 6, off / 6);
+      const v = tint * (0.92 + 0.08 * Math.sin(along * 1.7 + off));
+      col.push(v, v * 0.97, v * 0.92);
+    }
+    if (si > 0) {
+      const a = (si - 1) * profile.length;
+      for (let pi = 0; pi < profile.length - 1; pi++)
+        idx.push(a + pi, a + profile.length + pi, a + pi + 1,
+                 a + pi + 1, a + profile.length + pi, a + profile.length + pi + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, earthworkMat);
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+
 export function buildFeature(f: Feature): FeatureRT {
   const g = new THREE.Group();
   const y = groundH(f.x, f.z);
@@ -1034,15 +1141,113 @@ export function buildFeature(f: Feature): FeatureRT {
     case 'building': {
       // Foundation plinth: floor at max footprint ground height, stone skirt
       // extending below min corner, walls/roof/door/windows sit on the floor
-      // (see foundation()). Plinth top is a .3m step above the floor line.
+      // (see foundation()). Plinth top is a .25m step above the floor line.
+      // QA-B defect 4: the old house was a 5.5m wall under a shallow
+      // 3.6m prism spanning the LONG axis - roof-dominated, walls a
+      // quarter of the visual height once sunk on a slope. Now the
+      // ridge runs along the long axis, walls are two storeys scaled
+      // to the footprint, roof pitch/height and materials follow the
+      // era, and door/windows/eaves are sized against the ~2.6m
+      // soldier (door 3.9m, eaves beam + overhang, gable infill).
       const fd = foundation(f);
-      const skirtH = fd.floor + .3 - fd.skirtBottom;
-      g.add(box(f.w+1.2, skirtH, f.d+1.2, MAT.stone, 0, fd.skirtBottom + skirtH/2, 0));
-      const base = fd.floor + .3;
-      g.add(box(f.w, 5.5, f.d, MAT.plaster, 0, base + 2.75, 0));
-      const roof = prismRoof(f.w+2.4, 3.6, f.d+2.4, MAT.roof); roof.position.y = base + 5.5; g.add(roof);
-      for (let i = 0; i < 3; i++) g.add(box(1.6, 2, .2, MAT.woodDark, -f.w/3 + i*f.w/3, base + 3, f.d/2+.05));
-      g.add(box(2.2, 3.6, .25, MAT.woodDark, 0, base + 1.8, f.d/2+.06));
+      const skirtH = fd.floor + .25 - fd.skirtBottom;
+      g.add(box(f.w+.9, skirtH, f.d+.9, MAT.stone, 0, fd.skirtBottom + skirtH/2, 0));
+      const base = fd.floor + .25;
+      const era = G.scenario.era;
+      const style = era === 'Ancient'
+        ? { wall: MAT.stone, roof: 0x8a4a34, pitch: .40, wallH: 6.6, timber: false, chimney: false }
+        : era === 'Medieval' || era === 'Late Medieval'
+        ? { wall: MAT.plaster, roof: 0x6e5a38, pitch: .72, wallH: 7.4, timber: true, chimney: true } // thatch
+        : era === 'Renaissance'
+        ? { wall: MAT.plaster, roof: 0x7a4030, pitch: .55, wallH: 8.0, timber: true, chimney: true }
+        : era === 'Industrial'
+        ? { wall: MAT.plaster, roof: 0x74504a, pitch: .50, wallH: 7.8, timber: false, chimney: true }
+        : { wall: MAT.plaster, roof: 0x5d5a63, pitch: .58, wallH: 8.2, timber: false, chimney: true }; // 1700s/Siege slate
+      const roofMat = new THREE.MeshStandardMaterial({ color: style.roof, roughness: .95 });
+      if ((f.label || '').includes('Windmill')) {
+        const towerH = style.wallH * 1.55;
+        const tower = new THREE.Mesh(
+          new THREE.CylinderGeometry(f.d * .30, f.d * .40, towerH, 10), style.wall);
+        tower.position.y = base + towerH/2; tower.castShadow = true; tower.receiveShadow = true; g.add(tower);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(f.d * .38, 3.6, 10), roofMat);
+        cap.position.y = base + towerH + 1.8; cap.castShadow = true; g.add(cap);
+        g.add(box(2.4, 3.9, .3, MAT.woodDark, 0, base + 1.95, f.d * .40));
+        for (let i = 0; i < 4; i++) {
+          const sail = box(.28, towerH * .92, 1.7, MAT.tent, 0, towerH * .46, 0);
+          const pivot = new THREE.Group();
+          pivot.position.set(0, base + towerH + .6, f.d * .34);
+          pivot.rotation.z = i * Math.PI/2 + .4;
+          sail.position.x = .95; pivot.add(sail); g.add(pivot);
+        }
+        break;
+      }
+      const longX = f.w >= f.d;
+      const span = longX ? f.d : f.w;          // roof cross-section span
+      const len = longX ? f.w : f.d;           // ridge length
+      const wallH = style.wallH * clamp(span / 14, .85, 1.12);
+      const roofH = Math.min(span/2 * style.pitch, wallH * .74);
+      const eaves = 1.15;
+      g.add(box(f.w, wallH, f.d, style.wall, 0, base + wallH/2, 0));
+      // Roof prism: shape across the span, extruded along the ridge.
+      const roof = prismRoof(span + eaves*2, roofH, len + eaves*1.4, roofMat);
+      roof.position.y = base + wallH - .12;
+      if (longX) roof.rotation.y = Math.PI/2;
+      g.add(roof);
+      // Gable infill triangles in wall material at both ridge ends,
+      // set just inside the roof overhang.
+      for (const sgn of [-1, 1]) {
+        const gable = prismRoof(span - .1, roofH * .94, .45, style.wall);
+        gable.position.y = base + wallH - .12;
+        if (longX) { gable.rotation.y = Math.PI/2; gable.position.x = sgn * (len/2 - .25); }
+        else gable.position.z = sgn * (len/2 - .25);
+        g.add(gable);
+      }
+      // Eaves beams along both long sides + corner posts: the wall
+      // top reads as a storey line, not where the roof ate the house.
+      for (const sgn of [-1, 1]) {
+        g.add(longX
+          ? box(len + .5, .42, .5, MAT.woodDark, 0, base + wallH - .2, sgn * (span/2 + .18))
+          : box(.5, .42, len + .5, MAT.woodDark, sgn * (span/2 + .18), base + wallH - .2, 0));
+        if (style.timber) g.add(longX
+          ? box(len + .3, .36, .34, MAT.woodDark, 0, base + wallH * .52, sgn * (span/2 + .1))
+          : box(.34, .36, len + .3, MAT.woodDark, sgn * (span/2 + .1), base + wallH * .52, 0));
+      }
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        g.add(box(.55, wallH, .55, MAT.woodDark, sx * (f.w/2 - .1), base + wallH/2, sz * (f.d/2 - .1)));
+      if (style.chimney) {
+        const chX = longX ? len * .28 : 0, chZ = longX ? 0 : len * .28;
+        g.add(box(1.7, roofH + 2.6, 1.7, MAT.stone, chX, base + wallH + roofH/2 + .4, chZ));
+      }
+      // Doors on both long faces (front + back, whichever side the
+      // camera/army approaches from) with lintel and step; two
+      // window rows, count follows the ridge length.
+      for (const sgn of [-1, 1]) {
+        const fz = sgn * (longX ? f.d/2 : f.w/2);
+        if (longX) {
+          g.add(box(2.7, 4.0, .3, MAT.woodDark, 0, base + 2.0, fz + sgn * .08));
+          g.add(box(3.5, .5, .55, MAT.woodDark, 0, base + 4.2, fz + sgn * .14));
+          g.add(box(3.6, .35, 1.3, MAT.stone, 0, base + .05, fz + sgn * .6));
+        } else {
+          g.add(box(.3, 4.0, 2.7, MAT.woodDark, fz + sgn * .08, base + 2.0, 0));
+          g.add(box(.55, .5, 3.5, MAT.woodDark, fz + sgn * .14, base + 4.2, 0));
+          g.add(box(1.3, .35, 3.6, MAT.stone, fz + sgn * .6, base + .05, 0));
+        }
+      }
+      const winMat = new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: .4 });
+      const nWin = Math.max(2, Math.floor(len / 6));
+      for (const sgn of [-1, 1]) for (let i = 0; i < nWin; i++) {
+        const t = -len/2 + (i + .5) * (len / nWin);
+        if (Math.abs(t) < 2.6) continue; // door bay, both faces
+        for (const wy of [base + wallH * .30, base + wallH * .76]) {
+          if (longX) {
+            g.add(box(1.7, 2.3, .22, MAT.woodDark, t, wy, sgn * (span/2 + .06)));
+            g.add(box(1.35, 1.95, .26, winMat, t, wy, sgn * (span/2 + .08)));
+          } else {
+            g.add(box(.22, 2.3, 1.7, MAT.woodDark, sgn * (span/2 + .06), wy, t));
+            g.add(box(.26, 1.95, 1.35, winMat, sgn * (span/2 + .08), wy, t));
+          }
+        }
+      }
       break;
     }
     case 'tent': {
@@ -1090,19 +1295,33 @@ export function buildFeature(f: Feature): FeatureRT {
       break;
     }
     case 'trench': case 'redoubt': {
+      // QA-B defect 3: sloped parapet ribbons hugging the ground
+      // (earthworkRibbon) instead of floating slabs. Front faces the
+      // map centre / enemy approach: Plevna's flipNS mirrors z without
+      // rotating features, so the old fixed +z mound faced away from
+      // the attackers on the redoubts. s = front direction in local z.
       const isR = f.kind === 'redoubt';
-      // parapet mound (front, south side) + ditch
-      const mound = box(f.w, isR?3.4:2.1, 6.5, MAT.earth, 0, (isR?3.4:2.1)/2 - .3, f.d/2 - 2);
-      mound.rotation.x = .12; g.add(mound);
-      const ditch = box(f.w, .5, 4.5, new THREE.MeshStandardMaterial({ color:0x3f3220, roughness:1 }), 0, .05, f.d/2 + 3.4);
-      g.add(ditch);
+      const s = f.z > 0 ? -1 : 1;
+      const crestH = isR ? 3.1 : 1.9;
+      const frontZ = isR ? s * (f.d/2 - 2.5) : 0;
+      g.add(earthworkRibbon(f, 0, frontZ, s, 0, f.w, crestH));
       if (isR) {
-        g.add(box(6.5, 3.4, f.d, MAT.earth, -f.w/2+2, 1.4, 0));
-        g.add(box(6.5, 3.4, f.d, MAT.earth, f.w/2-2, 1.4, 0));
-        g.add(box(f.w, 2.6, 6, MAT.earth, 0, 1, -f.d/2+2));
-        for (let i = 0; i < 7; i++) { // gabions
-          const gab = new THREE.Mesh(new THREE.CylinderGeometry(1.15,1.15,2.3,8), MAT.wood);
-          gab.position.set(-f.w/2+8+i*(f.w-16)/6, 3.4, f.d/2-2); gab.castShadow = true; g.add(gab);
+        // Flanks + lower rear parapet close the work; corners overlap
+        // and taper into each other, no slab end faces anywhere.
+        g.add(earthworkRibbon(f, -(f.w/2 - 2.5), 0, 0, 1, f.d - 1, crestH * .92));
+        g.add(earthworkRibbon(f, f.w/2 - 2.5, 0, 0, -1, f.d - 1, crestH * .92));
+        g.add(earthworkRibbon(f, 0, -s * (f.d/2 - 2.5), -s, 0, f.w, crestH * .62));
+        // Gabions on the front crest, each seated on its own ground.
+        const cy = groundH(f.x, f.z);
+        const rot = f.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+        const nGab = Math.max(3, Math.floor(f.w / 11));
+        for (let i = 0; i < nGab; i++) {
+          const lx = -f.w/2 + 9 + i * (f.w - 18) / Math.max(1, nGab - 1);
+          const lz = frontZ + s * 0.7;
+          const gy = groundH(f.x + lx*cos + lz*sin, f.z - lx*sin + lz*cos) - cy;
+          const gab = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.15, 2.1, 8), MAT.wood);
+          gab.position.set(lx, gy + crestH - .45, lz);
+          gab.castShadow = true; gab.receiveShadow = true; g.add(gab);
         }
       }
       break;
