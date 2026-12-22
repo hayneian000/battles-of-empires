@@ -77,7 +77,7 @@
   #banner{position:fixed;top:22%;left:50%;transform:translate(-50%,-50%);z-index:40;font-size:44px;letter-spacing:3px;font-variant:small-caps;color:var(--brass);text-shadow:0 3px 18px #000;pointer-events:none;text-align:center}
   /* overlays */
   .overlay{touch-action:pan-y;position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(6,4,2,.72);padding:14px}
-  .overlay .card{background:var(--panel);border:1px solid var(--brass2);border-radius:14px;max-width:620px;width:100%;max-height:92vh;overflow:auto;padding:24px 28px}
+  .overlay .card{background:var(--panel);border:1px solid var(--brass2);border-radius:14px;max-width:620px;width:100%;max-height:92svh;overflow:auto;padding:24px 28px}
   .overlay h2{margin:0 0 10px;color:var(--brass);font-variant:small-caps;letter-spacing:1px;font-size:30px;text-align:center}
   .overlay table{width:100%;border-collapse:collapse;font-size:15px;margin:10px 0}
   .overlay td,.overlay th{padding:6px 8px;border-bottom:1px solid #453619;text-align:center}
@@ -167,7 +167,7 @@
     #minimap{width:96px;height:70px}
     #toasts{top:calc(196px + env(safe-area-inset-top));left:8px;max-width:62vw}
     .toast{font-size:13px;padding:7px 10px}
-    #selPanel{left:8px;right:74px;width:auto;max-height:38vh;overflow:auto}
+    #selPanel{left:8px;right:74px;width:auto;max-height:38svh;overflow:auto}
     #selStats{font-size:12.5px}
     #scenarioList{grid-template-columns:1fr}
     .menu-inner h1{font-size:34px}
@@ -183,7 +183,7 @@
     #minimap{width:104px;height:66px}
     #unitCards{bottom:calc(4px + env(safe-area-inset-bottom))}
     .unit-card{min-height:70px;width:88px}
-    #selPanel{bottom:calc(96px + env(safe-area-inset-bottom));max-height:52vh}
+    #selPanel{bottom:calc(96px + env(safe-area-inset-bottom));max-height:52svh}
     #touchControls{bottom:calc(100px + env(safe-area-inset-bottom));flex-direction:row}
     #touchControls button{width:48px;height:48px}
     #infoBar{bottom:calc(96px + env(safe-area-inset-bottom))}
@@ -217,7 +217,7 @@
     .obtn{min-height:44px}
   }
   @media (orientation:landscape) and (pointer:coarse){
-    #selPanel{width:230px;max-height:calc(100vh - 150px);overflow-y:auto}
+    #selPanel{width:230px;max-height:calc(100svh - 150px);overflow-y:auto}
   }
 
   #advisor{pointer-events:none;position:fixed;left:12px;right:12px;margin:0 auto;width:fit-content;max-width:min(560px,calc(100vw - 24px));box-sizing:border-box;bottom:calc(150px + env(safe-area-inset-bottom));z-index:34;display:flex;gap:8px;align-items:center;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:10px;padding:7px 7px 7px 13px;font-size:14px}
@@ -433,6 +433,128 @@
   }
   @media (orientation:landscape) and (pointer:coarse){
     #infoBar{bottom:calc(116px + env(safe-area-inset-bottom))}
+  }
+
+  /* ---------- modal stability (Ian: modals slip like the flip/rotate
+     popup on mobile). Root causes fixed here, overriding the zone rules
+     above without moving any zone:
+     1. vh is the LARGE viewport (browser chrome hidden): a 92-vh card is
+        taller than the visible screen while the URL bar shows and jumps
+        when it collapses. Modal heights/max-heights use svh (small
+        viewport, chrome shown) which never changes as chrome shows or
+        hides, so a centered card cannot drift; dvw caps widths.
+     2. Flex align-items:center + overflow:auto clips a taller-than-
+        viewport card's top out of scroll reach. Cards cap at svh minus
+        safe areas and scroll internally; margin:auto is safe centering.
+     3. position:fixed anchors to the layout viewport, which mobile
+        Safari offsets from the visual viewport (URL bar, pinch, rotate
+        settle). hud.ts publishes --vv-top/left/width/height/bottom from
+        visualViewport on resize/scroll/orientationchange; modal layers
+        pin to it, bottom popups add --vv-bottom so they sit above the
+        browser chrome instead of sliding under it.
+     4. Safe-area insets on all four sides (landscape notch is left or
+        right), overscroll containment + body scroll lock so a swipe on
+        a modal never scrolls/pull-refreshes the page behind it.
+     5. Transform centering replaced with left/right + margin auto
+        (banner, info bar, formation label): no sub-pixel transform
+        re-centering on rotate. */
+  body.modal-open{overflow:hidden;overscroll-behavior:none}
+  body.modal-open #app{pointer-events:none}
+  .overlay,#setup{
+    top:var(--vv-top,0px);left:var(--vv-left,0px);right:auto;bottom:auto;
+    width:var(--vv-width,100dvw);
+    height:min(100svh,var(--vv-height,100svh));
+    padding:calc(14px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right))
+            calc(14px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+    overflow:hidden;overscroll-behavior:contain;touch-action:none}
+  /* backdrop paints the full layout viewport even though the centering
+     box is svh-tall (no un-dimmed strip when chrome hides) */
+  .overlay::before,#setup::before{content:"";position:fixed;inset:0;z-index:-1;
+    background:rgba(6,4,2,.72);pointer-events:none}
+  #setup::before{background:radial-gradient(ellipse at 50% 35%,rgba(60,48,26,.55),rgba(8,6,3,.88) 75%)}
+  .overlay .card,.setup-card{
+    margin:auto;box-sizing:border-box;
+    width:100%;max-width:min(680px,calc(100dvw - env(safe-area-inset-left) - env(safe-area-inset-right) - 28px));
+    max-height:min(calc(100svh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 28px),
+                   calc(var(--vv-height,100svh) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 28px));
+    overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+    touch-action:pan-y;-webkit-overflow-scrolling:touch}
+  .overlay .card{max-width:min(620px,calc(100dvw - env(safe-area-inset-left) - env(safe-area-inset-right) - 28px))}
+  #menu,#briefing{
+    top:var(--vv-top,0px);left:var(--vv-left,0px);right:auto;bottom:auto;
+    width:var(--vv-width,100dvw);height:var(--vv-height,100dvh);
+    padding-left:calc(14px + env(safe-area-inset-left));
+    padding-right:calc(14px + env(safe-area-inset-right));
+    overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+    scroll-padding-top:calc(12px + env(safe-area-inset-top))}
+  .brief-card,.menu-inner{max-width:min(980px,calc(100dvw - env(safe-area-inset-left) - env(safe-area-inset-right) - 28px))}
+  #deployCanvas{height:auto;max-width:100%}
+  /* scroll screens are top-anchored: dvh height is fine, content top
+     never moves; only centered cards need the stable svh box above */
+  #banner{top:calc(env(safe-area-inset-top) + 16svh);
+    left:calc(12px + env(safe-area-inset-left));right:calc(12px + env(safe-area-inset-right));
+    transform:none;width:auto;max-width:none;overflow-wrap:anywhere}
+  #infoBar,#formationDragLabel{
+    left:calc(12px + env(safe-area-inset-left));right:calc(12px + env(safe-area-inset-right));
+    margin-inline:auto;transform:none;box-sizing:border-box;
+    max-width:calc(100dvw - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px)}
+  #formationDragLabel{width:fit-content;white-space:normal;text-align:center;
+    bottom:calc(166px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+  #infoBar{bottom:calc(124px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+  /* advisor / toasts / rotate hint ride the left stack: pin the stack
+     itself to the visual viewport and cap it in svh */
+  #leftStack{top:calc(8px + env(safe-area-inset-top) + var(--vv-top,0px));
+    left:calc(8px + env(safe-area-inset-left) + var(--vv-left,0px));
+    max-width:calc(100dvw - env(safe-area-inset-left) - env(safe-area-inset-right) - 16px);
+    max-height:calc(100svh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+    overflow:hidden;overscroll-behavior:contain}
+  #advisor,#rotateHint,.toast{box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
+  #rotateHint{width:100%}
+  /* selected panel + formation dropdown */
+  #selPanel{bottom:calc(8px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+    max-height:calc(100svh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+    overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y}
+  .form-dd select{max-width:100%}
+  @media (pointer:coarse){
+    /* iOS Safari auto-zooms a focused control under 16px, shifting the
+       whole visual viewport: the dropdown "slip". 16px prevents it. */
+    .form-dd select{font-size:16px}
+  }
+  #hint{bottom:calc(8px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+  @media (max-width:760px){
+    #leftStack{top:calc(104px + env(safe-area-inset-top) + var(--vv-top,0px));
+      max-height:calc(100svh - 522px)}
+    #selPanel{bottom:calc(118px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:min(228px,34svh)}
+    #infoBar{position:static}
+    #formationDragLabel{bottom:calc(356px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+    .overlay .card,.setup-card{padding:18px 16px}
+    .overlay h2{font-size:26px}
+    .overlay table{font-size:13.5px}
+    .overlay td,.overlay th{padding:5px 4px}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    #leftStack{top:calc(8px + env(safe-area-inset-top) + var(--vv-top,0px));
+      max-height:calc(100svh - 216px)}
+    #selPanel{bottom:calc(6px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:calc(100svh - 204px)}
+    #infoBar{position:fixed;left:calc(12px + env(safe-area-inset-left));
+      right:calc(12px + env(safe-area-inset-right));transform:none;
+      bottom:calc(116px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+    #formationDragLabel{bottom:calc(152px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+    #rotateHint{display:none!important}
+  }
+  /* small landscape (phone sideways): every modal fits the short svh
+     box and scrolls internally instead of slipping off top/bottom */
+  @media (max-height:500px){
+    .overlay .card,.setup-card{padding:14px 18px}
+    .overlay h2{font-size:24px;margin-bottom:6px}
+    .setup-card h1{font-size:26px}
+    .setup-help{margin-top:10px}
+    .help-grid{font-size:13px;line-height:1.4}
+    .brief-card{padding:14px 18px}
+    .brief-card h2{font-size:26px}
+    #banner{font-size:28px;top:calc(env(safe-area-inset-top) + 12svh)}
   }
 </style>
 </head>

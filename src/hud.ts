@@ -46,12 +46,89 @@ if (typeof window !== 'undefined') {
   }, 400);
 }
 
+// ---- modal stability (Ian: modals slip like the flip/rotate popup)
+// position:fixed anchors to the layout viewport; on mobile Safari the
+// visual viewport is offset from it by the URL bar / pinch zoom, and
+// orientationchange fires before the new dimensions settle, so fixed
+// modals visibly slip on rotate and as chrome shows/hides. Publish the
+// visual viewport as CSS vars (index.html modal block pins overlays to
+// --vv-top/left/width/height and lifts bottom popups by --vv-bottom),
+// re-syncing on every signal that can move it, including delayed
+// post-rotate settles. Vars only write when they actually change, so
+// steady state never churns layout.
+const MODAL_IDS = ['pauseSheet', 'help', 'results', 'setup', 'briefing', 'menu'];
+export function syncModalStability() {
+  if (typeof window === 'undefined') return;
+  const vv = window.visualViewport;
+  const top = vv ? vv.offsetTop : 0, left = vv ? vv.offsetLeft : 0;
+  const width = vv ? vv.width : window.innerWidth;
+  const height = vv ? vv.height : window.innerHeight;
+  const bottom = Math.max(0, window.innerHeight - top - height);
+  const root = document.documentElement.style;
+  const set = (name: string, px: number) => {
+    const v = `${Math.round(px * 100) / 100}px`;
+    if (root.getPropertyValue(name) !== v) root.setProperty(name, v);
+  };
+  set('--vv-top', top); set('--vv-left', left);
+  set('--vv-width', width); set('--vv-height', height);
+  set('--vv-bottom', bottom);
+  // Body scroll lock while any modal/screen is up (CSS: body.modal-open).
+  const open = MODAL_IDS.some(id => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains('hidden');
+  });
+  document.body.classList.toggle('modal-open', open);
+}
+if (typeof window !== 'undefined') {
+  const syncSoon = () => {
+    syncModalStability();
+    requestAnimationFrame(syncModalStability);
+  };
+  window.addEventListener('resize', syncSoon);
+  window.addEventListener('pageshow', syncSoon);
+  window.visualViewport?.addEventListener('resize', syncSoon);
+  window.visualViewport?.addEventListener('scroll', syncSoon);
+  window.addEventListener('orientationchange', () => {
+    // A native formation-dropdown picker left open across a rotate can
+    // stick offset from its select on iOS: close it before geometry moves.
+    const ae = document.activeElement;
+    if (ae instanceof HTMLSelectElement) ae.blur();
+    syncSoon();
+    // iOS reports stale dimensions at orientationchange; re-pin as the
+    // new viewport settles so the modal lands once, in place.
+    window.setTimeout(syncModalStability, 60);
+    window.setTimeout(syncModalStability, 350);
+    window.setTimeout(() => { syncModalStability(); updateRotateHint(); }, 60);
+  });
+  // Any modal opening/closing (pause, help, results, setup, briefing,
+  // menu) re-evaluates the scroll lock without callers remembering to.
+  const mo = new MutationObserver(syncModalStability);
+  for (const id of MODAL_IDS) {
+    const el = document.getElementById(id);
+    if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+  }
+  syncModalStability();
+}
+
+let rotateHintTimer = 0;
 export function updateRotateHint() {
   const el = document.getElementById('rotateHint'); if (!el) return;
-  const show = G.phase === 'battle' && !G.rotateDismissed && isCoarse() &&
-    window.innerHeight > window.innerWidth;
+  const vv = window.visualViewport;
+  const w = vv ? vv.width : window.innerWidth;
+  const h = vv ? vv.height : window.innerHeight;
+  const show = G.phase === 'battle' && !G.rotateDismissed && isCoarse() && h > w;
   el.classList.toggle('hidden', !show);
-  if (show) window.setTimeout(() => { G.rotateDismissed = true; el.classList.add('hidden'); }, 7000);
+  // One timer only, armed on the hidden->shown edge: the old code armed
+  // a fresh 7s dismiss on every resize, so rotating away and back (or
+  // URL-bar resizes) stacked timers that killed the hint mid-view or
+  // dismissed it permanently while it was off-screen in landscape.
+  if (show && !rotateHintTimer) {
+    rotateHintTimer = window.setTimeout(() => {
+      rotateHintTimer = 0; G.rotateDismissed = true; el.classList.add('hidden');
+    }, 7000);
+  } else if (!show && rotateHintTimer) {
+    window.clearTimeout(rotateHintTimer); rotateHintTimer = 0;
+  }
 }
 
 export async function tryLandscapeLock() {
@@ -732,7 +809,11 @@ export function showResults(playerWon: boolean, stars: number, menFrac: number, 
     <tr><td>Volleys / cannon shots / charges</td><td colspan="2">${G.stats.shotsFired} men fired · ${G.stats.cannonFired} guns · ${G.stats.charges} charges</td></tr>
     ${!G.aiVsAi && G.scenario.id!=='custom' ? `<tr><td>Rating</td><td colspan="2"><span class="stars" style="font-size:24px">${'★'.repeat(stars)}${'☆'.repeat(3-stars)}</span></td></tr>` : ''}
     ${aftermath ? `<tr><td colspan="3" style="text-align:left;line-height:1.55"><b style="color:var(--brass)">Against history:</b> ${aftermath}</td></tr>` : ''}`;
-  setTimeout(() => $('results').classList.remove('hidden'), 1400);
+  setTimeout(() => {
+    syncModalStability();
+    const card = $('results').querySelector('.card'); if (card) card.scrollTop = 0;
+    $('results').classList.remove('hidden');
+  }, 1400);
   const banner = $('banner');
   banner.textContent = G.aiVsAi ? 'Battle decided' : playerWon ? 'Victory' : 'Defeat';
   banner.classList.remove('hidden');

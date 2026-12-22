@@ -6,7 +6,7 @@ import { $, ALL_SCENARIOS, G, ROMANIAN_IDS, clamp, doctrineText, isCoarse } from
 import { UNITS } from './data';
 import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
 import { HISTORY } from './history';
-import { clearSelection, toast, tryLandscapeLock, updateRotateHint } from './hud';
+import { clearSelection, syncModalStability, toast, tryLandscapeLock, updateRotateHint } from './hud';
 import { showInfo } from './input';
 import { POINTS, unitValue } from './medieval';
 import { SIEGE, customBattleScenario, introForScenario, type ScenarioDef, type Side } from './scenarios';
@@ -153,7 +153,7 @@ export function openBriefing(id: string) {
       localStorage.getItem(`boe-intro-seen-${sc.id}`) ? '▶ Replay Intro' : '▶ Watch Intro';
   }
   drawDeployment(sc);
-  $('briefing').scrollTop = 0;
+  $('briefing').scrollTop = 0; $('briefing').scrollLeft = 0; syncModalStability();
 }
 
 export function segWire(id: string, cb: (v: string) => void) {
@@ -261,6 +261,8 @@ export function wireUI() {
   $('customBtn').addEventListener('click', () => { renderBuilder();
     G.audio.unlock();
     $('menu').classList.add('hidden'); $('setup').classList.remove('hidden');
+    const sc = $('setup').querySelector('.setup-card'); if (sc) sc.scrollTop = 0;
+    syncModalStability();
   });
   $('customBackBtn').addEventListener('click', () => {
     $('setup').classList.add('hidden'); $('menu').classList.remove('hidden');
@@ -368,7 +370,11 @@ export function wireUI() {
     G.quality = G.quality==='high' ? 'low' : 'high'; applyQuality();
     toast(`Graphics: ${G.quality}. ${G.quality==='high'?'Shadows on, full resolution.':'Shadows off, lower resolution for speed.'}`);
   });
-  $('helpBtn').addEventListener('click', () => $('help').classList.remove('hidden'));
+  $('helpBtn').addEventListener('click', () => {
+    syncModalStability();
+    const card = $('help').querySelector('.card'); if (card) card.scrollTop = 0;
+    $('help').classList.remove('hidden');
+  });
   $('helpClose').addEventListener('click', () => $('help').classList.add('hidden'));
   let exitArmed = 0;
   $('menuBtn').addEventListener('click', () => {
@@ -409,7 +415,9 @@ export function applyQuality() {
 
 export function togglePause() {
   G.paused = !G.paused;
+  syncModalStability();
   $('pauseSheet').classList.toggle('hidden', !G.paused || G.phase !== 'battle');
+  if (G.paused) { const card = $('pauseSheet').querySelector('.card'); if (card) card.scrollTop = 0; }
   $('pauseBtn').innerHTML = G.paused ? '&#9654;' : '&#10073;&#10073;';
   $('pauseBtn').classList.toggle('on', G.paused);
   if (G.phase==='battle') toast(G.paused ? 'Paused. Issue orders freely.' : 'Battle resumes.');
