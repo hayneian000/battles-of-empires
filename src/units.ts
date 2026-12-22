@@ -65,9 +65,18 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
     return slots;
   }
   if (f === 'square' || f === 'schiltron') {
-    const per = Math.ceil(n/4), side = Math.max(9, per*0.85);
-    for (let i = 0; i < n; i++) {
-      const s = Math.floor(i/per), k = i - s*per, t = per>1 ? k/(per-1) : .5;
+    // Footprint + slot positions fixed from INITIAL strength: corners hold
+    // their ground as men fall (gaps open in the hedge, survivors keep
+    // their slot index) instead of the square shrinking/respacing and
+    // twisting under attack. Slots may outnumber alive men.
+    const per = Math.ceil(Math.max(n, u.initial || n)/4);
+    const side = Math.max(9, per*0.85);
+    for (let i = 0; i < per*4; i++) {
+      // t = k/per (not k/(per-1)): each side owns its starting corner and
+      // stops short of the next, so no two men spawn coincident on a
+      // corner (the duplicated corners fed the separation solver exact
+      // overlaps at battle start).
+      const s = Math.floor(i/per), k = i - s*per, t = k/per;
       const a = -side/2 + t*side;
       if (s===0) slots.push({x:a,z:-side/2}); else if (s===1) slots.push({x:side/2,z:a});
       else if (s===2) slots.push({x:-a,z:side/2}); else slots.push({x:-side/2,z:-a});
@@ -145,7 +154,14 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
 
 export function slotWorld(u: Unit, s: {x:number;z:number}): {x:number;z:number} {
   const sin = Math.sin(u.facing), cos = Math.cos(u.facing);
-  // facing 0 = north (-z); local +x = right, local +z = rear
+  // facing 0 = north (-z); local +x = right (cos, sin), local +z = rear
+  // (-sin, cos) - i.e. depth extends BEHIND the centre, front rank
+  // (slot z=0) at the centre. The old transform mapped +z along the
+  // facing, so every formation's depth dressed AHEAD of its centre
+  // toward the enemy while front-rank seek (s.z<.6), banner-back
+  // (z=3.2), gun crews (z=2.4) and the slot-assignment inverse all
+  // assumed rear-behind: men were assigned rear slots then placed in
+  // front, crossing through each other on every reassignment.
   const lx = s.x; let lz = s.z;
   // Slight terrain bend (footage gap #10): a line dressing across a slope
   // is not a ruler-straight rectangle - slots on higher ground sit a
@@ -154,11 +170,11 @@ export function slotWorld(u: Unit, s: {x:number;z:number}): {x:number;z:number} 
   // while the bend must move smoothly with the unit. Line/loose only:
   // square, schiltron, testudo and shieldwall keep their exact depths.
   if (u.formation === 'line' || u.formation === 'loose') {
-    const wx = u.x + lx*cos + lz*sin, wz = u.z + lx*sin - lz*cos;
+    const wx = u.x + lx*cos - lz*sin, wz = u.z + lx*sin + lz*cos;
     const hDiff = groundH(wx, wz) - groundH(u.x, u.z);
     lz += clamp(hDiff * .16, -.8, .8);
   }
-  return { x: u.x + lx*cos + lz*sin, z: u.z + lx*sin - lz*cos };
+  return { x: u.x + lx*cos - lz*sin, z: u.z + lx*sin + lz*cos };
 }
 
 export function unitWidth(u: Unit): number {

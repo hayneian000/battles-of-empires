@@ -37,6 +37,15 @@ export const ARTILLERY: Record<string, ArtilleryDef> = {
   cannon1877:{ name:'Field guns (1877)', range:700, reload:20, speed:150, guns:4, canisterRange:140, bolt:false, note:'Rifled breech-loading field artillery. Long-ranged and accurate.' },
 };
 
+/** Braced formations hold their facing: a square/schiltron/shieldwall/
+ *  testudo does not twist to chase the nearest enemy or an attack target
+ *  (Ian: "squares twist a bit" under cavalry). Facing changes only on an
+ *  ordered move (turn while marching / ordered destFacing) or a formation
+ *  change re-dress. Routing still turns to flee. */
+export function bracedFormation(f: string): boolean {
+  return f === 'square' || f === 'schiltron' || f === 'shieldwall' || f === 'testudo';
+}
+
 export type HatType = 'helmet'|'shako'|'turban'|'cap'|'furcap'|'tricorn'|'hood'|'janissary'|'none';
 export type ShieldType = 'scutum'|'round'|'kite'|'pavise'|'none';
 export type WeaponVisual = 'spear'|'sword'|'falx'|'bow'|'crossbow'|'musket'|'rifle'|'lance'|'axe'|'club'|'handgun';

@@ -5,7 +5,7 @@ import {
   flankPressureRate, formationRanks, gaussian, hedgePowerFactor, laneCasualtyPool, meleeContactMen, meleePushFactor, resolveMusketShot, squareFaceIndex,
 } from './ballistics';
 import { G, angDiff, clamp, lerp, traitMods, type FeatureRT, type Gun, type PhysBody, type Soldier, type Unit } from './core';
-import { ARTILLERY, WEAPONS } from './data';
+import { ARTILLERY, WEAPONS, bracedFormation } from './data';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { toast } from './hud';
 import { unitContactInfo } from './movement';
@@ -599,8 +599,8 @@ function extentToward(u: Unit, dx: number, dz: number): number {
   const sin = Math.sin(u.facing), cos = Math.cos(u.facing);
   let best = 0;
   for (const s of formationSlots(u)) {
-    // slotWorld rotation, terrain bend ignored (sub-metre)
-    const wx = s.x * cos + s.z * sin, wz = s.x * sin - s.z * cos;
+    // slotWorld rotation (local +z = rear), terrain bend ignored
+    const wx = s.x * cos - s.z * sin, wz = s.x * sin + s.z * cos;
     const p = wx * dx + wz * dz;
     if (p > best) best = p;
   }
@@ -897,6 +897,7 @@ export function updateMeleeAndCharges(dt: number) {
   // orders are never overridden (pulling out of melee stays possible).
   for (const u of G.units) {
     if (!u.engaged || u.order !== 'idle' || u.def.artillery ||
+        bracedFormation(u.formation) || // braced facing locked (square twist)
         u.state === 'routing' || u.state === 'destroyed') continue;
     const near = nearestContact.get(u);
     if (!near) continue;

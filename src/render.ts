@@ -320,7 +320,7 @@ function updateOrderOverlays() {
     for (let i = 0; i <= FOOTPRINT_POINTS; i++) {
       const a = i / FOOTPRINT_POINTS * Math.PI * 2;
       const lx = Math.cos(a) * rx, lz = cz + Math.sin(a) * rz;
-      const x = dest.x + lx * cos + lz * sin, z = dest.z + lx * sin - lz * cos;
+      const x = dest.x + lx * cos - lz * sin, z = dest.z + lx * sin + lz * cos; // +z rear
       fp.setXYZ(i, x, groundH(x, z) + .45, z);
     }
     fp.needsUpdate = true;
@@ -464,7 +464,8 @@ export function renderMen() {
           const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1;
           const wx = dx / d, wz = dz / d;
           const cos = Math.cos(u.facing), sin = Math.sin(u.facing);
-          const dirX = wx * cos + wz * sin, dirZ = wx * sin - wz * cos;
+          // local axes: +x right, +z rear, so frontal enemy dir = (0,-1)
+          const dirX = wx * cos + wz * sin, dirZ = -wx * sin + wz * cos;
           let maxProj = -Infinity;
           for (const m of u.men) if (m.alive)
             maxProj = Math.max(maxProj, m.slotX * dirX + m.slotZ * dirZ);

@@ -23,6 +23,7 @@ import './ro-late.test.mjs';
 import './trails.test.mjs';
 import './ui-diet.test.mjs';
 import './cinematic.test.mjs';
+import './idle-circles.test.mjs';
 import './balance-tuning.test.mjs';
 import './movement-units.test.mjs';
 import './animation-units.test.mjs';

@@ -110,8 +110,9 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
   clearFormationPreview();
   G.previewGroup = new THREE.Group();
   const sin = Math.sin(facing), cos = Math.cos(facing);
+  // slotWorld convention: local +x right, local +z rear (behind facing)
   const toWorld = (lx: number, lz: number, ox: number, oz: number) =>
-    ({ x: cx+ox + lx*cos + lz*sin, z: cz+oz + lx*sin - lz*cos });
+    ({ x: cx+ox + lx*cos - lz*sin, z: cz+oz + lx*sin + lz*cos });
   let valid = true, ranks = 0;
   const allSlots: {x:number;z:number}[] = [];
   const baseCx = list.reduce((a,u)=>a+u.x,0)/list.length;

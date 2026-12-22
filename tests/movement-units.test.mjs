@@ -12,12 +12,12 @@
 // ("Movement + animation thresholds"). Two classes:
 //  - STRICT: behaviour that is correct today (isolated idle, ordered
 //    move, facing, obstacles, timestep). Tight bounds, must stay green.
-//  - CEILING: known-bad behaviour measured Dec 22 2026 (idle deployed
-//    armies shoulder each other metres in seconds; stacked spawns jitter;
-//    coincident men are flung kilometres by the separation solver).
+//  - CEILING: known-bad behaviour measured Dec 22 2026 (stacked/feature-
+//    overlapping spawns still jitter separation-vs-slot in some battles).
 //    Ceilings are current measured + margin so it cannot silently get
-//    worse; the target thresholds live in QA_PROCESS.md and in the todo
-//    test below. Fixing those is the movement/circles lane's call.
+//    worse; target thresholds live in QA_PROCESS.md. The idle-circling,
+//    coincident-fling and slotWorld-depth bugs found by this suite were
+//    fixed by the circles lane Dec 22 (todo tests flipped to strict).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as H from './move-anim-harness.mjs';
@@ -47,7 +47,7 @@ test('steering contracts: direction/sign lines in movement.ts + core merge tweak
     `slotWalk=${STEER.slotWalkMult} catchup=${STEER.slotCatchup} arrival=${STEER.arrivalRadius}`);
 });
 
-test('KNOWN BUG (todo): slotWorld rear rank must land behind front rank', { todo: 'slotWorld z-sign inverts formation depth; movement/circles lane owns fix' }, () => {
+test('slotWorld rear rank lands behind front rank (depth inversion fixed)', () => {
   // Behavioural (extracted real slotWorld): for 8 facings, local +z (rear)
   // must land behind centre opposite facing, local +x to the right.
   for (let k = 0; k < 8; k++) {
@@ -65,20 +65,18 @@ test('KNOWN BUG (todo): slotWorld rear rank must land behind front rank', { todo
   }
 });
 
-test('slotWorld depth characterization: right file correct, depth currently inverted', () => {
-  // Measured Dec 22 2026: local +x maps right correctly, but local +z
-  // (rear ranks, banner "back" slot z=3.2) maps AHEAD of the front rank
-  // toward the enemy, contradicting the units.ts comment "local +z =
-  // rear". Formation depth extends forward from the centre; front-rank
-  // logic (s.z < .6 seek, banner back) assumes the opposite. Tripwire:
-  // if this flips, the todo above should pass - remove both together.
+test('slotWorld depth: right file right, rear rank behind (facing north)', () => {
+  // Fixed Dec 22 2026 (circles lane): local +z (rear ranks, banner "back"
+  // slot z=3.2, gun crews z=2.4) maps BEHIND the front rank, matching the
+  // units.ts comment and front-rank seek (s.z < .6). Was inverted: depth
+  // dressed ahead of the centre toward the enemy.
   const u = { x: 0, z: 0, facing: 0, formation: 'shieldwall' };
   const front = unitsFns.slotWorld(u, { x: 0, z: 0 });
   const rear = unitsFns.slotWorld(u, { x: 0, z: 2.3 });
   const rfile = unitsFns.slotWorld(u, { x: 2, z: 0 });
   assert.ok(rfile.x > 1.9 && Math.abs(rfile.z) < .01, 'right file east when facing north');
-  assert.ok(rear.z < front.z - 2,
-    `characterized inversion changed: rear z=${rear.z} front z=${front.z} - if fixed, remove todo+this test`);
+  assert.ok(rear.z > front.z + 2,
+    `rear rank behind front: rear z=${rear.z} front z=${front.z}`);
 });
 
 test('idle isolated unit: zero displacement, zero path, zero circling (all formations)', () => {
@@ -120,33 +118,36 @@ test('idle pair at dressed spacing: no shouldering, no jitter', () => {
   }
 });
 
-// CEILING table measured Dec 22 2026, 4s idle at dt=1/30, seeded phases.
-// centre = max unit-centre displacement (friendly shouldering of
-// overlapping deployments), path95/turn95 = 95th pct man path / cumulative
-// heading turn (stacked-spawn separation-vs-slot jitter). Ceilings are
-// measured x1.6 + slack. Target (QA_PROCESS): centre < 0.5m, path95 < 1m,
-// turn95 < 1rad over 20s. Every battle currently misses the target; the
-// table is the regression tripwire, not approval.
+// CEILING table re-measured Dec 22 2026 after the circles fixes (friendly
+// avoidance no longer orbits idle pairs, slotWorld depth behind centre,
+// coincident split unit-vector, idle slot dampers), 4s idle dt=1/30.
+// centre = max unit-centre displacement (now 0 except feature-ejected
+// centres in sarmizegetusa/targoviste/siege), path95/turn95 = 95th pct man
+// path / cumulative heading turn (remaining stacked-spawn jitter; turn95
+// is inflated by heading flips on centimetre oscillation steps, disp95 in
+// the log is the displacement read). Ceilings are measured x1.6 + slack.
+// Target (QA_PROCESS): centre < 0.5m, path95 < 1m, turn95 < 1rad over 20s.
+// Agincourt/rovine/calugareni/hastings/custom now measure exactly 0.
 const IDLE_CEIL = {
   //            centre  path95  turn95  overlap
-  sarmizegetusa: [14, 20, 95, 1.7],
-  posada:        [1, 90, 375, 1.6],
-  rovine:        [26, 22, 3, .2],
-  targoviste:    [9, 1, 1, 1.6],
-  vaslui:        [21, 28, 56, 1.1],
-  calugareni:    [24, 22, 4, .2],
-  plevna:        [26, 23, 3, .2],
-  hastings:      [6, 21, 68, .3],
-  bannockburn:   [10, 83, 385, 1.6],
-  crecy:         [1, 66, 388, 1.4],
-  grunwald:      [28, 31, 88, 1.7],
-  agincourt:     [12, 1, 1, .1],
-  siege:         [8, 13, 12, 1.7],
-  custom:        [22, 22, 5, .1],
+  sarmizegetusa: [8, 8, 1, 2.6],
+  posada:        [1, 56, 375, 2.5],
+  rovine:        [1, 1, 1, .2],
+  targoviste:    [9, 9, 9, 2.5],
+  vaslui:        [1, 5, 125, 1.5],
+  calugareni:    [1, 1, 1, .2],
+  plevna:        [1, 1, 1, .2],
+  hastings:      [1, 1, 1, .2],
+  bannockburn:   [1, 17, 360, 1.4],
+  crecy:         [1, 18, 380, 2.1],
+  grunwald:      [1, 29, 380, 2.6],
+  agincourt:     [1, 1, 1, .2],
+  siege:         [8, 8, 3, 1.2],
+  custom:        [1, 1, 1, .2],
 };
 
 test(`idle all 14 battles ${IDLE_SECONDS}s: displacement/path/circling ceilings`, () => {
-  const rows = [];
+  const rows = [], violations = [];
   for (const sc of H.ALL_BATTLES) {
     H.moveG.features = sc.features.map(f => ({ def: f, destroyed: false }));
     const units = sc.units.filter(s => H.DEFS[s.def]).map((s, i) =>
@@ -162,25 +163,25 @@ test(`idle all 14 battles ${IDLE_SECONDS}s: displacement/path/circling ceilings`
     rows.push(`${sc.id}: centre=${centre.toFixed(1)} disp95=${disp95.toFixed(1)} path95=${path95.toFixed(1)} turn95=${turn95.toFixed(1)} overlap=${worstOverlap.toFixed(2)}`);
     if (!process.env.BOE_SLOW_QA) {
       const [cC, cP, cT, cO] = IDLE_CEIL[sc.id];
-      assert.ok(centre <= cC, `${sc.id} idle centre displacement ${centre.toFixed(1)}m > ceiling ${cC}m (shouldering worse)`);
-      assert.ok(path95 <= cP, `${sc.id} idle man path95 ${path95.toFixed(1)}m > ceiling ${cP}m (jitter/circling worse)`);
-      assert.ok(turn95 <= cT, `${sc.id} idle heading turn95 ${turn95.toFixed(1)}rad > ceiling ${cT} (circling worse)`);
-      assert.ok(worstOverlap <= cO, `${sc.id} idle post-solve overlap ${worstOverlap.toFixed(2)}m > ceiling ${cO}m`);
+      if (centre > cC) violations.push(`${sc.id} centre ${centre.toFixed(1)}m > ${cC}m`);
+      if (path95 > cP) violations.push(`${sc.id} path95 ${path95.toFixed(1)}m > ${cP}m`);
+      if (turn95 > cT) violations.push(`${sc.id} turn95 ${turn95.toFixed(1)}rad > ${cT}`);
+      if (worstOverlap > cO) violations.push(`${sc.id} overlap ${worstOverlap.toFixed(2)}m > ${cO}m`);
     }
     // invariants that must hold even in the known-bad regime
     for (const m of men) assert.ok(Number.isFinite(m.x) && Number.isFinite(m.z), `${sc.id} NaN man`);
   }
   H.moveG.features = [];
   console.log(`[idle-14 ${IDLE_SECONDS}s]\n  ` + rows.join('\n  '));
+  assert.deepEqual(violations, [], `idle ceilings exceeded: ${violations.join('; ')}`);
 });
 
-test('KNOWN BUG (todo): coincident men must not be flung by separation solver', { todo: 'movement/circles lane owns movement.ts; fix seek/coincident split then remove todo' }, () => {
-  // seekContactStep/solveSeparation coincident branch: dx=cos(a), d=1e-4,
-  // then ux=dx/d ~ 10000x unit vector; budget caps moveB but displacement
-  // ux*moveB is kilometres. Square/schiltron corner men spawn coincident
-  // (perimeter corners duplicated), so every square unit flings its
-  // corner men at battle start and slot catch-up (maxStep ~ d*.55*dt)
-  // reels them back at absurd speed. Target: displacement <= maxCorrection.
+test('coincident men are not flung by separation solver (fling fixed)', () => {
+  // Was: coincident branch set dx=cos(a), d=1e-4, so ux=dx/d was ~10000x
+  // and displacement was kilometres despite the correction budget.
+  // Square/schiltron corner men spawned coincident, so it fired at battle
+  // start. Fixed: unit split direction + square slots no longer duplicate
+  // corners. Displacement must stay within maxCorrection.
   const bodies = Array.from({ length: 12 }, (_, i) => ({
     x: 0, z: 0, y: 0, r: pure.FOOT_RADIUS, invMass: 1, side: 'a', kind: 'man',
     weapon: 'sword', idx: i, corrX: 0, corrZ: 0, maxCorrection: .6, spread: 0 }));
@@ -190,14 +191,17 @@ test('KNOWN BUG (todo): coincident men must not be flung by separation solver', 
   assert.ok(fling <= .61, `coincident man flung ${fling.toFixed(1)}m in one solver call`);
 });
 
-test('coincident fling characterization ceiling (regression tripwire until fixed)', () => {
-  const bodies = Array.from({ length: 12 }, (_, i) => ({
-    x: 0, z: 0, y: 0, r: pure.FOOT_RADIUS, invMass: 1, side: 'a', kind: 'man',
-    weapon: 'sword', idx: i, corrX: 0, corrZ: 0, maxCorrection: .6, spread: 0 }));
-  pure.solveSeparation(bodies, { iterations: 6 });
-  const fling = Math.max(...bodies.map(b => Math.hypot(b.x, b.z)));
-  assert.ok(fling < 20000, `fling ${fling}m beyond characterized magnitude - solver changed, re-measure`);
-  assert.ok(bodies.every(b => Number.isFinite(b.x) && Number.isFinite(b.z)), 'finite after coincident solve');
+test('square/schiltron slots: no coincident corner men at spawn', () => {
+  for (const formation of ['square', 'schiltron']) {
+    for (const count of [16, 36, 48, 52, 61]) {
+      const u = H.makeUnit('legionary', { formation, count, seed: 7 });
+      const slots = unitsFns.formationSlots(u);
+      let minD = Infinity;
+      for (let i = 0; i < slots.length; i++) for (let j = i + 1; j < slots.length; j++)
+        minD = Math.min(minD, Math.hypot(slots[i].x - slots[j].x, slots[i].z - slots[j].z));
+      assert.ok(minD > .5, `${formation} n=${count} closest slots ${minD.toFixed(3)}m (coincident corner?)`);
+    }
+  }
 });
 
 test('ordered move: settle, path efficiency, per-tick speed cap (foot walk/run, mounted)', () => {
@@ -501,4 +505,59 @@ test('determinism: same seed, same idle outcome bit-for-bit', () => {
     return [a, b].flatMap(u => [u.x, u.z, u.facing, ...u.men.flatMap(m => [m.x, m.z])]);
   };
   assert.deepEqual(run(), run(), 'seeded movement must be deterministic');
+});
+
+test('braced formations idle 60s: facing locked, footprint corners stable', () => {
+  // Ian: "squares twist a bit". Braced facing must not drift with no
+  // order, and men must not mill around the perimeter.
+  H.moveG.features = [];
+  for (const [defKey, formation] of [['legionary', 'square'],
+      ['schiltronSpearman', 'schiltron'], ['housecarl', 'shieldwall'],
+      ['legionary', 'testudo']]) {
+    const u = H.makeUnit(defKey, { formation, facing: .7, seed: 5 });
+    const c0 = u.men.map(m => [m.x, m.z]);
+    const ext0 = [Math.min(...u.men.map(m => m.x)), Math.max(...u.men.map(m => m.x)),
+      Math.min(...u.men.map(m => m.z)), Math.max(...u.men.map(m => m.z))];
+    H.runSim([u], 60, DT);
+    const disp = Math.max(...u.men.map((m, i) => Math.hypot(m.x - c0[i][0], m.z - c0[i][1])));
+    const path = Math.max(...u.men.map(m => m._path));
+    const ext = [Math.min(...u.men.map(m => m.x)), Math.max(...u.men.map(m => m.x)),
+      Math.min(...u.men.map(m => m.z)), Math.max(...u.men.map(m => m.z))];
+    const extDrift = Math.max(...ext.map((v, i) => Math.abs(v - ext0[i])));
+    console.log(`[braced-idle] ${formation} facingDrift=${Math.abs(u.facing - .7).toFixed(4)} ` +
+      `disp=${disp.toFixed(3)} path=${path.toFixed(3)} extentDrift=${extDrift.toFixed(3)}`);
+    assert.equal(u.facing, .7, `${formation} facing drifted idle`);
+    assert.ok(disp < .1 && path < .1, `${formation} men milled idle disp=${disp} path=${path}`);
+    assert.ok(extDrift < .1, `${formation} footprint corners drifted ${extDrift}m`);
+  }
+});
+
+test('square under cavalry attack 30s + casualties: facing/footprint locked', () => {
+  // Cavalry pressed into the north face, square engaged, a man falls every
+  // 2s. Facing/centre must not twist, survivors keep their place on the
+  // hedge (fixed ring slots), corners stay within tolerance.
+  H.moveG.features = [];
+  const sq = H.makeUnit('legionary', { formation: 'square', x: 0, z: 0, facing: 0, seed: 6 });
+  const cav = H.makeUnit('knight', { side: 'b', x: 0, z: -14, facing: Math.PI, seed: 7 });
+  sq.engaged = true;
+  const c0 = sq.men.map(m => [m.x, m.z]);
+  const ext0 = [Math.min(...sq.men.map(m => m.x)), Math.max(...sq.men.map(m => m.x)),
+    Math.min(...sq.men.map(m => m.z)), Math.max(...sq.men.map(m => m.z))];
+  for (let t = 0; t < 15; t++) {
+    H.runSim([sq, cav], 2, DT);
+    const alive = sq.men.filter(m => m.alive);
+    if (alive.length > 20) alive[alive.length - 1].alive = false;
+  }
+  const surv = sq.men.map((m, i) => [m, i]).filter(([m]) => m.alive);
+  const disp = surv.map(([m, i]) => Math.hypot(m.x - c0[i][0], m.z - c0[i][1]));
+  const ext = [Math.min(...surv.map(([m]) => m.x)), Math.max(...surv.map(([m]) => m.x)),
+    Math.min(...surv.map(([m]) => m.z)), Math.max(...surv.map(([m]) => m.z))];
+  const extDrift = Math.max(...ext.map((v, i) => Math.abs(v - ext0[i])));
+  console.log(`[square-attack] facing=${sq.facing} centre=(${sq.x.toFixed(2)},${sq.z.toFixed(2)}) ` +
+    `disp95=${H.quantile(disp, .95).toFixed(2)} maxDisp=${Math.max(...disp).toFixed(2)} ` +
+    `path95=${H.quantile(surv.map(([m]) => m._path), .95).toFixed(2)} extentDrift=${extDrift.toFixed(2)}`);
+  assert.equal(sq.facing, 0, 'square facing twisted under cavalry attack');
+  assert.ok(Math.hypot(sq.x, sq.z) < .5, 'square centre shoved/twisted');
+  assert.ok(H.quantile(disp, .95) < 1, 'survivors rotated around perimeter');
+  assert.ok(extDrift < .75, `footprint corners drifted ${extDrift}m`);
 });

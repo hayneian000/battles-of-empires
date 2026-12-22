@@ -2,7 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { nearestEnemy, setFormation } from './combat';
 import { G, angDiff, clamp, type Unit } from './core';
-import { ARTILLERY, WEAPONS } from './data';
+import { ARTILLERY, WEAPONS, bracedFormation } from './data';
 import { toast } from './hud';
 import { generalOf, sideStrength } from './morale';
 import { haltUnit, orderAttack, orderMove } from './orders';
@@ -263,7 +263,7 @@ export function updateAI(u: Unit, dt: number) {
         const want = WEAPONS[u.def.missile].range * .72;
         if (dEnemy > want + 14) orderAttack(u, enemy, false, true);
         else if (dEnemy < want*.55) orderMove(u, u.x, u.z - dirToEnemy*30, null, 0, true);
-        else { haltUnit(u); u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
+        else { haltUnit(u); if (!bracedFormation(u.formation)) u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
       } else if (dEnemy < 60) orderAttack(u, enemy, true, true);
       return;
     }
@@ -331,7 +331,7 @@ export function updateAI(u: Unit, dt: number) {
       if (u.def.missile && !u.def.mounted) {
         const want = WEAPONS[u.def.missile].range * (u.def.missile==='rifle1877' ? .52 : .64);
         if (dEnemy > want + 10) { orderAttack(u, enemy, false, true); u.run = false; }
-        else { haltUnit(u); u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
+        else { haltUnit(u); if (!bracedFormation(u.formation)) u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
       } else if (u.def.mounted) {
         if (dEnemy < 105) { orderAttack(u, enemy, true, true); u.run = true; }
         else orderMove(u, enemy.x + (u.x<enemy.x?-55:55), enemy.z, null, 0, true);

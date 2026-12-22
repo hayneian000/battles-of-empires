@@ -164,7 +164,8 @@ export const STEER = {
   slotWalkMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?[\d.]+:([\d.]+)\)/, 'slot walk mult'),
   slotRunMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?([\d.]+):[\d.]+\)/, 'slot run mult'),
   slotCatchup: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?[\d.]+:[\d.]+\) \+ d\*([\d.]+)\) \* dt/, 'slot catchup'),
-  slotDeadband: parseNum(/if \(d > ([\d.]+)\) \{ const st = Math\.min\(d, maxStep\);/, 'slot deadband'),
+  slotDeadband: parseNum(/const deadband = idleFormed \? [\d.]+ : ([\d.]+);/, 'slot deadband'),
+  idleDeadband: parseNum(/const deadband = idleFormed \? ([\d.]+) : [\d.]+;/, 'idle dressed tolerance'),
   nearEnemyCap: parseNum(/maxStep = Math\.min\(maxStep \* \.5, ([\d.]+) \* dt\);/, 'near-enemy slot cap'),
   engagedMountedCap: parseNum(/if \(u\.engaged && u\.def\.mounted\) speed = Math\.min\(speed, ([\d.]+)\);/, 'engaged mounted cap'),
   seekRadiusFoot: parseNum(/near\.dist < \(u\.def\.mounted \? [\d.]+ : ([\d.]+)\)/, 'seek radius foot'),
@@ -181,7 +182,7 @@ export function assertSteeringContracts() {
     [/u\.facing \+= clamp\(angDiff\(wantFacing, u\.facing\), -dt\*turnRate, dt\*turnRate\);/, 'centre turn toward wantFacing'],
     [/u\.x \+= \(tx-u\.x\)\/d \* step; u\.z \+= \(tz-u\.z\)\/d \* step;/, 'centre steps toward target'],
     [/const dx = w\.x-m\.x, dz = w\.z-m\.z, d = Math\.hypot\(dx,dz\);/, 'man slot delta toward slot'],
-    [/if \(d > [\d.]+\) \{ const st = Math\.min\(d, maxStep\); m\.x \+= dx\/d\*st; m\.z \+= dz\/d\*st; \}/, 'man steps toward slot (not away)'],
+    [/if \(!slotBlocked && d > deadband\) \{ const st = Math\.min\(d, maxStep\); m\.x \+= dx\/d\*st; m\.z \+= dz\/d\*st; \}/, 'man steps toward slot (not away)'],
     [/const cosF = Math\.cos\(-u\.facing\), sinF = Math\.sin\(-u\.facing\);/, 'slot assignment inverse rotation'],
     [/speed \*= pressureSpeedFactor\(unitContactInfo\(u\)\.pressure, speed\);/, 'pressure drag wiring'],
     [/G\.sepAcc \+= dt; if \(G\.sepAcc >= \.1\) \{ applySeparation\(G\.sepAcc\); G\.sepAcc = 0; \}/, 'separation 10Hz schedule (sim.ts)'],
@@ -191,8 +192,14 @@ export function assertSteeringContracts() {
     assert.ok(re.test(hay), `steering contract broken: ${label}`);
   }
   // slotWorld facing convention (extracted real code, but pin the signs):
-  assert.ok(/return \{ x: u\.x \+ lx\*cos \+ lz\*sin, z: u\.z \+ lx\*sin - lz\*cos \};/.test(unitsSrc),
+  // local +x right (cos,sin), local +z rear (-sin,cos) - depth behind centre.
+  assert.ok(/return \{ x: u\.x \+ lx\*cos - lz\*sin, z: u\.z \+ lx\*sin \+ lz\*cos \};/.test(unitsSrc),
     'slotWorld rotation signs (facing 0 = north/-z, local +z = rear)');
+  // friendly avoidance wiring: real pure step, idle anchors (circles fix)
+  assert.ok(/friendlyAvoidanceStep\(friendlyBody\(a\), friendlyBody\(b\), minD, dt\)/.test(movementSrc),
+    'applySeparation routes through friendlyAvoidanceStep');
+  assert.ok(/mobility: routing \? 0 : active \? 1 : \.08/.test(movementSrc),
+    'friendlyBody mobility: routing 0 / active 1 / idle .08');
 }
 
 // ---- unit factory + mirrored step -------------------------------------------
@@ -239,6 +246,7 @@ export function dressMen(u) {
     m._path = 0; m._turn = 0; m._lastHeading = null; m._maxStep = 0;
   });
   u._assignKey = u.slotsKey + '|' + u.men.filter(m => m.alive).length;
+  u._assignFormation = u.formation;
 }
 export function resetMetrics(u) {
   for (const m of u.men) {
@@ -312,21 +320,50 @@ export function stepUnit(u, dt, opts = {}) {
   const assignKey = u.slotsKey + '|' + alive.length;
   if (u._assignKey !== assignKey) {
     u._assignKey = assignKey;
-    const free = new Set(slots.map((_, i) => i));
     const cosF = Math.cos(-u.facing), sinF = Math.sin(-u.facing);
-    const order = [...alive].sort((a, b) =>
-      Math.hypot(a.x - u.x, a.z - u.z) - Math.hypot(b.x - u.x, b.z - u.z));
-    for (const m of order) {
+    const localOf = (m) => {
       const dx = m.x - u.x, dz = m.z - u.z;
-      const lx = dx * cosF - dz * sinF, lz = dx * sinF + dz * cosF;
-      let best = -1, bestD = 1e9;
-      for (const i of free) {
-        const d = (slots[i].x - lx) ** 2 + (slots[i].z - lz) ** 2;
-        if (d < bestD) { bestD = d; best = i; }
+      return { lx: dx * cosF - dz * sinF, lz: dx * sinF + dz * cosF };
+    };
+    if (u.formation === 'square' || u.formation === 'schiltron') {
+      const keepSlots = u._assignFormation === u.formation &&
+        alive.every(m => m.slotIdx >= 0 && m.slotIdx < slots.length) &&
+        new Set(alive.map(m => m.slotIdx)).size === alive.length;
+      if (!keepSlots) {
+        const men = alive.map(m => ({ m, ...localOf(m) }))
+          .sort((a, b) => Math.atan2(a.lz, a.lx) - Math.atan2(b.lz, b.lx));
+        const ring = slots.map((s2, i) => ({ s: s2, i }))
+          .sort((a, b) => Math.atan2(a.s.z, a.s.x) - Math.atan2(b.s.z, b.s.x));
+        const pick = (k, r) =>
+          ring[Math.floor((k * ring.length) / Math.max(1, men.length) + r) % ring.length];
+        let bestRot = 0, bestCost = Infinity;
+        for (let r = 0; r < ring.length; r++) {
+          let cost = 0;
+          for (let k = 0; k < men.length; k++) {
+            const s2 = pick(k, r).s;
+            cost += (s2.x - men[k].lx) ** 2 + (s2.z - men[k].lz) ** 2;
+            if (cost >= bestCost) break;
+          }
+          if (cost < bestCost) { bestCost = cost; bestRot = r; }
+        }
+        men.forEach((e, k) => { e.m.slotIdx = pick(k, bestRot).i; });
       }
-      if (best >= 0) { m.slotIdx = best; free.delete(best); }
+    } else {
+      const free = new Set(slots.map((_, i) => i));
+      const order = [...alive].sort((a, b) =>
+        Math.hypot(a.x - u.x, a.z - u.z) - Math.hypot(b.x - u.x, b.z - u.z));
+      for (const m of order) {
+        const { lx, lz } = localOf(m);
+        let best = -1, bestD = 1e9;
+        for (const i of free) {
+          const d = (slots[i].x - lx) ** 2 + (slots[i].z - lz) ** 2;
+          if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best >= 0) { m.slotIdx = best; free.delete(best); }
+      }
     }
   }
+  u._assignFormation = u.formation;
   const disorder = featureFns.updateDisorder(u, dt);
   const routing = u.state === 'routing';
   const halfWidth = unitsFns.unitWidth(u) / 2 + 1;
@@ -362,7 +399,39 @@ export function stepUnit(u, dt, opts = {}) {
     if (opts.nearEnemyDist !== undefined && opts.nearEnemyDist < 3.5 && !routing)
       maxStep = Math.min(maxStep * .5, STEER.nearEnemyCap * dt);
     m._capSpeed = maxStep / dt;
-    if (d > STEER.slotDeadband) { const st = Math.min(d, maxStep); m.x += dx / d * st; m.z += dz / d * st; }
+    // idle jitter dampers mirror (movement.ts slot step): dressed
+    // tolerance, slot inside blocking feature unreachable, ally-occupied
+    // slot creep. Nearest ally from applySeparation scan below.
+    const braced = ['square', 'schiltron', 'shieldwall', 'testudo'].includes(u.formation);
+    const idleFormed = !wantMove && !routing && (disorder <= .01 || braced);
+    const deadband = idleFormed ? STEER.idleDeadband : STEER.slotDeadband;
+    let slotBlocked = false;
+    if (moveG.features.length) {
+      const rr = u.def.mounted ? 1.15 : .5;
+      for (const f of moveG.features) {
+        if (f.destroyed || !BLOCKING.has(f.def.kind)) continue;
+        const fdx = w.x - f.def.x, fdz = w.z - f.def.z;
+        if (Math.abs(fdx) > f.def.w / 2 + rr || Math.abs(fdz) > f.def.d / 2 + rr) continue;
+        const rot = f.def.rot || 0, cos = Math.cos(-rot), sin = Math.sin(-rot);
+        const lx2 = fdx * cos - fdz * sin, lz2 = fdx * sin + fdz * cos;
+        if (Math.abs(lx2) < f.def.w / 2 + rr && Math.abs(lz2) < f.def.d / 2 + rr) {
+          slotBlocked = true; break;
+        }
+      }
+    }
+    if (!slotBlocked && d < 1.1) {
+      const ra = u.def.mounted ? pure.MOUNTED_RADIUS : pure.FOOT_RADIUS;
+      const other = (m._nearestAlly && m._nearestAlly.alive &&
+          Math.hypot(w.x - m._nearestAlly.x, w.z - m._nearestAlly.z) <
+            ra + (m._nearestAlly.unit.def.mounted ? pure.MOUNTED_RADIUS : pure.FOOT_RADIUS) - .05)
+        ? m._nearestAlly
+        : (m._nearestEnemy && m._nearestEnemy.alive &&
+          Math.hypot(w.x - m._nearestEnemy.x, w.z - m._nearestEnemy.z) <
+            ra + (m._nearestEnemy.unit.def.mounted ? pure.MOUNTED_RADIUS : pure.FOOT_RADIUS) - .05)
+        ? m._nearestEnemy : null;
+      if (other) maxStep *= .25;
+    }
+    if (!slotBlocked && d > deadband) { const st = Math.min(d, maxStep); m.x += dx / d * st; m.z += dz / d * st; }
     if (moveG.features.length) {
       if (u.def.mounted) featureFns.resolveMountedCollision(m, u.facing, true, false);
       else featureFns.resolveFeatureCollision(m, .5, true, false);
@@ -392,6 +461,30 @@ export function applySeparation(units, dt) {
       bodies.push(body); refs.push({ body, man: m, unit: u });
     }
   }
+  // nearest-ally scan (mirror of applySeparation's; feeds slot creep)
+  {
+    const cell = 2.6, grid = new Map();
+    for (const ref of refs) {
+      const k = (Math.floor(ref.body.x / cell) + 200) * 1000 + (Math.floor(ref.body.z / cell) + 200);
+      const arr = grid.get(k); if (arr) arr.push(ref); else grid.set(k, [ref]);
+    }
+    for (const ref of refs) {
+      const cx = Math.floor(ref.body.x / cell), cz = Math.floor(ref.body.z / cell);
+      let best = null, bestD = 2.2, bestE = null, bestED = 7;
+      for (let gx = cx - 2; gx <= cx + 2; gx++) for (let gz = cz - 2; gz <= cz + 2; gz++) {
+        const arr = grid.get((gx + 200) * 1000 + (gz + 200)); if (!arr) continue;
+        for (const other of arr) {
+          if (other.man === ref.man) continue;
+          const dd = Math.hypot(other.body.x - ref.body.x, other.body.z - ref.body.z);
+          if (other.unit.side === ref.unit.side) {
+            if (dd < bestD) { bestD = dd; best = other.man; }
+          } else if (dd < bestED) { bestED = dd; bestE = other.man; }
+        }
+      }
+      ref.man._nearestAlly = best;
+      ref.man._nearestEnemy = bestE;
+    }
+  }
   const stats = pure.solveSeparation(bodies, { iterations: 6 });
   for (const { body, man, unit } of refs) {
     if (Math.hypot(body.corrX, body.corrZ) < .001) continue;
@@ -403,18 +496,26 @@ export function applySeparation(units, dt) {
     }
     track(man, px, pz, dt);
   }
-  // friendly footprint shouldering (applySeparation tail mirror)
+  // friendly footprint avoidance: REAL friendlyAvoidanceStep from the pure
+  // core (extracted above) with the applySeparation friendlyBody wiring
+  // mirrored (contract-pinned in assertSteeringContracts). Idle pairs are
+  // never pushed; the old shear push orbited them (circles bug).
+  const friendlyBody = (u) => {
+    const routing = u.state === 'routing';
+    const active = routing || u.hasDest || u.order === 'attack' ||
+      u.order === 'melee' || u.speedNow > .5;
+    return { x: u.x, z: u.z,
+      vx: Math.sin(u.facing) * u.speedNow, vz: -Math.cos(u.facing) * u.speedNow,
+      facing: u.facing, mobility: routing ? 0 : active ? 1 : .08, active };
+  };
   for (let i = 0; i < units.length; i++) for (let j = i + 1; j < units.length; j++) {
     const a = units[i], b = units[j];
     if (a.side !== b.side) continue;
     if (a.state === 'destroyed' || b.state === 'destroyed') continue;
-    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
     const minD = Math.max(9, (unitsFns.unitWidth(a) + unitsFns.unitWidth(b)) * .30);
-    if (d < minD && d > .01) {
-      const pushAmt = Math.min((minD - d) * .5, 3.2 * dt + .05);
-      const ux = dx / d, uz = dz / d, px = -uz, pz = ux;
-      if (a.state !== 'routing') { a.x += px * pushAmt * 1.15 - ux * pushAmt * .25; a.z += pz * pushAmt * 1.15 - uz * pushAmt * .25; }
-      if (b.state !== 'routing') { b.x -= px * pushAmt * 1.15 + ux * pushAmt * .25; b.z -= pz * pushAmt * 1.15 + uz * pushAmt * .25; }
+    if (Math.hypot(b.x - a.x, b.z - a.z) < minD) {
+      const st = pure.friendlyAvoidanceStep(friendlyBody(a), friendlyBody(b), minD, dt);
+      a.x += st.ax; a.z += st.az; b.x += st.bx; b.z += st.bz;
     }
   }
   return stats;

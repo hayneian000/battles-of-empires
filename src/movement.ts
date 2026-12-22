@@ -2,7 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { spawnDebris, spawnParticles } from './combat';
 import { G, angDiff, clamp, lerp, traitMods, type Soldier, type Unit } from './core';
-import { ARTILLERY, WEAPONS } from './data';
+import { ARTILLERY, WEAPONS, bracedFormation } from './data';
 import { toast } from './hud';
 import { haltUnit } from './orders';
 import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';
@@ -331,13 +331,18 @@ export function solveSeparation(bodies: CollisionBody[],
           const rr = b.r + n.r;
           const d2 = dx * dx + dz * dz;
           if (d2 >= (rr - .002) * (rr - .002)) continue;
-          let d = Math.sqrt(d2);
+          const d = Math.sqrt(d2);
+          let ux: number, uz: number, overlap: number;
           if (d < 1e-4) { // coincident: deterministic split, never stall
+            // The split direction must be a UNIT vector: the old code set
+            // dx=cos(a) with d=1e-4, so ux=dx/d was ~10000x and men were
+            // flung kilometres in one call (square/schiltron corner men
+            // spawn coincident, so this fired at battle start).
             const a = ((b.idx * 73856093) ^ (n.idx * 19349663)) % 628 / 100;
-            dx = Math.cos(a); dz = Math.sin(a); d = 1e-4;
+            ux = Math.cos(a); uz = Math.sin(a); overlap = rr;
+          } else {
+            ux = dx / d; uz = dz / d; overlap = rr - d;
           }
-          const overlap = rr - Math.max(d, 0);
-          const ux = dx / (d || 1), uz = dz / (d || 1);
           const wSum = b.invMass + n.invMass;
           if (wSum <= 0) continue;
           let moveB = overlap * b.invMass / wSum;
@@ -592,6 +597,103 @@ export function foldStep(man: CollisionBody, target: FoldTarget, frame: FoldFram
   }
   return { x, z, dist, viaCorner };
 }
+
+/** Friendly unit-centre avoidance (formations shoulder aside instead of
+ *  passing through each other). Pure so tests/idle-circles.test.mjs can
+ *  simulate it exactly as applySeparation runs it.
+ *
+ *  ROOT CAUSE of the Agincourt idle circles (Ian, Dec 22): the old inline
+ *  push gave a `+perp*1.15 - u*.25` and b `-perp*1.15 - u*.25` (b's radial
+ *  term had the wrong sign - toward a, not away). In the relative frame
+ *  the radial terms cancel exactly and the tangential terms add, so the
+ *  separation vector purely ROTATED at constant length: any friendly
+ *  pair inside minD orbited each other forever at up to ~4 m/s, never
+ *  resolving. Agincourt spawns Henry 7m behind the Centre Battle with
+ *  minD floored at 9m, so it fired at t=0 with no command, then the
+ *  orbiting pair drifted into neighbours and chained.
+ *
+ *  Fix, three parts:
+ *  - Radial separation is truly radial (a away from b, b away from a),
+ *    split by mobility, so overlap shrinks monotonically and settles.
+ *  - Two idle units are never pushed at all: a deployment is authored
+ *    (general behind the line, echelon behind a wing) and men-level
+ *    separation already keeps bodies apart. No command, no motion.
+ *  - Passage of lines: a unit that is actually closing on a friendly
+ *    sidesteps to its OWN right (facing-based, so head-on units step
+ *    opposite ways in world space and relative lateral separation
+ *    grows) while the radial term fades, instead of the old
+ *    separation-perpendicular shear that orbited. An idle unit is an
+ *    anchor (low mobility): the mover does the avoiding. The one
+ *    exception is an unstoppable router (active, mobility 0): the idle
+ *    unit steps aside out of his path.
+ *  active = has an order/destination, is routing, or is already moving.
+ *  mobility = 0 routing (never pushed), 1 active, .08 idle anchor. */
+export interface FriendlyBody {
+  x: number; z: number; vx: number; vz: number; facing: number;
+  mobility: number; active: boolean;
+}
+export function friendlyAvoidanceStep(a: FriendlyBody, b: FriendlyBody,
+  minD: number, dt: number): { ax: number; az: number; bx: number; bz: number } {
+  const zero = { ax: 0, az: 0, bx: 0, bz: 0 };
+  if (dt <= 0) return zero;
+  let dx = b.x - a.x, dz = b.z - a.z;
+  let d = Math.hypot(dx, dz);
+  // A routing unit is a dissolving crowd, not a dressed block: its centre
+  // bubble shrinks so friendlies step aside a few metres instead of being
+  // snowploughed ahead of it at full minD.
+  const unstoppable = (a.active && a.mobility === 0) || (b.active && b.mobility === 0);
+  const overlap = minD * (unstoppable ? .55 : 1) - d;
+  if (overlap <= 0) return zero;
+  if (!a.active && !b.active) return zero; // authored deployment: hold still
+  if (d < .01) { // coincident centres: split along a's right, deterministic
+    dx = Math.cos(a.facing) * .01; dz = Math.sin(a.facing) * .01; d = .01;
+  }
+  const ux = dx / d, uz = dz / d;
+  // Closing speed along the centre line (a toward b plus b toward a).
+  const closing = (a.vx - b.vx) * ux + (a.vz - b.vz) * uz;
+  const headOn = Math.max(0, Math.min(1, closing / 2.5));
+  // Radial separation: exponential settle, capped; fades when head-on so
+  // passage is a sidestep, not a bounce back along the line of march.
+  // Against a router the radial term is nearly all snowplough (it pushes
+  // the idle unit ahead of him); the sidestep below does the clearing.
+  const sepRate = Math.min(overlap * 1.8, 2.6) * (1 - .75 * headOn) *
+    (unstoppable ? .25 : 1);
+  const sep = Math.min(overlap, sepRate * dt);
+  const mobSum = a.mobility + b.mobility;
+  const shareA = mobSum > 0 ? a.mobility / mobSum : .5;
+  let ax = -ux * sep * shareA, az = -uz * sep * shareA;
+  let bx = ux * sep * (1 - shareA), bz = uz * sep * (1 - shareA);
+  // Lateral sidestep, own right = (cos facing, sin facing) (slotWorld's
+  // local +x). Only a closing unit steps; an idle unit steps only to
+  // clear an unstoppable router, away from his line of flight.
+  const latRate = Math.min(overlap * 2.2, 3.2) * headOn;
+  if (latRate > 0) {
+    const lat = latRate * dt;
+    const stepAside = (self: FriendlyBody, other: FriendlyBody) => {
+      if (self.active && self.mobility > 0)
+        return { x: Math.cos(self.facing) * lat, z: Math.sin(self.facing) * lat };
+      if (!self.active && other.active && other.mobility === 0) {
+        // perpendicular to the router's velocity, signed away from him
+        const sp = Math.hypot(other.vx, other.vz) || 1;
+        let px = -other.vz / sp, pz = other.vx / sp;
+        if (px * (self.x - other.x) + pz * (self.z - other.z) < 0) { px = -px; pz = -pz; }
+        return { x: px * lat, z: pz * lat };
+      }
+      return { x: 0, z: 0 };
+    };
+    const la = stepAside(a, b), lb = stepAside(b, a);
+    ax += la.x; az += la.z; bx += lb.x; bz += lb.z;
+  }
+  // Per-unit correction budget, same spirit as the men solver: a hitch
+  // in dt must not teleport a formation centre.
+  const cap = 3.2 * dt + .02;
+  const capVec = (x: number, z: number) => {
+    const m = Math.hypot(x, z);
+    return m > cap ? { x: x / m * cap, z: z / m * cap } : { x, z };
+  };
+  const ca = capVec(ax, az), cb = capVec(bx, bz);
+  return { ax: ca.x, az: ca.z, bx: cb.x, bz: cb.z };
+}
 // === PURE COLLISION CORE END ===
 
 export function soldierRadius(u: Unit): number {
@@ -794,24 +896,27 @@ export function applySeparation(dt: number) {
   // aside instead of passing through. Enemy centres are NOT repelled -
   // that flat 7.5m circle forbade wrap/surround and bounced charges;
   // individual bodies + pressure drag stall/wrap physically now.
+  // The step itself is friendlyAvoidanceStep (pure core above): radial
+  // separation that settles, idle pairs never pushed (authored
+  // deployments hold still - the old shear push orbited them, see the
+  // root-cause note there), closing units sidestep to their own right.
+  const friendlyBody = (u: Unit): FriendlyBody => {
+    const routing = u.state === 'routing';
+    const active = routing || u.hasDest || u.order === 'attack' ||
+      u.order === 'melee' || u.speedNow > .5;
+    return { x: u.x, z: u.z,
+      vx: Math.sin(u.facing) * u.speedNow, vz: -Math.cos(u.facing) * u.speedNow,
+      facing: u.facing, mobility: routing ? 0 : active ? 1 : .08, active };
+  };
   for (let i = 0; i < G.units.length; i++) for (let j = i + 1; j < G.units.length; j++) {
     const a = G.units[i], b = G.units[j];
     if (a.side !== b.side) continue;
     if (a.state==='destroyed'||b.state==='destroyed'||a.state==='escaped'||b.state==='escaped') continue;
     if (!aliveMen(a) || !aliveMen(b)) continue;
-    const dx = b.x-a.x, dz = b.z-a.z;
-    const d = Math.hypot(dx,dz);
     const minD = Math.max(9, (unitWidth(a)+unitWidth(b))*.30);
-    if (d < minD && d > .01) {
-      const pushAmt = Math.min((minD-d)*.5, 3.2*dt + .05);
-      const ux = dx/d, uz = dz/d;
-      const aFree = a.state!=='routing', bFree = b.state!=='routing';
-      // passage of lines: shoulder laterally past each other (opposite
-      // offsets) instead of deadlocking head-on; slight slowdown via
-      // separation while files interleave
-      const px = -uz, pz = ux;
-      if (aFree) { a.x += px*pushAmt*1.15 - ux*pushAmt*.25; a.z += pz*pushAmt*1.15 - uz*pushAmt*.25; }
-      if (bFree) { b.x -= px*pushAmt*1.15 + ux*pushAmt*.25; b.z -= pz*pushAmt*1.15 + uz*pushAmt*.25; }
+    if (Math.hypot(b.x-a.x, b.z-a.z) < minD) {
+      const s = friendlyAvoidanceStep(friendlyBody(a), friendlyBody(b), minD, dt);
+      a.x += s.ax; a.z += s.az; b.x += s.bx; b.z += s.bz;
     }
   }
   // gates can be forced by infantry at close quarters
@@ -1031,7 +1136,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
       else if (u.def.mounted) stopAt = 5;
       if (d > stopAt) { tx = t.x; tz = t.z; wantMove = true;
         if (u.order === 'melee' && (u.def.mounted ? d < 85 : d < 34)) wantRun = true; }
-      else {
+      else if (!bracedFormation(u.formation)) {
+        // Braced formations keep their facing in contact: turning to track
+        // a cavalry target centre as it wraps is the square twist.
         const wantFacing = Math.atan2(t.x-u.x, -(t.z-u.z));
         u.facing += clamp(angDiff(wantFacing, u.facing), -dt*1.4, dt*1.4);
       }
@@ -1103,19 +1210,56 @@ export function updateUnitMovement(u: Unit, dt: number) {
   const assignKey = u.slotsKey + '|' + aliveMenList.length;
   if ((u as any)._assignKey !== assignKey) {
     (u as any)._assignKey = assignKey;
-    const free = new Set(slots.map((_, i) => i));
+    const prevFormation = (u as any)._assignFormation;
+    (u as any)._assignFormation = u.formation;
     const cosF = Math.cos(-u.facing), sinF = Math.sin(-u.facing);
-    const order = [...aliveMenList].sort((a,b) =>
-      Math.hypot(a.x-u.x, a.z-u.z) - Math.hypot(b.x-u.x, b.z-u.z));
-    for (const m of order) {
+    const localOf = (m: Soldier) => {
       const dx = m.x-u.x, dz = m.z-u.z;
-      const lx = dx*cosF - dz*sinF, lz = dx*sinF + dz*cosF;
-      let best = -1, bestD = 1e9;
-      for (const i of free) {
-        const d = (slots[i].x-lx)**2 + (slots[i].z-lz)**2;
-        if (d < bestD) { bestD = d; best = i; }
+      return { lx: dx*cosF - dz*sinF, lz: dx*sinF + dz*cosF };
+    };
+    if (u.formation === 'square' || u.formation === 'schiltron') {
+      // Perimeter assignment by angular order: men and slots sorted by
+      // angle around the centre, best rotation wins. Greedy nearest-slot
+      // rotated men around the square after casualties (footprint twist,
+      // p95 displacement ~16m under cavalry attack in harness measure);
+      // angular matching preserves each man's place on the hedge.
+      const keepSlots = prevFormation === u.formation &&
+        aliveMenList.every(m => m.slotIdx >= 0 && m.slotIdx < slots.length) &&
+        new Set(aliveMenList.map(m => m.slotIdx)).size === aliveMenList.length;
+      if (!keepSlots) {
+        // Formation change into square/schiltron: angular-order matching
+        // onto an evenly spread subset of the fixed ring slots.
+        const men = aliveMenList.map(m => ({ m, ...localOf(m) }))
+          .sort((a, b) => Math.atan2(a.lz, a.lx) - Math.atan2(b.lz, b.lx));
+        const ring = slots.map((s, i) => ({ s, i }))
+          .sort((a, b) => Math.atan2(a.s.z, a.s.x) - Math.atan2(b.s.z, b.s.x));
+        const pick = (k: number, r: number) =>
+          ring[Math.floor((k * ring.length) / Math.max(1, men.length) + r) % ring.length];
+        let bestRot = 0, bestCost = Infinity;
+        for (let r = 0; r < ring.length; r++) {
+          let cost = 0;
+          for (let k = 0; k < men.length; k++) {
+            const s = pick(k, r).s;
+            cost += (s.x - men[k].lx) ** 2 + (s.z - men[k].lz) ** 2;
+            if (cost >= bestCost) break;
+          }
+          if (cost < bestCost) { bestCost = cost; bestRot = r; }
+        }
+        men.forEach((e, k) => { e.m.slotIdx = pick(k, bestRot).i; });
       }
-      if (best >= 0) { m.slotIdx = best; free.delete(best); }
+    } else {
+      const free = new Set(slots.map((_, i) => i));
+      const order = [...aliveMenList].sort((a,b) =>
+        Math.hypot(a.x-u.x, a.z-u.z) - Math.hypot(b.x-u.x, b.z-u.z));
+      for (const m of order) {
+        const { lx, lz } = localOf(m);
+        let best = -1, bestD = 1e9;
+        for (const i of free) {
+          const d = (slots[i].x-lx)**2 + (slots[i].z-lz)**2;
+          if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best >= 0) { m.slotIdx = best; free.delete(best); }
+      }
     }
   }
   // On the wall walk, formation depth (rank gap x ranks, loose/shieldwall/
@@ -1294,7 +1438,44 @@ export function updateUnitMovement(u: Unit, dt: number) {
     // slots between 10Hz separation solves was the main transient
     // interpenetration at the clash.
     if (near && near.dist < 3.5 && !routing) maxStep = Math.min(maxStep * .5, 1.05 * dt);
-    if (d > .03) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
+    // Idle jitter limit cycles (stacked spawns, rear ranks dressed into a
+    // building/tent/wall behind the line): separation/feature collision
+    // pushes a man out, slot seek rams him back in, repeat at full speed
+    // forever with no command. Three dampers, all idle-only in effect:
+    //  - dressed tolerance: an idle formed unit's men within .28m of slot
+    //    hold still instead of fighting the solver for centimetres;
+    //  - a slot inside a blocking feature is unreachable: hold at the
+    //    face instead of seeking into the rect every tick;
+    //  - a slot occupied by an ally's body: creep, don't ram.
+    const idleFormed = !wantMove && !routing &&
+      (disorder <= .01 || bracedFormation(u.formation));
+    const deadband = idleFormed ? .28 : .03;
+    let slotBlocked = false;
+    if (nearBlocking && !walkFr) {
+      const rr = u.def.mounted ? MOUNTED_FEATURE_RADIUS : .5;
+      for (const f of G.features) {
+        if (f.destroyed || !BLOCKING.has(f.def.kind)) continue;
+        const fdx = w.x - f.def.x, fdz = w.z - f.def.z;
+        if (Math.abs(fdx) > f.def.w/2 + rr || Math.abs(fdz) > f.def.d/2 + rr) continue;
+        const rot = f.def.rot || 0, cos = Math.cos(-rot), sin = Math.sin(-rot);
+        const lx2 = fdx*cos - fdz*sin, lz2 = fdx*sin + fdz*cos;
+        if (Math.abs(lx2) < f.def.w/2 + rr && Math.abs(lz2) < f.def.d/2 + rr) {
+          slotBlocked = true; break;
+        }
+      }
+    }
+    if (!slotBlocked && d < 1.1) {
+      const ally = nearestAllyState.get(m);
+      if (ally && ally.alive &&
+          Math.hypot(w.x - ally.x, w.z - ally.z) <
+            soldierRadius(u) + soldierRadius(ally.unit) - .05)
+        maxStep *= .25;
+      else if (near && near.enemy.alive &&
+          Math.hypot(w.x - near.enemy.x, w.z - near.enemy.z) <
+            soldierRadius(u) + soldierRadius(near.enemy.unit) - .05)
+        maxStep *= .25; // slot under an enemy body: creep, don't ram/jitter
+    }
+    if (!slotBlocked && d > deadband) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
     if (walkFr) clampToWalk(walkFr, m); // never end a tick hanging off the slab
     else if (nearBlocking || nearTrees) {
       if (u.def.mounted) resolveMountedCollision(m, u.facing, nearBlocking, nearTrees);
