@@ -13,3 +13,4 @@ import './gestures.test.mjs';
 import './walls.test.mjs';
 import './flags.test.mjs';
 import './collision.test.mjs';
+import './romanian-early.test.mjs';

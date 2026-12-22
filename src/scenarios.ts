@@ -48,9 +48,9 @@ export const SCENARIOS: ScenarioDef[] = [
   terrain:0, terrainKind:'fortress', weather:'clear', fogDensity:0.0016, sunAngle:0.7,
   objective:{ type:'capture', x:-30, z:-112, r:30,
     textA:'Storm the fortress: hold the citadel terrace (marked) with infantry, or break the Dacian army.',
-    textB:'Hold the citadel terrace and break the Roman assault. If the citadel falls, the kingdom falls.' },
-  signature:'Testudo under arrow fire, ballistae, falxmen, terraced walls and a gate.',
-  aiNotes:'Romans advance in column then deploy; Dacians hold walls, sally with falxmen.',
+    textB:'Hold the citadel terrace and break the Roman assault. A Dacian win is alternate history: in 106 the citadel fell and Decebalus fled.' },
+  signature:'Testudo under arrow fire, ballistae, falxmen, terraced walls, a main gate and a barred east postern to the sacred zone.',
+  aiNotes:'Romans advance in column then deploy, artillery bombards wall/gate, eastern column pressures the east postern/sacred-zone road; Dacians hold walls, falxmen counterattack a breach, cavalry sallies only at exposed artillery/archers.',
   // Geography batch 2: compact summit fortress (was a 256x54m rectangle),
   // sacred zone east OUTSIDE the walls on its own terraces, terraced civil
   // settlement west, circumvallation arc and siege platform south.
@@ -60,7 +60,7 @@ export const SCENARIOS: ScenarioDef[] = [
     {kind:'wall',x:-30,z:-138,w:150,d:5},
     {kind:'tower',x:-110,z:-138,w:12,d:12},{kind:'tower',x:50,z:-138,w:12,d:12},
     {kind:'gate',x:-30,z:-88,w:16,d:6,label:'Main gate'},
-    {kind:'fence',x:55,z:-108,w:2,d:10,label:'East gate'},
+    {kind:'fence',x:55,z:-108,w:2,d:10,label:'East postern (barred)'},
     {kind:'tower',x:-115,z:-88,w:12,d:12},{kind:'tower',x:55,z:-88,w:12,d:12},
     {kind:'tower',x:-70,z:-88,w:10,d:10},{kind:'tower',x:10,z:-88,w:10,d:10},
     {kind:'tower',x:55,z:-98,w:9,d:9},{kind:'tower',x:55,z:-118,w:9,d:9},
@@ -111,9 +111,9 @@ export const SCENARIOS: ScenarioDef[] = [
   terrain:0, terrainKind:'pass', weather:'overcast', fogDensity:0.0022, sunAngle:2.2,
   objective:{ type:'escape', x:0, z:150, r:26,
     textA:'Destroy or rout the Hungarian column in the pass. Do not let the king escape north to Transylvania.',
-    textB:'Fight through the pass and get King Charles out to the north (marked), home toward Transylvania. The column is expendable; the king is not.' },
-  signature:'Hidden archers on the heights, rockfalls and logs as physics hazards, a column strung out in a defile.',
-  aiNotes:'Hungarians march in column, then fight to break out; Wallachians ambush from heights.',
+    textB:'Fight through the pass and get King Charles out to the north (marked), home toward Transylvania. The column is expendable; the king is not. Army wrecked but king out is the historical result.' },
+  signature:'Hidden archers on the heights, rockfalls and logs as physics hazards, a hungry column strung out in a defile with both ends barricaded.',
+  aiNotes:'Hungarians march in column, then fight to break out north (never rout south: barricaded and guarded); Wallachians ambush from heights, rockfalls on dense column sections, exit block holds.',
   // Geography batch 2 (final coords): narrow gorge cross-section in
   // heightmap pass shaping, bent track with pinch points, stream east of
   // the track, BOTH ends barricaded, mid-pass abatis segmenting the column.
@@ -130,10 +130,10 @@ export const SCENARIOS: ScenarioDef[] = [
   river:[{x1:26,z1:-160,x2:14,z2:-60,width:6},{x1:14,z1:-60,x2:30,z2:40,width:6},{x1:30,z1:40,x2:18,z2:160,width:6}],
   road:[{x1:0,z1:-160,x2:-14,z2:-80},{x1:-14,z1:-80,x2:10,z2:-10},{x1:10,z1:-10,x2:-8,z2:70},{x1:-8,z1:70,x2:0,z2:160}],
   units:[
-    {def:'wallachianArcher',side:'a',x:-58,z:-70,facing:E,plan:'ambush',hidden:true},
-    {def:'wallachianArcher',side:'a',x:58,z:-28,facing:W,plan:'ambush',hidden:true},
-    {def:'wallachianArcher',side:'a',x:-58,z:22,facing:E,plan:'ambush',hidden:true},
-    {def:'wallachianArcher',side:'a',x:58,z:66,facing:W,plan:'ambush',hidden:true},
+    {def:'wallachianArcher',side:'a',x:-58,z:-70,facing:E,plan:'ambush',hidden:true,scale:0.8},
+    {def:'wallachianArcher',side:'a',x:58,z:-28,facing:W,plan:'ambush',hidden:true,scale:0.8},
+    {def:'wallachianArcher',side:'a',x:-58,z:22,facing:E,plan:'ambush',hidden:true,scale:0.8},
+    {def:'wallachianArcher',side:'a',x:58,z:66,facing:W,plan:'ambush',hidden:true,scale:0.8},
     {def:'peasantMilitia',side:'a',x:-56,z:-16,facing:E,plan:'ambush',hidden:true},
     {def:'peasantMilitia',side:'a',x:56,z:34,facing:W,plan:'ambush',hidden:true},
     // South-end guard closing the trap behind the column tail (final z=132).
@@ -155,15 +155,15 @@ export const SCENARIOS: ScenarioDef[] = [
 },
 // ---------------------------------------------------------------- 1395
 {
-  id:'rovine', title:'Rovine', year:'1395 (or 1394)', era:'Medieval',
+  id:'rovine', title:'Rovine', year:'1394 or 1395', era:'Medieval',
   factionA:'Wallachia', factionB:'Ottoman Empire', commanderA:'Mircea cel Bătrân', commanderB:'Bayezid I',
   bannerA:'eagle', bannerB:'crescent', colorA:0x2e4a7a, colorB:0x2e6b5d,
   terrain:2, terrainKind:'marsh', weather:'overcast', fogDensity:0.003, sunAngle:1.1,
   objective:{ type:'survive', seconds:540,
-    textA:'Use the marsh: break the Ottoman attack or survive with your army intact until they give up the field.',
+    textA:'Use the marsh: break the Ottoman attack or survive with your army intact until they give up the field. A mutual-mauling draw, Ottomans back to their camp, is the historically honest middle result.',
     textB:'Force the marsh and destroy Mircea\u2019s army before your men bog down and lose heart.' },
-  signature:'Marsh that slows and disorders cavalry and formed units; Ottoman numbers against chosen ground.',
-  aiNotes:'Ottomans advance across marsh; Wallachians hold firm ground and countercharge bogged units.',
+  signature:'Marsh that slows and disorders cavalry and formed units; Ottoman numbers (incl. Serbian vassals and household archers) against chosen ground. Site and date disputed.',
+  aiNotes:'Ottomans advance across marsh or up the firmer east river bank, camp stakes as fallback; Wallachians hold firm ground, archers bleed bogged units, boyars countercharge disordered cavalry, never abandon the marsh to chase akinci.',
   features:[
     {kind:'woods',x:-120,z:0,w:80,d:90},{kind:'woods',x:110,z:70,w:76,d:84},
     {kind:'woods',x:-150,z:-96,w:84,d:70},{kind:'woods',x:170,z:-100,w:72,d:74},
@@ -190,7 +190,7 @@ export const SCENARIOS: ScenarioDef[] = [
     {def:'ottomanArcher',side:'b',x:-48,z:-82,facing:S,plan:'screen'},
     {def:'ottomanArcher',side:'b',x:48,z:-82,facing:S,plan:'screen'},
     ...line('janissaryBow','b',[-26,26],-96,S,'advance',{name:'Household archers'}),
-    {def:'knight',side:'b',x:96,z:-104,facing:S,plan:'flank',scale:0.9,name:'Serbian vassals (Marko & Dragas)'},
+    {def:'knight',side:'b',x:96,z:-104,facing:S,plan:'flank',scale:0.9,name:'Serbian vassals (Marko & Dragaš)'},
     {def:'sipahi',side:'b',x:-112,z:-78,facing:S,plan:'flank'},
     {def:'sipahi',side:'b',x:112,z:-78,facing:S,plan:'flank'},
     {def:'akinci',side:'b',x:-140,z:-52,facing:S,plan:'skirmish'},
@@ -206,9 +206,9 @@ export const SCENARIOS: ScenarioDef[] = [
   terrain:0, terrainKind:'camp', weather:'night', fogDensity:0.0042, sunAngle:4.0,
   objective:{ type:'raid', x:24, z:-55, r:22,
     textA:'Raid the camp: find and strike the sultan\u2019s tent (one of the grand tents), burn supplies, then get Vlad out north, back toward the hills, before the alarm overwhelms you.',
-    textB:'Protect the sultan, raise the alarm, and destroy or drive off the raiders before dawn.' },
+    textB:'Protect the sultan, raise the alarm, and destroy or drive off the raiders before dawn. Historically the vizirs\u2019 tents were hit and Mehmed lived; killing him is alternate history.' },
   signature:'Night, torches and campfires, stealth and an alarm meter, decoy grand tents, a raid not a set-piece battle.',
-  aiNotes:'Ottoman camp sleeps until alarm rises; then units rally to the sultan and hunt raiders.',
+  aiNotes:'Ottoman camp sleeps/low-alert until alarm rises (stay-in-tents discipline = delayed muster); then janissaries rally to the sultan and hunt raiders north. Gales second force is hesitant/decoy from the south unless the player orders it in.',
   // Geography batch 2: camp SOUTH of the capital, Vlad strikes southward
   // from the Targoviste/mountain side and retires north; Ialomita down the
   // east edge (town/camp on its west bank); no pre-built palisade (the deep
@@ -240,8 +240,10 @@ export const SCENARIOS: ScenarioDef[] = [
     {def:'lightCavalryMed',side:'a',x:-130,z:-95,facing:S,plan:'raid'},
     {def:'lightCavalryMed',side:'a',x:15,z:-140,facing:S,plan:'raid'},
     // Gales' second force from the other side, which failed to press.
-    {def:'wallachianInf',side:'a',x:0,z:138,facing:N,plan:'raid',name:'Galeș\u2019 force (hesitant)'},
-    {def:'wallachianArcher',side:'a',x:-52,z:140,facing:N,plan:'raid'},
+    // Light cavalry, not foot: the raid force was essentially horsemen and
+    // a formed foot element in the attack itself is unattested (spec gap).
+    {def:'lightCavalryMed',side:'a',x:0,z:138,facing:N,plan:'raid',name:'Galeș\u2019 Horse (hesitant)'},
+    {def:'lightCavalryMed',side:'a',x:-52,z:140,facing:N,plan:'raid',name:'Galeș support (hesitant)'},
     {def:'voivode',side:'a',x:-60,z:-138,facing:S,plan:'raid',name:'Vlad Țepeș & Guard',tag:'general'},
     {def:'janissaryBow',side:'b',x:24,z:-42,facing:N,plan:'defend',name:'Sultan\u2019s Janissaries'},
     {def:'janissaryBow',side:'b',x:-58,z:-24,facing:N,plan:'hold'},
