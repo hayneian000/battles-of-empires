@@ -92,6 +92,13 @@ export function getState() {
     return { name: u.name, x: (v.x*.5+.5)*window.innerWidth, y: (-v.y*.5+.5)*window.innerHeight };
   },
   selectedNames: () => G.selected.map(u => u.name),
+  // Dead-body freeze regression: kill men, move/turn their unit, assert
+  // these rows are bit-identical afterwards (x/y/z/deadFacing never move
+  // once deadT=1 and any fling has settled).
+  deadBodies: () => G.units.flatMap(u => u.men
+    .filter(m => !m.alive)
+    .map(m => ({ x: m.x, y: m.y, z: m.z, deadFacing: m.deadFacing ?? null,
+      unit: u.name, unitId: u.id, deadT: m.deadT }))),
   debugInput: () => ({ pointers: G.pointers.size, orders: G.orderLog.slice(-12),
     flagMode: G.flagMode, boxMode: G.boxMode, panelBuilds: G.panelBuilds }),
   setFlagMode: (m: string) => { G.flagMode = m as typeof G.flagMode; return G.flagMode; },

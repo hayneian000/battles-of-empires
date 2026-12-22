@@ -24,6 +24,12 @@ export interface StairNode {
 }
 
 const SEG_LEN = 26;
+/** Stair footprint width (m); siege.ts buildStairGeometry uses the same
+ *  value so the path nodes and the visible steps cannot drift apart. */
+export const STAIR_WIDTH = 4.6;
+/** Inside-face offsets: top node on the walk, ground node at the stair foot. */
+export const STAIR_TOP_INSET = 1.2;
+export const STAIR_GROUND_INSET = 11;
 
 /**
  * Derive walkable segments from wall/gate features. Long curtains split
@@ -73,17 +79,40 @@ export function buildWallSegments(features: WallFeatureLike[], insideZ: number):
     if (ends.some(([x, z]) => bends.some(([x2, z2]) => Math.hypot(x - x2, z - z2) < 7)))
       a.neighbours.push(b.id);
   }
-  // stairs: inside face, every other curtain segment + both gatehouse sides
+  // Stairs: inside face of curtain segments ONLY. Never on the gatehouse:
+  // a stair at the gate centre runs straight through the gate passage
+  // (Ian screenshot, Dec 21). The gatehouse walk is reached along the wall
+  // graph, so both curtain segments adjacent to a gate always get a stair
+  // even when the every-other cadence would skip them; other horizontal
+  // curtains keep the every-other cadence (side walls reached along walk).
+  const gatehouses = segments.filter(s => s.kind === 'gatehouse');
+  const gateAdjacent = new Set(gatehouses.flatMap(g => g.neighbours));
   const stairs: StairNode[] = [];
   segments.forEach((s, i) => {
-    const isGate = s.kind === 'gatehouse';
-    if (!isGate && i % 2 !== 0) return;
-    if (!s.horiz && !isGate) return; // side walls reached along the walk
+    if (s.kind !== 'curtain' || !s.horiz) return;
+    if (i % 2 !== 0 && !gateAdjacent.has(s.id)) return;
+    // Keep the whole stair footprint clear of any gate passage on the same
+    // wall line: shift along the segment, away from the gate centre, until
+    // the footprint clears the passage width (plus a small margin). If the
+    // segment is too short to clear it, drop the stair rather than block
+    // the passage; the other gate-adjacent curtain still serves the walk.
+    let x = s.cx;
+    for (const g of gatehouses) {
+      if (Math.abs(s.cz - g.cz) > 7) continue; // different wall line
+      const clear = g.length / 2 + STAIR_WIDTH / 2 + 0.7;
+      if (Math.abs(x - g.cx) >= clear) continue;
+      const dir = x === g.cx ? (s.cx < g.cx ? -1 : 1) : Math.sign(x - g.cx);
+      x = g.cx + dir * clear;
+      const lo = Math.min(s.ax, s.bx) + STAIR_WIDTH / 2;
+      const hi = Math.max(s.ax, s.bx) - STAIR_WIDTH / 2;
+      x = Math.max(lo, Math.min(hi, x));
+      if (Math.abs(x - g.cx) < g.length / 2 + STAIR_WIDTH / 2) return;
+    }
     const insideSign = insideZ < s.cz ? -1 : 1;
     stairs.push({
       id: `stair${stairs.length}`, segmentId: s.id,
-      topX: s.cx, topZ: s.cz + insideSign * 1.2,
-      groundX: s.cx, groundZ: s.cz + insideSign * 11,
+      topX: x, topZ: s.cz + insideSign * STAIR_TOP_INSET,
+      groundX: x, groundZ: s.cz + insideSign * STAIR_GROUND_INSET,
     });
   });
   return { segments, stairs };

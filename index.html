@@ -229,6 +229,138 @@
   .form-dd{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;min-width:0;max-width:100%}
   .form-dd>span{flex:none}
   .form-dd select{flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box;min-height:44px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);border-radius:8px;font-size:14px;padding:6px;max-width:100%}
+
+  /* ---------- UI diet (Attila/Empire footage): battlefield dominant ----------
+     Zones, no overlaps: balance+clock+objective cluster top-center;
+     advisor/toasts stack top-left; minimap top-right; tiny selected panel
+     bottom-left; unit-card strip bottom-center between side reserves;
+     hint bottom-right (fine pointer) or in the left stack (portrait).
+     Sound/quality/help/boxes/restart/exit/fps live in the pause sheet.
+     This block intentionally overrides the scattered zone rules above. */
+  #topbar{top:calc(6px + env(safe-area-inset-top));left:50%;right:auto;transform:translateX(-50%);
+    width:min(500px,44vw);flex-wrap:wrap;gap:3px 8px;padding:6px 10px 7px;
+    background:rgba(16,12,7,.82);border:1px solid var(--brass2);border-radius:10px;font-size:13px}
+  #balanceWrap{flex:1 1 auto;min-width:0}
+  #balanceBar{height:10px}
+  #balText{font-size:11.5px;margin-top:1px}
+  #clock{font-size:15px;min-width:44px}
+  #topbar .tbtn{min-width:38px;min-height:34px;padding:5px 8px}
+  #objectiveBar{position:static;transform:none;flex:1 1 100%;max-width:none;background:none;
+    border:none;box-shadow:none;padding:0;font-size:12.5px;line-height:1.3;text-align:center}
+  #alarmWrap{margin-top:3px}
+  #leftStack{position:fixed;top:calc(8px + env(safe-area-inset-top));
+    left:calc(8px + env(safe-area-inset-left));z-index:34;width:min(300px,26vw);
+    display:flex;flex-direction:column;gap:6px;pointer-events:none}
+  #advisor{position:static;left:auto;right:auto;bottom:auto;margin:0;width:auto;max-width:none;
+    flex-wrap:wrap;padding:8px 10px;font-size:13px;pointer-events:auto}
+  #advisorText{flex:1 1 100%;line-height:1.35}
+  #advisor button{min-height:36px;padding:5px 12px;font-size:13px}
+  #advisorDo{flex:1}
+  #toasts{position:static;max-width:none}
+  .toast{font-size:13px;padding:7px 10px}
+  #minimapWrap{top:calc(8px + env(safe-area-inset-top));
+    right:calc(8px + env(safe-area-inset-right));padding:3px;background:rgba(24,20,14,.82)}
+  #minimap{width:168px;height:122px}
+  /* card strip is the persistent anchor, centered between the bottom-left
+     panel reserve and the bottom-right hint/touch reserve */
+  #unitCards{left:calc(272px + env(safe-area-inset-left));
+    right:calc(272px + env(safe-area-inset-right));transform:none;justify-content:safe center;
+    bottom:calc(6px + env(safe-area-inset-bottom));max-width:none;padding:2px}
+  /* (also fixes the old stray-declaration rule that left cards unstyled) */
+  .unit-card{width:80px;background:rgba(24,20,14,.88);border:1px solid #57451f;border-radius:9px;
+    padding:5px 6px 6px;color:var(--ink);text-align:left}
+  .uc-name{font-size:11px;min-height:26px}
+  .uc-men{font-size:11.5px}
+  .uc-state{font-size:10.5px}
+  #selPanel{left:calc(10px + env(safe-area-inset-left));right:auto;
+    bottom:calc(8px + env(safe-area-inset-bottom));width:248px;max-width:248px;
+    max-height:calc(100dvh - 16px);overflow-y:auto;padding:8px 10px}
+  #selName{font-size:15px}
+  #selStats{font-size:12.5px}
+  .obtn{padding:6px 9px;font-size:12.5px}
+  .form-dd select{min-height:38px;font-size:13px}
+  #hint{position:fixed;right:calc(10px + env(safe-area-inset-right));
+    bottom:calc(8px + env(safe-area-inset-bottom));width:248px;max-width:248px;
+    font-size:12px;padding:8px 34px 8px 10px;pointer-events:auto}
+  #hintDismiss{width:32px;height:32px}
+  #infoBar{bottom:calc(102px + env(safe-area-inset-bottom));
+    width:min(520px,calc(100vw - 560px));max-width:none;font-size:13px;padding:7px 12px}
+  #formationDragLabel{bottom:calc(148px + env(safe-area-inset-bottom))}
+  #touchControls{right:calc(8px + env(safe-area-inset-right));
+    bottom:calc(8px + env(safe-area-inset-bottom))}
+  #rotateHint{position:static;transform:none;max-width:none;font-size:13px;padding:7px 7px 7px 11px}
+  #pauseBtns .tbtn{min-height:48px;padding:8px 14px}
+  #pauseSheet #menuBtn{background:linear-gradient(#a93226,#7c241a);color:#ffe9c9;
+    border-color:#d98c6a;flex:1 1 100%;font-size:16px}
+  #pauseSheet #fps{display:block;flex:1 1 100%;text-align:center;min-width:0}
+  @media (pointer:coarse){
+    #topbar .tbtn{min-width:44px;min-height:44px}
+    #advisor button{min-height:44px}
+    #hintDismiss{width:44px;height:44px}
+    .obtn{min-height:44px;padding:9px 11px;font-size:13.5px}
+    .form-dd select{min-height:44px}
+    .unit-card{width:88px;min-height:78px}
+  }
+  @media (max-width:900px){
+    #balMid{display:none}
+    #leftStack{width:min(240px,25vw)}
+    #minimap{width:128px;height:94px}
+    #topbar{width:min(500px,46vw)}
+  }
+  /* portrait phone: top cluster full width, stack + minimap below it,
+     panel stacked above the card strip, touch column on the right */
+  @media (max-width:760px){
+    #topbar{left:calc(8px + env(safe-area-inset-left));
+      right:calc(8px + env(safe-area-inset-right));transform:none;width:auto;padding:6px 8px}
+    #clock{min-width:40px;font-size:14px}
+    #objectiveBar{font-size:12px}
+    #leftStack{top:calc(122px + env(safe-area-inset-top));
+      width:min(262px,calc(100vw - 128px));
+      max-height:calc(100dvh - 522px);overflow:hidden}
+    #minimapWrap{top:calc(122px + env(safe-area-inset-top))}
+    #minimap{width:96px;height:70px}
+    #infoBar{position:static;transform:none;width:auto;max-width:none;text-align:left}
+    #hint{position:static;width:auto;max-width:none;display:block}
+    #unitCards{left:0;right:0;justify-content:flex-start;
+      padding:2px calc(6px + env(safe-area-inset-right)) 2px calc(6px + env(safe-area-inset-left))}
+    .unit-card{width:84px}
+    #selPanel{left:calc(8px + env(safe-area-inset-left));
+      right:calc(66px + env(safe-area-inset-right));width:auto;max-width:none;
+      bottom:calc(104px + env(safe-area-inset-bottom));max-height:min(228px,34dvh)}
+    #touchControls{bottom:calc(104px + env(safe-area-inset-bottom))}
+    #formationDragLabel{bottom:calc(356px + env(safe-area-inset-bottom))}
+    /* these live in the pause sheet now: never hide them on small screens */
+    #soundBtn,#qualityBtn,#restartBtn{display:inline-block}
+    #fps{display:block}
+  }
+  /* landscape phone: panel bottom-left corner, cards between panel and
+     touch column, advisor stack top-left, minimap top-right */
+  @media (orientation:landscape) and (pointer:coarse){
+    #topbar{left:50%;right:auto;transform:translateX(-50%);width:min(500px,46vw);padding:5px 8px 6px}
+    #leftStack{top:calc(8px + env(safe-area-inset-top));width:min(220px,25vw);max-height:none;overflow:visible}
+    #minimapWrap{top:calc(8px + env(safe-area-inset-top))}
+    #minimap{width:104px;height:66px}
+    #unitCards{left:calc(244px + env(safe-area-inset-left));
+      right:calc(64px + env(safe-area-inset-right));justify-content:flex-start}
+    .unit-card{width:84px;min-height:72px}
+    #selPanel{left:calc(8px + env(safe-area-inset-left));right:auto;width:228px;max-width:228px;
+      bottom:calc(6px + env(safe-area-inset-bottom));max-height:calc(100dvh - 204px)}
+    /* touch hint would collide with the touch column here; the portrait
+       stack and pause-sheet help carry the same information */
+    #hint{display:none!important}
+    #infoBar{position:fixed;left:50%;transform:translateX(-50%);
+      bottom:calc(92px + env(safe-area-inset-bottom));
+      width:min(440px,calc(100vw - 560px));text-align:center}
+    #touchControls{flex-direction:column;bottom:calc(6px + env(safe-area-inset-bottom))}
+    #formationDragLabel{bottom:calc(152px + env(safe-area-inset-bottom))}
+  }
+  @media (max-height:500px) and (pointer:coarse){
+    /* objective stays visible as the slim second row of the top cluster */
+    #objectiveBar{display:block}
+    #objectiveBar.hidden{display:none!important}
+    /* third toast would push the left stack into the selected panel */
+    #toasts .toast:nth-child(n+3){display:none}
+  }
 </style>
 </head>
 <body>
@@ -333,38 +465,46 @@
   </div>
 </div>
 
+<!-- UI diet zones: top-center balance/clock/objective cluster only;
+     advisor + toasts stack top-left; minimap top-right; selected panel
+     bottom-left; unit cards bottom-center. Every other control lives
+     in the pause sheet. -->
 <div id="topbar" class="hidden">
   <div id="balanceWrap" data-tip="Army strength: men still fighting (not routing) on each side">
     <div id="balanceBar"><div id="balPlayer" style="width:50%"></div><div id="balEnemy"></div></div>
     <div id="balText"><span id="balPlayerText">You: 0</span><span id="balMid"></span><span id="balEnemyText">Enemy: 0</span></div>
   </div>
   <div id="clock" data-tip="Battle clock">0:00</div>
-  <button class="tbtn" id="pauseBtn" data-tip="Pause / resume (Space)">&#10073;&#10073;</button>
+  <button class="tbtn" id="pauseBtn" data-tip="Pause / resume (Space). Pause sheet holds sound, quality, help, boxes, restart and exit">&#10073;&#10073;</button>
   <button class="tbtn" id="speedBtn" data-tip="Battle speed: 0.5x, 1x, 2x, 3x">1x</button>
-  <button class="tbtn" id="soundBtn" data-tip="Sound on / off">Sound</button>
-  <button class="tbtn" id="qualityBtn" data-tip="Toggle graphics quality (shadows, resolution)">High</button>
-  <button class="tbtn" id="helpBtn" data-tip="Controls and how battles are won">?</button>
-  <button class="tbtn" id="boxesBtn" data-tip="Show collision boxes: unit footprints and separation radii">Boxes</button>
-  <button class="tbtn" id="restartBtn" data-tip="Restart this battle from deployment">Restart</button>
-  <button class="tbtn" id="menuBtn" data-tip="Exit this battle to the main menu">Exit to Main Menu</button>
-  <div id="fps" data-tip="Frames per second">-- fps</div>
+  <div id="objectiveBar" class="hidden"><b>Objective</b> <span id="objectiveText"></span><div id="alarmWrap" class="hidden"><div id="alarmFill"></div></div></div>
 </div>
-<div id="toasts"></div>
-<div id="pauseSheet" class="overlay hidden"><div class="card" style="max-width:420px">
+<div id="leftStack">
+  <div id="advisor" class="hidden"><span id="advisorText"></span>
+    <button id="advisorDo">Do it</button><button id="advisorDismiss" aria-label="Dismiss advice">&#10005;</button></div>
+  <div id="infoBar" class="hidden"></div>
+  <div id="toasts"></div>
+  <div id="hint" class="hidden"><button id="hintDismiss" aria-label="Dismiss controls hint">&#10005;</button>Left-click select &middot; right-click move/attack &middot; right-drag facing (unit selected)<br>Right-drag with none selected, Alt+right-drag, or middle-drag: tilt/rotate camera<br>WASD / Alt-drag pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Tap a unit card below to select. Pause (top) holds all other controls and exit.</div>
+  <div id="rotateHint" class="hidden"><span>Tip: rotate your phone sideways for a wider battlefield.</span><button id="rotateDismiss" aria-label="Dismiss rotate tip">&#10005;</button></div>
+</div>
+<div id="pauseSheet" class="overlay hidden"><div class="card" style="max-width:440px">
   <h2>Paused</h2>
-  <div id="pauseBtns" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center"></div>
-  <p class="hint">Resume with the pause button, Space, or Esc. Exit to Main Menu is above.</p>
+  <div style="text-align:center"><button id="resumeBtn" class="big-btn" style="margin-top:0">Resume Battle</button></div>
+  <div id="pauseBtns" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:12px">
+    <button class="tbtn" id="soundBtn" data-tip="Sound on / off">Sound</button>
+    <button class="tbtn" id="qualityBtn" data-tip="Toggle graphics quality (shadows, resolution)">High</button>
+    <button class="tbtn" id="helpBtn" data-tip="Controls and how battles are won">? Help</button>
+    <button class="tbtn" id="boxesBtn" data-tip="Show collision boxes: unit footprints and separation radii">Boxes</button>
+    <button class="tbtn" id="restartBtn" data-tip="Restart this battle from deployment">Restart</button>
+    <button class="tbtn" id="menuBtn" data-tip="Exit this battle to the main menu">Exit to Main Menu</button>
+    <div id="fps" data-tip="Frames per second">-- fps</div>
+  </div>
+  <p class="hint" style="text-align:center">Resume with the button above, Space, or Esc.</p>
 </div></div>
-<div id="advisor" class="hidden"><span id="advisorText"></span>
-  <button id="advisorDo">Do it</button><button id="advisorDismiss" aria-label="Dismiss advice">&#10005;</button></div>
-<div id="objectiveBar" class="hidden"><b>Objective</b> <span id="objectiveText"></span><div id="alarmWrap" class="hidden"><div id="alarmFill"></div></div></div>
 <div id="minimapWrap" class="hidden"><canvas id="minimap" width="352" height="256" data-tip="Minimap: click to jump the camera. Red/blue dots are units, white is your view"></canvas></div>
 <div id="banner" class="hidden"></div>
 <div id="selPanel" class="hidden"></div>
-<div id="hint" class="hidden"><button id="hintDismiss" aria-label="Dismiss controls hint">&#10005;</button>Left-click select &middot; right-click move/attack &middot; right-drag facing<br>WASD pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Tap a unit card below to select. Press ? for all controls.</div>
 <div id="unitCards" class="hidden"></div>
-<div id="infoBar" class="hidden"></div>
-<div id="rotateHint" class="hidden"><span>Tip: rotate your phone sideways for a wider battlefield.</span><button id="rotateDismiss" aria-label="Dismiss rotate tip">&#10005;</button></div>
 <div id="touchControls" class="hidden">
   <button id="zoomInBtn" aria-label="Zoom in">+</button>
   <button id="zoomOutBtn" aria-label="Zoom out">&minus;</button>
@@ -378,8 +518,8 @@
   <div class="help-grid">
     <div><b>Select</b> left-click, drag a box, click a unit card, or Ctrl+1..9 to set a group, 1..9 to recall</div>
     <div><b>Move / attack</b> right-click ground to march, right-click an enemy to attack it</div>
-    <div><b>Facing &amp; width</b> hold right mouse and drag: the line forms where you drag</div>
-    <div><b>Camera</b> WASD / arrows pan, Q/E rotate, wheel zoom, middle-drag pan, minimap click jumps</div>
+    <div><b>Facing &amp; width</b> with a unit selected, hold right mouse and drag: the line forms where you drag</div>
+    <div><b>Camera</b> WASD / arrows / Alt-drag pan, Q/E rotate, wheel zoom, minimap click jumps. Right-drag with nothing selected (or Alt+right-drag, or middle-drag) tilts and rotates: drag up toward the horizon, down for top-down, sideways to turn</div>
     <div><b>Pause / speed</b> Space, and the 1x button (0.5x to 3x)</div>
     <div><b>Run</b> R or the Run button: faster, but tires men and shakes formation</div>
     <div><b>Hold fire</b> H: save the volley for point-blank. Fire at will is the default</div>

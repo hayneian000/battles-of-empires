@@ -66,16 +66,17 @@ export function stepSim(dt: number) {
   }
   updatePhysics(dt);
   _pt = perfMark('physics', _pt);
-  // dead men fall / fling
+  // dead men fall / fling. deadT (the tip-over animation) caps at 1, but
+  // fling integration runs until the body actually reaches the ground:
+  // stopping at deadT=1 froze artillery-flung men mid-air.
   for (const u of G.units) for (const m of u.men) {
-    if (!m.alive && m.deadT > 0 && m.deadT < 1) {
-      m.deadT = Math.min(1, m.deadT + dt*2.4);
-      if (m.flingY !== 0 || m.flingX !== 0) {
-        m.x += m.flingX*dt; m.z += m.flingZ*dt; m.y += m.flingY*dt;
-        m.flingY -= 9.8*dt;
-        const gy = groundH(m.x,m.z);
-        if (m.y <= gy) { m.y = gy; m.flingX = m.flingZ = m.flingY = 0; }
-      }
+    if (m.alive || m.deadT <= 0) continue;
+    if (m.deadT < 1) m.deadT = Math.min(1, m.deadT + dt*2.4);
+    if (m.flingY !== 0 || m.flingX !== 0 || m.flingZ !== 0) {
+      m.x += m.flingX*dt; m.z += m.flingZ*dt; m.y += m.flingY*dt;
+      m.flingY -= 9.8*dt;
+      const gy = groundH(m.x,m.z);
+      if (m.y <= gy) { m.y = gy; m.flingX = m.flingZ = m.flingY = 0; }
     }
   }
   // particles

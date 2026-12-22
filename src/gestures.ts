@@ -6,13 +6,16 @@ export const TAP_MAX_MS = 700;      // longer than this is a press, not a tap
 export const TAP_MAX_DIST = 11;     // px of finger wander still counted a tap
 export const PAN_START_DIST = 9;    // px before a drag becomes a pan
 export const PINCH_ROTATE_DEADBAND = 0.045; // rad of twist before yaw follows
+export const TILT_START_DIST = 9;   // px before a right/middle drag tilts (same as pan)
+export const TILT_PITCH_PER_PX = 0.005; // rad of pitch per px of vertical drag
+export const TILT_YAW_PER_PX = 0.006;   // rad of yaw per px of horizontal drag
 
 export interface PointerTrack {
   startX: number; startY: number; startT: number;
   x: number; y: number;
   maxDist: number;      // furthest the finger wandered from its start
   tainted: boolean;     // was part of a multi-touch gesture: never a tap
-  panning: boolean;     // crossed the pan threshold
+  panning: boolean;     // crossed the drag threshold (pan or tilt)
 }
 
 /** Classify a finished single-pointer gesture. */
@@ -36,6 +39,35 @@ export function panDelta(p: PointerTrack, nx: number, ny: number): { dx: number;
     return { dx: nx - p.startX, dy: ny - p.startY };
   }
   return { dx: nx - p.x, dy: ny - p.y };
+}
+
+/**
+ * What a right-button drag means, decided at press time so the gesture
+ * cannot change meaning mid-drag: with a selection it sets formation
+ * facing/width, unless Alt is held; with nothing selected there is no
+ * formation to set, so it tilts/rotates the camera. A right-click that
+ * never crosses TILT_START_DIST is an order in both modes.
+ */
+export function rightDragMode(hasSelection: boolean, alt: boolean): 'tilt' | 'formation' {
+  return hasSelection && !alt ? 'formation' : 'tilt';
+}
+
+/**
+ * Camera tilt/rotate delta for a move event, mirroring panDelta: null
+ * until the drag crosses TILT_START_DIST, then the full accumulated delta
+ * from the start point, then per-event deltas. Look-direction signs:
+ * drag down looks down (pitch up, more top-down), drag up looks toward
+ * the horizon (pitch down), drag right looks right (yaw up). Pitch is
+ * clamped by applyCamera in scene.ts, not here.
+ */
+export function tiltDelta(p: PointerTrack, nx: number, ny: number): { dPitch: number; dYaw: number } | null {
+  const dist = Math.hypot(nx - p.startX, ny - p.startY);
+  if (!p.panning) {
+    if (dist < TILT_START_DIST) return null;
+    p.panning = true;
+    return { dPitch: (ny - p.startY) * TILT_PITCH_PER_PX, dYaw: (nx - p.startX) * TILT_YAW_PER_PX };
+  }
+  return { dPitch: (ny - p.y) * TILT_PITCH_PER_PX, dYaw: (nx - p.x) * TILT_YAW_PER_PX };
 }
 
 /** World units per screen pixel at the camera target, for 1:1 finger pan. */

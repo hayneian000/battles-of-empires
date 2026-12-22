@@ -393,10 +393,16 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     { kind: 'building', x: 150, z: 108, w: 20, d: 14, label: 'Telham Hill farms' },
   ],
   zones: [
+    // Flank marshes guarding the wings, plus the marshy stream foot of
+    // the front slope (audit: marsh/stream at the foot, centre-south;
+    // sized so no Norman spawn starts in the marsh).
     { x: -152, z: -6, r: 52, kind: 'marsh' }, { x: 154, z: -2, r: 52, kind: 'marsh' },
+    { x: 0, z: 16, r: 26, kind: 'marsh' },
+    { x: -95, z: 8, r: 28, kind: 'marsh' }, { x: 100, z: 6, r: 28, kind: 'marsh' },
     { x: -120, z: -128, r: 52, kind: 'woods' }, { x: 128, z: -128, r: 50, kind: 'woods' },
     { x: -186, z: -40, r: 42, kind: 'woods' }, { x: 188, z: -36, r: 40, kind: 'woods' },
   ],
+  river: [{ x1: -205, z1: 22, x2: 205, z2: 12, width: 6 }], // stream at the slope foot
   road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }],
   units: [
     // English: housecarls centre, fyrd wings, all on foot in shieldwall.

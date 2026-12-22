@@ -867,8 +867,7 @@ export function buildBanner(glyph: BannerGlyph, bg: number, fg?: number): THREE.
   const clothW = isTugh ? 0.72 : 1.28;
   const clothH = isTugh ? 0.46 : 0.88;
   const clothX = (isDraco ? 0.24 : 0.07) + clothW / 2;
-  const clothTop = 3.26;
-  const clothY = clothTop - clothH / 2;
+  const clothTop = 3.26; // cloth hangs clothTop-clothH .. clothTop
 
   // crossbar the cloth hangs from, with end knobs and hanging cords
   if (!isDraco) {
@@ -945,25 +944,35 @@ export function buildBanner(glyph: BannerGlyph, bg: number, fg?: number): THREE.
 
   const group = assemble(vc, steel, 53);
 
-  // cloth: segmented plane so the showcase can wave it; base positions saved
+  // Cloth rig: pole is vertical, crossbar horizontal along X at
+  // clothTop + 0.045. The cloth mesh origin is its TOP EDGE (geometry
+  // translated down by clothH/2), so the mesh sits at clothTop hanging
+  // from the crossbar: rotation.x swings it about the crossbar axis and
+  // scale grows downward, never detaching the top edge. Wave is CPU
+  // vertex z-displacement from userData.base (see movement.ts); the
+  // static bulge is scaled by v so the top edge (v = 0) stays on the bar.
   const tex = canvasTex(512, Math.round(512 * clothH / clothW), (g, w, h) =>
     drawGlyph(g, w, h, glyph, css(bg), css(fgCol)));
   const geo = new THREE.PlaneGeometry(clothW, clothH, 18, 12);
   const pos = geo.getAttribute('position');
   for (let i = 0; i < pos.count; i++) {
     const u = (pos.getX(i) + clothW / 2) / clothW; // 0 at hoist, 1 at fly
+    const v = (clothH / 2 - pos.getY(i)) / clothH; // 0 at top edge, 1 at bottom
     if (isDraco) pos.setY(i, pos.getY(i) * (1 - u * 0.72)); // taper to the tail
-    pos.setZ(i, Math.sin(u * Math.PI) * 0.035 + Math.sin(u * 9) * 0.008 * u);
+    pos.setZ(i, (Math.sin(u * Math.PI) * 0.035 + Math.sin(u * 9) * 0.008 * u) * v);
   }
+  geo.translate(0, -clothH / 2, 0); // top edge at local y = 0
   geo.computeVertexNormals();
   const cloth = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
     map: tex, side: THREE.DoubleSide, roughness: 0.92, metalness: 0,
   }));
   cloth.name = 'cloth';
-  cloth.position.set(clothX, clothY, 0);
+  cloth.position.set(clothX, clothTop, 0);
   cloth.castShadow = true;
   cloth.receiveShadow = true;
   cloth.userData.base = new Float32Array(pos.array);
+  cloth.userData.clothW = clothW;
+  cloth.userData.clothH = clothH;
   group.add(cloth);
   return group;
 }

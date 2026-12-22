@@ -3,6 +3,7 @@
 import { chargeImpact, gaussian, resolveMusketShot } from './ballistics';
 import { G, angDiff, clamp, lerp, traitMods, type FeatureRT, type Gun, type PhysBody, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data';
+import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { toast } from './hud';
 import { MAT, box } from './scene';
 import { WALL_H } from './sim';
@@ -56,6 +57,7 @@ export function buildPhysics() {
 export function killSoldier(m: Soldier, shooter: Unit | null, fling = 0) {
   if (!m.alive) return;
   m.alive = false; m.deadT = 0.0001;
+  m.deadFacing = m.unit.facing; // frozen: body/horse never rotate with the unit again
   if (fling > 0) {
     const a = G.rng()*Math.PI*2;
     m.flingX = Math.cos(a)*fling; m.flingZ = Math.sin(a)*fling; m.flingY = fling*.55;
@@ -161,6 +163,10 @@ export function spawnParticles(x:number,y:number,z:number,n:number,kind:number,s
 }
 
 // ============================================================ missile fire
+// Trail ribbons (art/trails.ts) read battle time through this one getter;
+// allocated once, never per arrow.
+const trailClock = () => G.battleTime;
+
 export function fireVolley(u: Unit, target: Unit) {
   const wkey = u.def.missile!;
   const w = WEAPONS[wkey];
@@ -193,6 +199,12 @@ export function fireVolley(u: Unit, target: Unit) {
   const heightAdv = groundH(u.x,u.z) + (u.onWall?WALL_H:0) - groundH(target.x,target.z) - (target.onWall?WALL_H:0);
   quality *= clamp(1 + heightAdv*.012, .75, 1.3);
   const travel = range / w.speed;
+  // Arrow-trail bundle density: every shooter looses a visible trail up to
+  // a per-volley cap (halved on low quality, slightly wider to stay legible
+  // at lower resolution). Visual only; no sim RNG is consumed.
+  const trailProfile = trailProfileFor(wkey);
+  const trailStride = Math.max(1, Math.ceil(nShoot / (G.quality === 'low' ? 22 : 44)));
+  const trailWidthScale = G.quality === 'low' ? 1.15 : 1;
   let hits = 0;
   for (let s = 0; s < nShoot; s++) {
     const shooter = shooters[Math.floor(s * shooters.length / nShoot)];
@@ -213,12 +225,24 @@ export function fireVolley(u: Unit, target: Unit) {
       G.scheduledHits.push({ at: G.battleTime + travel*(0.85+G.rng()*.3) + (G.rng()<.06 ? 1.5+G.rng()*2.5 : G.rng()*.7), soldier: victim, shooter: u, killChance });
     }
     // tracer / arrow visual
-    if (s % 3 === 0) {
+    if (w.smoke > 0) {
+      if (s % 3 === 0) {
+        const dx = aim.x-shooter.x, dz = aim.z-shooter.z;
+        G.particles.push({ x: shooter.x, y: shooter.y+1.5, z: shooter.z,
+          vx: dx/travel, vy: (aim.y+1-shooter.y-1.5)/travel, vz: dz/travel,
+          life: travel, maxLife: travel, size: .4, kind: 3 });
+      }
+    } else if (s % trailStride === 0 && G.worldGroup) {
+      // Dark arcing trail ribbon per arrow: dense bundle, origin and
+      // target legible, ghost arc persists, fades after impact.
+      const [lat, heightMul, delay] = trailJitter(u.id * 100003 + s * 97 +
+        Math.floor(G.battleTime * 2) * 131);
       const dx = aim.x-shooter.x, dz = aim.z-shooter.z;
-      const arcUp = w.arc * range * .16;
-      G.particles.push({ x: shooter.x, y: shooter.y+1.5, z: shooter.z,
-        vx: dx/travel, vy: (aim.y+1-shooter.y-1.5)/travel + arcUp/travel*1.6, vz: dz/travel,
-        life: travel, maxLife: travel, size: .4, kind: w.smoke>0 ? 3 : 4 });
+      const dh = Math.hypot(dx, dz) || 1;
+      spawnTrail(G.worldGroup, trailClock, trailProfile, trailWidthScale,
+        shooter.x, shooter.y+1.5, shooter.z,
+        aim.x - dz/dh*lat, aim.y+.9, aim.z + dx/dh*lat,
+        arcHeightFor(w.arc, range, trailProfile) * heightMul, travel, delay);
     }
   }
   u.ammo -= platoon ? 1/3 : 1;
@@ -229,12 +253,19 @@ export function fireVolley(u: Unit, target: Unit) {
   if (w.smoke > 0) {
     const fx = u.x + Math.sin(u.facing)*4, fz = u.z - Math.cos(u.facing)*4;
     if (G.smokeBank) {
+      // Footage gap #8: one small puff per SHOOTER at his own muzzle, so
+      // the bank's continuity comes from the front rank itself (and gaps
+      // show where men have fallen). Same shooter sampling as the firing
+      // loop above; ~1 in 14 skipped as misfires (hash, no extra rng
+      // draws, so sim randomness is unchanged). Platoon fire halves
+      // nShoot, so its bank is half as dense and ripples, as it should.
       const dir = new THREE.Vector3(Math.sin(u.facing), .04, -Math.cos(u.facing));
-      const shots = Math.max(2, Math.round(nShoot / 7));
-      for (let si = 0; si < shots; si++) {
-        const off = (si/(shots-1 || 1) - .5) * unitWidth(u) * .85;
-        const mx = fx + Math.cos(u.facing)*off, mz = fz + Math.sin(u.facing)*off;
-        const muzzle = new THREE.Vector3(mx, groundH(mx,mz)+1.7, mz);
+      const fwdX = Math.sin(u.facing), fwdZ = -Math.cos(u.facing);
+      for (let s = 0; s < nShoot; s++) {
+        if ((s * 37 + u.id * 11) % 14 === 0) continue; // misfire: no puff
+        const shooter = shooters[Math.floor(s * shooters.length / nShoot)];
+        const muzzle = new THREE.Vector3(
+          shooter.x + fwdX * .95, shooter.y + 1.5, shooter.z + fwdZ * .95);
         if (u.def.missile === 'rifle1877') G.smokeBank.rifleShot1877(G.battleTime, muzzle, dir);
         else G.smokeBank.musketShot(G.battleTime, muzzle, dir);
       }
@@ -320,6 +351,12 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
     const mesh = new THREE.Mesh(boltGeo, MAT.woodDark);
     mesh.castShadow = true;
     spawnPhysBody('bolt', mesh, gx+dx/dh*2, gy+.3, gz+dz/dh*2, vx, vy, vz, .16, 2.2, .12, u, .1);
+    // one thick dark trail so the bolt reads map-wide, matching its
+    // solved elevation (apex from vy) and time to the aim point
+    if (G.worldGroup) spawnTrail(G.worldGroup, trailClock, trailProfileFor('bolt'),
+      G.quality === 'low' ? 1.15 : 1,
+      gx+dx/dh*2, gy+.3, gz+dz/dh*2, aimX, groundH(aimX,aimZ)+1, aimZ,
+      Math.min(30, vy*vy/(2*g)), dh/Math.max(vh, 1), 0);
   } else {
     const mesh = new THREE.Mesh(ballGeo, MAT.iron);
     mesh.castShadow = true;

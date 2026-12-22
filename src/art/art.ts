@@ -633,20 +633,33 @@ export function flattenGroup(root: THREE.Group): THREE.BufferGeometry {
 }
 
 const _geoCache = new Map<string, THREE.BufferGeometry>();
-/** Whole-soldier merged geometry for a kit+pose: 1 draw call per unit type. */
+// Dominant cycle frequency (rad/s) of each time-parameterised pose, matching
+// the sin(t*w) inside setPose / setGait. `phase` below is a true cycle
+// fraction for every animated pose (previously only march was exact: rout,
+// melee and thrust were scaled by march's 7.5, reload ignored phase, and the
+// gallop took phase as raw seconds), so phase-group offsets of 1/4 land a
+// quarter cycle apart in stride, chop, thrust and ramrod alike.
+const POSE_FREQ: Partial<Record<Pose, number>> = {
+  march: 7.5, rout: 11, melee: 7, thrust: 6, reload: 5, idle: 1.7,
+};
+const GALLOP_FREQ = 9;
+/** Whole-soldier merged geometry for a kit+pose at a cycle-fraction phase.
+ *  Static poses (stand/aim/fire/point/fall/charge-on-foot/seated) ignore
+ *  phase and share one cached geometry across phase groups. */
 export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0): THREE.BufferGeometry {
-  const key = `${kit.id}:${pose}:${phase}`;
+  const gallop = kit.mounted && (pose === 'charge' || pose === 'march');
+  const freq = POSE_FREQ[pose];
+  const effPhase = gallop || freq ? ((phase % 1) + 1) % 1 : 0;
+  const key = `${kit.id}:${pose}:${effPhase}`;
   let geo = _geoCache.get(key);
   if (!geo) {
     if (kit.mounted) {
       const h = buildHorse(kit, { seed: 3 });
-      h.setGait(pose === 'charge' || pose === 'march' ? 'gallop' : 'stand', phase);
+      h.setGait(gallop ? 'gallop' : 'stand', effPhase * (Math.PI * 2 / GALLOP_FREQ));
       geo = flattenGroup(h.group);
     } else {
       const s = buildSoldier(kit, { pose, seed: 3 });
-      // locomotion poses are time-parameterised: phase is cycle fraction
-      if (pose === 'march' || pose === 'rout' || pose === 'melee' || pose === 'thrust')
-        s.setPose(pose, phase * (Math.PI * 2 / 7.5));
+      if (freq) s.setPose(pose, effPhase * (Math.PI * 2 / freq));
       geo = flattenGroup(s.group);
     }
     _geoCache.set(key, geo);

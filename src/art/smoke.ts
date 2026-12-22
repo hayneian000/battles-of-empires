@@ -8,13 +8,20 @@
 // capture (frame(t) always renders the same bank) and makes the game
 // integration trivial: schedule bursts at shot times, call update(battleTime).
 //
-// Era tuning (black powder is the point):
-//  - 1700s musket volley: dense white-grey bank, life 5-8s, builds up over
-//    2-3 volleys until the line is firing through its own cloud.
-//  - 1877 breech-loader: ~40% of the particles, thinner, life 2.5-4s
-//    (smaller charges, still black powder - not smokeless).
-//  - Cannon: one big fast-expanding ball, life 7-11s, drifts and lingers.
-// Wind advects the whole bank; buoyancy lifts it slowly as it thins.
+// Era tuning (black powder is the point; footage gap #8):
+//  - 1700s musket volley: a SMALL puff per man along the front rank (combat
+//    emits at each shooter's muzzle, not a few fat emitters), puffs merge
+//    into one continuous bank, life 8-12s, dense for ~2s then thinning.
+//    No blob spheres: density comes from overlap along the line, not from
+//    a few fat emitters (see musketShot for the size/alpha numbers).
+//  - 1877 breech-loader: fewer, thinner puffs, life 3-5.5s (smaller
+//    charges, still black powder - not smokeless).
+//  - Cannon: one expanding cloud, life 6-11s, drifts and lingers.
+// One wind per battle (direction picked when the bank is constructed,
+// fixed for every particle all battle) advects the bank sideways;
+// buoyancy lifts it slowly as it thins. densityAt() uses the same
+// position/alpha curves as update(), so the accuracy hook sees the
+// bank the player sees.
 import * as THREE from 'three';
 import { mulberry32, smokeTexture } from './geo';
 
@@ -68,6 +75,26 @@ void main() {
   if (gl_FragColor.a < 0.003) discard;
 }`;
 
+/** Alpha envelope shared by rendering and densityAt: fast fade-in, a
+ *  dense plateau while the bank is fresh, then a long thinning tail.
+ *  f = age/life. At f=0.5 the bank is at ~45% of peak, f=0.75 ~16%. */
+function alphaFactor(age: number, f: number): number {
+  const fadeIn = Math.min(1, age / 0.12);
+  const thin = f < 0.15 ? 1 : Math.pow(1 - (f - 0.15) / 0.85, 1.5);
+  return fadeIn * thin;
+}
+
+/** Wind displacement factor: the jet dominates at birth, wind takes over
+ *  over ~2.5s, then drift is linear at wind speed (no quadratic runaway
+ *  carrying a 10s-old bank 9m+ downwind). At age 10 the factor is ~7.6,
+ *  so a 0.7 u/s wind has moved the bank ~5.3m. */
+function windFactor(age: number): number {
+  const tau = 2.5;
+  return age - tau * (1 - Math.exp(-age / tau));
+}
+
+let bankSerial = 0;
+
 export class SmokeBank {
   readonly points: THREE.Points;
   readonly capacity: number;
@@ -77,12 +104,21 @@ export class SmokeBank {
   private size: Float32Array;
   private alpha: Float32Array;
   private shade: Float32Array;
-  /** wind, units/s, applied increasingly as particles age */
-  wind = new THREE.Vector3(0.55, 0, 0.22);
+  /** wind, units/s: one direction for the whole battle (every volley,
+   *  both sides, drifts the same way), varied battle to battle. */
+  wind: THREE.Vector3;
   spawnedTotal = 0;
 
   constructor(capacity = 1800) {
     this.capacity = capacity;
+    // Prevailing wind toward +x/+z, swung +-50deg and 0.55-0.85 u/s by a
+    // per-construction serial: startBattle builds one bank per battle, so
+    // direction is consistent within a battle and differs across them,
+    // without Math.random breaking deterministic QA captures.
+    const rng = mulberry32(0x5eed + bankSerial++ * 2654435761);
+    const ang = Math.atan2(0.4, 1) + (rng() - 0.5) * 1.75;
+    const spd = 0.55 + rng() * 0.3;
+    this.wind = new THREE.Vector3(Math.cos(ang) * spd, 0, Math.sin(ang) * spd);
     this.pos = new Float32Array(capacity * 3);
     this.size = new Float32Array(capacity);
     this.alpha = new Float32Array(capacity);
@@ -118,11 +154,13 @@ export class SmokeBank {
       const p = this.particles[this.cursor];
       this.cursor = (this.cursor + 1) % this.capacity;
       this.spawnedTotal++;
-      p.birth = birth + rng() * 0.06;
+      p.birth = birth + rng() * 0.09;
       p.life = o.life[0] + rng() * (o.life[1] - o.life[0]);
-      p.ox = origin.x + (rng() - 0.5) * 0.35;
-      p.oy = origin.y + (rng() - 0.5) * 0.3;
-      p.oz = origin.z + (rng() - 0.5) * 0.35;
+      // tight origin jitter: the puff starts at THIS man's muzzle, so the
+      // bank's continuity comes from the rank, not from fat emitters
+      p.ox = origin.x + (rng() - 0.5) * 0.22;
+      p.oy = origin.y + (rng() - 0.5) * 0.18;
+      p.oz = origin.z + (rng() - 0.5) * 0.22;
       const sp = o.speed * (0.55 + rng() * 0.8);
       p.vx = d.x * sp + (rng() - 0.5) * o.spread;
       p.vy = d.y * sp + rng() * o.spread * 0.55;
@@ -134,34 +172,49 @@ export class SmokeBank {
     }
   }
 
-  // ---- era presets -------------------------------------------------------
-  /** One 1700s musket shot. A 12-man volley = 12 of these. */
+  // ---- era presets (per MAN: combat calls these once per shooter) -------
+  /** One 1700s musket shot: 4 puffs that merge with the neighbours' into
+   *  the continuous bank. A 43-shooter volley = ~160 particles (was 6 fat
+   *  emitters x 18 = 108 blobs). Sizes look large because the shared smoke
+   *  texture is very soft (effective radius ~half the point size); a first
+   *  screenshot pass at size 0.55->3.0/alpha 0.42 read as a dotted line of
+   *  faint spots, not a bank. Life 8-12s per footage. */
   musketShot(birth: number, muzzle: THREE.Vector3, dir: THREE.Vector3, seed?: number) {
     this.burst(birth, muzzle, dir, {
-      count: 18, speed: 3.4, spread: 1.15, life: [4.5, 8],
-      size: [1.0, 4.2], alpha: 0.62, shade: 0.12, seed,
+      count: 4, speed: 2.6, spread: 0.55, life: [8, 12],
+      size: [1.1, 4.2], alpha: 0.62, shade: 0.12, seed,
     });
   }
 
   /** One 1877 breech-loader shot: visibly thinner and shorter-lived. */
   rifleShot1877(birth: number, muzzle: THREE.Vector3, dir: THREE.Vector3, seed?: number) {
     this.burst(birth, muzzle, dir, {
-      count: 7, speed: 2.9, spread: 0.9, life: [2.2, 4],
-      size: [0.65, 2.3], alpha: 0.4, shade: 0.2, seed,
+      count: 3, speed: 2.3, spread: 0.45, life: [3, 5.5],
+      size: [0.8, 2.6], alpha: 0.45, shade: 0.2, seed,
     });
   }
 
-  /** One cannon shot: big ball that expands, drifts and hangs. */
+  /** One cannon shot: expanding cloud that drifts and hangs. */
   cannonShot(birth: number, muzzle: THREE.Vector3, dir: THREE.Vector3, seed?: number) {
     this.burst(birth, muzzle, dir, {
-      count: 130, speed: 6.5, spread: 2.6, life: [6, 11],
-      size: [1.8, 7.5], alpha: 0.6, shade: 0.22, seed,
+      count: 100, speed: 6.0, spread: 2.2, life: [6, 11],
+      size: [1.8, 7.0], alpha: 0.58, shade: 0.22, seed,
     });
+  }
+
+  /** Closed-form particle position at age (shared by update/densityAt). */
+  private particlePos(p: Particle, age: number, out: { x: number; y: number; z: number }) {
+    const dragK = 0.55; // initial jet decays with this rate
+    const jet = (1 - Math.exp(-dragK * age)) / dragK;  // damped initial velocity
+    const windT = windFactor(age);                     // wind takes over as jet dies
+    out.x = p.ox + p.vx * jet + this.wind.x * windT;
+    out.y = p.oy + p.vy * jet + 0.10 * Math.pow(age, 1.25); // buoyancy: ~1.8m by 10s
+    out.z = p.oz + p.vz * jet + this.wind.z * windT;
   }
 
   /** Evaluate every particle at absolute time t. Cheap: capacity iterations. */
   update(t: number) {
-    const dragK = 0.55; // initial jet decays with this rate
+    const tmp = { x: 0, y: 0, z: 0 };
     for (let i = 0; i < this.capacity; i++) {
       const p = this.particles[i];
       const age = t - p.birth;
@@ -169,15 +222,13 @@ export class SmokeBank {
         if (this.alpha[i] !== 0) { this.alpha[i] = 0; this.pos[i * 3 + 1] = -50; }
         continue;
       }
-      const jet = (1 - Math.exp(-dragK * age)) / dragK;      // damped initial velocity
-      const windT = age * age * 0.14 + age * 0.25;            // wind takes over as jet dies
-      this.pos[i * 3] = p.ox + p.vx * jet + this.wind.x * windT;
-      this.pos[i * 3 + 1] = p.oy + p.vy * jet + 0.16 * Math.pow(age, 1.35); // buoyancy
-      this.pos[i * 3 + 2] = p.oz + p.vz * jet + this.wind.z * windT;
+      this.particlePos(p, age, tmp);
+      this.pos[i * 3] = tmp.x;
+      this.pos[i * 3 + 1] = tmp.y;
+      this.pos[i * 3 + 2] = tmp.z;
       const f = age / p.life;
-      this.size[i] = p.size0 + (p.size1 - p.size0) * Math.sqrt(f);
-      const fadeIn = Math.min(1, age / 0.14);
-      this.alpha[i] = p.alpha * fadeIn * Math.pow(1 - f, 1.25);
+      this.size[i] = p.size0 + (p.size1 - p.size0) * Math.pow(f, 0.35);
+      this.alpha[i] = p.alpha * alphaFactor(age, f);
       this.shade[i] = p.shade;
     }
     const geo = this.points.geometry;
@@ -192,19 +243,15 @@ export class SmokeBank {
    *  into spotting/accuracy so lines that keep volleying blind themselves. */
   densityAt(point: THREE.Vector3, t: number): number {
     let sum = 0;
-    const dragK = 0.55;
+    const tmp = { x: 0, y: 0, z: 0 };
     for (const p of this.particles) {
       const age = t - p.birth;
       if (age < 0 || age > p.life) continue;
-      const jet = (1 - Math.exp(-dragK * age)) / dragK;
-      const windT = age * age * 0.14 + age * 0.25;
-      const x = p.ox + p.vx * jet + this.wind.x * windT;
-      const y = p.oy + p.vy * jet + 0.16 * Math.pow(age, 1.35);
-      const z = p.oz + p.vz * jet + this.wind.z * windT;
+      this.particlePos(p, age, tmp);
       const f = age / p.life;
-      const r = (p.size0 + (p.size1 - p.size0) * Math.sqrt(f)) * 0.5;
-      const d2 = (x - point.x) ** 2 + (y - point.y) ** 2 + (z - point.z) ** 2;
-      sum += p.alpha * Math.pow(1 - f, 1.25) * Math.exp(-d2 / (r * r + 0.01));
+      const r = (p.size0 + (p.size1 - p.size0) * Math.pow(f, 0.35)) * 0.5;
+      const d2 = (tmp.x - point.x) ** 2 + (tmp.y - point.y) ** 2 + (tmp.z - point.z) ** 2;
+      sum += p.alpha * alphaFactor(age, f) * Math.exp(-d2 / (r * r + 0.01));
     }
     return sum;
   }

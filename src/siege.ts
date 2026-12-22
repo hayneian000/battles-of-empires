@@ -9,7 +9,7 @@ import { MAT } from './scene';
 import { WALL_H } from './sim';
 import { groundH } from './terrain';
 import { aliveMen, isPlayer } from './units';
-import { type StairNode, type WallSegment, wallRoute } from './walls';
+import { STAIR_WIDTH, type StairNode, type WallSegment, wallRoute } from './walls';
 import * as THREE from 'three';
 
 export function updateSiegeSystems(dt: number) {
@@ -78,18 +78,46 @@ export function updateSiegeSystems(dt: number) {
 }
 
 export function buildStairGeometry(group: THREE.Group) {
-  // visible stone stairs on the inside face: access points you can see
+  // Solid stone stairs on the inside face of curtain segments (never in
+  // the gate passage; walls.ts places the nodes). Each tread is a solid
+  // block from the ground up to its tread height, treads contiguous along
+  // the ground->top run, so nothing floats and the mass reads as one
+  // attached staircase. The run spans exactly ground node (foot of the
+  // first tread) to top node (far edge of the top tread, on the walk),
+  // matching the path nodes units climb. Sloped cheek stringers cap both
+  // sides, inside the STAIR_WIDTH footprint walls.ts keeps clear of gates.
   for (const st of G.wallStairs) {
-    const steps = 7;
+    const dx = st.topX - st.groundX, dz = st.topZ - st.groundZ;
+    const run = Math.hypot(dx, dz);
+    if (run < 1) continue;
+    const groundY = groundH(st.groundX, st.groundZ);
+    const topY = groundH(st.topX, st.topZ) + WALL_H;
+    const baseY = Math.min(groundY, groundH(st.topX, st.topZ)) - .6;
+    const stair = new THREE.Group();
+    stair.position.set(st.groundX, 0, st.groundZ);
+    stair.rotation.y = Math.atan2(dx, dz); // local +z = up the run
+    const steps = 9;
+    const tread = run / steps;
     for (let i = 0; i < steps; i++) {
-      const t = i / (steps - 1);
-      const x = st.groundX + (st.topX - st.groundX) * t;
-      const z = st.groundZ + (st.topZ - st.groundZ) * t;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(4.6, .8, 1.7), MAT.stone);
-      step.position.set(x, groundH(x, z) + WALL_H * t - .4, z);
-      step.castShadow = true; step.receiveShadow = true;
-      group.add(step);
+      const treadY = groundY + (topY - groundY) * ((i + 1) / steps);
+      const block = new THREE.Mesh(
+        new THREE.BoxGeometry(STAIR_WIDTH, treadY - baseY, tread + .06), MAT.stone);
+      block.position.set(0, (treadY + baseY) / 2, tread * (i + .5));
+      block.castShadow = true; block.receiveShadow = true;
+      stair.add(block);
     }
+    const slope = Math.atan2(topY - groundY, run);
+    const stringerLen = Math.hypot(run, topY - groundY) + .4;
+    for (const side of [-1, 1]) {
+      const cheek = new THREE.Mesh(
+        new THREE.BoxGeometry(.45, .95, stringerLen), MAT.stone);
+      cheek.position.set(side * (STAIR_WIDTH / 2 - .225),
+        (groundY + topY) / 2 + .18, run / 2);
+      cheek.rotation.x = -slope;
+      cheek.castShadow = true; cheek.receiveShadow = true;
+      stair.add(cheek);
+    }
+    group.add(stair);
   }
 }
 
@@ -102,6 +130,28 @@ export function nearestStair(x: number, z: number): StairNode | null {
   let best: StairNode | null = null, bd = 1e9;
   for (const st of G.wallStairs) {
     const d = Math.hypot(st.groundX - x, st.groundZ - z);
+    if (d < bd) { bd = d; best = st; }
+  }
+  return best;
+}
+
+/** Best stair for reaching a target segment from the ground: ground
+ *  distance plus the wall-walk route from the stair's segment to the
+ *  target. Nearest-by-ground alone sends a courtyard unit ordered to the
+ *  gatehouse up the back-wall stair (closer as the crow flies) and around
+ *  the whole circuit, now that the gatehouse itself has no stair. */
+function bestStairFor(u: Unit, seg: WallSegment): StairNode | null {
+  const segById = new Map(G.wallSegments.map(s2 => [s2.id, s2]));
+  let best: StairNode | null = null, bd = 1e9;
+  for (const st of G.wallStairs) {
+    const route = wallRoute(G.wallSegments, st.segmentId, seg.id);
+    if (!route.length) continue;
+    let walk = 0;
+    for (let i = 1; i < route.length; i++) {
+      const a = segById.get(route[i - 1])!, b = segById.get(route[i])!;
+      walk += Math.hypot(b.cx - a.cx, b.cz - a.cz);
+    }
+    const d = Math.hypot(st.groundX - u.x, st.groundZ - u.z) + walk;
     if (d < bd) { bd = d; best = st; }
   }
   return best;
@@ -132,7 +182,7 @@ export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
       if (!quiet && isPlayer(u)) toast(`${u.name}: ladders against the ${seg.kind === 'gatehouse' ? 'gatehouse' : 'wall'} - climbers are defenseless.`);
       return true;
     }
-    const stair = G.wallStairs.filter(st => st.segmentId === seg.id)[0] ?? nearestStair(u.x, u.z);
+    const stair = G.wallStairs.filter(st => st.segmentId === seg.id)[0] ?? bestStairFor(u, seg);
     if (!stair) { say('No stairs reachable.'); return false; }
     path.push({ x: stair.groundX, z: stair.groundZ, onWall: false });
     path.push({ x: stair.topX, z: stair.topZ, onWall: true });

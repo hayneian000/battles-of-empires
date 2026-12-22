@@ -1,6 +1,6 @@
 // units.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
-import { soldierGeometry, type Pose } from './art/art';
+import { buildHorse, flattenGroup, soldierGeometry, type Pose } from './art/art';
 import { MAT as ARTMAT } from './art/geo';
 import { KIT_BY_ID, type Kit } from './art/kits';
 import { G, clamp, traitMods, type Unit } from './core';
@@ -74,23 +74,70 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
     }
     return slots;
   }
-  let ranks = 3, spacing = .82, rankGap = 1.15;
+  // Footage gap #10: default line is long and thin. Missile foot (the
+  // footage's line infantry, and archers) dresses 2 ranks; melee foot
+  // keeps 3 for weight in the push; mounted already 2. Square/schiltron
+  // above and shieldwall/testudo (4) are untouched, and charge depth is
+  // computed from formation + men in combat, not from these slots.
+  const missileFoot = !u.def.mounted && !!u.def.missile &&
+    ['musket','rifle1877','arquebus','handgun','bow','compositeBow','crossbow'].includes(u.def.missile);
+  let ranks = missileFoot ? 2 : 3, spacing = .82, rankGap = 1.15;
   if (f === 'column') { ranks = Math.ceil(n/6); spacing = .85; }
   else if (f === 'loose') { ranks = 2; spacing = 2.1; rankGap = 2.4; }
   else if (f === 'shieldwall' || f === 'testudo') { ranks = 4; spacing = .72; rankGap = .95; }
   else if (f === 'wedge') { ranks = Math.ceil(Math.sqrt(n*1.6)); spacing = .95; }
   else if (u.def.mounted) { ranks = 2; spacing = 1.7; rankGap = 2.6; }
-  const files = f === 'wedge' ? ranks : Math.ceil(n / ranks);
-  const widthFiles = u.width > 0 && f === 'line' ? clamp(Math.round(u.width / spacing), 6, 60) : files;
-  const useFiles = f === 'line' ? widthFiles : files;
-  for (let i = 0; i < n; i++) {
-    if (f === 'wedge') {
-      let row = 0, rem = i;
-      while (rem > row) { rem -= (row+1); row++; }
-      slots.push({ x: (rem - row/2) * spacing, z: row * rankGap });
-    } else {
-      const file = i % useFiles, rank = Math.floor(i / useFiles);
-      slots.push({ x: (file - (useFiles-1)/2) * spacing, z: rank * rankGap });
+  if (f !== 'line') {
+    const files = f === 'wedge' ? ranks : Math.ceil(n / ranks);
+    for (let i = 0; i < n; i++) {
+      if (f === 'wedge') {
+        let row = 0, rem = i;
+        while (rem > row) { rem -= (row+1); row++; }
+        slots.push({ x: (rem - row/2) * spacing, z: row * rankGap });
+      } else {
+        const file = i % files, rank = Math.floor(i / files);
+        slots.push({ x: (file - (files-1)/2) * spacing, z: rank * rankGap });
+      }
+    }
+    return slots;
+  }
+  // --- line: front-loaded ranks, ragged ends after casualties ----------
+  // Frontage shrinks at ~half the casualty rate (dressed strength), so a
+  // shot-up line keeps most of its front with gaps instead of instantly
+  // re-dressing into a shorter perfect rectangle. Rear ranks thin first
+  // (men step up), partial ranks spread their gaps, ends come up short.
+  // An explicit width drag overrides files exactly as before.
+  const dressed = Math.min(u.initial || n, n + Math.round((Math.max(0, (u.initial || n) - n)) * .45));
+  const files = u.width > 0
+    ? clamp(Math.round(u.width / spacing), 6, 60)
+    : Math.max(2, Math.ceil(dressed / ranks));
+  const casFrac = u.initial > 0 ? clamp(1 - n / u.initial, 0, 1) : 0;
+  const hash = (a: number, b: number) => {
+    let h = (u.id * 374761393 + a * 668265263 + b * 2246822519) >>> 0;
+    h = (h ^ (h >> 13)) >>> 0; h = Math.imul(h, 1274126177) >>> 0;
+    return ((h ^ (h >> 16)) >>> 0) / 4294967295; // 0..1, stable per slot
+  };
+  let placed = 0;
+  for (let rank = 0; placed < n; rank++) {
+    const count = Math.min(files, n - placed); // front rank fills first
+    for (let k = 0; k < count; k++) {
+      // spread a partial rank across the full frontage (gaps between men,
+      // ends short); a full rank is simply every file
+      const fileF = count >= files ? k : (k + .5) * files / count - .5;
+      const endness = files > 1 ? Math.abs(fileF - (files - 1) / 2) / ((files - 1) / 2) : 0;
+      // dressing jitter: near-zero at full strength, growing toward the
+      // ends as casualties mount; ends also trail slightly rearward.
+      // z jitter is capped so the drag preview's rank count (maxZ/1.15)
+      // still reads the true rank count.
+      const amp = (.03 + casFrac * .42) * (.35 + .65 * endness);
+      const jx = (hash(Math.round(fileF), rank) - .5) * amp * 1.1;
+      const jz = (hash(rank, Math.round(fileF) + 57) - .5) * amp
+        + endness * endness * casFrac * .45;
+      slots.push({
+        x: (fileF - (files - 1) / 2) * spacing + jx,
+        z: rank * rankGap + clamp(jz, -.3, .38),
+      });
+      placed++;
     }
   }
   return slots;
@@ -99,7 +146,19 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
 export function slotWorld(u: Unit, s: {x:number;z:number}): {x:number;z:number} {
   const sin = Math.sin(u.facing), cos = Math.cos(u.facing);
   // facing 0 = north (-z); local +x = right, local +z = rear
-  return { x: u.x + s.x*cos + s.z*sin, z: u.z + s.x*sin - s.z*cos };
+  const lx = s.x; let lz = s.z;
+  // Slight terrain bend (footage gap #10): a line dressing across a slope
+  // is not a ruler-straight rectangle - slots on higher ground sit a
+  // little rearward, so the front follows the contour. Done here, not in
+  // computeFormationSlots, because slots are cached by strength/formation
+  // while the bend must move smoothly with the unit. Line/loose only:
+  // square, schiltron, testudo and shieldwall keep their exact depths.
+  if (u.formation === 'line' || u.formation === 'loose') {
+    const wx = u.x + lx*cos + lz*sin, wz = u.z + lx*sin - lz*cos;
+    const hDiff = groundH(wx, wz) - groundH(u.x, u.z);
+    lz += clamp(hDiff * .16, -.8, .8);
+  }
+  return { x: u.x + lx*cos + lz*sin, z: u.z + lx*sin - lz*cos };
 }
 
 export function unitWidth(u: Unit): number {
@@ -165,7 +224,69 @@ export function createUnits() {
   }
 }
 
-export interface UnitMesh { im: THREE.InstancedMesh; pose: string; kit: Kit }
+// Per-soldier desync (footage gap #1): each unit's men are split across
+// PHASE_GROUPS instanced meshes by phase group; render.ts gives group g the
+// pose geometry a g/PHASE_GROUPS cycle fraction ahead of group 0, so no two
+// adjacent men share a stride/chop/ramrod phase (chorus-line fix).
+export const PHASE_GROUPS = 4;
+
+export interface UnitMesh {
+  /** One instanced mesh per phase group; index = phase group. Holds every
+   *  man of the unit (dead men still fall in place here for now, see below). */
+  aliveIms: THREE.InstancedMesh[];
+  /** Per man (index into u.men): his phase group. Fixed at attach time. */
+  aliveGroupOf: Uint8Array;
+  /** Per man (index into u.men): his instance slot inside aliveIms[group]. */
+  aliveIndexOf: Uint16Array;
+  /** Last pose key applied by render.ts (`pose:bucket`); '' forces a swap. */
+  pose: string;
+  kit: Kit;
+  /** Dead men in a static baked 'fall' pose: corpses never cycle limb
+   *  poses, follow slots, or rotate with the unit (deadFacing frozen). */
+  deadIm: THREE.InstancedMesh;
+  /** Riderless horse standing frozen at death facing/position (mounted). */
+  deadHorseIm: THREE.InstancedMesh | null;
+}
+
+/** Assign each man a phase group from his own m.phase, nudged so neighbours
+ *  never share a group: the previous man in formation order and the men one
+ *  file left / one rank ahead (by initial slot grid) are forbidden, with the
+ *  opposite phase (+2) preferred when the man's own phase collides. Groups
+ *  are fixed for the battle; a formation change can put same-group men side
+ *  by side occasionally, but bob/sway stay per-man so they never lockstep. */
+export function assignPhaseGroups(u: Unit): { groupOf: Uint8Array; indexOf: Uint16Array; counts: number[] } {
+  const cols = [...new Set(u.men.map(m => Math.round(m.slotX * 100)))].sort((a, b) => a - b);
+  const rows = [...new Set(u.men.map(m => Math.round(m.slotZ * 100)))].sort((a, b) => a - b);
+  const colOf = new Map(cols.map((v, i) => [v, i])), rowOf = new Map(rows.map((v, i) => [v, i]));
+  const grid = new Map<string, number>();
+  const groupOf = new Uint8Array(u.men.length), indexOf = new Uint16Array(u.men.length);
+  const counts = new Array(PHASE_GROUPS).fill(0);
+  let prev = -1;
+  u.men.forEach((m, i) => {
+    const col = colOf.get(Math.round(m.slotX * 100)) ?? 0;
+    const row = rowOf.get(Math.round(m.slotZ * 100)) ?? 0;
+    const forbidden = new Set([prev, grid.get(`${col - 1},${row}`) ?? -1, grid.get(`${col},${row - 1}`) ?? -1]);
+    const own = Math.floor((((m.phase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2) * PHASE_GROUPS) % PHASE_GROUPS;
+    let g = own;
+    for (const step of [0, 2, 1, 3]) { g = (own + step) % PHASE_GROUPS; if (!forbidden.has(g)) break; }
+    groupOf[i] = g; indexOf[i] = counts[g]++; prev = g;
+    grid.set(`${col},${row}`, g);
+  });
+  return { groupOf, indexOf, counts };
+}
+
+const _horseGeoCache = new Map<string, THREE.BufferGeometry>();
+/** Standing horse with no rider (soldierGeometry's mounted rig always seats one). */
+function riderlessHorseGeometry(kit: Kit): THREE.BufferGeometry {
+  let geo = _horseGeoCache.get(kit.id);
+  if (!geo) {
+    const h = buildHorse(kit, { rider: false, seed: 3 }); // seed matches soldierGeometry
+    h.setGait('stand');
+    geo = flattenGroup(h.group);
+    _horseGeoCache.set(kit.id, geo);
+  }
+  return geo;
+}
 
 export function kitFor(u: Unit): Kit {
   const byId: Record<string,string> = {
@@ -211,14 +332,45 @@ export function attachUnitVisuals(group: THREE.Group) {
   for (const u of G.units) {
     const kit = kitFor(u);
     const pose = poseFor(u);
-    const im2 = new THREE.InstancedMesh(soldierGeometry(kit, pose), ARTMAT.vc, u.men.length);
-    im2.castShadow = G.quality === 'high'; im2.frustumCulled = false;
-    im2.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const { groupOf, indexOf, counts } = assignPhaseGroups(u);
+    const aliveIms: THREE.InstancedMesh[] = [];
+    for (let g = 0; g < PHASE_GROUPS; g++) {
+      const im2 = new THREE.InstancedMesh(
+        soldierGeometry(kit, pose, g / PHASE_GROUPS), ARTMAT.vc, Math.max(1, counts[g]));
+      im2.count = counts[g];
+      im2.castShadow = G.quality === 'high'; im2.frustumCulled = false;
+      im2.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      group.add(im2);
+      aliveIms.push(im2);
+    }
+    // Dead men: static 'fall' pose geometry, never swapped with unit pose.
+    // mounted:false so a dead rider is a fallen body, not horse+rider; the
+    // horse is the separate riderless mesh below. (soldierGeometry caches by
+    // kit.id+pose and only this call site asks for 'fall', so no collision
+    // with the mounted rig.)
+    const deadIm = new THREE.InstancedMesh(
+      soldierGeometry({ ...kit, mounted: false }, 'fall'), ARTMAT.vc, u.men.length);
+    deadIm.castShadow = G.quality === 'high'; deadIm.frustumCulled = false;
+    deadIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const deadHorseIm = kit.mounted
+      ? new THREE.InstancedMesh(riderlessHorseGeometry(kit), ARTMAT.vc, u.men.length)
+      : null;
+    if (deadHorseIm) {
+      deadHorseIm.castShadow = G.quality === 'high'; deadHorseIm.frustumCulled = false;
+      deadHorseIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    }
     const tint = new THREE.Color();
-    u.men.forEach((m, i) => { const v = .88 + G.rng()*.24; tint.setRGB(v,v,v); im2.setColorAt(i, tint); });
-    if (im2.instanceColor) im2.instanceColor.needsUpdate = true;
-    group.add(im2);
-    G.unitMeshes.set(u.id, { im: im2, pose, kit });
+    u.men.forEach((m, i) => {
+      const v = .88 + G.rng()*.24; tint.setRGB(v,v,v);
+      aliveIms[groupOf[i]].setColorAt(indexOf[i], tint);
+      deadIm.setColorAt(i, tint); deadHorseIm?.setColorAt(i, tint);
+      deadIm.setMatrixAt(i, ZERO_MAT); deadHorseIm?.setMatrixAt(i, ZERO_MAT);
+    });
+    for (const im2 of aliveIms) if (im2.instanceColor) im2.instanceColor.needsUpdate = true;
+    if (deadIm.instanceColor) deadIm.instanceColor.needsUpdate = true;
+    if (deadHorseIm?.instanceColor) deadHorseIm.instanceColor.needsUpdate = true;
+    group.add(deadIm); if (deadHorseIm) group.add(deadHorseIm);
+    G.unitMeshes.set(u.id, { aliveIms, aliveGroupOf: groupOf, aliveIndexOf: indexOf, deadIm, deadHorseIm, pose: '', kit });
   }
   for (const k in G.parts) G.parts[k].visible = false; // Path A replaces part instancing
   const total = G.units.reduce((s,u)=>s+u.men.length,0);

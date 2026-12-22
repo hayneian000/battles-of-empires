@@ -5,7 +5,7 @@ import { G, angDiff, clamp, lerp, traitMods, type Soldier, type Unit } from './c
 import { ARTILLERY, WEAPONS } from './data';
 import { toast } from './hud';
 import { haltUnit } from './orders';
-import { MAT } from './scene';
+import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';
 import { WALL_H } from './sim';
 import { distToSegment, groundH, inRiver, inWoods, zoneAt } from './terrain';
 import { aliveMen, formationSlots, slotWorld, unitVisible, unitWidth } from './units';
@@ -37,19 +37,81 @@ export function terrainSpeedFactor(u: Unit, x: number, z: number): number {
 // ---- collision: oriented feature rects, tree trunks, soldier separation ----
 export const BLOCKING = new Set(['wall','building','tower','tent','supply','gate']);
 
-export function resolveFeatureCollision(m: {x:number;z:number}, radius: number, checkFeatures = true, checkTrees = true) {
+/** Mounted centre clearance vs features. The old .75 let the horse body
+ *  (rendered ~1.3x, muzzle ~2.5m ahead of the soldier centre, rump/tail
+ *  ~1.8m behind) clip through wall faces (Ian screenshot, Dec 21). */
+export const MOUNTED_FEATURE_RADIUS = 1.15;
+// Oriented horse capsule samples along the facing axis: nose, centre,
+// rump. A plain circle either clips the muzzle head-on or hovers metres
+// off the wall side-on; samples keep the whole length out of the rect.
+const HORSE_SAMPLES = [
+  { along: 2.0, r: .62 },                    // muzzle reach 2.62
+  { along: 0, r: MOUNTED_FEATURE_RADIUS },   // centre / flank
+  { along: -1.25, r: .6 },                   // rump+tail reach 1.85
+];
+
+// Last resolved position per body, for swept entry-side push-out. A gallop
+// step is small (fastest horse 5.7 m/s, slot step <= ~0.4m per 1/30s
+// substep, separation push <= .32m), far under a wall's 5m depth, so a
+// body cannot tunnel in one step; but slot catch-up / separation can land
+// a body past a rect centreline, where min-penetration push-out would
+// eject it through the far face. Remembering where it came from lets us
+// push back out the entry face instead. Steps over 2.6m are teleports /
+// spawns / ladder placements, not movement: no sweep for those.
+const lastResolved = new WeakMap<object, {x:number;z:number}>();
+function sweptPrev(m: {x:number;z:number}): {x:number;z:number} | undefined {
+  const prev = lastResolved.get(m);
+  if (!prev || Math.hypot(m.x - prev.x, m.z - prev.z) > 2.6) return undefined;
+  return prev;
+}
+
+function resolvePointCollision(m: {x:number;z:number}, radius: number,
+  checkFeatures: boolean, checkTrees: boolean,
+  prev?: {x:number;z:number}) {
   for (const f of checkFeatures ? G.features : []) {
     if (f.destroyed || !BLOCKING.has(f.def.kind)) continue;
     const dx = m.x - f.def.x, dz = m.z - f.def.z;
-    if (Math.abs(dx) > f.def.w/2 + 3 || Math.abs(dz) > f.def.d/2 + 3) continue;
+    if (Math.abs(dx) > f.def.w/2 + radius + 2.6 ||
+        Math.abs(dz) > f.def.d/2 + radius + 2.6) continue;
     const rot = f.def.rot || 0;
     const cos = Math.cos(-rot), sin = Math.sin(-rot);
     let lx = dx*cos - dz*sin, lz = dx*sin + dz*cos;
     const hx = f.def.w/2 + radius, hz = f.def.d/2 + radius;
-    if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
+    const inside = Math.abs(lx) < hx && Math.abs(lz) < hz;
+    let resolved = false;
+    if (prev) {
+      const pdx = prev.x - f.def.x, pdz = prev.z - f.def.z;
+      const plx = pdx*cos - pdz*sin, plz = pdx*sin + pdz*cos;
+      const prevOutside = Math.abs(plx) >= hx || Math.abs(plz) >= hz;
+      if (prevOutside && (lx !== plx || lz !== plz)) {
+        // slab entry/exit times for the prev->current segment
+        const vx = lx - plx, vz = lz - plz;
+        const txa = vx ? (-hx - plx) / vx : -Infinity, txb = vx ? (hx - plx) / vx : Infinity;
+        const tza = vz ? (-hz - plz) / vz : -Infinity, tzb = vz ? (hz - plz) / vz : Infinity;
+        const tEnter = Math.max(Math.min(txa, txb), Math.min(tza, tzb));
+        const tExit = Math.min(Math.max(txa, txb), Math.max(tza, tzb));
+        // crossed the interior (not just grazed a face while sliding along it)
+        const tm = (Math.max(tEnter, 0) + Math.min(tExit, 1)) / 2;
+        const crossed = tEnter < tExit && tExit > 0 && tEnter < 1 &&
+          Math.abs(plx + vx * tm) < hx && Math.abs(plz + vz * tm) < hz;
+        if (inside || crossed) {
+          // push back out the entry face, keeping the tangential slide
+          const entryAxisX = tEnter > 1e-6
+            ? Math.min(txa, txb) > Math.min(tza, tzb)
+            : Math.abs(plx) - hx > Math.abs(plz) - hz;
+          if (entryAxisX) lx = Math.sign(plx || lx || 1) * hx;
+          else lz = Math.sign(plz || lz || 1) * hz;
+          resolved = true;
+        }
+      }
+    }
+    if (!resolved && inside) {
       const pushX = hx - Math.abs(lx), pushZ = hz - Math.abs(lz);
       if (pushX < pushZ) lx = Math.sign(lx || 1) * hx;
       else lz = Math.sign(lz || 1) * hz;
+      resolved = true;
+    }
+    if (resolved) {
       const c2 = Math.cos(rot), s2 = Math.sin(rot);
       m.x = f.def.x + lx*c2 - lz*s2;
       m.z = f.def.z + lx*s2 + lz*c2;
@@ -63,7 +125,7 @@ export function resolveFeatureCollision(m: {x:number;z:number}, radius: number, 
     for (const t of arr) {
       if (t.fallT > 0) continue;
       const dx = m.x - t.x, dz = m.z - t.z;
-      if (Math.abs(dx) > 1.6 || Math.abs(dz) > 1.6) continue;
+      if (Math.abs(dx) > radius + 1.2 || Math.abs(dz) > radius + 1.2) continue;
       const d2 = dx*dx + dz*dz, rr = radius + .34*t.s;
       if (d2 < rr*rr && d2 > 0.0001) {
         const d = Math.sqrt(d2);
@@ -73,7 +135,64 @@ export function resolveFeatureCollision(m: {x:number;z:number}, radius: number, 
   }
 }
 
+export function resolveFeatureCollision(m: {x:number;z:number}, radius: number, checkFeatures = true, checkTrees = true) {
+  resolvePointCollision(m, radius, checkFeatures, checkTrees, sweptPrev(m));
+  lastResolved.set(m, { x: m.x, z: m.z });
+}
+
+/** Mounted collision: resolve every horse-capsule sample, translating the
+ *  soldier centre by each sample's correction, so nose and rump stay out
+ *  of wall faces at any approach angle. */
+export function resolveMountedCollision(m: {x:number;z:number}, facing: number,
+  checkFeatures = true, checkTrees = true) {
+  const prev = sweptPrev(m);
+  const fx = Math.sin(facing), fz = -Math.cos(facing);
+  const applied = { x: 0, z: 0 };
+  for (let pass = 0; pass < 2; pass++) {
+    for (const s of HORSE_SAMPLES) {
+      const p = { x: m.x + fx * s.along, z: m.z + fz * s.along };
+      const before = { ...p };
+      // prev sample shifted by corrections already applied, so the swept
+      // segment is the body's own movement, not movement + correction
+      const prevP = prev && pass === 0
+        ? { x: prev.x + fx * s.along + applied.x, z: prev.z + fz * s.along + applied.z }
+        : undefined;
+      resolvePointCollision(p, s.r, checkFeatures, checkTrees, prevP);
+      applied.x += p.x - before.x; applied.z += p.z - before.z;
+      m.x += p.x - before.x; m.z += p.z - before.z;
+    }
+  }
+  lastResolved.set(m, { x: m.x, z: m.z });
+}
+
 export function soldierRadius(u: Unit): number { return u.def.mounted ? .82 : .38; }
+
+// ---- wall walk: keep on-wall soldiers on the slab (scene.ts WALK_*) ----
+// A man on the walk is INSIDE the wall/gate feature rect by design, so
+// feature collision must not run on him: it used to eject men (and the
+// unit centre) to rect edge + radius, i.e. past the slab edge, leaving
+// archers floating beside the wall at WALL_H (Ian's screenshot).
+export function onWalk(u: Unit): boolean { return u.onWall || u.wallBlend > .5; }
+
+interface WallWalkFrame { cx: number; cz: number; outX: number; outZ: number }
+function wallWalkFrame(u: Unit): WallWalkFrame | null {
+  const seg = G.wallSegments.find(s => s.id === u.wallSeg)
+    ?? segmentAt(G.wallSegments, u.x, u.z, 30);
+  if (!seg) return null;
+  // outwardFacing is a game facing (0=north/-z, PI=south/+z)
+  return { cx: seg.cx, cz: seg.cz,
+    outX: Math.sin(seg.outwardFacing), outZ: -Math.cos(seg.outwardFacing) };
+}
+/** Signed offset from the walk centreline, positive toward the parapet. */
+function walkOffset(fr: WallWalkFrame, x: number, z: number): number {
+  return (x - fr.cx) * fr.outX + (z - fr.cz) * fr.outZ;
+}
+/** Hard-clamp a point's walk offset onto the slab (separation drift). */
+function clampToWalk(fr: WallWalkFrame, m: {x:number;z:number}) {
+  const o = walkOffset(fr, m.x, m.z);
+  const c = clamp(o, -WALK_INNER_LIMIT, WALK_OUTER_LIMIT);
+  if (c !== o) { m.x += fr.outX * (c - o); m.z += fr.outZ * (c - o); }
+}
 
 export function applySeparation(dt: number) {
   // spatial hash, cell 2.4m
@@ -113,8 +232,18 @@ export function applySeparation(dt: number) {
     const len = Math.hypot(p.x, p.z);
     const scale = len > maxPush ? maxPush/len : 1;
     m.x += p.x*scale; m.z += p.z*scale;
-    resolveFeatureCollision(m, soldierRadius(m.unit));
-    m.y = groundH(m.x, m.z);
+    if (onWalk(m.unit)) {
+      // on the slab: no feature ejection, separation may not shove a man
+      // off the edge, and feet stay at walk height (was groundH: detached
+      // shadow / sunk feet whenever separation touched a wall man)
+      const fr = wallWalkFrame(m.unit);
+      if (fr) clampToWalk(fr, m);
+      m.y = groundH(m.x, m.z) + WALL_H * m.unit.wallBlend;
+    } else {
+      if (m.unit.def.mounted) resolveMountedCollision(m, m.unit.facing);
+      else resolveFeatureCollision(m, soldierRadius(m.unit));
+      m.y = groundH(m.x, m.z);
+    }
   }
   // unit footprint avoidance: formations shoulder each other aside instead
   // of passing through; enemy contact stops at melee distance.
@@ -162,7 +291,104 @@ export function applySeparation(dt: number) {
   }
 }
 
+// ---- cohesion / post-impact dissolution (footage gap #4) ----
+// Disorder is implicit, derived from state/engaged/recentCas (charge impact
+// spikes recentCas on both sides and sets engaged, so no combat trigger or
+// core field is needed) and smoothed per unit: rises fast on impact/melee/
+// rout, recovers slowly only when steady and disengaged (idle or marching
+// formed), so a charge aftermath stays a loose crowd for ~15s, not a
+// rectangle that snaps back. Visual only: casualties/morale untouched.
+const disorderState = new WeakMap<Unit, number>();
+export function unitDisorder(u: Unit): number { return disorderState.get(u) || 0; }
+
+function disorderTarget(u: Unit): number {
+  if (u.def.artillery) return 0; // crews stay at their guns
+  let t: number;
+  if (u.state === 'routing') t = 1;
+  else if (u.engaged) t = (u.def.mounted ? .8 : .6) + Math.min(.2, u.recentCas * .04);
+  else if (u.state === 'wavering') t = .45 + Math.min(.25, u.recentCas * .04);
+  else t = Math.min(.45, u.recentCas * .045); // under fire loosens, formed march ~0
+  const f = u.formation;
+  if (f === 'square' || f === 'shieldwall' || f === 'schiltron' || f === 'testudo') t *= .35;
+  else if (f === 'column') t *= .7;
+  else if (f === 'loose') t = Math.min(1, t * 1.15);
+  if (u.onWall) t *= .25; // wall walk stays dressed
+  return clamp(t, 0, 1);
+}
+
+function updateDisorder(u: Unit, dt: number): number {
+  const cur = disorderState.get(u) || 0;
+  const target = disorderTarget(u);
+  let next: number;
+  if (target > cur) next = cur + (target - cur) * Math.min(1, dt * (u.state === 'routing' ? 1.5 : 2.4));
+  else {
+    // reforming is slow work, faster standing still than on the march
+    const rate = u.speedNow < .3 ? .2 : .11;
+    next = Math.max(target, cur - dt * rate);
+  }
+  disorderState.set(u, next);
+  return next;
+}
+
+// deterministic per-man seed from phase (stable for the man's whole life,
+// survives slot reassignment)
+const hash01 = (n: number) => { const s = Math.sin(n) * 43758.5453; return s - Math.floor(s); };
+
+// ---- riderless horses ----
+// A dead rider's horse wanders: stands a few seconds, then walks off at an
+// individual heading/speed with pauses, milling within ~26m of where the
+// rider fell. State lives here (movement owns positions); the dead body
+// itself never moves (m.x/m.z stay frozen for the bodies branch).
+// RENDER CONTRACT (integrator / dead-bodies branch): in renderMen, for a
+// dead mounted man, draw the rider parts at the frozen body anchor with
+// deadFacing, but draw horseBody/horseNeck/horseLegF/horseLegB/saddle at
+// riderlessHorse(m) {x,z,heading,speed} (heading uses unit-facing
+// convention: 0 = north/-z, rotation.y = -heading; y = groundH(x,z);
+// leg swing from speed, neck down when speed ~ 0). Null until the rider
+// has fallen (deadT >= 1), so the horse starts at the body.
+export interface RiderlessHorse { x: number; z: number; heading: number; speed: number; anchorX: number; anchorZ: number }
+interface HorseState extends RiderlessHorse { waitUntil: number; walkSpeed: number }
+const horseState = new WeakMap<Soldier, HorseState>();
+export function riderlessHorse(m: Soldier): RiderlessHorse | null {
+  if (m.alive || !m.unit.def.mounted) return null;
+  return horseState.get(m) || null;
+}
+
+function updateRiderlessHorses(u: Unit, dt: number) {
+  if (!u.def.mounted || u.dismounted) return;
+  for (const m of u.men) {
+    if (m.alive || m.deadT < 1) continue; // rider still falling: horse stands
+    let h = horseState.get(m);
+    if (!h) {
+      h = { x: m.x, z: m.z, anchorX: m.x, anchorZ: m.z,
+        heading: u.facing + (hash01(m.phase * 91.7) - .5) * 2.4,
+        speed: 0, walkSpeed: .55 + hash01(m.phase * 47.3) * .6,
+        waitUntil: G.battleTime + 1 + hash01(m.phase * 13.9) * 3.5 };
+      horseState.set(m, h);
+      continue;
+    }
+    if (G.battleTime < h.waitUntil) { h.speed = 0; continue; }
+    // individual turning wander with graze pauses (seeded by phase)
+    const turn = Math.sin(G.battleTime * (.16 + hash01(m.phase * 7.1) * .22) + m.phase * 3.1);
+    h.heading += turn * dt * .55;
+    const dxa = h.anchorX - h.x, dza = h.anchorZ - h.z;
+    const dAnchor = Math.hypot(dxa, dza);
+    if (dAnchor > 26) { // drift back toward the battlefield, don't leave it
+      const home = Math.atan2(dxa, -dza);
+      h.heading += clamp(angDiff(home, h.heading), -dt * .8, dt * .8);
+    }
+    const grazing = Math.sin(G.battleTime * .11 + m.phase * 5.3) < -.45;
+    const wantSpeed = grazing ? .06 : h.walkSpeed;
+    h.speed = lerp(h.speed, wantSpeed, Math.min(1, dt * .8));
+    h.x += Math.sin(h.heading) * h.speed * dt;
+    h.z += -Math.cos(h.heading) * h.speed * dt;
+    h.x = clamp(h.x, -232, 232); h.z = clamp(h.z, -172, 172);
+    resolveFeatureCollision(h, .82);
+  }
+}
+
 export function updateUnitMovement(u: Unit, dt: number) {
+  updateRiderlessHorses(u, dt); // even if the unit is destroyed/escaped
   const alive = aliveMen(u);
   if (!alive || u.state === 'destroyed' || u.state === 'escaped') { u.speedNow = 0; return; }
   // --- ladders: infantry ordered beyond a wall climbs it
@@ -317,7 +543,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
   const nearTrees = G.scenario.zones.some(zn => zn.kind==='woods' &&
       Math.hypot(u.x-zn.x, u.z-zn.z) < zn.r + 24) ||
     G.features.some(f => f.def.kind==='woods' && Math.abs(u.x-f.def.x) < f.def.w/2+24 && Math.abs(u.z-f.def.z) < f.def.d/2+24);
-  if (nearBlocking) resolveFeatureCollision(u, 2.2, true, false);
+  // on-wall centre sits inside the wall rect on purpose; collision would
+  // eject it to rect edge + 2.2, dragging the whole formation off the walk
+  if (nearBlocking && !onWalk(u)) resolveFeatureCollision(u, 2.2, true, false);
   // soldiers to slots
   const slots = formationSlots(u);
   const aliveMenList = u.men.filter(m => m.alive);
@@ -341,14 +569,74 @@ export function updateUnitMovement(u: Unit, dt: number) {
       if (best >= 0) { m.slotIdx = best; free.delete(best); }
     }
   }
+  // On the wall walk, formation depth (rank gap x ranks, loose/shieldwall/
+  // column especially) can exceed the slab depth and hang the rear rank
+  // off the edge. Compress the slots' walk offsets onto the slab band
+  // [-WALK_INNER_LIMIT, +WALK_OUTER_LIMIT]: scale only when the formation
+  // is deeper than the band, shift only when it is displaced off it, so
+  // rank spacing survives whenever it fits.
+  const walkFr = onWalk(u) ? wallWalkFrame(u) : null;
+  let walkScale = 1, walkShift = 0;
+  if (walkFr && slots.length) {
+    let lo = Infinity, hi = -Infinity;
+    for (const s of slots) {
+      const w = slotWorld(u, s), o = walkOffset(walkFr, w.x, w.z);
+      if (o < lo) lo = o; if (o > hi) hi = o;
+    }
+    const band = WALK_INNER_LIMIT + WALK_OUTER_LIMIT;
+    if (hi - lo > band) walkScale = band / (hi - lo);
+    lo *= walkScale; hi *= walkScale;
+    if (hi > WALK_OUTER_LIMIT) walkShift = WALK_OUTER_LIMIT - hi;
+    if (lo + walkShift < -WALK_INNER_LIMIT) walkShift = -WALK_INNER_LIMIT - lo;
+  }
+  const disorder = updateDisorder(u, dt);
+  const routing = u.state === 'routing';
+  const halfWidth = unitWidth(u) / 2 + 1;
   aliveMenList.forEach((m) => {
     const s = slots[m.slotIdx] || slots[0] || {x:0,z:0};
     m.slotX = s.x; m.slotZ = s.z;
-    const w = slotWorld(u, s);
+    let lx = s.x, lz = s.z;
+    let speedFactor = 1;
+    if (disorder > .01) {
+      // per-man scatter seeded by phase: direction/radius fixed per man,
+      // angle drifts slowly so the crowd mills instead of jittering in place
+      const h1 = hash01(m.phase * 127.1 + u.id * 17.3);
+      const h2 = hash01(m.phase * 311.7 + u.id * 29.1);
+      const h3 = hash01(m.phase * 74.7 + u.id * 7.7);
+      const ang = h1 * Math.PI * 2 + G.battleTime * (h3 - .5) * .12 * disorder;
+      const mag = disorder * (u.def.mounted ? 3.8 : 2.0) * (routing ? 1.8 : 1) * (.25 + .75 * h2);
+      lx += Math.cos(ang) * mag;
+      lz += Math.sin(ang) * mag;
+      if (routing) {
+        // formation dissolves: men string out along the line of flight at
+        // individual speeds/headings (lateral scatter above is the heading)
+        lz += (h2 - .5) * 2 * disorder * (u.def.mounted ? 7 : 5.5);
+        speedFactor = 1 + (h3 - .5) * .85;
+      } else {
+        speedFactor = 1 + disorder * (h3 - .5) * .45;
+        if (u.engaged) {
+          // melee front ranks push/bulge forward unevenly, centre most;
+          // rear ranks stay back and scatter (still running in)
+          const frontness = Math.exp(-Math.max(0, s.z) / 2.5);
+          const centerness = 1 - Math.min(1, Math.abs(s.x) / halfWidth) * .45;
+          lz -= disorder * (u.def.mounted ? 2.6 : 1.6) * frontness * centerness * (.4 + .9 * h1);
+        }
+      }
+    }
+    const w = slotWorld(u, { x: lx, z: lz });
+    if (walkFr) {
+      const o = walkOffset(walkFr, w.x, w.z);
+      const c = clamp(o * walkScale + walkShift, -WALK_INNER_LIMIT, WALK_OUTER_LIMIT);
+      w.x += walkFr.outX * (c - o); w.z += walkFr.outZ * (c - o);
+    }
     const dx = w.x-m.x, dz = w.z-m.z, d = Math.hypot(dx,dz);
-    const maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt;
+    const maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt * speedFactor;
     if (d > .03) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
-    if (nearBlocking || nearTrees) resolveFeatureCollision(m, u.def.mounted ? .75 : .5, nearBlocking, nearTrees);
+    if (walkFr) clampToWalk(walkFr, m); // never end a tick hanging off the slab
+    else if (nearBlocking || nearTrees) {
+      if (u.def.mounted) resolveMountedCollision(m, u.facing, nearBlocking, nearTrees);
+      else resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
+    }
     m.y = groundH(m.x, m.z) + WALL_H * u.wallBlend;
   });
   // guns follow battery slots
@@ -371,22 +659,80 @@ export function updateUnitMovement(u: Unit, dt: number) {
   }
   if (u.banner) {
     const back = slotWorld(u, { x: 0, z: u.def.mounted ? 2 : 3.2 });
-    u.banner.position.set(back.x, groundH(back.x,back.z) + (u.def.mounted?1.2:0), back.z);
-    u.banner.rotation.y = -u.facing + Math.sin(G.battleTime*2.2+u.id)*.12;
+    if (walkFr) clampToWalk(walkFr, back); // banner pole stands on the slab too
+    u.banner.position.set(back.x, groundH(back.x,back.z) + WALL_H * u.wallBlend + (u.def.mounted?1.2:0), back.z);
+    u.banner.rotation.y = -u.facing + Math.sin(G.battleTime*2.2+u.id)*.05;
     const own = u.side === G.playerSide && !G.aiVsAi;
     u.banner.visible = G.flagMode !== 'off' && aliveMen(u) > 0 && unitVisible(u);
-    // flags grow as the camera pulls back so they stay readable at battle
-    // zoom, and shrink zoomed in so they do not swamp the men
-    const zoomScale = clamp(G.cam.dist / 150, .72, 1.85);
-    const baseScale = (own ? 1.55 : 1.2) * (G.flagMode === 'subtle' ? .68 : 1);
-    u.banner.scale.setScalar(baseScale * zoomScale);
+    // Cloth stays small (Attila): mild zoom growth only, the floating
+    // icon below carries readability at tactical zoom instead of giant
+    // cloth. Shrink zoomed in so the pole does not swamp the men.
+    const zoomScale = clamp(G.cam.dist / 170, .7, 1.3);
+    const baseScale = (own ? 1.28 : 1.05) * (G.flagMode === 'subtle' ? .68 : 1);
+    const bannerScale = baseScale * zoomScale;
+    u.banner.scale.setScalar(bannerScale);
+    // Floating faction icon: counter-scaled to a near-constant screen
+    // size (world width grows with camera distance, capped both ends so
+    // it neither balloons close up nor vanishes zoomed out), faded at
+    // close zoom where the cloth itself is the read. Routing swaps in
+    // the white flash chip on the same ~2Hz beat as the cloth flash;
+    // wavering tints amber; missile melee-mode keeps its orange tell.
+    const icon = u.banner.getObjectByName('bannerIcon') as THREE.Sprite | undefined;
+    if (icon) {
+      const iconMat = icon.material as THREE.SpriteMaterial;
+      const worldW = clamp(G.cam.dist * .03, 1.7, 6.4) * (icon.userData.iconScale as number || 1)
+        * (G.flagMode === 'subtle' ? .8 : 1);
+      icon.scale.set(worldW / bannerScale, worldW * .7 / bannerScale, 1);
+      const routingIcon = u.state === 'routing';
+      const flashOn = routingIcon && (u.shattered ||
+        Math.floor(G.battleTime * 2 + u.id * .37) % 2 === 0);
+      const wantMap = flashOn ? icon.userData.flashMap : icon.userData.normalMap;
+      if (iconMat.map !== wantMap) { iconMat.map = wantMap; iconMat.needsUpdate = true; }
+      iconMat.color.set(routingIcon ? 0xffffff
+        : u.state === 'wavering' ? 0xffcf8a
+        : u.meleeMode && u.def.missile ? 0xffa07a : 0xffffff);
+      iconMat.opacity = (own ? .97 : .88) * clamp((G.cam.dist - 30) / 45, .22, 1);
+      icon.visible = u.banner.visible;
+    }
     const cloth = u.banner.getObjectByName('cloth') as THREE.Mesh | undefined;
     if (cloth) {
-      cloth.rotation.y = Math.sin(G.battleTime*3.1+u.id*2)*.28;
-      // morale on the flag: wavering pulses, routing droops and flashes red
+      // Rig: cloth origin is its top edge on the horizontal crossbar.
+      // NO roll (rotation.z) and no centre yaw ever - that skewed the
+      // plane diagonally off the bar. Motion is (a) hang angle about
+      // the crossbar axis (rotation.x on the top-edge pivot) and
+      // (b) CPU vertex wave in z from userData.base, amplitude growing
+      // toward fly (u) and lower edge (v), top edge fixed (v = 0).
+      // Routing droop = limp reduced wave + bigger hang angle swinging
+      // the lower edge back, plus the white flash below - not a roll.
+      const routing = u.state === 'routing';
+      cloth.rotation.set(routing ? .34 + Math.sin(G.battleTime*1.6+u.id)*.04
+        : Math.sin(G.battleTime*1.7+u.id*2)*.05, 0, 0);
+      // morale on the flag: wavering pulses (scale from the top edge,
+      // outline child follows), routing droops and flashes white
       const flash = u.state==='wavering' ? 1 + Math.sin(G.battleTime*5)*.12 : 1;
       cloth.scale.set(flash, flash, 1);
-      cloth.rotation.z = u.state==='routing' ? -.5 : 0;
+      if (u.banner.visible) {
+        const amp = routing ? .022 : u.state==='wavering' ? .11 : .085;
+        const phase = G.battleTime * (routing ? 2.6 : 5.4) + u.id * 2.1;
+        for (const mesh of [cloth,
+          u.banner.getObjectByName('flagOutline') as THREE.Mesh | undefined]) {
+          if (!mesh) continue;
+          const base = mesh.userData.base as Float32Array;
+          const w = mesh.userData.clothW as number, h = mesh.userData.clothH as number;
+          const pos = mesh.geometry.getAttribute('position');
+          for (let i = 0; i < pos.count; i++) {
+            const bx = base[i*3], by = base[i*3+1];
+            const uu = clamp((bx + w/2) / w, 0, 1); // hoist -> fly
+            const vv = clamp(-by / h, 0, 1); // top edge -> lower edge
+            const weight = (.2 + .8*uu) * vv;
+            pos.setZ(i, base[i*3+2] * (routing ? .35 : 1)
+              + Math.sin(phase - uu*5.2 - vv*1.3) * amp * weight
+              + Math.sin(phase*1.7 - uu*9.0) * amp * .3 * weight);
+          }
+          pos.needsUpdate = true;
+          if (mesh === cloth) mesh.geometry.computeVertexNormals();
+        }
+      }
       const mat = cloth.material as THREE.MeshStandardMaterial;
       if (u.state==='routing' && u.shattered) {
         // shattered: stays white and dim, no flash - they are done
@@ -407,10 +753,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
     }
     const outline = u.banner.getObjectByName('flagOutline');
     if (outline) outline.visible = G.flagMode === 'obvious';
-    const pennant = u.banner.getObjectByName('pennant') as THREE.Mesh | undefined;
-    if (pennant) (pennant.material as THREE.MeshBasicMaterial).color.set(
-      u.state==='routing' ? (u.shattered || Math.floor(G.battleTime*2 + u.id*.37) % 2 === 0
-        ? 0xffffff : (u.side==='a' ? G.scenario.colorA : G.scenario.colorB))
-      : u.meleeMode && u.def.missile ? 0xe4572e : (u.side==='a' ? G.scenario.colorA : G.scenario.colorB));
+    // (Pennant beacon retired: the floating banner icon above replaces
+    // it, including routing flash and melee-mode tint.)
   }
 }

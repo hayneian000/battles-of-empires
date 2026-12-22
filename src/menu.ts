@@ -161,7 +161,7 @@ export function wireUI() {
     G.audio.unlock(); void tryLandscapeLock(); await ensureRapier();
     G.difficulty = 'normal';
     startBattle(customBattleScenario(1, 0, false, 1), 'a', false);
-    toast('Test Battle: select units, right-click to move or attack. Boxes shows collision footprints.', 'good');
+    toast('Test Battle: select units, right-click to move or attack. Pause > Boxes shows collision footprints.', 'good');
   };
   $('sortToggle').addEventListener('click', () => {
     G.menuSort = G.menuSort === 'chapters' ? 'chrono' : 'chapters';
@@ -302,8 +302,12 @@ export function wireUI() {
       : G.flagMode === 'subtle' ? 'Flags subtle: smaller, no base rings.' : 'Flags off.');
   });
   $('pauseBtns').appendChild(flagBtn);
+  // UI diet: these controls live only in the pause sheet (statically in
+  // index.html); re-appending orders them after the range/advisor/flags
+  // toggles above, with Exit to Main Menu last and full-width.
   for (const id of ['soundBtn','qualityBtn','helpBtn','boxesBtn','restartBtn','menuBtn','fps'])
     $('pauseBtns').appendChild($(id));
+  $('resumeBtn').addEventListener('click', () => { if (G.paused) togglePause(); });
   $('advisorDo').addEventListener('click', () => {
     $('advisor').classList.add('hidden'); G.advisorAction?.(); G.advisorAction = null;
   });

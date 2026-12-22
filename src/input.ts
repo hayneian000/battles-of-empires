@@ -1,7 +1,7 @@
 // input.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { $, G, angDiff, clamp, type Unit } from './core';
-import { classifyRelease, panDelta, pinchRatio, twistDelta, type PointerTrack, wheelZoomFactor, worldPerPixel } from './gestures';
+import { classifyRelease, panDelta, pinchRatio, rightDragMode, tiltDelta, twistDelta, type PointerTrack, wheelZoomFactor, worldPerPixel } from './gestures';
 import { addMarker, clearSelection, handleOrderButton, selectUnits, toast } from './hud';
 import { togglePause } from './menu';
 import { orderAttack, orderMove } from './orders';
@@ -216,6 +216,8 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
 export interface PointerState extends PointerTrack {
   id: number; button: number; type: string; alt: boolean; shift: boolean;
   forming?: boolean; startGround?: {x:number;z:number} | null;
+  tilting?: boolean; // press decided this drag tilts/rotates the camera
+  tilted?: boolean;  // crossed the tilt threshold: release must not order
 }
 
 export function showInfo(text: string) {
@@ -307,7 +309,12 @@ export function wireInput() {
     const p: PointerState = { id: ev.pointerId, x: ev.clientX, y: ev.clientY,
       button: ev.button, type: ev.pointerType, alt: ev.altKey, shift: ev.shiftKey,
       startX: ev.clientX, startY: ev.clientY, startT: performance.now(),
-      maxDist: 0, tainted: G.pointers.size > 0, panning: false };
+      maxDist: 0, tainted: G.pointers.size > 0, panning: false,
+      // Camera tilt/rotate drag: middle button always, right button when
+      // nothing is selected or Alt is held (rightDragMode). Decided here,
+      // at press, so selection/Alt changes mid-drag cannot flip the mode.
+      tilting: ev.pointerType === 'mouse' && (ev.button === 1 ||
+        (ev.button === 2 && rightDragMode(G.selected.length > 0, ev.altKey) === 'tilt')) };
     G.pointers.set(ev.pointerId, p);
     if (G.pointers.size === 2) {
       // both fingers are tainted: neither can ever become a tap, including
@@ -326,8 +333,12 @@ export function wireInput() {
       G.dragStart = { x: ev.clientX, y: ev.clientY };
     }
     if (ev.pointerType === 'mouse' && ev.button === 2) {
-      const gp = groundPoint(ev.clientX, ev.clientY);
-      if (gp) G.rightDragStart = { x: gp.x, z: gp.z, cx: ev.clientX, cy: ev.clientY };
+      // Formation drag needs a ground anchor; a tilt drag does not (it must
+      // work even when the press ray hits sky at a low pitch).
+      if (!p.tilting) {
+        const gp = groundPoint(ev.clientX, ev.clientY);
+        if (gp) G.rightDragStart = { x: gp.x, z: gp.z, cx: ev.clientX, cy: ev.clientY };
+      }
       G.previewCancelled = false;
     }
     if (ev.pointerType === 'touch' && G.pointers.size === 1 && G.selected.length && !G.boxMode)
@@ -375,6 +386,23 @@ export function wireInput() {
       p.x = ev.clientX; p.y = ev.clientY;
       return;
     }
+    if (p.type === 'mouse' && p.tilting) {
+      // Right-drag with no selection / Alt held, or middle-drag: vertical
+      // drag tilts (pitch), horizontal rotates (yaw). applyCamera clamps
+      // pitch to its bounds immediately, so reversing at a limit responds
+      // at once instead of unwinding overshoot. Below the threshold this
+      // is still a plain right-click and orders on release as before.
+      const d = tiltDelta(p, ev.clientX, ev.clientY);
+      if (d) {
+        p.tilted = true;
+        G.cam.pitch += d.dPitch;
+        G.cam.yaw += d.dYaw;
+        applyCamera();
+        el.style.cursor = 'grabbing';
+      }
+      p.x = ev.clientX; p.y = ev.clientY;
+      return;
+    }
     if (p.type === 'mouse' && p.button === 2 && G.rightDragStart && G.selected.length) {
       const gp = groundPoint(ev.clientX, ev.clientY);
       if (gp && Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy) > 14
@@ -401,9 +429,9 @@ export function wireInput() {
         return;
       }
     }
-    // one-finger drag pan (touch), middle/alt drag (mouse)
-    if ((p.type==='mouse' && (p.button===1 || (p.button===0 && p.alt))) ||
-        p.type==='touch') {
+    // one-finger drag pan (touch), alt-left drag (mouse). Middle-drag used
+    // to pan; it now tilts/rotates like right-drag (handled above).
+    if ((p.type==='mouse' && p.button===0 && p.alt) || p.type==='touch') {
       const delta = panDelta(p, ev.clientX, ev.clientY);
       if (delta) panCamera(delta.dx, delta.dy);
     }
@@ -412,6 +440,7 @@ export function wireInput() {
   const endPointer = (ev: PointerEvent, cancelled: boolean) => {
     const p = G.pointers.get(ev.pointerId);
     G.pointers.delete(ev.pointerId);
+    if (p?.tilted) el.style.cursor = '';
     $('dragBox').classList.add('hidden');
     // A finger left behind by a pinch re-baselines where it is: it can keep
     // panning smoothly, but lifting it can never fire a tap/order.
@@ -456,7 +485,12 @@ export function wireInput() {
       }
       G.dragStart = null;
     }
-    if (p.button === 2 && gp) {
+    if (p.button === 2 && p.tilted) {
+      // A tilt/rotate drag never issues an order on release, wherever it
+      // ends. (A right press that stayed under the tilt threshold has
+      // tilted=false and orders below exactly as before.)
+      G.rightDragStart = null;
+    } else if (p.button === 2 && gp) {
       if (G.rightDragStart && !G.previewCancelled &&
           Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy) > 26) {
         const d = dragFormation(G.rightDragStart, gp);
@@ -476,6 +510,7 @@ export function wireInput() {
   el.addEventListener('pointercancel', ev => endPointer(ev, true));
   window.addEventListener('blur', () => {
     G.pointers.clear(); G.dragStart = null; G.rightDragStart = null;
+    el.style.cursor = '';
     $('dragBox').classList.add('hidden');
   });
 }

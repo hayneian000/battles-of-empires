@@ -2,8 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyRelease, panDelta, worldPerPixel, twistDelta, pinchRatio,
-  wheelZoomFactor, TAP_MAX_MS, TAP_MAX_DIST,
+  classifyRelease, panDelta, rightDragMode, tiltDelta, worldPerPixel,
+  twistDelta, pinchRatio, wheelZoomFactor, TAP_MAX_MS, TAP_MAX_DIST,
+  TILT_START_DIST, TILT_PITCH_PER_PX, TILT_YAW_PER_PX,
 } from '../src/gestures.ts';
 
 const track = (over = {}) => ({ startX: 100, startY: 100, startT: 0, x: 100, y: 100,
@@ -64,4 +65,41 @@ test('wheel: mouse notch vs trackpad pinch', () => {
   assert.ok(pinch > 1 && pinch < 1.12, `pinch tick ${pinch}`);
   assert.ok(wheelZoomFactor(-120, 0, false) < 1);
   assert.ok(wheelZoomFactor(3, 1, false) > 1.1); // line-mode delta
+});
+
+test('right-drag mode: formation only with selection and no Alt', () => {
+  assert.equal(rightDragMode(true, false), 'formation');
+  assert.equal(rightDragMode(true, true), 'tilt');   // Alt overrides selection
+  assert.equal(rightDragMode(false, false), 'tilt'); // nothing to form
+  assert.equal(rightDragMode(false, true), 'tilt');
+});
+
+test('tilt starts after threshold and returns accumulated delta (no lag-jump)', () => {
+  const p = track();
+  assert.equal(tiltDelta(p, 103, 105), null); // under TILT_START_DIST: still a click
+  p.x = 103; p.y = 105;
+  const first = tiltDelta(p, 100, 100 + TILT_START_DIST + 11); // 20px straight down
+  assert.ok(Math.abs(first.dPitch - 20 * TILT_PITCH_PER_PX) < 1e-9);
+  assert.equal(first.dYaw, 0);
+  p.x = 100; p.y = 120;
+  const next = tiltDelta(p, 150, 100); // 50px right, 20px up from last point
+  assert.ok(Math.abs(next.dYaw - 50 * TILT_YAW_PER_PX) < 1e-9);
+  assert.ok(Math.abs(next.dPitch - -20 * TILT_PITCH_PER_PX) < 1e-9);
+});
+
+test('tilt signs: drag down looks down, drag up toward horizon, drag right looks right', () => {
+  const down = tiltDelta(track(), 100, 200);
+  assert.ok(down.dPitch > 0 && down.dYaw === 0); // pitch up = more top-down
+  const up = tiltDelta(track(), 100, 0);
+  assert.ok(up.dPitch < 0); // pitch down = toward horizon
+  const right = tiltDelta(track(), 200, 100);
+  assert.ok(right.dYaw > 0 && right.dPitch === 0);
+  const left = tiltDelta(track(), 0, 100);
+  assert.ok(left.dYaw < 0);
+});
+
+test('tilt sensitivity: a 200px drag is a large but not full-range tilt', () => {
+  // pitch range is 0.32..1.25 (applyCamera); 200px * 0.005 = 1.0 rad
+  assert.ok(Math.abs(tiltDelta(track(), 100, 300).dPitch - 1.0) < 1e-9);
+  assert.ok(Math.abs(tiltDelta(track(), 300, 100).dYaw - 1.2) < 1e-9);
 });

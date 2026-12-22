@@ -8,6 +8,7 @@ import { ARTILLERY } from './data';
 import { drawFlag, flagKeyFor, type FlagKey } from './flags';
 import { updateRotateHint } from './hud';
 import { type Feature, type Side } from './scenarios';
+import { WALL_H } from './sim';
 import { distToSegment, groundH, inWoods, zoneAt } from './terrain';
 import * as THREE from 'three';
 
@@ -222,18 +223,40 @@ export function buildTerrain(group: THREE.Group) {
         cRoad = new THREE.Color(1.75,1.45,0.95), cField = new THREE.Color(1.45,1.3,0.8),
         cMud = new THREE.Color(0.95,0.78,0.52), tmp = new THREE.Color();
   const winter = G.scenario.id === 'vaslui';
+  // tint the apron carries; terrain vertex colors fade to it at the border
+  // (winter snow included; night/fog dim both meshes through the same
+  // lighting + fog, so no per-weather apron color is needed any more)
+  const apronTint = new THREE.Color(0xffffff);
+  if (winter) apronTint.lerp(cSnow, .45);
+  // Hastings relief tint: the Senlac slope must read as a hill even at the
+  // fixed battle-camera pitch, so height/slope drive the grass color -
+  // pale dry crest, darker green front slope, wet olive foot/valley,
+  // subtle 2m contour banding on the slope face only.
+  const hastings = G.scenario.id === 'hastings';
+  const cCrestDry = new THREE.Color(1.34,1.25,0.86),
+        cSlopeDark = new THREE.Color(0.60,0.78,0.50),
+        cFootWet = new THREE.Color(0.64,0.72,0.46);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const h = groundH(x, z);
     pos.setY(i, h);
     const slope = Math.abs(groundH(x+3,z)-h) + Math.abs(groundH(x,z+3)-h);
     tmp.copy(cGrass);
-    // plowed field patches
+    // plowed field patches (never across the Senlac slope face)
     const field = Math.sin(x*0.011+2) * Math.sin(z*0.013-1);
-    if (field > 0.62 && slope < 1.2) tmp.lerp(cField, 0.55);
+    if (field > 0.62 && slope < (hastings ? 0.3 : 1.2)) tmp.lerp(cField, 0.55);
     const patch = Math.sin(x*0.045+Math.sin(z*0.03)*2) * Math.sin(z*0.05+1);
     if (patch > .55) tmp.lerp(new THREE.Color(1.18,1.12,.82), .35);
     else if (patch < -.6) tmp.lerp(new THREE.Color(.82,.95,.78), .3);
+    if (hastings) {
+      tmp.lerp(cCrestDry, clamp((h - 6) / 5, 0, 1) * 0.68);
+      tmp.lerp(cSlopeDark, clamp((slope - 0.16) / 0.42, 0, 1) * 0.58);
+      if (z > -25) tmp.lerp(cFootWet, clamp((1.7 - h) / 1.9, 0, 1) * 0.62);
+      if (slope > 0.14) {
+        const band = Math.abs((((h / 2) % 1) + 1) % 1 - 0.5);
+        if (band > 0.38) tmp.multiplyScalar(0.92);
+      }
+    }
     if (zoneAt(x,z,'mud')) tmp.lerp(cMud, .82);
     if (zoneAt(x,z,'marsh')) tmp.lerp(cMarsh, 0.78);
     if (inWoods(x,z)) tmp.lerp(new THREE.Color(0x5d7040), 0.5);
@@ -246,6 +269,15 @@ export function buildTerrain(group: THREE.Group) {
     if (G.scenario.river) for (const r of G.scenario.river) {
       const d = distToSegment(x,z,r.x1,r.z1,r.x2,r.z2);
       if (d < r.width) tmp.lerp(cMud, clamp(1-d/r.width,0,1)*.8);
+    }
+    // fade tint to the apron tint over the outer 55m so fields/roads/woods
+    // dissolve into the apron grass instead of ending at a hard rectangle.
+    // Steep ground (pass walls) keeps its rock tint: there the border is a
+    // cliff the apron sits behind, not a flat seam.
+    const dEdge = Math.min(W/2 - Math.abs(x), D/2 - Math.abs(z));
+    if (dEdge < 55) {
+      const t = clamp(dEdge/55, 0, 1);
+      tmp.lerp(apronTint, (1 - t*t*(3-2*t)) * clamp(1.6 - slope, 0, 1));
     }
     colors[i*3] = tmp.r; colors[i*3+1] = tmp.g; colors[i*3+2] = tmp.b;
   }
@@ -264,10 +296,54 @@ export function buildTerrain(group: THREE.Group) {
     w.position.set((r.x1+r.x2)/2, -0.55, (r.z1+r.z2)/2);
     group.add(w);
   }
-  // terrain apron to the horizon: no sky void past the map edge
-  const apron = new THREE.Mesh(new THREE.CircleGeometry(1500, 40),
-    new THREE.MeshStandardMaterial({ color: G.scenario.weather==='night' ? 0x232d26 : 0x77875f, roughness: 1 }));
-  apron.rotation.x = -Math.PI/2; apron.position.y = -0.55;
+  // Terrain apron to the horizon, built as rectangular rings expanding
+  // from the terrain plane's own border (sampled at the border's vertex
+  // spacing, starting at the exact border heights) so there is no step,
+  // shadow line, or color rectangle at the seam. Same grass texture at
+  // the same 10m world tile (repeat 52x40 over 520x400) with world-aligned
+  // UVs, same vertex tint the terrain fades to, height continuing groundH
+  // past the edge before easing to the horizon level; scene fog (set per
+  // weather in applyWeather) blends the distance for both meshes alike.
+  grassTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const apronTex = grassTex.clone();
+  apronTex.repeat.set(1, 1); apronTex.offset.set(0, 0);
+  apronTex.anisotropy = grassTex.anisotropy; apronTex.needsUpdate = true;
+  const perim: { x: number; z: number }[] = [];
+  for (let i = 0; i < SX; i++) perim.push({ x: -W/2 + W*i/SX, z: -D/2 });
+  for (let i = 0; i < SZ; i++) perim.push({ x: W/2, z: -D/2 + D*i/SZ });
+  for (let i = 0; i < SX; i++) perim.push({ x: W/2 - W*i/SX, z: D/2 });
+  for (let i = 0; i < SZ; i++) perim.push({ x: -W/2, z: D/2 - D*i/SZ });
+  const ringD = [0, 8, 20, 45, 90, 160, 260, 420, 700, 1200];
+  const NP = perim.length, NR = ringD.length;
+  const aPos = new Float32Array(NP*NR*3), aUv = new Float32Array(NP*NR*2), aCol = new Float32Array(NP*NR*3);
+  ringD.forEach((d, ri) => {
+    const t0 = clamp((d - 140) / 610, 0, 1), ease = t0*t0*(3-2*t0);
+    const shade = 1 - .1 * clamp((d - 120) / 780, 0, 1); // slight distance falloff past the seam
+    perim.forEach((p, pi) => {
+      const x = Math.abs(p.x) > W/2 - .01 ? p.x + Math.sign(p.x)*d : p.x;
+      const z = Math.abs(p.z) > D/2 - .01 ? p.z + Math.sign(p.z)*d : p.z;
+      const y = d === 0 ? groundH(x, z)
+        : clamp(groundH(x, z), -14, 70) * (1 - ease) + (-0.55) * ease;
+      const vi = ri*NP + pi;
+      aPos.set([x, y, z], vi*3);
+      aUv.set([(x + W/2) / 10, (D/2 - z) / 10], vi*2); // matches terrain plane UVs (v flipped by rotateX)
+      aCol.set([apronTint.r*shade, apronTint.g*shade, apronTint.b*shade], vi*3);
+    });
+  });
+  const aIdx: number[] = [];
+  for (let ri = 0; ri < NR - 1; ri++) for (let pi = 0; pi < NP; pi++) {
+    const a = ri*NP + pi, b = ri*NP + (pi+1) % NP, c = a + NP, e = b + NP;
+    aIdx.push(a, b, c, b, e, c); // winding keeps normals up on all four sides
+  }
+  const apronGeo = new THREE.BufferGeometry();
+  apronGeo.setAttribute('position', new THREE.BufferAttribute(aPos, 3));
+  apronGeo.setAttribute('uv', new THREE.BufferAttribute(aUv, 2));
+  apronGeo.setAttribute('color', new THREE.BufferAttribute(aCol, 3));
+  apronGeo.setIndex(aIdx);
+  apronGeo.computeVertexNormals();
+  const apron = new THREE.Mesh(apronGeo,
+    new THREE.MeshStandardMaterial({ map: apronTex, vertexColors: true, roughness: 1 }));
+  apron.receiveShadow = true;
   group.add(apron);
   // backdrop per battle: mountains only where they belong
   const mountainous = ['posada','sarmizegetusa','vaslui'].includes(G.scenario.id);
@@ -296,6 +372,61 @@ export function buildTerrain(group: THREE.Group) {
   }
 }
 
+// Wall-walk geometry: ONE source of truth for where wall soldiers stand.
+// Soldier model origin is at the feet (art/art.ts legMesh: hip .84 - knee
+// .42 - foot centre .38 - half foot .045 ~= 0, at any render scale), and
+// movement sets m.y = groundH + WALL_H * wallBlend, so the walk slab TOP
+// must be exactly WALL_H (sim.ts contract value) above the feature base -
+// not the old 5.2 wall top, which left feet floating .2 above the stone.
+// movement.ts imports these walk limits to compress on-wall ranks onto the
+// slab; keep slab/parapet sizes and the limits in sync here.
+export const WALK_SLAB_T = .35;      // slab thickness, top at WALL_H
+export const WALK_OVERHANG = .4;     // slab overhang past each wall face
+export const WALK_PARAPET_D = .55;   // parapet depth on the outer edge
+export const WALK_FOOT_MARGIN = .35; // soldier centre to slab/parapet edge
+// Curtain walls are d=5 in both fortress scenarios (gate platform is
+// deeper, so the same limits are conservative there). Signed offsets are
+// from the wall centreline, positive toward the outside/parapet.
+export const WALK_OUTER_LIMIT = 5/2 + WALK_OVERHANG - WALK_PARAPET_D - WALK_FOOT_MARGIN; // 2.0
+export const WALK_INNER_LIMIT = 5/2 + WALK_OVERHANG - WALK_FOOT_MARGIN;                  // 2.55
+
+/** Parapet + merlons sitting ON the walk slab's outer edge (merlon bottoms
+ *  rest on the parapet top, parapet bottom on the slab top at WALL_H). */
+function addParapet(g: THREE.Group, horiz: boolean, length: number, slabHalf: number, outward: number) {
+  const off = outward * (slabHalf - WALK_PARAPET_D/2);
+  const parapetH = .55, merlonH = .75;
+  g.add(horiz
+    ? box(length, parapetH, WALK_PARAPET_D, MAT.stone, 0, WALL_H + parapetH/2, off)
+    : box(WALK_PARAPET_D, parapetH, length, MAT.stone, off, WALL_H + parapetH/2, 0));
+  const n = Math.max(1, Math.floor(length / 4));
+  for (let i = 0; i < n; i++) {
+    const t = -length/2 + (i + .5) * (length / n);
+    g.add(horiz
+      ? box(2, merlonH, WALK_PARAPET_D, MAT.stone, t, WALL_H + parapetH + merlonH/2, off)
+      : box(WALK_PARAPET_D, merlonH, 2, MAT.stone, off, WALL_H + parapetH + merlonH/2, t));
+  }
+}
+
+// Foundation for large-footprint features (building/tower): the group sits
+// at groundH of the centre, but footprints run to 30x20m, so on a slope the
+// uphill corners sink (Ian's Hastings house: roof clipped into the hill,
+// walls missing) and downhill corners float. Sample the ground over the
+// footprint (corners + edge midpoints + centre, rotation-aware) and return
+// local Y offsets: floor at the highest sampled ground, skirt bottom below
+// the lowest, so a stone plinth between them meets the terrain everywhere.
+export function foundation(f: Feature): { floor: number; skirtBottom: number } {
+  const cy = groundH(f.x, f.z);
+  const rot = f.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+  let hi = -Infinity, lo = Infinity;
+  for (const lx of [-f.w/2, 0, f.w/2]) for (const lz of [-f.d/2, 0, f.d/2]) {
+    // THREE rotation.y: world x = lx*cos + lz*sin, z = -lx*sin + lz*cos
+    const h = groundH(f.x + lx*cos + lz*sin, f.z - lx*sin + lz*cos);
+    if (h > hi) hi = h;
+    if (h < lo) lo = h;
+  }
+  return { floor: hi - cy, skirtBottom: lo - cy - 1.5 };
+}
+
 export function buildFeature(f: Feature): FeatureRT {
   const g = new THREE.Group();
   const y = groundH(f.x, f.z);
@@ -305,31 +436,79 @@ export function buildFeature(f: Feature): FeatureRT {
   switch (f.kind) {
     case 'wall': {
       const low = (f.label || '').includes('Stone wall');
-      const h = low ? 1.45 : 5.2;
-      g.add(box(f.w, h, f.d, MAT.stone, 0, h/2, 0));
-      if (!low) { const n = Math.floor(f.w / 4);
-        for (let i = 0; i < n; i++) g.add(box(2, 1.3, f.d*0.8, MAT.stone, -f.w/2 + 2 + i*4, 5.8, 0)); }
+      if (low) { g.add(box(f.w, 1.45, f.d, MAT.stone, 0, .725, 0)); break; }
+      // Fortress curtain: stone body stops one slab short of WALL_H and a
+      // visible timber walk slab caps it, top exactly at WALL_H where
+      // on-wall soldiers' feet are (see WALK_* above). Parapet/merlons sit
+      // on the slab's outer edge; outward is away from the objective
+      // (fortress interior), matching walls.ts segment derivation.
+      const horiz = f.w >= f.d;
+      const bodyH = WALL_H - WALK_SLAB_T;
+      g.add(box(f.w, bodyH, f.d, MAT.stone, 0, bodyH/2, 0));
+      const slabW = horiz ? f.w + .6 : f.w + WALK_OVERHANG*2;
+      const slabD = horiz ? f.d + WALK_OVERHANG*2 : f.d + .6;
+      g.add(box(slabW, WALK_SLAB_T, slabD, MAT.wood, 0, WALL_H - WALK_SLAB_T/2, 0));
+      // support beams under both slab edges
+      for (const s of [-1, 1]) g.add(horiz
+        ? box(f.w, .4, .4, MAT.woodDark, 0, WALL_H - WALK_SLAB_T - .2, s*(f.d/2 + .1))
+        : box(.4, .4, f.d, MAT.woodDark, s*(f.w/2 + .1), WALL_H - WALK_SLAB_T - .2, 0));
+      const obj = G.scenario.objective;
+      const outward = horiz
+        ? Math.sign(f.z - (obj.z ?? f.z - 1)) || 1
+        : Math.sign(f.x - (obj.x ?? f.x - 1)) || 1;
+      addParapet(g, horiz, horiz ? slabW : slabD, (horiz ? slabD : slabW)/2, outward);
       break;
     }
     case 'gate': {
-      g.add(box(3.4, 8, 5, MAT.stone, -f.w/2, 4, 0));
-      g.add(box(3.4, 8, 5, MAT.stone, f.w/2, 4, 0));
-      g.add(box(f.w+3, 2.2, 5, MAT.wood, 0, 8.4, 0));
+      // Gatehouse walk: a timber platform at WALL_H spans the passage
+      // between the pillars and meets the curtain slabs at the same level
+      // (platform ends overlap the curtain ends), so gatehouse archers
+      // stand on it instead of in mid-air under the old 9.5-high beam.
+      // Pillars/beam are raised to clear a scaled soldier (~2.6) standing
+      // on the platform.
+      const pillarH = WALL_H + 4.8;
+      g.add(box(3.4, pillarH, 5, MAT.stone, -f.w/2, pillarH/2, 0));
+      g.add(box(3.4, pillarH, 5, MAT.stone, f.w/2, pillarH/2, 0));
+      g.add(box(f.w+3, 2.2, 5, MAT.wood, 0, WALL_H + 5.2, 0));
+      const slabW = f.w + 3.4, slabD = f.d + WALK_OVERHANG*2;
+      g.add(box(slabW, WALK_SLAB_T, slabD, MAT.wood, 0, WALL_H - WALK_SLAB_T/2, 0));
+      // beams carrying the platform across the passage + under its edges
+      for (const s of [-1, 1]) {
+        g.add(box(.5, .5, slabD, MAT.woodDark, s*(f.w/2 - 1.5), WALL_H - WALK_SLAB_T - .25, 0));
+        g.add(box(slabW, .45, .45, MAT.woodDark, 0, WALL_H - WALK_SLAB_T - .22, s*(slabD/2 - .3)));
+      }
+      const obj = G.scenario.objective;
+      const outward = Math.sign(f.z - (obj.z ?? f.z - 1)) || 1;
+      addParapet(g, true, slabW, slabD/2, outward);
       const door = box(f.w*0.86, 5.6, .5, MAT.woodDark, 0, 2.8, 0); g.add(door);
       break;
     }
     case 'tower': {
+      // Same centre-height defect as building (siege/sarmizegetusa towers sit
+      // on the citadel terrace ramp): plinth floor at max footprint ground,
+      // stone skirt below min, shaft and roof sit on the floor.
+      const fd = foundation(f);
+      const skirtH = fd.floor + .3 - fd.skirtBottom;
+      const skirt = new THREE.Mesh(new THREE.CylinderGeometry(f.w/2+.7, f.w/2+1.2, skirtH, 10), MAT.stone);
+      skirt.position.y = fd.skirtBottom + skirtH/2; skirt.castShadow = true; skirt.receiveShadow = true; g.add(skirt);
       const t = new THREE.Mesh(new THREE.CylinderGeometry(f.w/2, f.w/2+1, 11, 10), MAT.stone);
-      t.position.y = 5.5; t.castShadow = true; g.add(t);
+      t.position.y = fd.floor + .3 + 5.5; t.castShadow = true; g.add(t);
       const roof = new THREE.Mesh(new THREE.ConeGeometry(f.w/2+1.4, 4.5, 10), MAT.roof);
-      roof.position.y = 13.2; roof.castShadow = true; g.add(roof);
+      roof.position.y = fd.floor + .3 + 13.2; roof.castShadow = true; g.add(roof);
       break;
     }
     case 'building': {
-      g.add(box(f.w, 5.5, f.d, MAT.plaster, 0, 2.75, 0));
-      const roof = prismRoof(f.w+2.4, 3.6, f.d+2.4, MAT.roof); roof.position.y = 5.5; g.add(roof);
-      for (let i = 0; i < 3; i++) g.add(box(1.6, 2, .2, MAT.woodDark, -f.w/3 + i*f.w/3, 3, f.d/2+.05));
-      g.add(box(2.2, 3.6, .25, MAT.woodDark, 0, 1.8, f.d/2+.06));
+      // Foundation plinth: floor at max footprint ground height, stone skirt
+      // extending below min corner, walls/roof/door/windows sit on the floor
+      // (see foundation()). Plinth top is a .3m step above the floor line.
+      const fd = foundation(f);
+      const skirtH = fd.floor + .3 - fd.skirtBottom;
+      g.add(box(f.w+1.2, skirtH, f.d+1.2, MAT.stone, 0, fd.skirtBottom + skirtH/2, 0));
+      const base = fd.floor + .3;
+      g.add(box(f.w, 5.5, f.d, MAT.plaster, 0, base + 2.75, 0));
+      const roof = prismRoof(f.w+2.4, 3.6, f.d+2.4, MAT.roof); roof.position.y = base + 5.5; g.add(roof);
+      for (let i = 0; i < 3; i++) g.add(box(1.6, 2, .2, MAT.woodDark, -f.w/3 + i*f.w/3, base + 3, f.d/2+.05));
+      g.add(box(2.2, 3.6, .25, MAT.woodDark, 0, base + 1.8, f.d/2+.06));
       break;
     }
     case 'tent': {
@@ -629,6 +808,39 @@ export function sideFlagKey(side: Side): FlagKey {
   return flagKeyFor(G.scenario.id, side, side === 'a' ? G.scenario.factionA : G.scenario.factionB);
 }
 
+// Compact floating banner icon (Attila): the faction flag in a bordered
+// chip, drawn once per scenario/side/own and shared by every unit sprite.
+// Own units get a white border, enemy a dark one, so side reads at
+// tactical zoom without giant cloth. The flash variant is the same chip
+// filled white, swapped in by movement.ts for the routing flash.
+const bannerIconCache = new Map<string, { normal: THREE.CanvasTexture; flash: THREE.CanvasTexture }>();
+function bannerIconTextures(unit: Unit, own: boolean) {
+  const key = `${G.scenario.id}|${unit.side}|${own ? 'own' : 'foe'}`;
+  let hit = bannerIconCache.get(key);
+  if (hit) return hit;
+  const draw = (flash: boolean) => {
+    const c = document.createElement('canvas'); c.width = 160; c.height = 112;
+    const g = c.getContext('2d')!;
+    const r = 18;
+    g.beginPath();
+    g.roundRect(3, 3, 154, 106, r);
+    g.clip();
+    if (flash) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 160, 112); }
+    else drawFlag(g, sideFlagKey(unit.side), 160, 112);
+    g.beginPath();
+    g.roundRect(4, 4, 152, 104, r);
+    g.strokeStyle = own ? '#ffffff' : 'rgba(12,10,8,.85)';
+    g.lineWidth = own ? 7 : 5;
+    g.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    return tex;
+  };
+  hit = { normal: draw(false), flash: draw(true) };
+  bannerIconCache.set(key, hit);
+  return hit;
+}
+
 export function buildBanner(unit: Unit): THREE.Group {
   const glyph0 = unit.side === 'a' ? G.scenario.bannerA : G.scenario.bannerB;
   const bg0 = unit.side === 'a' ? G.scenario.colorA : G.scenario.colorB;
@@ -646,26 +858,43 @@ export function buildBanner(unit: Unit): THREE.Group {
       // white outline backing + slight emissive so own flags read at battle
       // zoom, in fog and at night; enemy cloth is dimmed instead
       mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = mat.map; mat.emissiveIntensity = .32;
-      const outline = new THREE.Mesh(new THREE.PlaneGeometry(1.46, 1.04),
+      // Outline is a CHILD of the cloth (whose origin is the top edge on
+      // the crossbar) with the same segmentation, so it shares the hang
+      // angle, wavering scale and CPU wave and can never detach/skew
+      // away from the cloth. Sized from the cloth so draco/tugh fit too;
+      // geometry centred on the cloth body (y -clothH/2), z behind it.
+      const cw = cloth.userData.clothW as number, ch = cloth.userData.clothH as number;
+      const oGeo = new THREE.PlaneGeometry(cw + .18, ch + .16, 18, 12);
+      oGeo.translate(0, -ch / 2, -.03);
+      const outline = new THREE.Mesh(oGeo,
         new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
       outline.name = 'flagOutline';
-      outline.position.copy(cloth.position); outline.position.z -= .03;
-      g.add(outline);
-      // bright pennant above the cloth: own-unit beacon
-      const shape = new THREE.Shape([new THREE.Vector2(0,0), new THREE.Vector2(.85,.17),
-        new THREE.Vector2(0,.34)]);
-      const pennant = new THREE.Mesh(new THREE.ShapeGeometry(shape),
-        new THREE.MeshBasicMaterial({ color: bg0, side: THREE.DoubleSide }));
-      pennant.name = 'pennant';
-      pennant.position.set(.05, 3.42, 0);
-      const pEdge = new THREE.Mesh(new THREE.ShapeGeometry(shape),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
-      pEdge.scale.set(1.18, 1.35, 1); pEdge.position.set(.03, 3.38, -.02);
-      g.add(pEdge); g.add(pennant);
+      outline.userData.base = new Float32Array(oGeo.getAttribute('position').array);
+      outline.userData.clothW = cw + .18;
+      outline.userData.clothH = ch; // v measured against cloth height
+      cloth.add(outline);
     } else {
-      mat.color.setScalar(.78); // enemy flags dimmer, no outline/pennant
+      mat.color.setScalar(.78); // enemy cloth dimmer, no outline
     }
   }
-  g.scale.setScalar(own ? 1.55 : 1.2);
+  // Floating faction icon above the pole: a billboard sprite (never
+  // rolls/skews with the cloth rig) carrying side identity at tactical
+  // zoom, so the cloth itself can stay small. movement.ts counter-scales
+  // it against banner scale + camera distance, fades it at close zoom,
+  // and swaps in the white flash texture while routing. The old pennant
+  // beacon is retired - the icon replaces it, including its melee-mode
+  // orange tell (now an icon tint in movement.ts).
+  const icons = bannerIconTextures(unit, own);
+  const icon = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: icons.normal, transparent: true, depthWrite: false }));
+  icon.name = 'bannerIcon';
+  icon.position.set(0, 4.35, 0);
+  icon.renderOrder = 9;
+  icon.userData.normalMap = icons.normal;
+  icon.userData.flashMap = icons.flash;
+  icon.userData.iconScale = unit.def.general ? 1.3 : 1;
+  icon.userData.own = own;
+  g.add(icon);
+  g.scale.setScalar(own ? 1.28 : 1.05);
   return g;
 }

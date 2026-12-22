@@ -1,13 +1,13 @@
 // render.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { soldierGeometry } from './art/art';
-import { G, clamp, type Unit } from './core';
+import { G, clamp, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data';
-import { soldierRadius } from './movement';
+import { soldierRadius, riderlessHorse } from './movement';
 import { scene } from './scene';
 import { WALL_H } from './sim';
 import { groundH } from './terrain';
-import { aliveMen, formationSlots, poseFor, slotWorld, unitVisible, unitWidth } from './units';
+import { PHASE_GROUPS, aliveMen, formationSlots, poseFor, slotWorld, unitVisible, unitWidth } from './units';
 import * as THREE from 'three';
 
 // ============================================================ objectives
@@ -62,32 +62,316 @@ export function setPart(mesh: THREE.InstancedMesh, idx: number, lx:number,ly:num
   mesh.setMatrixAt(idx, tmpMat);
 }
 
+// Dead men are frozen: facing captured at death (killSoldier), no bob/swing,
+// static 'fall' pose geometry. The lazy freeze covers any death path that
+// did not go through killSoldier, so a body can never start rotating with
+// its unit. Riderless horses also freeze at the death POSITION (the rider
+// may be flung away from it); there is no contract field for that, so the
+// anchor is captured render-side the first frame the dead man is drawn.
+const horseAnchors = new WeakMap<Soldier, { x: number; y: number; z: number }>();
+function deadFacingOf(m: Soldier): number {
+  if (m.deadFacing === undefined) m.deadFacing = m.unit.facing;
+  return m.deadFacing;
+}
+function horseAnchorOf(m: Soldier): { x: number; y: number; z: number } {
+  let a = horseAnchors.get(m);
+  if (!a) { a = { x: m.x, y: m.y, z: m.z }; horseAnchors.set(m, a); }
+  return a;
+}
+
+// Unit footprint ellipse rings (base/selection): geometry baked at the
+// footprint size so the band thickness stays uniform; scaling a unit
+// circle to an ellipse would stretch the band along the long axis and
+// crush it front/back. Rebuilt only when the quantized size changes.
+const RING_WHITE = new THREE.Color(0xffffff);
+function ellipseRing(mesh: THREE.Mesh, rx: number, rz: number, thick: number) {
+  const key = `${rx.toFixed(1)}|${rz.toFixed(1)}|${thick}`;
+  if (mesh.userData.ellipseKey === key) return;
+  mesh.userData.ellipseKey = key;
+  const N = 64, pos = new Float32Array((N+1)*2*3), idx: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const a = i/N*Math.PI*2, c = Math.cos(a), s = Math.sin(a);
+    pos.set([c*rx, s*rz, 0], i*6);
+    pos.set([c*(rx-thick), s*(rz-thick), 0], i*6+3);
+    if (i < N) { const a0 = i*2; idx.push(a0, a0+1, a0+2, a0+1, a0+3, a0+2); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  mesh.geometry.dispose();
+  mesh.geometry = geo;
+  mesh.scale.set(1, 1, 1);
+}
+
+// ============================================================ order overlays
+// Attila footage feedback, replacing giant rings: (1) a thin ground line
+// from each selected unit to its move/attack destination with a small
+// destination footprint + facing tick, (2) small gold foot triangles on
+// the front rank of selected units only. Pooled, module-local (no G
+// contract change); re-parented to the battle group each frame so a new
+// battle never inherits stale overlays.
+const ORDER_LINE_CAP = 20;      // multi-select: one line per unit, capped
+const ORDER_SEGMENTS = 28;      // terrain-hugging samples along the line
+const FOOTPRINT_POINTS = 40;
+const FOOT_MARKER_CAP = 900;
+
+interface OrderLineEntry {
+  line: THREE.Line; footprint: THREE.Line; tick: THREE.Line;
+  mat: THREE.LineBasicMaterial;
+}
+let overlayGroup: THREE.Group | null = null;
+const orderPool: OrderLineEntry[] = [];
+let footMarkers: THREE.InstancedMesh | null = null;
+
+function makeOverlayLine(points: number, mat: THREE.LineBasicMaterial): THREE.Line {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(points * 3), 3));
+  const line = new THREE.Line(geo, mat);
+  line.frustumCulled = false; line.renderOrder = 8; line.visible = false;
+  return line;
+}
+
+function ensureOverlays(): THREE.Group {
+  const parent = G.rangeRing?.parent ?? scene;
+  if (!overlayGroup) {
+    overlayGroup = new THREE.Group();
+    overlayGroup.name = 'orderOverlays';
+    for (let i = 0; i < ORDER_LINE_CAP; i++) {
+      const mat = new THREE.LineBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: .6,
+        depthTest: false, depthWrite: false });
+      const entry: OrderLineEntry = {
+        mat,
+        line: makeOverlayLine(ORDER_SEGMENTS + 1, mat),
+        footprint: makeOverlayLine(FOOTPRINT_POINTS + 1, mat),
+        tick: makeOverlayLine(2, mat),
+      };
+      overlayGroup.add(entry.line, entry.footprint, entry.tick);
+      orderPool.push(entry);
+    }
+    // Flat gold triangle, tip toward local -z (forward when rotated
+    // y=-facing, same convention as the men).
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      0, 0, -.62,  -.44, 0, .38,  .44, 0, .38 ]), 3));
+    tri.setIndex([0, 1, 2]);
+    tri.computeVertexNormals();
+    footMarkers = new THREE.InstancedMesh(tri, new THREE.MeshBasicMaterial({
+      color: 0xffc933, transparent: true, opacity: .95,
+      side: THREE.DoubleSide, depthTest: false, depthWrite: false }), FOOT_MARKER_CAP);
+    footMarkers.frustumCulled = false;
+    footMarkers.renderOrder = 7;
+    footMarkers.count = 0;
+    overlayGroup.add(footMarkers);
+  }
+  if (overlayGroup.parent !== parent) parent.add(overlayGroup);
+  return overlayGroup;
+}
+
+// Where a selected unit is headed, if anywhere: wall-walk waypoint first,
+// then a move destination, then an attack/melee target. Null when idle,
+// routing (orders are void), destroyed, or effectively arrived/in contact
+// so the line clears itself on arrival and on halt/new orders.
+function orderDestination(u: Unit): { x: number; z: number; facing: number; attack: boolean } | null {
+  if (u.state === 'routing' || u.state === 'destroyed' || u.state === 'escaped') return null;
+  if (!aliveMen(u)) return null;
+  const travel = (x: number, z: number) => Math.atan2(x - u.x, -(z - u.z));
+  if (u.wallPath.length) {
+    const wp = u.wallPath[0];
+    if (Math.hypot(wp.x - u.x, wp.z - u.z) < 3) return null;
+    return { x: wp.x, z: wp.z, facing: u.destFacing ?? travel(wp.x, wp.z), attack: false };
+  }
+  if (u.hasDest && u.order === 'move') {
+    if (Math.hypot(u.destX - u.x, u.destZ - u.z) < 3) return null;
+    return { x: u.destX, z: u.destZ, facing: u.destFacing ?? travel(u.destX, u.destZ), attack: false };
+  }
+  if ((u.order === 'attack' || u.order === 'melee') && u.target &&
+      u.target.state !== 'destroyed' && u.target.state !== 'escaped' && aliveMen(u.target) > 0) {
+    const t = u.target;
+    // In contact / in range and shooting: no line through the fight.
+    if (Math.hypot(t.x - u.x, t.z - u.z) < 7 || u.engaged) return null;
+    return { x: t.x, z: t.z, facing: travel(t.x, t.z), attack: true };
+  }
+  return null;
+}
+
+function updateOrderOverlays() {
+  ensureOverlays();
+  const selected = G.selected.filter(u => aliveMen(u) > 0 && unitVisible(u));
+  // --- thin destination lines (capped, subtler as the selection grows)
+  let shown = 0;
+  const lineOpacity = selected.length > 6 ? .42 : .62;
+  for (const u of selected) {
+    if (shown >= ORDER_LINE_CAP) break;
+    const dest = orderDestination(u);
+    if (!dest) continue;
+    const entry = orderPool[shown++];
+    // Move: faction color lightened toward white. Attack: warm red, the
+    // Attila order-line read. Both thin (1px line) and translucent.
+    if (dest.attack) entry.mat.color.set(0xe4572e).lerp(RING_WHITE, .15);
+    else entry.mat.color.set(u.side === 'a' ? G.scenario.colorA : G.scenario.colorB)
+      .lerp(RING_WHITE, .38);
+    entry.mat.opacity = lineOpacity;
+    const lp = entry.line.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i <= ORDER_SEGMENTS; i++) {
+      const t = i / ORDER_SEGMENTS;
+      const x = u.x + (dest.x - u.x) * t, z = u.z + (dest.z - u.z) * t;
+      lp.setXYZ(i, x, groundH(x, z) + .45, z);
+    }
+    lp.needsUpdate = true;
+    entry.line.visible = true;
+    // Destination footprint: ellipse at formation size (capped for attack
+    // targets), turned to the ordered facing, plus a short facing tick
+    // from its centre toward the front edge.
+    const slots = formationSlots(u);
+    let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+    for (const s of slots) {
+      if (s.x < minX) minX = s.x; if (s.x > maxX) maxX = s.x;
+      if (s.z < minZ) minZ = s.z; if (s.z > maxZ) maxZ = s.z;
+    }
+    let rx = Math.max(2.6, (maxX - minX) / 2 + .8);
+    let rz = Math.max(2.4, (maxZ - minZ) / 2 + .9);
+    if (dest.attack) { rx = Math.min(rx, 7); rz = Math.min(rz, 5); }
+    const sin = Math.sin(dest.facing), cos = Math.cos(dest.facing);
+    const cz = (minZ + maxZ) / 2;
+    const fp = entry.footprint.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i <= FOOTPRINT_POINTS; i++) {
+      const a = i / FOOTPRINT_POINTS * Math.PI * 2;
+      const lx = Math.cos(a) * rx, lz = cz + Math.sin(a) * rz;
+      const x = dest.x + lx * cos + lz * sin, z = dest.z + lx * sin - lz * cos;
+      fp.setXYZ(i, x, groundH(x, z) + .45, z);
+    }
+    fp.needsUpdate = true;
+    entry.footprint.visible = true;
+    const tickLen = rz + 2.2;
+    const tx = dest.x + sin * tickLen, tz = dest.z - cos * tickLen;
+    const tp = entry.tick.geometry.attributes.position as THREE.BufferAttribute;
+    tp.setXYZ(0, dest.x, groundH(dest.x, dest.z) + .45, dest.z);
+    tp.setXYZ(1, tx, groundH(tx, tz) + .45, tz);
+    tp.needsUpdate = true;
+    entry.tick.visible = true;
+  }
+  for (let i = shown; i < orderPool.length; i++) {
+    orderPool[i].line.visible = false;
+    orderPool[i].footprint.visible = false;
+    orderPool[i].tick.visible = false;
+  }
+  // --- gold foot triangles: front rank of selected units only.
+  // Front rank = smallest slotZ band (wedge gets a deeper band so its
+  // point is not a lone marker; square/schiltron mark the whole perimeter
+  // via a wide band). One instanced draw for every selected unit.
+  if (footMarkers) {
+    const scale = clamp(G.cam.dist / 165, .8, 1.9);
+    let n = 0;
+    for (const u of selected) {
+      if (n >= FOOT_MARKER_CAP) break;
+      if (u.state === 'routing') continue; // routing men get no gold
+      let minSlotZ = 1e9;
+      for (const m of u.men) if (m.alive && m.slotZ < minSlotZ) minSlotZ = m.slotZ;
+      const band = u.formation === 'square' || u.formation === 'schiltron' ? 1e9
+        : u.formation === 'wedge' ? 2.1 : .65;
+      for (const m of u.men) {
+        if (!m.alive || m.slotZ > minSlotZ + band || n >= FOOT_MARKER_CAP) continue;
+        dummy.position.set(m.x, m.y + .16, m.z);
+        dummy.rotation.set(0, -u.facing, 0);
+        dummy.scale.setScalar(scale * (u.def.mounted ? 1.35 : 1));
+        dummy.updateMatrix();
+        footMarkers.setMatrixAt(n++, dummy.matrix);
+      }
+    }
+    footMarkers.count = n;
+    footMarkers.visible = n > 0;
+    if (n > 0) footMarkers.instanceMatrix.needsUpdate = true;
+  }
+}
+
 export function renderMen() {
   if (!G.parts.torso) return;
   for (const u of G.units) {
     const visible = unitVisible(u);
     const um = G.unitMeshes.get(u.id);
     if (um) {
+      // Per-soldier desync: men sit in PHASE_GROUPS instanced meshes by phase
+      // group (units.assignPhaseGroups); group g gets the pose geometry a
+      // g/PHASE_GROUPS cycle fraction ahead, so adjacent men are always at
+      // least a quarter cycle apart in stride/chop/thrust/ramrod/gallop.
+      // Animated poses cycle at their own frequency (matching art.ts
+      // POSE_FREQ / gallop); aim/fire/stand/seated stay put - a volley line
+      // fires together, standing men only sway (per-man, below).
       const pose = poseFor(u);
-      const loco = pose === 'march' || pose === 'rout' || pose === 'charge' || pose === 'melee' || pose === 'thrust';
-      const phaseBucket = loco ? Math.floor(G.battleTime * 7.5 / (Math.PI*2) * 4) % 4 : 0;
+      const cycleW = pose === 'rout' ? 11 : pose === 'melee' ? 7 : pose === 'thrust' ? 6
+        : pose === 'reload' ? 5 : pose === 'charge' ? 9 : pose === 'march' ? 7.5 : 0;
+      const phaseBucket = cycleW ? Math.floor(G.battleTime * cycleW / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS : 0;
       const poseKey = pose + ':' + phaseBucket;
       if (poseKey !== um.pose) { um.pose = poseKey;
-        um.im.geometry = soldierGeometry(um.kit, pose, phaseBucket / 4); }
-      um.im.visible = visible;
+        for (let g = 0; g < PHASE_GROUPS; g++)
+          um.aliveIms[g].geometry = soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS); }
+      for (const im of um.aliveIms) im.visible = visible;
+      um.deadIm.visible = visible;
+      if (um.deadHorseIm) um.deadHorseIm.visible = visible;
       if (visible) {
         const moving2 = u.speedNow > .25;
+        const idle = !moving2 && (pose === 'stand' || pose === 'seated');
+        const scale = u.def.general ? 1.38 : 1.3;
         u.men.forEach((m, i) => {
-          const fall = m.alive ? 0 : m.deadT;
-          const bob = m.alive && moving2 ? Math.abs(Math.sin(G.battleTime*(u.state==='routing'?11:7.5)+m.phase))*.09 : 0;
-          dummy.position.set(m.x, m.y + bob + (m.alive ? 0 : .12), m.z);
-          dummy.rotation.set(-fall*Math.PI/2*.94 + (m.alive&&moving2?Math.sin(G.battleTime*7.5+m.phase)*.045:0),
-            -u.facing, 0, 'YXZ');
-          dummy.scale.setScalar(u.def.general ? 1.38 : 1.3);
-          dummy.updateMatrix();
-          um.im.setMatrixAt(i, dummy.matrix);
+          const g = um.aliveGroupOf[i], slot = um.aliveIndexOf[i];
+          if (m.alive) {
+            // Continuous phase of this man's group geometry, so bob/lean
+            // track his actual stride instead of an unrelated random phase.
+            const ph = G.battleTime * (cycleW || 7.5) + g * (Math.PI*2 / PHASE_GROUPS);
+            const bob = moving2 ? Math.abs(Math.sin(ph))*.09
+              : idle ? Math.sin(G.battleTime*1.3 + m.phase)*.012 : 0;
+            // Small per-man idle sway / heading jitter; never on aim/fire.
+            const swayRoll = idle ? Math.sin(G.battleTime*1.3 + m.phase)*.022 : 0;
+            const swayPitch = idle ? Math.sin(G.battleTime*.9 + m.phase*1.7)*.016
+              : moving2 ? Math.sin(ph)*.045 : 0;
+            const yawJitter = (moving2 || idle) ? Math.sin(m.phase*3.1)*.04 : 0;
+            dummy.position.set(m.x, m.y + bob, m.z);
+            dummy.rotation.set(swayPitch, -u.facing + yawJitter, swayRoll, 'YXZ');
+            dummy.scale.setScalar(scale);
+            dummy.updateMatrix();
+            um.aliveIms[g].setMatrixAt(slot, dummy.matrix);
+            um.deadIm.setMatrixAt(i, ZERO_MAT);
+            um.deadHorseIm?.setMatrixAt(i, ZERO_MAT);
+          } else {
+            // Frozen body: deadFacing, no bob, static 'fall' limb geometry.
+            // flattenGroup strips the fall pose's baked root rotation, so
+            // the geometry is upright and the tip-over rotation is applied
+            // here, settling at -PI/2*.94 once deadT=1 (then fully static).
+            // Mounted riders topple sideways off the horse (+right by
+            // deadT) instead of lying under it.
+            const facing = deadFacingOf(m);
+            const side = u.def.mounted ? .85 * m.deadT : 0;
+            dummy.position.set(
+              m.x + Math.cos(facing) * side,
+              m.y + .12 * m.deadT,
+              m.z + Math.sin(facing) * side);
+            dummy.rotation.set(-m.deadT * Math.PI/2 * .94, -facing, 0, 'YXZ');
+            dummy.scale.setScalar(scale);
+            dummy.updateMatrix();
+            um.deadIm.setMatrixAt(i, dummy.matrix);
+            um.aliveIms[g].setMatrixAt(slot, ZERO_MAT);
+            if (um.deadHorseIm) {
+              // Riderless horse: stands where the rider fell, then wanders
+              // off grazing (movement.riderlessHorse state) once deadT=1.
+              const rh = riderlessHorse(m);
+              if (rh) {
+                dummy.position.set(rh.x, groundH(rh.x, rh.z), rh.z);
+                dummy.rotation.set(0, -rh.heading, 0, 'YXZ');
+              } else {
+                const a = horseAnchorOf(m);
+                dummy.position.set(a.x, a.y, a.z);
+                dummy.rotation.set(0, -facing, 0, 'YXZ');
+              }
+              dummy.scale.setScalar(scale);
+              dummy.updateMatrix();
+              um.deadHorseIm.setMatrixAt(i, dummy.matrix);
+            }
+          }
         });
-        um.im.instanceMatrix.needsUpdate = true;
+        for (const im of um.aliveIms) im.instanceMatrix.needsUpdate = true;
+        um.deadIm.instanceMatrix.needsUpdate = true;
+        if (um.deadHorseIm) um.deadHorseIm.instanceMatrix.needsUpdate = true;
       }
     }
     const moving = u.speedNow > .25;
@@ -101,8 +385,12 @@ export function renderMen() {
       const fall = m.alive ? 0 : m.deadT;
       const bob = m.alive && moving ? Math.abs(Math.sin(G.battleTime*(routing?11:7.5)+m.phase))*.09 : 0;
       const swing = m.alive && moving ? Math.sin(G.battleTime*(routing?11:7.5)+m.phase)*.62 : 0;
-      dummy.position.set(m.x, m.y + bob, m.z);
-      dummy.rotation.set(-fall*Math.PI/2*.94, -u.facing, 0, 'YXZ');
+      // Dead: frozen death facing (never the unit's live facing), no bob or
+      // swing; mounted riders topple sideways off the frozen horse.
+      const facing = m.alive ? u.facing : deadFacingOf(m);
+      const side = !m.alive && u.def.mounted ? .85 * fall : 0;
+      dummy.position.set(m.x + Math.cos(facing)*side, m.y + bob, m.z + Math.sin(facing)*side);
+      dummy.rotation.set(-fall*Math.PI/2*.94, -facing, 0, 'YXZ');
       dummy.scale.setScalar(1.16);
       dummy.updateMatrix();
       baseMat.copy(dummy.matrix);
@@ -113,7 +401,7 @@ export function renderMen() {
       setPart(G.parts.head, i, 0, 1.42+riderY, 0);
       setPart(G.parts['hat_'+u.def.hat] || G.parts.hat_none, i, 0, 1.52+riderY, 0);
       // legs
-      if (u.def.mounted) {
+      if (u.def.mounted && m.alive) {
         setPart(G.parts.legL, i, -.34, .78+riderY, -.05, -.7, 0, .35);
         setPart(G.parts.legR, i, .34, .78+riderY, -.05, -.7, 0, -.35);
       } else if (dead && fall > .6) {
@@ -128,12 +416,12 @@ export function renderMen() {
       const reloadPose = m.alive && u.def.missile && u.reload > 1.2 && G.battleTime-u.volleyAt < 6 && !moving;
       setPart(G.parts.armL, i, -.33, 1.32+riderY, 0, aiming ? -1.35 : -swing*.7, 0, .14);
       setPart(G.parts.armR, i, .33, 1.32+riderY, 0,
-        aiming ? -1.25 : u.engaged ? meleeSwing : reloadPose ? -.7 : swing*.7, 0, -.14);
+        aiming ? -1.25 : m.alive && u.engaged ? meleeSwing : reloadPose ? -.7 : swing*.7, 0, -.14);
       const wepKey = 'wep_' + u.def.weapon;
       let wrx = .12, wry = 0, wrz = 0, wx = .36, wy = 1.05+riderY, wz = -.1;
       if (aiming) { wrx = -Math.PI/2 + .06; wy = 1.38+riderY; wz = -.35; }
       else if (u.engaged && m.alive) { wrx = meleeSwing*1.2; }
-      else if (u.def.weapon==='spear' || u.def.weapon==='lance') { wrx = u.def.mounted && moving ? -.95 : .1; }
+      else if (u.def.weapon==='spear' || u.def.weapon==='lance') { wrx = m.alive && u.def.mounted && moving ? -.95 : .1; }
       else if (u.def.weapon==='bow') { wrx = aiming ? 0 : .2; wry = Math.PI/2; }
       else if (u.def.weapon==='musket' || u.def.weapon==='rifle') { wrz = .5; wrx = -.25; }
       if (dead && fall > .5) { wx = .55; wy = .25; wrx = 1.4; }
@@ -142,9 +430,26 @@ export function renderMen() {
       const shKey = 'shield_' + u.def.shieldType;
       if (u.formation==='testudo' && m.alive) setPart(G.parts[shKey]||G.parts.shield_none, i, 0, 1.78, -.12, -Math.PI/2.25);
       else setPart(G.parts[shKey]||G.parts.shield_none, i, -.42, .12, -.22);
-      // horse (riderless horses remain standing where the rider fell)
+      // horse (riderless horses remain standing where the rider fell).
+      // Dead rider: horse parts use their own base matrix frozen at the
+      // death facing/position - sharing the body's baseMat tipped and
+      // rotated the horse with the falling rider and the turning unit.
       if (u.def.mounted && (m.alive || dead)) {
         const gallop = m.alive && moving ? Math.sin(G.battleTime*9+m.phase)*.55 : 0;
+        if (dead) {
+          const rh = riderlessHorse(m);
+          if (rh) {
+            dummy.position.set(rh.x, groundH(rh.x, rh.z), rh.z);
+            dummy.rotation.set(0, -rh.heading, 0, 'YXZ');
+          } else {
+            const a = horseAnchorOf(m);
+            dummy.position.set(a.x, a.y, a.z);
+            dummy.rotation.set(0, -facing, 0, 'YXZ');
+          }
+          dummy.scale.setScalar(1.16);
+          dummy.updateMatrix();
+          baseMat.copy(dummy.matrix);
+        }
         setPart(G.parts.horseBody, i, 0, 0, 0);
         setPart(G.parts.horseNeck, i, 0, 1.32, -.95, (dead ? -.25 : -.72) + (m.alive&&moving?Math.sin(G.battleTime*9+m.phase)*.07:0));
         setPart(G.parts.horseLegF, i, -.2, 1.02, -.68, gallop);
@@ -157,29 +462,42 @@ export function renderMen() {
         if (u.def.mounted && dead) { /* rider falls, horse gone (fled) - acceptable abstraction */ }
       }
     }
-    // own-unit base ring (subtle) + selection ring (bright)
-    if (u.baseRing) {
-      const own = u.side === G.playerSide && !G.aiVsAi;
-      u.baseRing.visible = own && G.flagMode === 'obvious' && aliveMen(u) > 0 && unitVisible(u);
-      if (u.baseRing.visible) {
-        const r = Math.max(4.5, unitWidth(u)*.44);
-        u.baseRing.scale.set(r, r, 1);
-        u.baseRing.position.set(u.x, groundH(u.x,u.z)+.28, u.z);
-        (u.baseRing.material as THREE.MeshBasicMaterial).opacity =
-          u.state==='routing' ? .25 + Math.abs(Math.sin(G.battleTime*6))*.4 : .38;
+    // Own-unit base marker (subtle footprint ellipse, faction-tinted) is
+    // kept for unselected own units; the giant bright selection ellipse
+    // is retired - selection now reads from the gold front-rank foot
+    // triangles + order line (updateOrderOverlays), Attila-style. The
+    // base ring also hides on the selected unit so the two never stack.
+    const isSelected = G.selected.includes(u);
+    const showBase = !!u.baseRing && !isSelected && u.side === G.playerSide && !G.aiVsAi &&
+      G.flagMode === 'obvious' && aliveMen(u) > 0 && unitVisible(u);
+    if (u.baseRing) u.baseRing.visible = showBase;
+    if (u.ring) u.ring.visible = false;
+    if (showBase) {
+      const slots = formationSlots(u);
+      let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+      for (const s of slots) {
+        if (s.x < minX) minX = s.x; if (s.x > maxX) maxX = s.x;
+        if (s.z < minZ) minZ = s.z; if (s.z > maxZ) maxZ = s.z;
       }
-    }
-    if (u.ring) {
-      const sel = G.selected.includes(u);
-      u.ring.visible = sel && aliveMen(u) > 0;
-      if (sel) {
-        const r = Math.max(7, unitWidth(u)*.62) * (1 + Math.sin(G.battleTime*5)*.05);
-        u.ring.scale.set(r, r, 1);
-        u.ring.position.set(u.x, groundH(u.x,u.z)+.32, u.z);
-        (u.ring.material as THREE.MeshBasicMaterial).color.set(u.state==='routing' ? 0xe4572e : 0xffd98a);
+      const rx = Math.max(2.8, (maxX-minX)/2 + 1.1);
+      const rz = Math.max(2.7, (maxZ-minZ)/2 + 1.3);
+      const center = slotWorld(u, { x: (minX+maxX)/2, z: (minZ+maxZ)/2 });
+      const gy = groundH(center.x, center.z);
+      if (u.baseRing) {
+        // routing pulse preserved, but footprint-sized: small scale breathe
+        // plus opacity, faction-tinted (never white/pale), thinner and
+        // fainter now that banner icons carry unit identity
+        const pulse = routing ? 1 + Math.sin(G.battleTime*6)*.035 : 1;
+        ellipseRing(u.baseRing, rx*pulse, rz*pulse, .3);
+        u.baseRing.rotation.set(-Math.PI/2, 0, -u.facing);
+        u.baseRing.position.set(center.x, gy+.22, center.z);
+        const mat = u.baseRing.material as THREE.MeshBasicMaterial;
+        mat.color.set(u.side === 'a' ? G.scenario.colorA : G.scenario.colorB).lerp(RING_WHITE, .08);
+        mat.opacity = routing ? .34 + Math.abs(Math.sin(G.battleTime*6))*.25 : .3;
       }
     }
   }
+  updateOrderOverlays();
   for (const k of G.usedPartKeys) G.parts[k].instanceMatrix.needsUpdate = true;
   // trees falling
   if (G.worldGroup) {
@@ -241,6 +559,11 @@ export function renderMen() {
       }
       pos.needsUpdate = true;
     };
+    // Faint ground arc only (Attila): 1px lines at low opacity, never a
+    // bright ring competing with the order line.
+    (G.rangeRing.material as THREE.LineBasicMaterial).opacity = .42;
+    if (G.rangeRingInner) (G.rangeRingInner.material as THREE.LineBasicMaterial).opacity = .26;
+    for (const el of G.extraRings) (el.material as THREE.LineBasicMaterial).opacity = .2;
     const u = G.selected[0];
     const range = u ? ringRange(u) : 0;
     const show = G.showRangeRings && !!u && range > 0 && aliveMen(u) > 0;
@@ -264,7 +587,7 @@ export function renderMen() {
         g2.fillText(label, 256, 50);
         const tex = new THREE.CanvasTexture(cv);
         G.rangeLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-        G.rangeLabel.scale.set(34, 6.4, 1); G.rangeLabel.renderOrder = 20;
+        G.rangeLabel.scale.set(25, 4.7, 1); G.rangeLabel.renderOrder = 20;
         G.rangeRing.parent?.add(G.rangeLabel);
       }
       if (G.rangeLabel) {
