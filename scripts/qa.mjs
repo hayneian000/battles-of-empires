@@ -285,8 +285,10 @@ async function tapCenter(page, selector) {
   return box;
 }
 
+const cdpSessions = new WeakMap(); // touch state is per CDP session: reuse one
 async function cdpTouch(page, type, points) {
-  const cdp = await page.context().newCDPSession(page);
+  let cdp = cdpSessions.get(page);
+  if (!cdp) { cdp = await page.context().newCDPSession(page); cdpSessions.set(page, cdp); }
   await cdp.send('Input.dispatchTouchEvent', {
     type,
     touchPoints: points.map((p, i) => ({ x: p.x, y: p.y, id: i + 1 })),

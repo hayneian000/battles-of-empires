@@ -183,34 +183,8 @@ const listed = await page.evaluate(() => window.__game.listScenarios());
 let ids = [...new Set(['custom', ...listed])];
 if (ONLY) ids = ids.filter(id => ONLY.includes(id));
 console.log(`AI-vs-AI balance: ${ids.join(', ')} (cap ${CAP} sim-s each)`);
-const rows = [];
-for (const id of ids) rows.push(await run(id, 'ai'));
-
-// Siege forced-side routes (human idle; see header).
-if (ids.includes('siege')) {
-  rows.push(await run('siege', 'a'));
-  rows.push(await run('siege', 'b'));
-}
-
-// Determinism proof: no seed API, fixed seed per scenario, so a re-run must
-// reproduce winner/duration/men exactly. Re-run custom + first historical.
-const repeatIds = [ids.includes('custom') ? 'custom' : ids[0]].filter(Boolean); // one exact re-run proves determinism
-const repeats = [];
-for (const id of repeatIds) {
-  const again = await run(id, 'ai');
-  const first = rows.find(r => r.id === id && r.mode === 'ai');
-  const identical = again.winner === first.winner && again.duration === first.duration &&
-    again.endA === first.endA && again.endB === first.endB && again.casualties === first.casualties;
-  repeats.push({ id, identical, first, again });
-  console.log(`determinism re-run ${id}: ${identical ? 'IDENTICAL' : 'DIFFERS'} ` +
-    `(winner=${again.winner} t=${again.duration}s A=${again.endA} B=${again.endB})`);
-}
-
-await browser.close();
-fwd.kill();
-server.close();
-
-// ------------------------------------------------------------------ report
+const rows = []; const repeats = [];
+function buildDoc() {
 const mdRow = r => `| ${r.label} | ${r.winner ? faction(r.id, r.winner) : '**none (cap)**'} | ${r.duration} | ` +
   `${r.endA} / ${r.startA} | ${r.endB} / ${r.startB} | ${r.casA} | ${r.casB} | ${r.flags.join('; ') || '-'} |`;
 const table = [
@@ -261,6 +235,37 @@ still shoot). They measure the AI against a static opponent, not a fair fight.
   redoubt assaults), so a flag here is a prompt to check intent, not proof of a bug.
 - Console/page errors during the runs: ${errors.length}${errors.length ? ' - ' + errors.slice(0, 4).join(' | ') : ''}.
 `;
+return { doc, table, unresolved, oneSided };
+}
+// Write BALANCE.md after every completed row so a killed/timed-out run
+// still leaves the verified rows on disk (labelled by the rows present).
+const writeDoc = () => writeFileSync(path.join(ROOT, 'docs', 'BALANCE.md'), buildDoc().doc);
+for (const id of ids) { rows.push(await run(id, 'ai')); writeDoc(); }
+
+// Siege forced-side routes (human idle; see header).
+if (ids.includes('siege')) {
+  rows.push(await run('siege', 'a')); writeDoc();
+  rows.push(await run('siege', 'b')); writeDoc();
+}
+
+// Determinism proof: no seed API, fixed seed per scenario, so a re-run must
+// reproduce winner/duration/men exactly. Re-run custom + first historical.
+const repeatIds = [ids.includes('custom') ? 'custom' : ids[0]].filter(Boolean); // one exact re-run proves determinism
+for (const id of repeatIds) {
+  const again = await run(id, 'ai');
+  const first = rows.find(r => r.id === id && r.mode === 'ai');
+  const identical = again.winner === first.winner && again.duration === first.duration &&
+    again.endA === first.endA && again.endB === first.endB && again.casualties === first.casualties;
+  repeats.push({ id, identical, first, again });
+  console.log(`determinism re-run ${id}: ${identical ? 'IDENTICAL' : 'DIFFERS'} ` +
+    `(winner=${again.winner} t=${again.duration}s A=${again.endA} B=${again.endB})`);
+}
+
+await browser.close();
+fwd.kill();
+server.close();
+
+const { doc, table, unresolved, oneSided } = buildDoc();
 writeFileSync(path.join(ROOT, 'docs', 'BALANCE.md'), doc);
 console.log('\n' + table);
 console.log(`\nwrote docs/BALANCE.md; unresolved=${unresolved.length} one-sided=${oneSided.length} errors=${errors.length}`);
