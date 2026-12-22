@@ -24,3 +24,6 @@ import './trails.test.mjs';
 import './ui-diet.test.mjs';
 import './cinematic.test.mjs';
 import './balance-tuning.test.mjs';
+import './movement-units.test.mjs';
+import './animation-units.test.mjs';
+import './terrain-field.test.mjs';

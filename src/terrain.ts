@@ -2,29 +2,90 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { terrainHeight } from './ballistics';
 import { G, clamp, dist2 } from './core';
-import { HEIGHT_PROFILES, distToSegment, profileHeight, shapedHeight } from './heightmap';
+import { HEIGHT_PROFILES, distToSegment, macroHeight, profileHeight } from './heightmap';
+import {
+  bakeTerrainField, type ExposureOptions, type LosOptions,
+  type MoveClass, type TerrainField, type TerrainSample,
+} from './terrain-field';
+import type { ScenarioDef } from './scenarios';
 
 // Pure profile data + math live in heightmap.ts (node-testable, no core.G);
 // re-exported here so existing imports from './terrain' keep working.
 export { HEIGHT_PROFILES, distToSegment, profileHeight };
+export {
+  Surface, SURFACE_NAMES, MOVE_CLASSES, IMPASSABLE, MICRO_MAX,
+  bakeTerrainField, microRelief, seedFromId,
+  type SurfaceId, type MoveClass, type TerrainField, type TerrainSample,
+  type TerrainBakeInput, type BakeZone, type BakeRiverSeg, type BakeRoadSeg,
+  type BakeFeature, type LosOptions, type LosBlocker,
+  type ExposureOptions, type ExposureDetail,
+} from './terrain-field';
 
 // ============================================================ terrain
 export function smoothstep(a: number, b: number, x: number) { const t = clamp((x-a)/(b-a), 0, 1); return t*t*(3-2*t); }
 
+/** Analytic macro height: exactly the pre-bake groundH. Authoring source
+ *  for the TerrainField bake and the transect-test target. */
+export function analyticGroundH(x: number, z: number): number {
+  const sc = G.scenario;
+  return macroHeight(x, z, {
+    id: sc.id, kind: sc.terrainKind, zones: sc.zones, river: sc.river,
+    fallback: (fx, fz) => terrainHeight(fx, fz, sc.terrain),
+  });
+}
+
+// TerrainField bake (Lane A keystone): one bake per scenario object,
+// cached so menu thumbnail swaps do not rebake. Integrator may call
+// bakeCurrentTerrain() at battle load; groundH lazily bakes on first
+// use either way, so no consumer can read a stale field.
+const fieldCache = new WeakMap<ScenarioDef, TerrainField>();
+
+export function bakeCurrentTerrain(): TerrainField {
+  const sc = G.scenario;
+  const field = bakeTerrainField({
+    id: sc.id,
+    heightAt: analyticGroundH,
+    zones: sc.zones, river: sc.river, road: sc.road,
+    features: sc.features, weather: sc.weather,
+  });
+  fieldCache.set(sc, field);
+  return field;
+}
+
+/** The current battle's baked terrain contract (lanes B-F read this). */
+export function terrainField(): TerrainField {
+  return fieldCache.get(G.scenario) ?? bakeCurrentTerrain();
+}
+
+/** Ground height: bilinear sample of the bake (macro + bounded seeded
+ *  micro-relief, |micro| <= 0.33m, suppressed on road/river/works).
+ *  Same signature as before; every consumer is now consistent. */
 export function groundH(x: number, z: number): number {
-  const k = G.scenario.terrainKind;
-  const prof = HEIGHT_PROFILES[G.scenario.id];
-  let h: number;
-  if (prof) h = profileHeight(x, z, prof);
-  else h = terrainHeight(x, z, G.scenario.terrain);
-  // Terrain-kind shaping (pass gorge, fortress terraces, marsh damp,
-  // camp plain, river carve) is pure in heightmap.shapedHeight.
-  h = shapedHeight(x, z, h, k, G.scenario.zones, G.scenario.river);
-  if (k === 'redoubt' && !prof) {
-    const d = Math.hypot(x - 0, z - 86);
-    h += 4.2 * Math.exp(-(d*d) / (2 * 46 * 46));
-  }
-  return h;
+  return terrainField().heightAt(x, z);
+}
+
+// ---- Lane B-F convenience wrappers over the current field ----
+export function terrainAt(x: number, z: number): TerrainSample {
+  return terrainField().terrainAt(x, z);
+}
+export function slopeAt(x: number, z: number): number {
+  return terrainField().slopeAt(x, z);
+}
+/** Signed grade along heading (0=north): + uphill, - downhill. */
+export function slopeAlong(x: number, z: number, heading: number): number {
+  return terrainField().slopeAlong(x, z, heading);
+}
+export function losClear(ax: number, az: number, bx: number, bz: number,
+                         eyeH = 1.7, targetH = 1.7, opts?: LosOptions): boolean {
+  return terrainField().losClear(ax, az, bx, bz, eyeH, targetH, opts);
+}
+/** 0..1 exposure of target (tx,tz) to flat fire from (fx,fz). */
+export function exposure(tx: number, tz: number, fx: number, fz: number,
+                         opts?: ExposureOptions): number {
+  return terrainField().exposure(tx, tz, fx, fz, opts);
+}
+export function moveCostAt(x: number, z: number, cls: MoveClass): number {
+  return terrainField().moveCostAt(x, z, cls);
 }
 
 export function zoneAt(x: number, z: number, kind: string): boolean {

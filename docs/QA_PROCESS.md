@@ -119,3 +119,63 @@ selected pop size, no Charge button, formation dropdown manual, ammo manual
 models walk/fight forward all eras, Roman melee, siege wall orders + sealed
 gate, exit to menu, fire-at-will default ON, closer max zoom, formation
 drag preview + cancel, swords/march/gallop direction in integration.
+
+## Movement + animation thresholds (adopted Dec 22 2026, Ian unit-test lane)
+
+Suites: `tests/movement-units.test.mjs`, `tests/animation-units.test.mjs`,
+shared `tests/move-anim-harness.mjs`. Deterministic (seeded phases, fixed
+dt). Fidelity: real extracted code for formation slots, slotWorld, the
+pure collision core (separation/seek/fold/pressure), feature collision,
+disorder, poseFor and assignPhaseGroups; centre+slot steering is mirrored
+with every constant parsed from `src/movement.ts` at load time and its
+direction/sign lines pinned as static contracts, so a sign flip in the
+real steering fails the suite instead of diverging from the mirror. If
+the movement lane refactors those lines, update contract + mirror together.
+
+### Fast gate vs slow QA split
+- Fast (`npm run gate:fast`, every publish): both suites as registered in
+  `tests/index.mjs`. Idle-all-14-battles runs 4s per battle at dt=1/30.
+  Measured Dec 22: gate 172 tests/34s before, 197 tests (195 pass +
+  2 known-bug todo)/79s after; idle-all-14 is ~28s of the increase.
+- Slow (`BOE_SLOW_QA=1 node --test tests/movement-units.test.mjs`):
+  idle-all-14 at 20s per battle (~2min), ceilings not asserted (rates
+  printed for trend), plus Tier 1-3 browser QA above for anything visual.
+  Run slow before a release that touches movement/animation, and whenever
+  a ceiling below is tightened.
+
+### Thresholds: target vs current ceiling
+STRICT = correct today, tight bound in fast gate. CEILING = known-bad
+measured Dec 22 2026; fast gate asserts current + margin so it cannot
+silently worsen. A ceiling is a tripwire, not approval - fix the cause,
+then tighten the ceiling toward target in the same commit.
+
+| Check | Target (FAIL if missed, once fixed) | Current / ceiling in fast gate |
+|---|---|---|
+| Idle isolated unit, 10s, all formations | centre/man displacement, path, heading turn all < 0.01m/rad | STRICT, measured 0 |
+| Idle pair at dressed spacing, 10s | no shouldering, no jitter (< 0.01m) | STRICT, measured 0 |
+| Idle all 14 battles, deployed, no orders | centre displacement < 0.5m, man path p95 < 1m, heading turn p95 < 1rad over 20s | CEILING per battle in suite (4s): centre up to 28m, path95 up to 90m, turn95 up to 388rad. Cause: friendly shouldering (minD up to ~30m for wide lines deployed 12m apart in echelon) drags idle centres metres in seconds; stacked spawns jitter separation-vs-slot. AI orders mask it in real battles; idle deployment does not hold still. |
+| Coincident men in separation solver | displacement <= maxCorrection (0.6m foot) per call | KNOWN BUG, todo test: measured fling 3,399.5m in one call. Coincident branch sets dx=cos(a), d=1e-4, then ux=dx/d (~10,000x unit vector); budget caps moveB but ux*moveB is kilometres. Square/schiltron corner men spawn coincident, so corner men are flung at battle start and reeled back by slot catch-up. Movement/circles lane owns the fix; remove todo + characterization ceiling when fixed. |
+| slotWorld formation depth | rear rank (local +z) behind front rank, banner back slot behind unit | KNOWN BUG, todo test: local +z maps AHEAD toward the enemy (right file correct), contradicting the units.ts "local +z = rear" comment. Depth extends forward from centre; front-rank seek (s.z<.6) and banner-back assume opposite. |
+| Ordered move settle (60-80m, walk/run, foot/mounted) | arrives, centre within arrivalRadius+0.5m, men slot error p95 <= 0.4m, speedNow < 0.3 | STRICT, measured slotErr95 0.00 |
+| Ordered move path efficiency | centre path / straight <= 1.06 | STRICT, measured 0.96-0.97 (arrival radius stops short) |
+| Per-tick speed caps | centre <= def.speed x runMult x 1.12; man <= slot formula bound | STRICT |
+| Reverse move (dest behind) | total turn < 1.6pi rad, bearing flips <= 2, arrives < 40s | STRICT, measured 3.14rad / 0 flips |
+| Casualty slot reassignment | unique slots, front rank refilled, slot error p95 <= 0.45m, travel p95 <= width+6m, path crossings <= 2% | crossings CEILING 14% (measured 7-11%: centre-out greedy nearest-slot is not optimal matching); rest STRICT |
+| Passage of lines (friendly through friendly) | post-solve overlap < 0.12m, both arrive | STRICT, measured 0.005m |
+| Facing vs velocity (walk/run/charge/melee/rout, 6 era bands) | < 25deg after alignment transient; charge < 17deg; seek never steps inside body contact, settles on weapon ring +-0.25m | STRICT |
+| Unreachable dest behind building | no tunnel, no orbit (bearing flips <= 2), late path < 2m/10s pressed on face | STRICT, measured 0 flips, 0.00m |
+| Timestep invariance dt 1/30 vs 1/60 vs 1/120 | centre/men-centroid outcome delta < 2.5m, settle delta < 2s, facing delta < 0.2rad; melee man delta p95 < 1.2m | STRICT, measured <= 0.04m. Note speedNow lerp is per-tick, not dt-scaled: speedNow itself is not invariant, position is. Game substeps cap at 1/30 (main.ts), so 1/30 is the coarsest real dt. |
+| Determinism | same seed + unit ids = bit-identical outcome | STRICT |
+| Pose legality | every def x state/engaged/speed combo (4,212) in legal set; routing/engaged/moving/stationary rules; transitions only along allowed graph | STRICT |
+| Cycle frequencies | render cycleW == art POSE_FREQ per pose; charge == gallop freq; static poses have no cycle | STRICT |
+| Phase sign | bucket = floor(+battleTime*w/2pi*groups)%groups; group phase (bucket+g)/groups; march/rout hip legL=-s*A | STRICT contracts (sign flip = red) |
+| Foot sliding ratio (matched stride speed / ground speed) | 0.75-1.33 all gaits | run 1.00 STRICT in band (march pose tuned to run, the default gait); walk 1.95 CEILING 2.2, rout 2.06 CEILING 2.4. Cause: cycle frequency fixed per pose, not speed-scaled. |
+| Desync floor | no adjacent men share a phase group (>= quarter-cycle apart), each group > 12% | file neighbours STRICT 0 same; rank neighbours CEILING 12% same (measured 0-8%: slot dressing jitter makes slotX columns near-unique, defeating grid rank forbidding in assignPhaseGroups) |
+| Dead frozen | fall pose static, deadFacing captured once, deadT caps at 1, corpses excluded from solver/steering, body position bit-identical while unit moves | STRICT |
+| Pause/speed clock | paused = zero sim time + frozen phase bucket; speedMul scales sim+anim; substep <= 1/30 at speedMul 0.5-4; bucket never backward/skipped | STRICT |
+
+Red-green proof (Dec 22 2026, not committed): breaking idle steering
+(`m.x += dx/d*st` -> `-=`) and facing/phase signs (`slotWorld` rotation
+sign, render phaseBucket sign) each turn the suites red; restoring turns
+them green. Re-run this proof whenever the harness mirror or contracts
+change.

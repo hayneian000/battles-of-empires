@@ -175,3 +175,27 @@ export function shapedHeight(
   }
   return h;
 }
+
+// The full analytic (macro) ground height, exactly as groundH computed
+// it before the TerrainField bake (Lane A): profile branch when the
+// battle has a HEIGHT_PROFILES entry, else the caller's fallback
+// (ballistics.terrainHeight for custom/test), then terrain-kind shaping
+// and the unprofiled redoubt bump. This remains the authoring source
+// and transect-test target; the bake adds bounded micro-relief on top.
+export function macroHeight(
+  x: number, z: number,
+  opts: {
+    id: string; kind: string;
+    zones?: ShapeZone[]; river?: ShapeRiver[];
+    fallback?: (x: number, z: number) => number;
+  },
+): number {
+  const prof = HEIGHT_PROFILES[opts.id];
+  let h = prof ? profileHeight(x, z, prof) : (opts.fallback?.(x, z) ?? 0);
+  h = shapedHeight(x, z, h, opts.kind, opts.zones ?? [], opts.river);
+  if (opts.kind === 'redoubt' && !prof) {
+    const d = Math.hypot(x, z - 86);
+    h += 4.2 * Math.exp(-(d * d) / (2 * 46 * 46));
+  }
+  return h;
+}

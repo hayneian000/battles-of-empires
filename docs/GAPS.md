@@ -125,3 +125,11 @@ Firing footage 2 (Napoleon massed fire, ~/workspace/user/media_library/video/46/
 ripple volley down files, smoke wall builds/drifts, small blue selection
 discs, banner icons, red range lines. With rank-fire stretch: ripple
 timing, smoke bank density, musket crack layering by distance.
+
+## Terrain parity (Ian go Dec 22, spec empire-reference/TERRAIN_PARITY_SPEC.md)
+Core implemented this iteration: Lane A bake/API first alone, then B surface,
+C woods, D water/roads, E pathfinding parallel, F combat/AI, G QA A/B.
+Stretch RULED OUT next iteration (explicit): forest/building fire spread,
+building garrisoning, ice crack risk, demolition, seasonal leaf simulation,
+vault animations, dynamic tracks/trampling, weather gameplay beyond existing
+spotting table. Revisit only after core parity claim gates pass.
