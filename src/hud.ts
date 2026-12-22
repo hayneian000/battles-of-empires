@@ -270,7 +270,7 @@ export function updateSelPanel() {
       const b = panel.querySelector(`button[data-act="${act}"]`) as HTMLElement | null;
       if (b) { if (b.textContent !== label) b.textContent = label; b.classList.toggle('on', on); }
     };
-    setBtn('run', u.run ? 'Run: ON' : 'Run', u.run);
+    setBtn('run', u.run ? 'Run: ON (default)' : 'Run: OFF (walk)', u.run);
     if (w) setBtn('meleemode', u.meleeMode ? '\u2694 Melee' : '\u2694 Fire', u.meleeMode);
     setBtn('fire', u.fireAtWill ? 'Fire at will: ON' : 'Hold fire', u.fireAtWill);
     if (w) setBtn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF', u.autoRetreat);
@@ -288,7 +288,16 @@ export function updateSelPanel() {
   let btns = '';
   const btn = (id:string,label:string,tip:string,on=false,dis=false) =>
     `<button class="obtn ${on?'on':''}" data-act="${id}" data-tip="${tip}" ${dis?'disabled':''}>${label}</button>`;
-  btns += btn('run', u.run?'Run: ON':'Run', 'Run: 70% faster, tires men, shakes formation (R)', u.run);
+  // Numbers verified against movement.ts: run speed x1.95 foot / x1.62
+  // mounted (x1.5 on wall walks; guns capped at 1.5 m/s); fatigue per
+  // second running .8 foot / 1.05 mounted vs .16 walking (terrain scales
+  // it). Running has no formation-shake effect in code, so none is claimed.
+  const runTip = `Run is ON by default (R toggles walk). ${u.def.artillery
+    ? 'Guns are capped at 1.5 m/s, so run gains less; fatigue +0.8/s running vs +0.16/s walking'
+    : u.def.mounted
+    ? 'Mounted run is 62% faster than walk; fatigue +1.05/s running vs +0.16/s walking'
+    : 'Foot run is 95% faster than walk (50% on wall walks); fatigue +0.8/s running vs +0.16/s walking'}. Walk is deliberate and persists per unit until toggled back`;
+  btns += btn('run', u.run?'Run: ON (default)':'Run: OFF (walk)', runTip, u.run);
   btns += btn('halt', 'Halt', 'Halt and face the nearest enemy');
   if (w && !art) btns += btn('meleemode', u.meleeMode?'\u2694 Melee':'\u2694 Fire',
     'Melee mode (M): attack order closes to melee and auto-charges instead of stopping to fire. Fire mode: attack advances into range and shoots. Dragoons default to melee', u.meleeMode);
@@ -358,7 +367,9 @@ export function handleOrderButton(act: string) {
   if (act === 'deselect') { clearSelection(); return; }
   const list = G.selected.filter(u => isPlayer(u) || G.aiVsAi);
   if (!list.length) { toast('Select one of your units first.', 'bad'); return; }
-  if (act === 'run') { const v = !list[0].run; list.forEach(u => u.run = v); toast(v?'Running. Watch fatigue.':'Walking pace.'); }
+  if (act === 'run') { const v = !list[0].run; list.forEach(u => u.run = v);
+    toast(v ? 'Run restored (default). Watch fatigue.'
+            : 'Walking - deliberate pace. Persists per unit until you toggle run back on (R).'); }
   else if (act === 'halt') { list.forEach(haltUnit); toast('Halted.'); }
   else if (act === 'fire') {
     const v = !list[0].fireAtWill; list.forEach(u => u.fireAtWill = v);
@@ -415,6 +426,7 @@ export function handleOrderButton(act: string) {
   }
   else if (act === 'withdraw') {
     const wz = G.scenario.id==='calugareni' ? -158 : 158;
+    // Deliberate walk despite run being the default: good order, not a rout.
     for (const u of list) { orderMove(u, u.x*.6, wz, wz<0?0:Math.PI, 0, true); u.run = false; }
     toast('Withdrawing in good order. Keep the enemy off your backs.');
   }

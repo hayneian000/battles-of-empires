@@ -132,7 +132,13 @@ export function createUnits() {
                                spawn.side !== G.playerSide && !G.aiVsAi && G.difficulty==='easy' ? .9 : 1),
       fatigue: 0, state: 'steady', reload: 2 + G.rng()*4,
       ammo: def.missile ? Math.round(WEAPONS[def.missile].ammo * (traitMods(spawn.side).ammoMult || 1)) : def.artillery ? 40 : 0,
-      fireAtWill: true, run: false, meleeMode: spawn.def.startsWith('dragoon'), order: 'idle', target: null,
+      // Run is the player default (Ian): player units spawn running and
+      // walk only when deliberately toggled (hud 'run' act / R), persisting
+      // per unit across orders until toggled back. Enemy/AI units spawn
+      // walking as before; ai.ts sets u.run explicitly per plan, and
+      // AI-vs-AI is unchanged (both sides spawn run:false).
+      fireAtWill: true, run: !G.aiVsAi && spawn.side === G.playerSide,
+      meleeMode: spawn.def.startsWith('dragoon'), order: 'idle', target: null,
       plan: spawn.plan || 'advance', hidden: !!spawn.hidden, revealed: !spawn.hidden,
       tag: spawn.tag || '', recentCas: 0, casAcc: 0, aiTimer: G.rng()*1.2, chargeCd: 0,
       lastFiredAt: -99, speedNow: 0, kills: 0, casualties: 0, artilleryMode: 'round',

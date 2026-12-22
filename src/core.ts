@@ -65,6 +65,7 @@ export interface Soldier {
   unit: Unit; x: number; y: number; z: number; alive: boolean; deadT: number;
   phase: number; slotX: number; slotZ: number; flingX: number; flingY: number; flingZ: number;
   renderIdx: number; slotIdx: number;
+  deadFacing?: number; // frozen at death: bodies never rotate with the unit
 }
 
 export interface Gun { x: number; z: number; group: THREE.Group; recoil: number; barrel: THREE.Object3D | null }
