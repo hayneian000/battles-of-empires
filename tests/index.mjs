@@ -12,3 +12,4 @@ import './medieval.test.mjs';
 import './gestures.test.mjs';
 import './walls.test.mjs';
 import './flags.test.mjs';
+import './collision.test.mjs';

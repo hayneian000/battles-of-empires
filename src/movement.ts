@@ -165,7 +165,257 @@ export function resolveMountedCollision(m: {x:number;z:number}, facing: number,
   lastResolved.set(m, { x: m.x, z: m.z });
 }
 
-export function soldierRadius(u: Unit): number { return u.def.mounted ? .82 : .38; }
+// ---- melee collision framework ----
+// Individual bodies, not unit rectangles: every alive man (and riderless
+// horse) is a disc with a radius and an inverse mass. Contact men seek a
+// ring at weapon-reach spacing around their nearest enemy; a multi-
+// iteration positional solver then removes interpenetration, propagating
+// push through the blob so lines bulge, deep formations shove shallow
+// ones, cavalry stalls in depth and wraps around flanks, and a surrounded
+// unit is engaged on every side instead of stalling against one centre.
+//
+// Decisions, tested in tests/collision.test.mjs:
+// - Dead bodies are NOT obstacles. Corpses lie flat; men step over them.
+//   Solid corpses would wall off every melee with its own dead and stall
+//   pathing absurdly. The solver skips kind:'corpse' outright.
+// - Riderless horses ARE soft bodies (r=.70, high inverse mass): they
+//   step aside when pushed, so they read as animals in the way without
+//   blocking a charge or a rout like a wall.
+// - No enemy unit-centre repulsion (the old flat 7.5m): it forbade wrap
+//   and surround and bounced charges off an invisible circle. Stall is
+//   physical now - aggregate solver pressure opposing the unit's facing
+//   drags its speed (pressureSpeedFactor), so depth/brace stall a charge
+//   and a thin line lets it burst through.
+//
+// The block between the PURE markers has no imports and no game state so
+// tests/collision.test.mjs can extract, transpile and simulate it
+// directly (same reason ballistics.ts / walls.ts are pure; co-located
+// here because movement/collision owns this one file).
+
+// === PURE COLLISION CORE BEGIN ===
+export interface CollisionBody {
+  x: number; z: number; y?: number;
+  r: number; invMass: number;
+  side: string; kind: 'man' | 'horse' | 'corpse';
+  weapon?: string; mounted?: boolean;
+  idx: number;
+  corrX: number; corrZ: number; // solver correction accumulated this call
+  maxCorrection?: number;       // per-call correction budget (m)
+  spread?: number;              // -1..1 tangential bias when seeking contact
+  contact?: boolean;            // enemy within weapon reach (set by caller scan)
+}
+
+/** Foot disc radius. Diameter .68 < shieldwall file spacing .72 and line
+ *  spacing .82 (units.ts), so a dressed formation is not born overlapping
+ *  (the old .38 made every shieldwall man interpenetrate his neighbours). */
+export const FOOT_RADIUS = .34;
+/** Horse disc radius. Diameter 1.60 < mounted file spacing 1.7. */
+export const MOUNTED_RADIUS = .80;
+/** Riderless horse: smaller, and yields readily (see invMassFor). */
+export const RIDERLESS_HORSE_RADIUS = .70;
+
+/** Centre-to-centre fighting spacing a weapon wants, metres. Spear/pike
+ *  holds men off, gladius/short sword works chest-to-chest, lance longest
+ *  of all (but only until the charge stalls and swords come out - combat
+ *  owner's call; spacing follows the weapon it reports). */
+export function weaponReach(weapon: string | undefined, mounted = false): number {
+  switch (weapon) {
+    case 'lance': return 2.05;
+    case 'spear': return 1.55;
+    case 'falx': case 'axe': return 1.28;
+    case 'musket': case 'rifle': case 'handgun': return 1.32; // bayonet fencing
+    case 'sword': return mounted ? 1.5 : .98;
+    case 'club': return .92;
+    case 'bow': case 'crossbow': return .9; // caught in melee, no reach weapon
+    default: return 1.0;
+  }
+}
+
+/** Desired centre spacing for a fighting pair: weighted toward the longer
+ *  weapon (the spearman mostly keeps his distance, the swordsman still
+ *  closes part of it), never inside body contact. */
+export function contactDistance(a: CollisionBody, b: CollisionBody): number {
+  const ra = weaponReach(a.weapon, a.mounted), rb = weaponReach(b.weapon, b.mounted);
+  const reach = .65 * Math.max(ra, rb) + .35 * Math.min(ra, rb);
+  return Math.max(a.r + b.r + .04, reach);
+}
+
+/** Inverse mass = how easily a body is shoved. A horse at speed ploughs;
+ *  braced shieldwall/square/schiltron foot barely gives; routing men are
+ *  bowled over; a riderless horse steps aside. */
+export function invMassFor(o: {
+  kind?: string; mounted?: boolean; formation?: string;
+  routing?: boolean; speedNow?: number;
+}): number {
+  if (o.kind === 'horse') return 2.6;
+  if (o.kind === 'corpse') return 0;
+  if (o.mounted) {
+    const momentum = Math.max(1, (o.speedNow ?? 0) / 3.1); // charge ploughs
+    return .2 / momentum;
+  }
+  let im = 1;
+  const f = o.formation;
+  if (f === 'shieldwall' || f === 'square' || f === 'schiltron' || f === 'testudo') im = .42;
+  else if (f === 'column') im = .8;
+  else if (f === 'loose') im = 1.2;
+  if (o.routing) im = 1.5;
+  return im;
+}
+
+export interface OverlapStats {
+  men: number; pairs: number; severe: number;
+  maxOverlap: number; interpenetrating: number; pctInterpenetrating: number;
+}
+
+/** Measurable interpenetration: pairs closer than body contact, severe =
+ *  centres inside half the contact distance, % of men overlapped by >2cm. */
+export function overlapStats(bodies: CollisionBody[]): OverlapStats {
+  const live = bodies.filter(b => b.kind !== 'corpse');
+  const cell = 2.6, grid = new Map<number, CollisionBody[]>();
+  for (const b of live) {
+    const k = (Math.floor(b.x / cell) + 200) * 1000 + (Math.floor(b.z / cell) + 200);
+    const arr = grid.get(k); if (arr) arr.push(b); else grid.set(k, [b]);
+  }
+  let pairs = 0, severe = 0, maxOverlap = 0;
+  const bad = new Set<number>();
+  for (const b of live) {
+    const cx = Math.floor(b.x / cell), cz = Math.floor(b.z / cell);
+    for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gz = cz - 1; gz <= cz + 1; gz++) {
+      const arr = grid.get((gx + 200) * 1000 + (gz + 200)); if (!arr) continue;
+      for (const n of arr) {
+        if (n.idx <= b.idx) continue;
+        if (Math.abs((b.y ?? 0) - (n.y ?? 0)) > 2.5) continue; // wall walk vs ground
+        const d = Math.hypot(n.x - b.x, n.z - b.z), rr = b.r + n.r;
+        if (d >= rr) continue;
+        pairs++; maxOverlap = Math.max(maxOverlap, rr - d);
+        if (d < rr * .5) severe++;
+        if (rr - d > .02) { bad.add(b.idx); bad.add(n.idx); }
+      }
+    }
+  }
+  const men = live.filter(b => b.kind === 'man').length;
+  return { men, pairs, severe, maxOverlap,
+    interpenetrating: bad.size,
+    pctInterpenetrating: men ? bad.size / men * 100 : 0 };
+}
+
+/** Positional separation solver (Gauss-Seidel projection, spatial hash).
+ *  Iterations are the push-propagation mechanism: a shove at the contact
+ *  line travels rank to rank within one call, so the blob bulges instead
+ *  of the front rank absorbing everything and interpenetrating. Each
+ *  body has a per-call correction budget so nothing teleports; a body
+ *  that exhausts its budget hands its share to the other body. Coincident
+ *  men (the old solver skipped d~0 forever - a permanent stall) split
+ *  along a deterministic direction. Corpses never participate. */
+export function solveSeparation(bodies: CollisionBody[],
+  opts: { iterations?: number; maxCorrection?: number } = {}): OverlapStats {
+  const iterations = opts.iterations ?? 4;
+  const live = bodies.filter(b => b.kind !== 'corpse');
+  for (const b of live) { b.corrX = 0; b.corrZ = 0; }
+  const cell = 2.6;
+  for (let it = 0; it < iterations; it++) {
+    const grid = new Map<number, CollisionBody[]>();
+    for (const b of live) {
+      const k = (Math.floor(b.x / cell) + 200) * 1000 + (Math.floor(b.z / cell) + 200);
+      const arr = grid.get(k); if (arr) arr.push(b); else grid.set(k, [b]);
+    }
+    let any = false;
+    for (const b of live) {
+      const cx = Math.floor(b.x / cell), cz = Math.floor(b.z / cell);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gz = cz - 1; gz <= cz + 1; gz++) {
+        const arr = grid.get((gx + 200) * 1000 + (gz + 200)); if (!arr) continue;
+        for (const n of arr) {
+          if (n.idx <= b.idx) continue;
+          if (Math.abs((b.y ?? 0) - (n.y ?? 0)) > 2.5) continue;
+          let dx = n.x - b.x, dz = n.z - b.z;
+          const rr = b.r + n.r;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= (rr - .002) * (rr - .002)) continue;
+          let d = Math.sqrt(d2);
+          if (d < 1e-4) { // coincident: deterministic split, never stall
+            const a = ((b.idx * 73856093) ^ (n.idx * 19349663)) % 628 / 100;
+            dx = Math.cos(a); dz = Math.sin(a); d = 1e-4;
+          }
+          const overlap = rr - Math.max(d, 0);
+          const ux = dx / (d || 1), uz = dz / (d || 1);
+          const wSum = b.invMass + n.invMass;
+          if (wSum <= 0) continue;
+          let moveB = overlap * b.invMass / wSum;
+          let moveN = overlap * n.invMass / wSum;
+          // per-call budgets: exhausted body hands its share across
+          const budgetB = (b.maxCorrection ?? opts.maxCorrection ?? .6) - Math.sqrt(b.corrX * b.corrX + b.corrZ * b.corrZ);
+          const budgetN = (n.maxCorrection ?? opts.maxCorrection ?? .6) - Math.sqrt(n.corrX * n.corrX + n.corrZ * n.corrZ);
+          if (moveB > budgetB) { moveN += moveB - Math.max(0, budgetB); moveB = Math.max(0, budgetB); }
+          if (moveN > budgetN) { moveB += moveN - Math.max(0, budgetN); moveN = Math.max(0, budgetN); }
+          moveB = Math.min(moveB, Math.max(0, budgetB));
+          moveN = Math.min(moveN, Math.max(0, budgetN));
+          if (moveB <= 0 && moveN <= 0) continue;
+          any = true;
+          b.x -= ux * moveB; b.z -= uz * moveB; b.corrX -= ux * moveB; b.corrZ -= uz * moveB;
+          n.x += ux * moveN; n.z += uz * moveN; n.corrX += ux * moveN; n.corrZ += uz * moveN;
+        }
+      }
+    }
+    if (!any) break;
+  }
+  return overlapStats(bodies);
+}
+
+/** One step of contact seeking: move to the weapon-reach ring around the
+ *  nearest enemy, arriving gently (no overshoot into interpenetration),
+ *  backing out if crushed inside it, with a small tangential drift so
+ *  several attackers spread around a defender instead of stacking on one
+ *  point. Routing enemies are closed on tighter (cut down from behind). */
+export function seekContactStep(man: CollisionBody, enemy: CollisionBody,
+  dt: number, maxSpeed: number, enemyRouting = false,
+  ally?: CollisionBody): { x: number; z: number; dist: number; desired: number } {
+  const dx = enemy.x - man.x, dz = enemy.z - man.z;
+  const dist = Math.hypot(dx, dz) || 1e-4;
+  const desired = contactDistance(man, enemy) * (enemyRouting ? .82 : 1);
+  const ux = dx / dist, uz = dz / dist;
+  const gap = dist - desired;
+  let step: number;
+  if (gap > 0) {
+    step = Math.min(gap, maxSpeed * dt * Math.max(enemyRouting ? .55 : .16, Math.min(1, gap / 1.1)));
+    // Never seek-step inside body contact: between 10Hz separation solves
+    // a fast seeker (and his target closing too) could transiently
+    // interpenetrate by ~20cm. The ring is the floor, bodies are the wall.
+    step = Math.min(step, Math.max(0, dist - (man.r + enemy.r + .03)));
+  } else step = Math.max(gap, -maxSpeed * .55 * dt); // crushed: give ground slowly, solver does the rest
+  let x = man.x + ux * step, z = man.z + uz * step;
+  if (Math.abs(gap) < 1.6 && man.spread) {
+    const tang = man.spread * .15 * dt * Math.max(0, 1 - Math.abs(gap) / 1.6);
+    x += -uz * tang; z += ux * tang;
+  }
+  // Two seekers converging on one enemy must not step through each other
+  // between solves (the worst transient overlap was own-side, .20m).
+  if (ally) {
+    // Cap the step so it does not worsen ally overlap (already-compressed
+    // men may still creep apart / along), never a hard freeze.
+    const rr = man.r + ally.r;
+    const d0 = Math.hypot(ally.x - man.x, ally.z - man.z);
+    const floor = Math.min(rr, d0) - .005;
+    let scale = 1;
+    while (scale > .25 && Math.hypot(ally.x - (man.x + (x - man.x) * scale),
+        ally.z - (man.z + (z - man.z) * scale)) < floor) scale -= .25;
+    x = man.x + (x - man.x) * scale; z = man.z + (z - man.z) * scale;
+  }
+  return { x, z, dist, desired };
+}
+
+/** Charge/advance drag from aggregate contact pressure: oppVel is the
+ *  mean solver correction opposing the unit's facing, m/s. A thin line
+ *  barely registers; a deep braced block pushes back as fast as the
+ *  charge advances and the unit stalls physically, then wraps. */
+export function pressureSpeedFactor(oppVel: number, speed: number): number {
+  if (oppVel <= 0) return 1;
+  return Math.max(.12, Math.min(1, 1 - oppVel / Math.max(1.2, speed * 1.15)));
+}
+// === PURE COLLISION CORE END ===
+
+export function soldierRadius(u: Unit): number {
+  return u.def.mounted ? MOUNTED_RADIUS : FOOT_RADIUS;
+}
 
 // ---- wall walk: keep on-wall soldiers on the slab (scene.ts WALK_*) ----
 // A man on the walk is INSIDE the wall/gate feature rect by design, so
@@ -194,84 +444,156 @@ function clampToWalk(fr: WallWalkFrame, m: {x:number;z:number}) {
   if (c !== o) { m.x += fr.outX * (c - o); m.z += fr.outZ * (c - o); }
 }
 
+// ---- contact cache / pressure (combat contract) ----
+// Refreshed by applySeparation (10Hz). Combat owner: use unitContactInfo
+// instead of centre-distance contact + min(men,34) grind cap - contactMen
+// is who is actually within weapon reach, so a surrounded unit takes
+// losses from every side within seconds and rear ranks only count as
+// they feed in. pressure is aggregate push opposing the unit's facing.
+export interface UnitContactInfo {
+  contactMen: number; pressure: number;
+  centroidX: number; centroidZ: number; // where the fighting is (flank read)
+}
+const contactInfoState = new WeakMap<Unit, UnitContactInfo>();
+export function unitContactInfo(u: Unit): UnitContactInfo {
+  return contactInfoState.get(u) || { contactMen: 0, pressure: 0, centroidX: u.x, centroidZ: u.z };
+}
+const nearestEnemyState = new WeakMap<Soldier, { enemy: Soldier; dist: number }>();
+const nearestAllyState = new WeakMap<Soldier, Soldier>();
+let lastStats: OverlapStats = { men: 0, pairs: 0, severe: 0, maxOverlap: 0, interpenetrating: 0, pctInterpenetrating: 0 };
+/** Latest measurable interpenetration (debug/QA contract). */
+export function lastCollisionStats(): OverlapStats { return lastStats; }
+
+interface BodyRef { body: CollisionBody; man?: Soldier; horse?: RiderlessHorse; unit: Unit }
+
 export function applySeparation(dt: number) {
-  // spatial hash, cell 2.4m
-  const cell = 2.4;
-  const grid = new Map<number, Soldier[]>();
-  const all: Soldier[] = [];
+  // Build one body per alive man plus riderless horses. Dead men are not
+  // bodies at all (decision above: corpses are stepped over, never move).
+  const refs: BodyRef[] = [];
+  const bodies: CollisionBody[] = [];
+  let idx = 0;
   for (const u of G.units) {
-    if (u.state==='destroyed' || u.state==='escaped') continue;
+    if (u.state === 'destroyed' || u.state === 'escaped') continue;
     for (const m of u.men) {
       if (!m.alive) continue;
-      all.push(m);
-      const k = (Math.floor(m.x/cell)+200) * 1000 + (Math.floor(m.z/cell)+200);
-      const arr = grid.get(k); if (arr) arr.push(m); else grid.set(k, [m]);
+      const body: CollisionBody = {
+        x: m.x, z: m.z, y: m.y, r: soldierRadius(u),
+        invMass: invMassFor({ mounted: u.def.mounted, formation: u.formation,
+          routing: u.state === 'routing', speedNow: u.speedNow }),
+        side: u.side, kind: 'man', weapon: u.def.weapon, mounted: !!u.def.mounted,
+        idx: idx++, corrX: 0, corrZ: 0,
+        maxCorrection: u.def.mounted ? .85 : .6,
+        spread: (hash01(m.phase * 53.7 + u.id * 3.1) - .5) * 2,
+      };
+      bodies.push(body); refs.push({ body, man: m, unit: u });
     }
-  }
-  const push = new Map<Soldier, {x:number;z:number}>();
-  for (const m of all) {
-    const cx = Math.floor(m.x/cell), cz = Math.floor(m.z/cell);
-    const r1 = soldierRadius(m.unit);
-    for (let gx = cx-1; gx <= cx+1; gx++) for (let gz = cz-1; gz <= cz+1; gz++) {
-      const arr = grid.get((gx+200)*1000+(gz+200)); if (!arr) continue;
-      for (const n of arr) {
-        if (n === m || n.renderIdx <= m.renderIdx) continue;
-        const dx = n.x-m.x, dz = n.z-m.z;
-        const rr = r1 + soldierRadius(n.unit);
-        const d2 = dx*dx+dz*dz;
-        if (d2 >= rr*rr || d2 < 0.000001) continue;
-        const d = Math.sqrt(d2), overlap = (rr-d) * .5;
-        const ux = dx/d, uz = dz/d;
-        const pm = push.get(m) || {x:0,z:0}; pm.x -= ux*overlap; pm.z -= uz*overlap; push.set(m, pm);
-        const pn = push.get(n) || {x:0,z:0}; pn.x += ux*overlap; pn.z += uz*overlap; push.set(n, pn);
+    if (u.def.mounted && !u.dismounted) {
+      for (const m of u.men) {
+        const h = riderlessHorse(m);
+        if (!h) continue;
+        const body: CollisionBody = {
+          x: h.x, z: h.z, y: groundH(h.x, h.z), r: RIDERLESS_HORSE_RADIUS,
+          invMass: invMassFor({ kind: 'horse' }), side: u.side, kind: 'horse',
+          mounted: true, idx: idx++, corrX: 0, corrZ: 0, maxCorrection: .5,
+        };
+        bodies.push(body); refs.push({ body, horse: h, unit: u });
       }
     }
   }
-  const maxPush = 2.6 * dt + .06;
-  for (const [m, p] of push) {
-    const len = Math.hypot(p.x, p.z);
-    const scale = len > maxPush ? maxPush/len : 1;
-    m.x += p.x*scale; m.z += p.z*scale;
-    if (onWalk(m.unit)) {
-      // on the slab: no feature ejection, separation may not shove a man
-      // off the edge, and feet stay at walk height (was groundH: detached
-      // shadow / sunk feet whenever separation touched a wall man)
-      const fr = wallWalkFrame(m.unit);
-      if (fr) clampToWalk(fr, m);
-      m.y = groundH(m.x, m.z) + WALL_H * m.unit.wallBlend;
-    } else {
-      if (m.unit.def.mounted) resolveMountedCollision(m, m.unit.facing);
-      else resolveFeatureCollision(m, soldierRadius(m.unit));
-      m.y = groundH(m.x, m.z);
+  // Nearest-enemy + contact scan (hash cell 2.6, 5x5 cells covers the
+  // 6.5m mounted seek radius). Feeds contact seeking in updateUnitMovement
+  // and the combat contract counts.
+  const cell = 2.6, grid = new Map<number, BodyRef[]>();
+  for (const ref of refs) {
+    const k = (Math.floor(ref.body.x / cell) + 200) * 1000 + (Math.floor(ref.body.z / cell) + 200);
+    const arr = grid.get(k); if (arr) arr.push(ref); else grid.set(k, [ref]);
+  }
+  const perUnit = new Map<Unit, { contact: number; cx: number; cz: number; opp: number; men: number }>();
+  for (const u of G.units) perUnit.set(u, { contact: 0, cx: 0, cz: 0, opp: 0, men: 0 });
+  for (const ref of refs) {
+    if (!ref.man) continue;
+    const agg = perUnit.get(ref.unit)!; agg.men++;
+    const cx = Math.floor(ref.body.x / cell), cz = Math.floor(ref.body.z / cell);
+    let best: Soldier | null = null, bestD = 7;
+    let bestAlly: Soldier | null = null, bestAllyD = 2.2;
+    let inContact = false;
+    for (let gx = cx - 2; gx <= cx + 2; gx++) for (let gz = cz - 2; gz <= cz + 2; gz++) {
+      const arr = grid.get((gx + 200) * 1000 + (gz + 200)); if (!arr) continue;
+      for (const other of arr) {
+        if (!other.man || other.man === ref.man) continue;
+        if (Math.abs((ref.body.y ?? 0) - (other.body.y ?? 0)) > 2.5) continue;
+        const d = Math.hypot(other.body.x - ref.body.x, other.body.z - ref.body.z);
+        if (other.unit.side === ref.unit.side) {
+          if (d < bestAllyD) { bestAllyD = d; bestAlly = other.man; }
+          continue;
+        }
+        if (d < bestD) { bestD = d; best = other.man; }
+        if (!inContact && d < contactDistance(ref.body, other.body) + .35) inContact = true;
+      }
+    }
+    if (best) nearestEnemyState.set(ref.man, { enemy: best, dist: bestD });
+    else nearestEnemyState.delete(ref.man);
+    if (bestAlly) nearestAllyState.set(ref.man, bestAlly);
+    else nearestAllyState.delete(ref.man);
+    ref.body.contact = inContact;
+    if (inContact) { agg.contact++; agg.cx += ref.body.x; agg.cz += ref.body.z; }
+  }
+  lastStats = solveSeparation(bodies, { iterations: 6 });
+  // Copy corrections back, respecting walls / walk slab / features.
+  for (const ref of refs) {
+    const { body } = ref;
+    const moved = Math.hypot(body.corrX, body.corrZ);
+    const agg = perUnit.get(ref.unit)!;
+    if (ref.man) {
+      const fx = Math.sin(ref.unit.facing), fz = -Math.cos(ref.unit.facing);
+      agg.opp += Math.max(0, -(body.corrX * fx + body.corrZ * fz));
+      if (moved < .001) continue;
+      const m = ref.man;
+      m.x = body.x; m.z = body.z;
+      if (onWalk(ref.unit)) {
+        const fr = wallWalkFrame(ref.unit);
+        if (fr) clampToWalk(fr, m);
+        m.y = groundH(m.x, m.z) + WALL_H * ref.unit.wallBlend;
+      } else {
+        if (ref.unit.def.mounted) resolveMountedCollision(m, ref.unit.facing);
+        else resolveFeatureCollision(m, soldierRadius(ref.unit));
+        m.y = groundH(m.x, m.z);
+      }
+    } else if (ref.horse && moved >= .001) {
+      ref.horse.x = body.x; ref.horse.z = body.z;
+      resolveFeatureCollision(ref.horse, RIDERLESS_HORSE_RADIUS);
     }
   }
-  // unit footprint avoidance: formations shoulder each other aside instead
-  // of passing through; enemy contact stops at melee distance.
-  for (let i = 0; i < G.units.length; i++) for (let j = i+1; j < G.units.length; j++) {
+  for (const [u, agg] of perUnit) {
+    contactInfoState.set(u, {
+      contactMen: agg.contact,
+      pressure: agg.men && dt > 0 ? agg.opp / agg.men / dt : 0,
+      centroidX: agg.contact ? agg.cx / agg.contact : u.x,
+      centroidZ: agg.contact ? agg.cz / agg.contact : u.z,
+    });
+  }
+  // Friendly unit footprint avoidance only: formations shoulder each other
+  // aside instead of passing through. Enemy centres are NOT repelled -
+  // that flat 7.5m circle forbade wrap/surround and bounced charges;
+  // individual bodies + pressure drag stall/wrap physically now.
+  for (let i = 0; i < G.units.length; i++) for (let j = i + 1; j < G.units.length; j++) {
     const a = G.units[i], b = G.units[j];
+    if (a.side !== b.side) continue;
     if (a.state==='destroyed'||b.state==='destroyed'||a.state==='escaped'||b.state==='escaped') continue;
     if (!aliveMen(a) || !aliveMen(b)) continue;
     const dx = b.x-a.x, dz = b.z-a.z;
     const d = Math.hypot(dx,dz);
-    const friendly = a.side === b.side;
-    const minD = friendly
-      ? Math.max(9, (unitWidth(a)+unitWidth(b))*.30)
-      : 7.5;
+    const minD = Math.max(9, (unitWidth(a)+unitWidth(b))*.30);
     if (d < minD && d > .01) {
       const pushAmt = Math.min((minD-d)*.5, 3.2*dt + .05);
       const ux = dx/d, uz = dz/d;
       const aFree = a.state!=='routing', bFree = b.state!=='routing';
-      if (friendly) {
-        // passage of lines: shoulder laterally past each other (opposite
-        // offsets) instead of deadlocking head-on; slight slowdown via
-        // separation while files interleave
-        const px = -uz, pz = ux;
-        if (aFree) { a.x += px*pushAmt*1.15 - ux*pushAmt*.25; a.z += pz*pushAmt*1.15 - uz*pushAmt*.25; }
-        if (bFree) { b.x -= px*pushAmt*1.15 + ux*pushAmt*.25; b.z -= pz*pushAmt*1.15 + uz*pushAmt*.25; }
-      } else {
-        if (aFree) { a.x -= ux*pushAmt; a.z -= uz*pushAmt; }
-        if (bFree) { b.x += ux*pushAmt; b.z += uz*pushAmt; }
-      }
+      // passage of lines: shoulder laterally past each other (opposite
+      // offsets) instead of deadlocking head-on; slight slowdown via
+      // separation while files interleave
+      const px = -uz, pz = ux;
+      if (aFree) { a.x += px*pushAmt*1.15 - ux*pushAmt*.25; a.z += pz*pushAmt*1.15 - uz*pushAmt*.25; }
+      if (bFree) { b.x -= px*pushAmt*1.15 + ux*pushAmt*.25; b.z -= pz*pushAmt*1.15 + uz*pushAmt*.25; }
     }
   }
   // gates can be forced by infantry at close quarters
@@ -520,6 +842,15 @@ export function updateUnitMovement(u: Unit, dt: number) {
     if (u.dismounted) speed = Math.min(speed, 1.9);
     speed *= clamp(1 - u.fatigue*.0035, .62, 1);
     if (!aligned) speed *= .3;
+    // Physical stall: aggregate solver pressure opposing the facing drags
+    // the centre. Deep/braced blocks stall a charge; thin lines barely
+    // register and are burst through. No invisible centre repulsion.
+    if (u.state !== 'routing') speed *= pressureSpeedFactor(unitContactInfo(u).pressure, speed);
+    // Engaged cavalry grinds/wraps at a trot: without this the centre
+    // re-accelerates to a gallop after combat's impact speed cut and
+    // snowploughs. Burst-through still reads via front horses already
+    // past the rear rank when contact registers.
+    if (u.engaged && u.def.mounted) speed = Math.min(speed, 3.0);
     const d = Math.hypot(tx-u.x, tz-u.z);
     const step = Math.min(d, speed*dt);
     if (d > .01) {
@@ -592,9 +923,52 @@ export function updateUnitMovement(u: Unit, dt: number) {
   const disorder = updateDisorder(u, dt);
   const routing = u.state === 'routing';
   const halfWidth = unitWidth(u) / 2 + 1;
-  aliveMenList.forEach((m) => {
+  for (const m of aliveMenList) {
     const s = slots[m.slotIdx] || slots[0] || {x:0,z:0};
     m.slotX = s.x; m.slotZ = s.z;
+    // Contact seeking: a man with an enemy inside seek radius fights that
+    // man, not his slot - he steps to weapon-reach spacing and spreads
+    // around him. This is what wraps flanks, engages a surrounded unit
+    // on every side, and stops the blob interpenetrating: only front
+    // ranks seek at range (every man seeking piles the rear ranks into
+    // the front and compresses the blob), any man fights an enemy right
+    // on him (surrounded rear ranks), rear men keep their slots and feed
+    // in as the front falls. Charging cavalry (speedNow > 3.1) does not
+    // seek: it ploughs
+    // through on momentum until pressure stalls it, then seeks/wraps.
+    const near = nearestEnemyState.get(m);
+    const canSeek = !routing && !walkFr && !u.def.artillery && near && near.enemy.alive &&
+      (u.engaged || u.order === 'melee' ||
+        (u.order === 'attack' && !u.def.missile)) &&
+      !(u.def.mounted && u.speedNow > 3.1);
+    if (canSeek && near.dist < (u.def.mounted ? 6.5 : 4.6) &&
+        (s.z < 1.8 || near.dist < 2.3)) {
+      const e = near.enemy;
+      const manBody: CollisionBody = { x: m.x, z: m.z, y: m.y, r: soldierRadius(u),
+        invMass: 1, side: u.side, kind: 'man', weapon: u.def.weapon,
+        mounted: !!u.def.mounted, idx: m.renderIdx, corrX: 0, corrZ: 0,
+        spread: (hash01(m.phase * 53.7 + u.id * 3.1) - .5) * 2 };
+      const foeBody: CollisionBody = { x: e.x, z: e.z, y: e.y,
+        r: soldierRadius(e.unit), invMass: 1, side: e.unit.side, kind: 'man',
+        weapon: e.unit.def.weapon, mounted: !!e.unit.def.mounted,
+        idx: e.renderIdx, corrX: 0, corrZ: 0 };
+      const foeRouting = e.unit.state === 'routing';
+      const seekSpeed = (u.def.mounted ? 3.1 : Math.max(1.7, u.def.speed * 1.6)) *
+        (foeRouting ? 1.55 : 1);
+      const allyMan = nearestAllyState.get(m);
+      const allyBody: CollisionBody | undefined = allyMan && allyMan.alive
+        ? { x: allyMan.x, z: allyMan.z, y: allyMan.y, r: soldierRadius(allyMan.unit),
+            invMass: 1, side: u.side, kind: 'man', idx: allyMan.renderIdx, corrX: 0, corrZ: 0 }
+        : undefined;
+      const stepped = seekContactStep(manBody, foeBody, dt, seekSpeed, foeRouting, allyBody);
+      m.x = stepped.x; m.z = stepped.z;
+      if (nearBlocking || nearTrees) {
+        if (u.def.mounted) resolveMountedCollision(m, u.facing, nearBlocking, nearTrees);
+        else resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
+      }
+      m.y = groundH(m.x, m.z) + WALL_H * u.wallBlend;
+      continue;
+    }
     let lx = s.x, lz = s.z;
     let speedFactor = 1;
     if (disorder > .01) {
@@ -604,7 +978,11 @@ export function updateUnitMovement(u: Unit, dt: number) {
       const h2 = hash01(m.phase * 311.7 + u.id * 29.1);
       const h3 = hash01(m.phase * 74.7 + u.id * 7.7);
       const ang = h1 * Math.PI * 2 + G.battleTime * (h3 - .5) * .12 * disorder;
-      const mag = disorder * (u.def.mounted ? 3.8 : 2.0) * (routing ? 1.8 : 1) * (.25 + .75 * h2);
+      // Engaged scatter is halved: contact men seek the ring above, and
+      // rear men milling at full scatter was a main interpenetration
+      // driver in the blob. Rout/aftermath keep the full dissolution.
+      const mag = disorder * (u.def.mounted ? 3.8 : 2.0) * (routing ? 1.8 : 1) *
+        (u.engaged && !routing ? .45 : 1) * (.25 + .75 * h2);
       lx += Math.cos(ang) * mag;
       lz += Math.sin(ang) * mag;
       if (routing) {
@@ -630,7 +1008,11 @@ export function updateUnitMovement(u: Unit, dt: number) {
       w.x += walkFr.outX * (c - o); w.z += walkFr.outZ * (c - o);
     }
     const dx = w.x-m.x, dz = w.z-m.z, d = Math.hypot(dx,dz);
-    const maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt * speedFactor;
+    let maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt * speedFactor;
+    // Near the enemy, slot catch-up is damped: rear men rushing their
+    // slots between 10Hz separation solves was the main transient
+    // interpenetration at the clash.
+    if (near && near.dist < 3.5 && !routing) maxStep = Math.min(maxStep * .5, 1.05 * dt);
     if (d > .03) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
     if (walkFr) clampToWalk(walkFr, m); // never end a tick hanging off the slab
     else if (nearBlocking || nearTrees) {
@@ -638,7 +1020,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
       else resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
     }
     m.y = groundH(m.x, m.z) + WALL_H * u.wallBlend;
-  });
+  }
   // guns follow battery slots
   if (u.def.artillery) {
     const art = ARTILLERY[u.def.artillery];

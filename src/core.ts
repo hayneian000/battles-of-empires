@@ -66,6 +66,9 @@ export interface Soldier {
   phase: number; slotX: number; slotZ: number; flingX: number; flingY: number; flingZ: number;
   renderIdx: number; slotIdx: number;
   deadFacing?: number; // frozen at death: bodies never rotate with the unit
+  facing?: number; // per-man facing in contact (combat/movement set, render reads); undefined = unit facing
+  poseT?: number; // per-man animation state timer (attack/block/hit/knockdown cycles)
+  pose?: string; // per-man pose variant key set by combat
 }
 
 export interface Gun { x: number; z: number; group: THREE.Group; recoil: number; barrel: THREE.Object3D | null }

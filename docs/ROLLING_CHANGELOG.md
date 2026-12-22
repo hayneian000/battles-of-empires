@@ -57,3 +57,14 @@ Crecy/Bannockburn height profiles. 79/79 tests, numeric height proof.
 Owed: Bannockburn river/axis + Crecy guns (medieval.ts owner), balance lane
 for added contingents, screenshot sweep. Melee collision/hand-to-hand is
 top priority lane in flight.
+
+## Dec 22, 2026 - melee collision framework (Ian top priority)
+Individual bodies (foot r=.34, mounted .80, inverse mass), 6-iteration
+projection solver 10Hz, weapon-reach contact ring (lance 2.05 spear 1.55
+sword .98), push propagation/bulge, charge stall/wrap physical, corpses
+stepped over never move, riderless horses soft bodies. Blob 60v60 max
+overlap 0.003m 0% interpenetrating (was 0.281m/78%); surrounded 37/40 in
+contact all quadrants; thin line penetrated, 6-rank shieldwall stalls.
+90/90 tests. Contract: unitContactInfo for combat grind, per-man
+facing/pose fields. Owed: browser eyeball + proof clips, combat contact
+ranks/animation wiring.
