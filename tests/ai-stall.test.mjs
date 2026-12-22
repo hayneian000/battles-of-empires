@@ -99,7 +99,10 @@ test('startBattle resets per-battle state and reseeds after visual setup', () =>
   const attach = battleSrc.indexOf('attachUnitVisuals(G.worldGroup)');
   const reseed = battleSrc.indexOf('G.rng = mulberry32(seedValue ^ 0x9e3779b9)');
   assert.ok(attach > 0 && reseed > attach, 'reseed after visual setup');
-  assert.match(battleSrc, /G\.lastT = performance\.now\(\)/);
+  // lastT=0: first frame dt caps at 0.1s. performance.now() here can
+  // postdate the queued rAF timestamp after a slow build, making
+  // frameDt/battleTime negative (clock showed -1:-2 in observer QA).
+  assert.match(battleSrc, /G\.lastT = 0;/);
 });
 
 test('anti-stall wiring: AI-only, gate-aware, sally via stairs', () => {

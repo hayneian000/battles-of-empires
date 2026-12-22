@@ -1,12 +1,12 @@
 // debug.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
-import { ensureRapier, startBattle } from './battle';
+import { ensureRapier, getBattleSeed, nextSeed, startBattle, takeControl } from './battle';
 import { fireGun, fireVolley, nearestEnemy, setFormation } from './combat';
 import { $, G, type Soldier } from './core';
 import { ALL_SCENARIOS } from './data/index';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { FLAG_INFO, drawFlag, type FlagKey } from './flags';
-import { selectUnits, updateHUD } from './hud';
+import { observerInfo, sampleObserver, selectUnits, updateHUD } from './hud';
 import { handleTap, issueOrderAt } from './input';
 import { openBriefing } from './menu';
 import { sideStrength } from './morale';
@@ -30,6 +30,7 @@ export function getState() {
   const focusUnit = G.units.find(u => u.engaged) || G.units.find(u => u.side!==G.playerSide && u.state!=='destroyed');
   return {
     phase: G.phase, scenario: G.scenario.id, winner: G.winner, winnerSide: G.winner, objective: objectiveText(),
+    aiVsAi: G.aiVsAi, playerSide: G.playerSide, seed: getBattleSeed(),
     objectiveDone: !!G.winner, battleTime: Math.round(G.battleTime),
     playerMen: mine.total, enemyMen: foe.total,
     playerFighting: mine.fighting, enemyFighting: foe.fighting,
@@ -67,7 +68,9 @@ export function getState() {
   simulate: (seconds: number) => {
     G.simming = true;
     const steps = Math.floor(seconds / (1/20));
-    for (let i = 0; i < steps && !G.winner; i++) stepSim(1/20);
+    // sampleObserver per step: observer graphs/journal keep true sim
+    // timestamps under fast-forward (no-op outside observer sessions)
+    for (let i = 0; i < steps && !G.winner; i++) { stepSim(1/20); sampleObserver(); }
     G.simming = false;
     renderMen(); updateHUD(true);
     return getState();
@@ -204,5 +207,33 @@ export function getState() {
       if (e && u.guns[0]) { fireGun(u, u.guns[0], e); fired++; }
     }
     return { fired, ...getState() };
+  },
+  // Observer (AI vs AI) QA API. Additive only.
+  freezeRender: (on: boolean) => { G.simming = !!on; return G.simming; },
+  observerState: () => ({ ...observerInfo(), seed: getBattleSeed(),
+    orderLog: G.orderLog.length, selected: G.selected.map(u => u.name),
+    cards: document.querySelectorAll('.unit-card').length,
+    panelActs: [...document.querySelectorAll('#selPanel button[data-act]')]
+      .map(b => (b as HTMLElement).dataset.act) }),
+  startObserver: async (id: string, seed?: number) => {
+    await ensureRapier();
+    const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1)
+      : id==='test' ? customBattleScenario(1,0,false,1)
+      : ALL_SCENARIOS.find(s => s.id===id) || ALL_SCENARIOS[0];
+    startBattle(sc, 'a', true, seed);
+    return getState();
+  },
+  takeControl: (side: string) => { const ok = takeControl(side === 'b' ? 'b' : 'a');
+    return { ok, ...getState() }; },
+  rematchObserver: async (newSeed = false) => {
+    await ensureRapier();
+    startBattle(G.scenario, 'a', true,
+      newSeed ? nextSeed(getBattleSeed()) : getBattleSeed());
+    return getState();
+  },
+  selectUnitAny: (i: number, side: string = 'a') => {
+    const list = G.units.filter(u => u.side===side && u.state!=='destroyed');
+    if (list[i]) selectUnits([list[i]]);
+    return getState();
   },
 };

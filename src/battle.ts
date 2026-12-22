@@ -5,9 +5,10 @@ import { SmokeBank } from './art/smoke';
 import { mulberry32 } from './ballistics';
 import { buildPhysics } from './combat';
 import { $, G, clamp } from './core';
+import { registerTakeControlHandler } from './contracts/events';
 import { UNITS } from './data/units/index';
 import { HISTORY } from './data/index';
-import { buildUnitCards, toast, updateHUD, updateRotateHint, updateSelPanel } from './hud';
+import { buildUnitCards, noteObserverEvent, noteTakenControl, renderObserverPanels, resetObserver, sampleObserver, toast, updateHUD, updateRotateHint, updateSelPanel } from './hud';
 import { unitValue } from './data/points';
 import { renderMen } from './render';
 import { type ScenarioDef, type Side, type UnitSpawn } from './data/types';
@@ -106,10 +107,51 @@ export function battleSeed(scenarioId: string, side: string,
   }
   return h >>> 0;
 }
+
+/** Deterministic next seed for observer rematch (new seed): LCG step,
+ *  never equal to the input, so same-seed vs new-seed is exact. */
+export function nextSeed(seed: number): number {
+  return (Math.imul(seed >>> 0, 1664525) + 1013904223) >>> 0;
+}
 // === PURE SEED CORE END ===
+
+// Seed of the battle currently on the field (observer rematch /
+// restart / results). startBattle is the only writer.
+let currentSeed = 0;
+export function getBattleSeed(): number { return currentSeed; }
+
+/** Take control of one side mid-battle while watching AI vs AI.
+ *  AI stops issuing orders for that side (ai.ts aiControlled reads
+ *  G.aiVsAi/playerSide); the other side stays AI. Units keep their
+ *  current orders until countermanded. Returns false if not watching. */
+export function takeControl(side: Side): boolean {
+  if (!G.aiVsAi || G.phase !== 'battle' || G.winner) return false;
+  G.playerSide = side;
+  G.aiVsAi = false;
+  G.difficulty = 'normal'; // even terms, as watched
+  G.groups = {};
+  for (const u of G.units) if (u.side === side) u.run = true; // player run default
+  if (G.selected.some(u => u.side !== side)) { G.selected = []; G.selSig = ''; }
+  noteTakenControl(side);
+  noteObserverEvent('takecontrol', side,
+    `You take control of ${side === 'a' ? G.scenario.factionA : G.scenario.factionB}.`);
+  const boxBtn = document.getElementById('boxBtn');
+  if (boxBtn) boxBtn.classList.remove('hidden');
+  buildUnitCards();
+  updateSelPanel(); updateHUD(true); renderObserverPanels();
+  toast(`You command ${side === 'a' ? G.scenario.factionA : G.scenario.factionB} now. ` +
+    'Current orders stand until you countermand them.', 'good');
+  G.audio.unlock(); G.audio.drum();
+  return true;
+}
+// hud's inspect panel reaches takeControl through the contracts port
+// (ui -> contracts -> app), not a hud -> battle import.
+registerTakeControlHandler(takeControl);
 
 export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: number) {
   const seedValue = battleSeed(sc.id, side, seed);
+  currentSeed = seedValue;
+  resetObserver(seedValue, ai);
   G.scenario = sc; G.playerSide = side; G.aiVsAi = ai;
   G.rng = mulberry32(seedValue);
   resetAIState();
@@ -172,7 +214,9 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   // battle a function of the seed alone.
   G.rng = mulberry32(seedValue ^ 0x9e3779b9);
   G.phase = 'battle';
-  G.lastT = performance.now(); // first realtime frame dt ~ 0, not menu time
+  G.lastT = 0; // first frame dt caps at 0.1s; performance.now() here can be
+  // AFTER the queued rAF frame timestamp when the build above was slow,
+  // making frameDt (and battleTime/clock) negative
   // camera start behind player army looking at enemy
   const mine = G.units.filter(u => u.side === G.playerSide);
   const cx = mine.reduce((s,u)=>s+u.x,0)/Math.max(1,mine.length);
@@ -185,7 +229,16 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   G.cam.yaw = foeCz > cz ? Math.PI : 0; // camera behind player army, looking at enemy
   G.cam.dist = clamp(Math.hypot(cx-foeCx0, cz-foeCz0)*0.95, 145, 225); G.cam.pitch = .74;
   if (innerWidth < innerHeight) G.cam.dist = Math.min(300, G.cam.dist*1.55); // portrait: pull back so own army is in frame
-  if (sc.id === 'posada') { G.cam.x = 0; G.cam.z = G.playerSide==='a' ? 40 : -40; G.cam.dist = 215; }
+  if (ai) {
+    // Watching: free camera starts centered between both armies,
+    // pulled back to frame the whole field.
+    G.cam.x = clamp((cx + foeCx0) / 2, -120, 120);
+    G.cam.z = clamp((cz + foeCz0) / 2, -130, 130);
+    G.cam.dist = clamp(Math.hypot(cx - foeCx0, cz - foeCz0) * 1.15, 170, 280);
+    if (innerWidth < innerHeight) G.cam.dist = Math.min(300, G.cam.dist * 1.3);
+    G.cam.pitch = .82;
+  }
+  if (sc.id === 'posada' && !ai) { G.cam.x = 0; G.cam.z = G.playerSide==='a' ? 40 : -40; G.cam.dist = 215; }
   if (sc.id === 'targoviste') { G.cam.dist = 165; }
   // UI
   $('menu').classList.add('hidden');
@@ -196,19 +249,30 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   $('minimapWrap').classList.remove('hidden');
   $('unitCards').classList.remove('hidden');
   $('objectiveBar').classList.remove('hidden');
-  if (!localStorage.getItem('boe-hint-dismissed')) {
+  $('boxBtn').classList.toggle('hidden', ai); // box select is an order tool
+  if (ai) $('hint').classList.add('hidden');
+  else if (!localStorage.getItem('boe-hint-dismissed')) {
     $('hint').classList.remove('hidden');
     window.setTimeout(() => $('hint').classList.add('hidden'), 30000);
   } else $('hint').classList.add('hidden');
   $('touchControls').classList.remove('hidden');
+  $('pauseSheet').classList.add('hidden');
+  $('pauseBtn').innerHTML = '&#10073;&#10073;'; $('pauseBtn').classList.remove('on');
+  $('speedBtn').textContent = '1x'; // speedMul reset above
   $('toasts').innerHTML = '';
   buildUnitCards();
   updateSelPanel();
+  sampleObserver(true);
+  renderObserverPanels();
   const hist = HISTORY[sc.id];
+  if (ai) {
+    toast(`Watching AI vs AI: ${sc.factionA} vs ${sc.factionB} (seed ${seedValue}). ` +
+      'Tap any unit to inspect it. Pause for graphs, journal, take control and rematch.', 'good');
+  } else
   toast(`${sc.title}, ${sc.year}. You command ${side==='a'?sc.factionA:sc.factionB}.`, 'good');
-  if (sc.id==='vaslui' && side==='a') toast('Fog. Your decoy trumpeters are sounding in the valley. Let them come.', '');
-  if (sc.id==='posada' && side==='a') toast('Your men are hidden on the heights. Let the column come deep into the pass.', '');
-  if (sc.id==='targoviste' && side==='a') toast('Night. Move fast and quiet: the alarm meter is your clock.', '');
+  if (!ai && sc.id==='vaslui' && side==='a') toast('Fog. Your decoy trumpeters are sounding in the valley. Let them come.', '');
+  if (!ai && sc.id==='posada' && side==='a') toast('Your men are hidden on the heights. Let the column come deep into the pass.', '');
+  if (!ai && sc.id==='targoviste' && side==='a') toast('Night. Move fast and quiet: the alarm meter is your clock.', '');
   if (hist && sc.id!=='custom') setTimeout(() => toast(hist.hook), 2600);
   G.audio.unlock(); G.audio.drum();
   resize(); applyCamera(); renderMen(); updateHUD(true); updateRotateHint();

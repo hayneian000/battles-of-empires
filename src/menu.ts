@@ -1,12 +1,12 @@
 // menu.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
-import { applyWeather, customFromPoints, ensureRapier, startBattle } from './battle';
+import { applyWeather, customFromPoints, ensureRapier, getBattleSeed, nextSeed, startBattle, takeControl } from './battle';
 import { playIntro } from './cinematic';
 import { $, G, clamp, doctrineText, isCoarse } from './core';
 import { UNITS } from './data/units/index';
 import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
 import { ALL_SCENARIOS, HISTORY, ROMANIAN_IDS, introForScenario } from './data/index';
-import { clearSelection, syncModalStability, toast, tryLandscapeLock, updateRotateHint } from './hud';
+import { clearSelection, observerActive, renderObserverPanels, syncModalStability, toast, tryLandscapeLock, updateRotateHint } from './hud';
 import { showInfo } from './input';
 import { POINTS, unitValue } from './data/points';
 import { SIEGE, customBattleScenario } from './data/custom';
@@ -174,6 +174,18 @@ export function wireUI() {
     startBattle(customBattleScenario(1, 0, false, 1), 'a', false);
     toast('Test Battle: select units, right-click to move or attack. Pause > Boxes shows collision footprints.', 'good');
   };
+  // Observer entry: fresh random seed per watch (shown in toast /
+  // pause / results); rematch same-seed reproduces it exactly,
+  // rematch new-seed steps it deterministically (battle.nextSeed).
+  const watchSeed = () => (Date.now() ^ Math.floor(performance.now() * 1000)) >>> 0;
+  const startWatch = async (sc: ScenarioDef, side: Side = 'a') => {
+    G.audio.unlock(); void tryLandscapeLock(); await ensureRapier();
+    G.difficulty = 'normal'; // even terms both sides
+    startBattle(sc, side, true, watchSeed());
+  };
+  $('testWatchBtn').addEventListener('click', () =>
+    startWatch(customBattleScenario(1, 0, false, 1), 'a'));
+  $('siegeWatchBtn').addEventListener('click', () => startWatch(SIEGE, 'a'));
   $('sortToggle').addEventListener('click', () => {
     G.menuSort = G.menuSort === 'chapters' ? 'chrono' : 'chapters';
     $('sortToggle').textContent = G.menuSort === 'chapters' ? 'Order: chapters' : 'Order: chronological (106-1877)';
@@ -222,9 +234,26 @@ export function wireUI() {
     toast(G.showBoxes ? 'Collision boxes ON: yellow = unit footprint, rings = soldier separation radius.' : 'Collision boxes off.');
   });
   $('restartBtn').addEventListener('click', async () => {
-    await ensureRapier(); startBattle(G.scenario, G.playerSide, G.aiVsAi);
-    toast('Battle restarted from deployment.');
+    await ensureRapier();
+    startBattle(G.scenario, G.playerSide, G.aiVsAi, getBattleSeed());
+    toast(G.aiVsAi ? `Restarted watching from deployment (same seed ${getBattleSeed()}).`
+                   : 'Battle restarted from deployment.');
   });
+  // Observer pause/results controls: take either side, rematch seeds.
+  const rematchWatch = async (seed: number) => {
+    $('results').classList.add('hidden');
+    $('pauseSheet').classList.add('hidden');
+    G.paused = false;
+    $('pauseBtn').innerHTML = '&#10073;&#10073;'; $('pauseBtn').classList.remove('on');
+    await ensureRapier();
+    startBattle(G.scenario, 'a', true, seed);
+  };
+  $('obsTakeA').addEventListener('click', () => { if (takeControl('a') && G.paused) togglePause(); });
+  $('obsTakeB').addEventListener('click', () => { if (takeControl('b') && G.paused) togglePause(); });
+  $('obsRematchSameBtn').addEventListener('click', () => rematchWatch(getBattleSeed()));
+  $('obsRematchNewBtn').addEventListener('click', () => rematchWatch(nextSeed(getBattleSeed())));
+  $('resRematchSameBtn').addEventListener('click', () => rematchWatch(getBattleSeed()));
+  $('resRematchNewBtn').addEventListener('click', () => rematchWatch(nextSeed(getBattleSeed())));
 
   const BUILDER_BUDGET = 1800;
   const builderArmy: Record<string, number> = {};
@@ -290,6 +319,9 @@ export function wireUI() {
     }
   };
   $('briefStart').addEventListener('click', () => { void startWithIntro(false); });
+  $('briefWatchBtn').addEventListener('click', () => {
+    void startWatch(G.briefingScenario, G.briefingSide);
+  });
   const introBtn = document.createElement('button');
   introBtn.id = 'briefIntroBtn'; introBtn.className = 'ghost-btn hidden';
   introBtn.textContent = '▶ Watch Intro';
@@ -315,15 +347,23 @@ export function wireUI() {
   segWire('optSide', v => { G.customOpts.side = v; for (const k in builderArmy) delete builderArmy[k]; renderBuilder(); });
   segWire('optQuality', v => { G.quality = v as typeof G.quality; applyQuality(); });
   updateDiffNote();
+  const buildCustom = (even: boolean) => {
+    const scale = G.customOpts.size==='small' ? .68 : G.customOpts.size==='large' ? 1.5 : 1;
+    const enemyScale = even ? 1
+      : G.difficulty==='easy' ? .85 : G.difficulty==='hard' ? 1.15 : 1;
+    let sc2 = customBattleScenario(scale, G.customOpts.terrain, G.customOpts.side==='blue', enemyScale);
+    if (builderCount() > 0) sc2 = customFromPoints(sc2, builderArmy, G.customOpts.side==='blue' ? 'blue' : 'red');
+    return sc2;
+  };
   $('startBtn').addEventListener('click', async () => {
     G.audio.unlock(); await ensureRapier();
     G.difficulty = G.customOpts.difficulty as typeof G.difficulty;
-    const scale = G.customOpts.size==='small' ? .68 : G.customOpts.size==='large' ? 1.5 : 1;
-    const enemyScale = G.difficulty==='easy' ? .85 : G.difficulty==='hard' ? 1.15 : 1;
-    let sc2 = customBattleScenario(scale, G.customOpts.terrain, G.customOpts.side==='blue', enemyScale);
-    if (builderCount() > 0) sc2 = customFromPoints(sc2, builderArmy, G.customOpts.side==='blue' ? 'blue' : 'red');
-    startBattle(sc2, 'a', false);
+    startBattle(buildCustom(false), 'a', false);
   });
+  $('customSetupWatchBtn').addEventListener('click', () =>
+    startWatch(buildCustom(true), 'a'));
+  $('customWatchBtn').addEventListener('click', () =>
+    startWatch(buildCustom(true), 'a'));
   const rangeBtn = document.createElement('button');
   rangeBtn.className = 'tbtn'; rangeBtn.textContent = 'Range rings: ON';
   rangeBtn.addEventListener('click', () => {
@@ -391,7 +431,10 @@ export function wireUI() {
   });
   $('rematchBtn').addEventListener('click', async () => {
     $('results').classList.add('hidden'); await ensureRapier();
-    startBattle(G.scenario, G.playerSide, G.aiVsAi);
+    // Observer session (incl. after take-control): rematch watches
+    // again with the same seed; the seed buttons beside it say so.
+    if (observerActive()) startBattle(G.scenario, 'a', true, getBattleSeed());
+    else startBattle(G.scenario, G.playerSide, G.aiVsAi, getBattleSeed());
   });
   $('newBattleBtn').addEventListener('click', backToMenu);
   ($('minimap') as HTMLCanvasElement).addEventListener('click', (ev) => {
@@ -418,14 +461,18 @@ export function togglePause() {
   G.paused = !G.paused;
   syncModalStability();
   $('pauseSheet').classList.toggle('hidden', !G.paused || G.phase !== 'battle');
-  if (G.paused) { const card = $('pauseSheet').querySelector('.card'); if (card) card.scrollTop = 0; }
+  if (G.paused) { const card = $('pauseSheet').querySelector('.card'); if (card) card.scrollTop = 0;
+    renderObserverPanels(); }
   $('pauseBtn').innerHTML = G.paused ? '&#9654;' : '&#10073;&#10073;';
   $('pauseBtn').classList.toggle('on', G.paused);
-  if (G.phase==='battle') toast(G.paused ? 'Paused. Issue orders freely.' : 'Battle resumes.');
+  if (G.phase==='battle') toast(G.paused
+    ? (G.aiVsAi ? 'Paused. Graphs, journal, take control and rematch below.'
+                : 'Paused. Issue orders freely.')
+    : 'Battle resumes.');
 }
 
 export function cycleSpeed() {
-  const speeds = [.5, 1, 2, 3];
+  const speeds = G.aiVsAi || G.speedMul > 3 ? [.5, 1, 2, 3, 4] : [.5, 1, 2, 3];
   G.speedMul = speeds[(speeds.indexOf(G.speedMul)+1) % speeds.length];
   $('speedBtn').textContent = `${G.speedMul}x`;
 }

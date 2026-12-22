@@ -1,7 +1,7 @@
 // hud.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { meleeMoraleRead } from './ballistics';
-import { onGameEvent, type SoundCue } from './contracts/events';
+import { onGameEvent, requestTakeControl, type SoundCue } from './contracts/events';
 import { nearestEnemy, releaseRocks, setFormation } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
@@ -12,9 +12,9 @@ import { generalOf, sideStrength } from './morale';
 import { objectiveText } from './objectives';
 import { haltUnit, orderAttack, orderMove } from './orders';
 import { type Side } from './data/types';
-import { sideFlagKey } from './scene';
+import { camera, sideFlagKey } from './scene';
 import { groundH } from './terrain';
-import { aliveMen, isPlayer, unitVisible } from './units';
+import { aliveMen, isPlayer, unitVisible, unitWidth } from './units';
 import * as THREE from 'three';
 
 
@@ -25,6 +25,7 @@ import * as THREE from 'three';
 // (swallowed in capture phase) so it can never become an accidental order
 // through a pointer-events:none zone. Desktop (fine pointer) never fades.
 let lastHudActivity = performance.now();
+let lastHudWakeAt = -1e9; // observer inspect must not act on the wake tap
 export function pokeHud() {
   lastHudActivity = performance.now();
   document.body.classList.remove('hud-idle');
@@ -32,6 +33,7 @@ export function pokeHud() {
 if (typeof window !== 'undefined') {
   window.addEventListener('pointerdown', (ev) => {
     if (document.body.classList.contains('hud-idle') && isCoarse() && G.phase === 'battle') {
+      lastHudWakeAt = performance.now();
       pokeHud();
       ev.stopPropagation(); ev.preventDefault();
     } else pokeHud();
@@ -194,6 +196,346 @@ onGameEvent(event => {
     case 'results': showResults(event.playerWon, event.stars, event.menFrac, event.foe); break;
   }
 });
+
+// ============================================================ observer (AI vs AI)
+// Ian: watch any battle AI vs AI - free camera, inspect any unit with
+// no orders issued, strength+morale graphs, event journal, take
+// control of either side mid-battle, rematch same/new seed. The sim
+// side already existed (G.aiVsAi: ai.ts drives both armies, even
+// difficulty scaling in units.ts/combat.ts); this is the watching
+// layer. Session state lives here (hud-owned); battle.ts owns the
+// seed + take-control flag flip, menu.ts owns entry/pause buttons.
+// Sampling rides updateHUD's 0.3s tick in real time and debug.ts
+// simulate() per step, so fast-forwarded battles journal/graph with
+// true sim timestamps instead of one lump at the end.
+
+// === PURE OBSERVER CORE BEGIN ===
+// Pure so tests/observer.test.mjs can extract and exercise it exactly
+// as the game runs it (hud.ts itself cannot be imported by node).
+export interface ObserverSample { t: number; aFight: number; bFight: number;
+  aMorale: number; bMorale: number }
+export interface ObserverEvent { t: number; kind: string; side: string; text: string }
+export interface ObserverUnitSnap { id: number; name: string; side: string;
+  state: string; shattered: boolean; generalDead: boolean; general: boolean }
+export interface ObserverWorldSnap { engagedAny: boolean; ambush: boolean;
+  gatehouse: boolean; gateDestroyed: boolean; objectivePhase: number;
+  supplies: number; sultan: boolean; winner: string; alarmBand: number }
+
+export function weightedMorale(pairs: { men: number; morale: number }[]): number {
+  let men = 0, sum = 0;
+  for (const p of pairs) if (p.men > 0) { men += p.men; sum += p.men * p.morale; }
+  return men ? Math.round(sum / men) : 0;
+}
+
+/** Event journal diff: rout/rally/shatter, banner falls (destroyed),
+ *  escaped, general down, first contact, ambush, gate/gatehouse,
+ *  objective phase, supplies/sultan tent, alarm bands, winner. */
+export function diffObserverEvents(
+  prevUnits: ObserverUnitSnap[], currUnits: ObserverUnitSnap[],
+  prevWorld: ObserverWorldSnap | null, currWorld: ObserverWorldSnap,
+  t: number, factionA: string, factionB: string): ObserverEvent[] {
+  const out: ObserverEvent[] = [];
+  const prev = new Map(prevUnits.map(u => [u.id, u]));
+  for (const u of currUnits) {
+    const p = prev.get(u.id);
+    if (!p) continue;
+    if (u.generalDead && !p.generalDead)
+      out.push({ t, kind: 'general', side: u.side,
+        text: `${u.name} is down - the ${u.side === 'a' ? factionA : factionB} general has fallen.` });
+    else if (u.state === 'destroyed' && p.state !== 'destroyed')
+      out.push({ t, kind: 'banner', side: u.side,
+        text: `${u.name} is destroyed - its banner falls.` });
+    else if (u.state === 'escaped' && p.state !== 'escaped')
+      out.push({ t, kind: 'escaped', side: u.side, text: `${u.name} escapes the field.` });
+    else if (u.state === 'routing' && p.state !== 'routing')
+      out.push({ t, kind: 'rout', side: u.side,
+        text: `${u.name} breaks and routs${u.general ? ' - the general flees!' : ''}.` });
+    else if (p.state === 'routing' && (u.state === 'wavering' || u.state === 'steady'))
+      out.push({ t, kind: 'rally', side: u.side, text: `${u.name} rallies.` });
+    if (u.shattered && !p.shattered && u.state === 'routing')
+      out.push({ t, kind: 'shattered', side: u.side,
+        text: `${u.name} is shattered and will not rally.` });
+  }
+  if (prevWorld) {
+    if (currWorld.engagedAny && !prevWorld.engagedAny)
+      out.push({ t, kind: 'contact', side: '', text: 'First contact - the lines meet.' });
+    if (currWorld.ambush && !prevWorld.ambush)
+      out.push({ t, kind: 'ambush', side: '', text: 'The ambush is sprung.' });
+    if (currWorld.gateDestroyed && !prevWorld.gateDestroyed)
+      out.push({ t, kind: 'objective', side: 'a', text: 'The gate is forced.' });
+    if (currWorld.gatehouse && !prevWorld.gatehouse)
+      out.push({ t, kind: 'objective', side: 'a', text: 'The gatehouse is taken.' });
+    if (currWorld.objectivePhase !== prevWorld.objectivePhase)
+      out.push({ t, kind: 'objective', side: '',
+        text: `Objective phase ${currWorld.objectivePhase + 1} begins.` });
+    if (currWorld.supplies > prevWorld.supplies)
+      out.push({ t, kind: 'objective', side: 'a',
+        text: `Supply park burned (${currWorld.supplies}).` });
+    if (currWorld.sultan && !prevWorld.sultan)
+      out.push({ t, kind: 'objective', side: 'a', text: "The sultan's tent is struck." });
+    if (currWorld.alarmBand > prevWorld.alarmBand && currWorld.alarmBand >= 1)
+      out.push({ t, kind: 'objective', side: 'b',
+        text: currWorld.alarmBand >= 2 ? 'The camp is fully alarmed.' : 'Alarm spreads through the camp.' });
+    if (currWorld.winner && !prevWorld.winner)
+      out.push({ t, kind: 'winner', side: currWorld.winner,
+        text: `${currWorld.winner === 'a' ? factionA : factionB} wins the battle.` });
+  }
+  return out;
+}
+
+/** Sparkline points for one series, scaled into a w x h box. Time
+ *  axis spans at least 60s so early samples do not hug the right edge. */
+export function observerGraphPoints(samples: ObserverSample[],
+  key: 'aFight' | 'bFight' | 'aMorale' | 'bMorale',
+  w: number, h: number, maxV: number): { x: number; y: number }[] {
+  if (!samples.length || maxV <= 0) return [];
+  const maxT = Math.max(60, samples[samples.length - 1].t);
+  return samples.map(s => ({
+    x: Math.round(s.t / maxT * (w - 2) + 1),
+    y: Math.round(h - 2 - Math.max(0, Math.min(1, s[key] / maxV)) * (h - 4)),
+  }));
+}
+// === PURE OBSERVER CORE END ===
+
+interface ObserverSession { active: boolean; seed: number;
+  samples: ObserverSample[]; events: ObserverEvent[];
+  prevUnits: ObserverUnitSnap[]; prevWorld: ObserverWorldSnap | null;
+  lastSampleT: number; lastEventT: number; takenSide: Side | null }
+const obs: ObserverSession = { active: false, seed: 0, samples: [], events: [],
+  prevUnits: [], prevWorld: null, lastSampleT: -99, lastEventT: -99, takenSide: null };
+
+export function resetObserver(seed: number, active: boolean) {
+  obs.active = active; obs.seed = seed >>> 0; obs.samples = []; obs.events = [];
+  obs.prevUnits = []; obs.prevWorld = null;
+  obs.lastSampleT = -99; obs.lastEventT = -99; obs.takenSide = null;
+  if (active) obs.events.push({ t: 0, kind: 'start', side: '',
+    text: `Watching AI vs AI (seed ${obs.seed}).` });
+}
+export function observerActive(): boolean { return obs.active; }
+export function observerSeed(): number { return obs.seed; }
+export function observerInfo() {
+  return { active: obs.active, seed: obs.seed, aiVsAi: G.aiVsAi,
+    playerSide: G.playerSide, takenSide: obs.takenSide,
+    samples: obs.samples.length,
+    lastSample: obs.samples[obs.samples.length - 1] || null,
+    events: obs.events.map(e => ({ ...e })) };
+}
+export function noteObserverEvent(kind: string, side: string, text: string) {
+  if (!obs.active) return;
+  obs.events.push({ t: Math.round(G.battleTime), kind, side, text });
+  if (obs.events.length > 240) obs.events.splice(0, obs.events.length - 240);
+}
+export function noteTakenControl(side: Side) { obs.takenSide = side; }
+
+function observerWorldSnap(): ObserverWorldSnap {
+  const gate = G.features.find(f => f.def.kind === 'gate');
+  return {
+    engagedAny: G.units.some(u => u.engaged),
+    ambush: G.ambushSprung, gatehouse: G.gatehouseCaptured,
+    gateDestroyed: !!gate?.destroyed, objectivePhase: G.objectivePhase,
+    supplies: G.suppliesBurned, sultan: G.sultanTentStruck,
+    winner: G.winner || '', alarmBand: G.alarm >= 100 ? 2 : G.alarm >= 50 ? 1 : 0,
+  };
+}
+function observerUnitSnaps(): ObserverUnitSnap[] {
+  return G.units.map(u => ({ id: u.id, name: u.name, side: u.side, state: u.state,
+    shattered: u.shattered, generalDead: u.generalDead, general: !!u.def.general }));
+}
+function sideMorale(side: Side): number {
+  return weightedMorale(G.units
+    .filter(u => u.side === side && u.state !== 'routing' &&
+      u.state !== 'destroyed' && u.state !== 'escaped')
+    .map(u => ({ men: aliveMen(u), morale: u.morale })));
+}
+
+/** Sample graphs (every 2 sim-s) + journal transitions (every 0.5
+ *  sim-s). Cheap: ~30 units. No-op outside an observer session, so
+ *  normal battles pay one boolean check per HUD tick. */
+export function sampleObserver(force = false) {
+  if (!obs.active || (G.phase !== 'battle' && G.phase !== 'results')) return;
+  const t = G.battleTime;
+  if (force || t - obs.lastEventT >= .5) {
+    const units = observerUnitSnaps(), world = observerWorldSnap();
+    if (obs.prevUnits.length) {
+      const fresh = diffObserverEvents(obs.prevUnits, units, obs.prevWorld, world,
+        Math.round(t), G.scenario.factionA, G.scenario.factionB);
+      for (const e of fresh) noteObserverEvent(e.kind, e.side, e.text);
+      // noteObserverEvent re-stamps with battleTime; keep diff time exact
+      for (let i = 0; i < fresh.length; i++)
+        obs.events[obs.events.length - fresh.length + i].t = fresh[i].t;
+    }
+    obs.prevUnits = units; obs.prevWorld = world; obs.lastEventT = t;
+  }
+  if (force || t - obs.lastSampleT >= 2) {
+    obs.samples.push({ t: Math.round(t),
+      aFight: sideStrength('a').fighting, bFight: sideStrength('b').fighting,
+      aMorale: sideMorale('a'), bMorale: sideMorale('b') });
+    if (obs.samples.length > 900) obs.samples.splice(0, obs.samples.length - 900);
+    obs.lastSampleT = t;
+  }
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;',
+    '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
+function drawObserverGraph(cv: HTMLCanvasElement) {
+  const g = cv.getContext('2d'); if (!g) return;
+  const W = cv.width, H = cv.height;
+  g.fillStyle = 'rgba(16,12,7,.92)'; g.fillRect(0, 0, W, H);
+  const colA = FLAG_INFO[sideFlagKey('a')].primary;
+  const colB = FLAG_INFO[sideFlagKey('b')].primary;
+  const last = obs.samples[obs.samples.length - 1];
+  const maxFight = Math.max(50, G.initialMen.a, G.initialMen.b,
+    ...obs.samples.map(s => Math.max(s.aFight, s.bFight)));
+  const panel = (y0: number, ph: number, label: string,
+    ka: 'aFight' | 'aMorale', kb: 'bFight' | 'bMorale', maxV: number,
+    va: number, vb: number) => {
+    g.strokeStyle = 'rgba(201,162,75,.35)'; g.lineWidth = 1;
+    g.strokeRect(4.5, y0 + .5, W - 9, ph - 1);
+    g.fillStyle = '#cbbd9c'; g.font = '12px Georgia'; g.textAlign = 'left';
+    g.fillText(label, 8, y0 + 14);
+    const line = (key: 'aFight'|'bFight'|'aMorale'|'bMorale', col: string) => {
+      const pts = observerGraphPoints(obs.samples, key, W - 10, ph - 18, maxV);
+      if (pts.length < 2) return;
+      g.strokeStyle = col; g.lineWidth = 2.4; g.beginPath();
+      pts.forEach((p, i) => i ? g.lineTo(p.x + 5, p.y + y0 + 16)
+                              : g.moveTo(p.x + 5, p.y + y0 + 16));
+      g.stroke();
+    };
+    line(ka, colA); line(kb, colB);
+    g.textAlign = 'right'; g.font = 'bold 12px Georgia';
+    g.fillStyle = colA; g.fillText(String(va), W - 44, y0 + 14);
+    g.fillStyle = '#cbbd9c'; g.fillText('/', W - 36, y0 + 14);
+    g.fillStyle = colB; g.fillText(String(vb), W - 8, y0 + 14);
+    g.textAlign = 'left';
+  };
+  panel(2, H / 2 - 4, 'Men fighting', 'aFight', 'bFight', maxFight,
+    last?.aFight ?? 0, last?.bFight ?? 0);
+  panel(H / 2 + 2, H / 2 - 4, 'Avg morale', 'aMorale', 'bMorale', 100,
+    last?.aMorale ?? 0, last?.bMorale ?? 0);
+}
+
+/** Fill pause-sheet + results observer sections (seed, graphs,
+ *  journal, take-control visibility). Called when those sheets open
+ *  and on take-control; never per tick, so no HUD churn by default. */
+export function renderObserverPanels() {
+  for (const prefix of ['obs', 'resObs']) {
+    const box = document.getElementById(prefix + 'Box');
+    if (!box) continue;
+    const show = obs.active && (G.phase === 'battle' || G.phase === 'results');
+    box.classList.toggle('hidden', !show);
+    if (!show) continue;
+    const seedEl = document.getElementById(prefix + 'Seed');
+    if (seedEl) seedEl.textContent =
+      `Seed ${obs.seed} · ${G.scenario.factionA} vs ${G.scenario.factionB}` +
+      (obs.takenSide ? ` · you took control of ${obs.takenSide === 'a' ? G.scenario.factionA : G.scenario.factionB}` : '');
+    const cv = document.getElementById(prefix + 'Graph') as HTMLCanvasElement | null;
+    if (cv) drawObserverGraph(cv);
+    for (const [suffix, side] of [['LegendA', 'a'], ['LegendB', 'b']] as const) {
+      const el = document.getElementById(prefix + suffix);
+      if (el) { el.textContent = side === 'a' ? G.scenario.factionA : G.scenario.factionB;
+        el.style.color = FLAG_INFO[sideFlagKey(side)].primary; }
+    }
+    const journal = document.getElementById(prefix + 'Journal');
+    if (journal) journal.innerHTML = obs.events.length
+      ? [...obs.events].reverse().map(e =>
+          `<div class="obs-ev"><span>${fmtTime(e.t)}</span>${escapeHtml(e.text)}</div>`).join('')
+      : '<div class="obs-ev">No events yet.</div>';
+  }
+  // take-control only while both sides are still AI
+  const takeRow = document.getElementById('obsTakeRow');
+  if (takeRow) takeRow.classList.toggle('hidden', !G.aiVsAi);
+  const takeA = document.getElementById('obsTakeA');
+  if (takeA) takeA.textContent = `Take control: ${G.scenario.factionA}`;
+  const takeB = document.getElementById('obsTakeB');
+  if (takeB) takeB.textContent = `Take control: ${G.scenario.factionB}`;
+  for (const id of ['resRematchSameBtn', 'resRematchNewBtn']) {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hidden', !obs.active);
+  }
+}
+
+// Inspect picking: input.ts owns orders and only picks the player
+// side, so observer taps/clicks are intercepted here in capture phase
+// (hud-owned) before input sees the release. A tap on ANY unit
+// selects it for inspection; a tap on ground deselects; a right-click
+// never orders. Drags (pan/tilt/pinch/box) pass through untouched,
+// except the release of a long-press drag, which input would turn
+// into a formation order attempt.
+let obsPress: { id: number; x: number; y: number; t: number; button: number;
+  type: string } | null = null;
+function observerUnitAt(clientX: number, clientY: number, radiusPx: number): Unit | null {
+  let best: Unit | null = null, bd = radiusPx;
+  for (const u of G.units) {
+    if (u.state === 'destroyed' || u.state === 'escaped' || !unitVisible(u)) continue;
+    const v = new THREE.Vector3(u.x, groundH(u.x, u.z) + (u.onWall ? 5.4 : 0) + 2.2, u.z)
+      .project(camera);
+    if (v.z > 1) continue;
+    const sx = (v.x * .5 + .5) * window.innerWidth;
+    const sy = (-v.y * .5 + .5) * window.innerHeight;
+    const d = Math.hypot(sx - clientX, sy - clientY) - Math.min(20, unitWidth(u) * .3);
+    if (d < bd) { bd = d; best = u; }
+  }
+  return best;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', (ev) => {
+    if (!G.aiVsAi || G.phase !== 'battle') { obsPress = null; return; }
+    const target = ev.target as HTMLElement;
+    if (target?.tagName !== 'CANVAS') { obsPress = null; return; }
+    if (performance.now() - lastHudWakeAt < 50) { obsPress = null; return; }
+    obsPress = { id: ev.pointerId, x: ev.clientX, y: ev.clientY,
+      t: performance.now(), button: ev.button, type: ev.pointerType };
+    // Right-drag must tilt/rotate even with a unit inspected: input
+    // decides tilt-vs-formation at press from selection, so hide the
+    // selection for the press and restore it on the bubble pass.
+    if (ev.pointerType === 'mouse' && ev.button === 2 && G.selected.length) {
+      const saved = G.selected; G.selected = [];
+      window.addEventListener('pointerdown', () => { G.selected = saved; },
+        { once: true });
+    }
+  }, true);
+  window.addEventListener('pointerup', (ev) => {
+    const p = obsPress; obsPress = null;
+    if (!p || p.id !== ev.pointerId || !G.aiVsAi || G.phase !== 'battle') return;
+    if ((ev.target as HTMLElement)?.tagName !== 'CANVAS') return;
+    const moved = Math.hypot(ev.clientX - p.x, ev.clientY - p.y);
+    const held = performance.now() - p.t;
+    const swallow = () => {
+      ev.stopPropagation(); ev.preventDefault();
+      G.pointers.delete(ev.pointerId); G.dragStart = null; G.rightDragStart = null;
+      document.getElementById('dragBox')?.classList.add('hidden');
+    };
+    if (p.button === 2 && p.type === 'mouse') {
+      if (moved <= 10) { swallow();
+        showInfo('Watching AI vs AI: no orders. Inspect any unit, or take control from pause.'); }
+      return; // drag = camera tilt, input handles it
+    }
+    if (moved > 10) {
+      // long-press drag release would be a formation order in input
+      if (p.type === 'touch' && held > 450 && !G.boxMode) { swallow();
+        showInfo('Watching AI vs AI: drag pans the camera. Tap any unit to inspect it.'); }
+      return;
+    }
+    const u = observerUnitAt(ev.clientX, ev.clientY, p.type === 'touch' ? 70 : 54);
+    if (u) {
+      swallow();
+      if (G.selected.length === 1 && G.selected[0] === u)
+        clearSelection(`${u.name} deselected.`);
+      else {
+        selectUnits([u]);
+        showInfo(`Inspecting ${u.name} (${u.side === 'a' ? G.scenario.factionA : G.scenario.factionB}): ${aliveMen(u)}/${u.initial} men, morale ${Math.round(u.morale)}. No orders while watching.`);
+      }
+    } else if (p.type === 'touch') {
+      swallow();
+      if (G.selected.length) clearSelection('Selection cleared. Tap any unit to inspect it.');
+      else showInfo('Tap any unit or card to inspect it. Pause for graphs, journal and take control.');
+    }
+    // mouse ground click: input deselects, as in normal play
+  }, true);
+}
 
 // ============================================================ UI
 // Morale ladder (Attila A8): one vocabulary everywhere - the
@@ -370,6 +712,12 @@ export function readClass(r: MoraleRead | null): string {
   return r.inCombat ? `read-${r.combat}` : '';
 }
 
+export function cardUnits(): Unit[] {
+  // Watching AI vs AI: cards for BOTH armies (inspect any unit);
+  // normal play: player side only, as before.
+  return G.aiVsAi ? [...G.units] : G.units.filter(x => x.side === G.playerSide);
+}
+
 export function buildUnitCards() {
   const wrap = $('unitCards'); wrap.innerHTML = '';
   let downX = 0, downY = 0, suppressClick = false;
@@ -378,11 +726,11 @@ export function buildUnitCards() {
     if (Math.hypot(ev.clientX-downX, ev.clientY-downY) > 10) suppressClick = true;
   };
   wrap.onclick = (ev) => { if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); suppressClick = false; } };
-  for (const u of G.units.filter(x => x.side === G.playerSide)) {
+  for (const u of cardUnits()) {
     const b = document.createElement('button');
     b.className = 'unit-card'; b.dataset.unitId = String(u.id);
     b.style.borderTop = `3px solid ${FLAG_INFO[sideFlagKey(u.side)].primary}`;
-    b.setAttribute('data-tip', `${u.name}: ${u.def.note}`);
+    b.setAttribute('data-tip', `${u.name} (${u.side==='a'?G.scenario.factionA:G.scenario.factionB}): ${u.def.note}`);
     b.innerHTML = `<div class="uc-name">${u.name}</div><div class="uc-men"></div>
       <div class="bar hp"><i></i></div><div class="bar mo"><i></i></div><div class="uc-state"></div>`;
     // cache child refs once; the 0.3s tick diffs text/width/class only
@@ -458,15 +806,27 @@ export function updateHUD(force = false) {
     }
   }
   if (G.phase !== 'battle' && G.phase !== 'results') return;
+  sampleObserver();
   const mine = sideStrength(G.playerSide), foe = sideStrength(G.playerSide==='a'?'b':'a');
   const tot = Math.max(1, mine.fighting + foe.fighting);
-  setWidth('balPlayer', mine.fighting/tot*100);
-  setText('balPlayerText', `You: ${mine.fighting} fighting${mine.routing?` (${mine.routing} routing)`:''}`);
-  setText('balEnemyText', `Enemy: ${foe.fighting} fighting${foe.routing?` (${foe.routing} routing)`:''}`);
-  setText('balMid', mine.fighting > foe.fighting*1.15 ? 'You are winning' :
-    foe.fighting > mine.fighting*1.15 ? 'Enemy ahead' : 'Evenly matched');
-  setText('clock', fmtTime(G.battleTime));
-  setText('objectiveText', objectiveText());
+  setWidth('balPlayer', (G.aiVsAi ? sideStrength('a').fighting : mine.fighting)/tot*100);
+  if (G.aiVsAi) {
+    const fa = G.scenario.factionA, fb = G.scenario.factionB;
+    const A = sideStrength('a'), B = sideStrength('b');
+    setText('balPlayerText', `${fa}: ${A.fighting} fighting${A.routing?` (${A.routing} routing)`:''}`);
+    setText('balEnemyText', `${fb}: ${B.fighting} fighting${B.routing?` (${B.routing} routing)`:''}`);
+    setText('balMid', A.fighting > B.fighting*1.15 ? `${fa} ahead` :
+      B.fighting > A.fighting*1.15 ? `${fb} ahead` : 'Evenly matched');
+  } else {
+    setText('balPlayerText', `You: ${mine.fighting} fighting${mine.routing?` (${mine.routing} routing)`:''}`);
+    setText('balEnemyText', `Enemy: ${foe.fighting} fighting${foe.routing?` (${foe.routing} routing)`:''}`);
+    setText('balMid', mine.fighting > foe.fighting*1.15 ? 'You are winning' :
+      foe.fighting > mine.fighting*1.15 ? 'Enemy ahead' : 'Evenly matched');
+  }
+  setText('clock', fmtTime(Math.max(0, G.battleTime)));
+  setText('objectiveText', G.aiVsAi
+    ? `${G.scenario.factionA}: ${G.scenario.objective.textA} | ${G.scenario.factionB}: ${G.scenario.objective.textB}`
+    : objectiveText());
   // Mobile diet: the objective row is contextual - shown at battle start
   // (first 25 sim-seconds) and whenever the alarm mechanic is live
   // (Targoviste); otherwise the top cluster collapses to balance+clock.
@@ -483,7 +843,7 @@ export function updateHUD(force = false) {
   for (const u of G.units) recentExchange(u);
   // cards
   const cards = $('unitCards').children;
-  const mineUnits = G.units.filter(x => x.side === G.playerSide);
+  const mineUnits = cardUnits();
   for (let i = 0; i < cards.length && i < mineUnits.length; i++) {
     const u = mineUnits[i], card = cards[i] as HTMLElement;
     const alive = aliveMen(u);
@@ -555,6 +915,10 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
   if (main && main.className !== 'morale-read' + sev) main.className = 'morale-read' + sev;
   const combCls = read && read.inCombat ? `morale-read read-${read.combat}` : 'morale-read';
   if (comb && comb.className !== combCls) comb.className = combCls;
+  setNodeText(q('aiPlan'),
+    `${u.side==='a'?G.scenario.factionA:G.scenario.factionB} \u00b7 AI plan: ${u.plan}` +
+    ` \u00b7 order: ${u.order}${u.target ? ' \u2192 ' + u.target.name : ''}` +
+    ` \u00b7 kills ${u.kills} / lost ${u.casualties}`);
   setNodeText(q('fatigue'), String(Math.round(u.fatigue)));
   setNodeText(q('formation'), formationLabel(u.formation));
   if (w) setNodeText(q('weapon'),
@@ -591,6 +955,10 @@ export function updateSelPanel() {
   const w = u.def.missile ? WEAPONS[u.def.missile] : null;
   const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
   const extra = G.selected.length > 1 ? ` +${G.selected.length-1} more selected` : '';
+  // Inspect-only: watching AI vs AI, or a unit that is not yours.
+  // Panel shows stats/plan and (while watching) take-control; it
+  // never renders order controls or the formation dropdown.
+  const inspectOnly = G.aiVsAi || u.side !== G.playerSide;
   const cavNear = G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
     Math.hypot(e.x-u.x, e.z-u.z) < 95);
   const formHint = cavNear && u.def.formations.includes('square') && u.formation !== 'square'
@@ -601,7 +969,7 @@ export function updateSelPanel() {
   // code rebuilt innerHTML whenever morale/state changed).
   const structSig = [G.selected.map(x=>x.id).join(','), G.selExpanded?1:0,
     u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, G.scenario.id,
-    formHint].join('|');
+    formHint, inspectOnly?'inspect':'orders', G.aiVsAi?'ai':''].join('|');
   // Stats skeleton: fixed data-ss spans filled by diffSelPanel.
   // Rebuilt only with the panel structure (selection/expand/controls),
   // never per tick.
@@ -613,9 +981,10 @@ export function updateSelPanel() {
       ${w ? '<div data-ss="weapon"></div>' : ''}
       ${art ? '<div data-ss="artillery"></div>' : ''}
       <div data-ss="factors"></div>
+      ${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}
       <div style="font-style:italic">${u.def.note}</div>`
     : `<div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> \u00b7 <span data-ss="state"></span></div>
-      ${readLine}`;
+      ${readLine}${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}`;
   if (structSig === G.panelStructSig && !panel.classList.contains('hidden')) {
     diffSelPanel(panel, u, extra);
     return;
@@ -635,6 +1004,12 @@ export function updateSelPanel() {
     : u.def.mounted
     ? 'Mounted run is 62% faster than walk; fatigue +1.05/s running vs +0.16/s walking'
     : 'Foot run is 95% faster than walk (50% on wall walks); fatigue +0.8/s running vs +0.16/s walking'}. Walk is deliberate and persists per unit until toggled back`;
+  let formSelect = '';
+  if (inspectOnly) {
+    if (G.aiVsAi) btns += btn('takecontrol',
+      `Take control: ${u.side==='a'?G.scenario.factionA:G.scenario.factionB}`,
+      'Stop the AI for this side and command it yourself from here. Current orders stand until you countermand them');
+  } else {
   btns += btn('run', u.run?'Run: ON (default)':'Run: OFF (walk)', runTip, u.run);
   btns += btn('halt', 'Halt', 'Halt and face the nearest enemy');
   if (w && !art) btns += btn('meleemode', u.meleeMode?'\u2694 Melee':'\u2694 Fire',
@@ -647,7 +1022,7 @@ export function updateSelPanel() {
     'Fire drill: Volley = 68% of men every ~26s. Platoon = half the shooters every ~9s, steady ripple, less shock', u.fireDrill==='platoon');
   // no Charge button: attack order auto-charges at proper distance
   // formation is a manual dropdown (Ian decision), never auto-changed
-  const formSelect = u.def.formations.length > 1
+  formSelect = u.def.formations.length > 1
     ? `<label class="form-dd"><span>Formation${formHint}</span><select id="formSelect" aria-label="Formation">` +
       u.def.formations.map(f => {
         const short: Record<string,string> = u.def.missile
@@ -672,6 +1047,7 @@ export function updateSelPanel() {
     btns += btn('decoy', 'Sound decoy trumpets', 'Trumpets and drums in the fog draw the Ottomans toward your chosen ground');
   if ((G.scenario.id==='calugareni' || G.scenario.id==='targoviste') && G.playerSide==='a')
     btns += btn('withdraw', G.scenario.id==='calugareni' ? 'Withdraw north' : 'Withdraw south', 'Order selected units to retire in good order toward home');
+  }
   panel.innerHTML = `
     <button id="selClose" data-act="deselect" aria-label="Deselect unit" data-tip="Deselect (Esc)">&#10005;</button>
     <div id="selName">${u.name}${extra}</div>
@@ -690,6 +1066,15 @@ export function updateSelPanel() {
 }
 
 export function handleOrderButton(act: string) {
+  if (act === 'takecontrol') {
+    const u = G.selected[0];
+    if (u && G.aiVsAi) requestTakeControl(u.side);
+    return;
+  }
+  if (G.aiVsAi && act !== 'expand' && act !== 'collapse' && act !== 'deselect') {
+    toast('Watching AI vs AI: inspect only, no orders. Take control to command a side.');
+    return;
+  }
   if (act === 'expand') { G.selExpanded = true; G.selSig=''; updateSelPanel(); return; }
   if (act === 'collapse') { G.selExpanded = false; G.selSig=''; updateSelPanel(); return; }
   if (act === 'formcycle') {
@@ -704,7 +1089,7 @@ export function handleOrderButton(act: string) {
   }
   G.audio.unlock();
   if (act === 'deselect') { clearSelection(); return; }
-  const list = G.selected.filter(u => isPlayer(u) || G.aiVsAi);
+  const list = G.selected.filter(u => isPlayer(u));
   if (!list.length) { toast('Select one of your units first.', 'bad'); return; }
   if (act === 'run') { const v = !list[0].run; list.forEach(u => u.run = v);
     toast(v ? 'Run restored (default). Watch fatigue.'
@@ -812,6 +1197,7 @@ export function drawMinimap() {
 }
 
 export function showResults(playerWon: boolean, stars: number, menFrac: number, foe: {total:number}) {
+  sampleObserver(true);
   const mine = sideStrength(G.playerSide);
   const hist = HISTORY[G.scenario.id];
   const protagonist: Side = G.scenario.id==='sarmizegetusa' ? 'b' : 'a';
@@ -823,11 +1209,15 @@ export function showResults(playerWon: boolean, stars: number, menFrac: number, 
   $('resTitle').textContent = G.aiVsAi ? `${G.winner==='a'?G.scenario.factionA:G.scenario.factionB} wins` :
     playerWon ? 'Victory' : 'Defeat';
   $('resSub').textContent = `${G.scenario.title}, ${G.scenario.year}. ${G.winReason}`;
-  const myCas = G.initialMen[G.playerSide] - mine.total;
-  const foeCas = G.initialMen[G.playerSide==='a'?'b':'a'] - foe.total;
+  const resMine = obs.active ? sideStrength('a') : mine;
+  const resFoe = obs.active ? sideStrength('b') : foe;
+  const resMineInit = obs.active ? G.initialMen.a : G.initialMen[G.playerSide];
+  const resFoeInit = obs.active ? G.initialMen.b : G.initialMen[G.playerSide==='a'?'b':'a'];
+  const myCas = resMineInit - resMine.total;
+  const foeCas = resFoeInit - resFoe.total;
   $('resTable').innerHTML = `
-    <tr><th></th><th>You (${G.playerSide==='a'?G.scenario.factionA:G.scenario.factionB})</th><th>Enemy</th></tr>
-    <tr><td>Men remaining</td><td>${mine.total} / ${G.initialMen[G.playerSide]}</td><td>${foe.total} / ${G.initialMen[G.playerSide==='a'?'b':'a']}</td></tr>
+    <tr><th></th><th>${obs.active ? G.scenario.factionA : `You (${G.playerSide==='a'?G.scenario.factionA:G.scenario.factionB})`}</th><th>${obs.active ? G.scenario.factionB : 'Enemy'}</th></tr>
+    <tr><td>Men remaining</td><td>${resMine.total} / ${resMineInit}</td><td>${resFoe.total} / ${resFoeInit}</td></tr>
     <tr><td>Casualties</td><td>${myCas}</td><td>${foeCas}</td></tr>
     <tr><td>Battle time</td><td colspan="2">${fmtTime(G.battleTime)}</td></tr>
     <tr><td>Volleys / cannon shots / charges</td><td colspan="2">${G.stats.shotsFired} men fired · ${G.stats.cannonFired} guns · ${G.stats.charges} charges</td></tr>
@@ -837,6 +1227,7 @@ export function showResults(playerWon: boolean, stars: number, menFrac: number, 
     syncModalStability();
     const card = $('results').querySelector('.card'); if (card) card.scrollTop = 0;
     $('results').classList.remove('hidden');
+    renderObserverPanels();
   }, 1400);
   const banner = $('banner');
   banner.textContent = G.aiVsAi ? 'Battle decided' : playerWon ? 'Victory' : 'Defeat';
