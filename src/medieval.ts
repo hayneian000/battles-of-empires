@@ -33,7 +33,7 @@ export const MEDIEVAL_CHAPTER = 'Britain, France and the North';
 
 // ---------------------------------------------------------------- weapons
 export const MEDIEVAL_WEAPONS: Record<string, WeaponDef> = {
-  longbow: { name: 'Longbow', range: 210, reload: 5.5, sigma: 1.05, penetration: .55, arc: 1, speed: 58, ammo: 30, smoke: 0,
+  longbow: { name: 'Longbow', range: 210, reload: 5.5, sigma: 1.05, penetration: .55, arc: 1, speed: 58, ammo: 34, smoke: 0,
     note: 'Welsh/English longbow. Outranges the war bow, shoots more than three times as fast as a crossbow, and kills horses and unarmoured men in storms; good plate mostly turns it, which is why stakes and mud matter.' },
   arbalest: { name: 'Arbalest', range: 165, reload: 16, sigma: .5, penetration: .85, arc: .35, speed: 76, ammo: 18, smoke: 0,
     note: 'Steel-prod crossbow of professional Genoese companies. Slow to span with windlass and stirrup, murderous through mail at moderate range.' },
@@ -55,7 +55,7 @@ export const MEDIEVAL_UNITS: Record<string, UnitDef> = {
     formations: ['shieldwall', 'line', 'column'], coat: 0x7a2e2e, legs: 0x5d4630, hat: 'helmet', hatColor: 0xb8b0a0,
     shieldType: 'kite', shieldColor: 0x8a2e2e, weapon: 'axe', // two-handed Danish axe; 'axe' is the closest visual
     note: 'Harold\u2019s professional household troops, the hard core of the shieldwall. Danish axes that could take a horse\u2019s head off, and an oath that kept them dying around the standards.' }),
-  fyrd: u({ name: 'Fyrd Spearmen', men: 76, morale: 66, quality: .85, armor: .2, shield: .55, melee: .9, charge: .55,
+  fyrd: u({ name: 'Fyrd Spearmen', men: 76, morale: 63, quality: .85, armor: .2, shield: .55, melee: .9, charge: .55,
     formations: ['shieldwall', 'line', 'column'], coat: 0x6b6b4a, legs: 0xd8d2c0, hat: 'cap', hatColor: 0x6b5a3a,
     shieldType: 'round', shieldColor: 0x7a6a3a, weapon: 'spear',
     note: 'Southern fyrd levies and thegns\u2019 men, many already tired from Stamford Bridge and the march south. Brave behind the wall; the danger is chasing a beaten enemy downhill.' }),
@@ -71,7 +71,7 @@ export const MEDIEVAL_UNITS: Record<string, UnitDef> = {
   normanArcher: u({ name: 'Norman Archers', men: 44, morale: 68, quality: 1.05, armor: .15, melee: .55, missile: 'bow', speed: 1.7,
     formations: ['line', 'loose'], coat: 0x4a5d8a, legs: 0x6b543a, hat: 'cap', hatColor: 0x3a3a44, weapon: 'bow',
     note: 'Archers and crossbowmen shooting uphill into overlapping shields: mostly wasted arrows until William ordered high-angle plunging fire late in the day.' }),
-  normanInfantry: u({ name: 'Norman Infantry', men: 60, morale: 74, quality: 1.0, armor: .4, shield: .55, melee: 1.05,
+  normanInfantry: u({ name: 'Norman Infantry', men: 60, morale: 74, quality: 1.05, armor: .4, shield: .55, melee: 1.05,
     formations: ['line', 'column', 'shieldwall'], coat: 0x5d6b8a, legs: 0x6b543a, hat: 'helmet', hatColor: 0xa89c88,
     shieldType: 'kite', shieldColor: 0x4a5d8a, weapon: 'spear',
     note: 'Breton, Norman and French foot in three divisions. Repulsed frontally at Hastings, they pinned the wall while cavalry worked on its discipline.' }),
@@ -103,7 +103,7 @@ export const MEDIEVAL_UNITS: Record<string, UnitDef> = {
     note: 'Shire levies and men-at-arms on foot, sleepless after a night in formation on wet ground. On Day 2 their own cavalry was pushed back into them and the front compressed between the burns.' }),
 
   // ---- Crecy 1346 / Agincourt 1415: English ----
-  longbowman: u({ name: 'Longbowmen', men: 56, morale: 76, quality: 1.2, armor: .15, melee: .75, missile: 'longbow', speed: 1.65,
+  longbowman: u({ name: 'Longbowmen', men: 56, morale: 76, quality: 1.2, armor: .15, melee: .82, missile: 'longbow', speed: 1.65,
     formations: ['line', 'loose'], coat: 0x8e2a22, legs: 0xd8d2c0, hat: 'cap', hatColor: 0x4a3a2a, weapon: 'bow',
     note: 'The English system in one unit: a six-foot bow, a sheaf of arrows, a stake bundle and a mallet. Shoot horses first, then drop the bow and fight with hatchet and sword when the arrows run out.' }),
   englishManAtArms1346: u({ name: 'Men-at-Arms (1346)', men: 48, morale: 84, quality: 1.25, armor: .8, shield: .55, melee: 1.5, charge: .8,
@@ -121,15 +121,15 @@ export const MEDIEVAL_UNITS: Record<string, UnitDef> = {
     note: 'Welsh spearmen behind each English battle at Crecy, second rank to the dismounted men-at-arms and a guard for the longbow wings.' }),
 
   // ---- Crecy / Agincourt: French ----
-  genoeseCrossbowman: u({ name: 'Genoese Crossbowmen', men: 44, morale: 66, quality: 1.15, armor: .3, shield: .45, melee: .6, missile: 'arbalest', speed: 1.55,
+  genoeseCrossbowman: u({ name: 'Genoese Crossbowmen', men: 44, morale: 68, quality: 1.15, armor: .3, shield: .45, melee: .6, missile: 'arbalest', speed: 1.55,
     formations: ['line', 'loose'], coat: 0x2e6b5d, legs: 0x4a4a52, hat: 'helmet', hatColor: 0xa8a8b0,
     shieldType: 'pavise', shieldColor: 0x2e6b5d, weapon: 'crossbow',
     note: 'Professional Italian companies, the best crossbowmen in Europe, sent in at Crecy after a long march with their pavises still in the baggage. Outranged, outshot, then ridden over by their own knights.' }),
-  frenchKnight1346: u({ name: 'French Knights', men: 36, morale: 86, quality: 1.25, armor: .82, shield: .6, melee: 1.55, charge: 1.85,
+  frenchKnight1346: u({ name: 'French Knights', men: 36, morale: 88, quality: 1.25, armor: .82, shield: .6, melee: 1.55, charge: 1.85,
     mounted: true, speed: 4.9, formations: ['line', 'column', 'wedge'], coat: 0x2e4a8a, legs: 0x9aa0a8, hat: 'helmet', hatColor: 0xc8ccd2,
     shieldType: 'kite', shieldColor: 0x2e4a8a, weapon: 'lance', horseColor: 0x3a2a1c,
     note: 'The flower of French chivalry, charging uphill over wet, pitted ground into arrow storms, in failing light, division after division. Courage was never the shortage; patience was.' }),
-  frenchManAtArms1415: u({ name: 'French Men-at-Arms (1415)', men: 52, morale: 84, quality: 1.25, armor: .9, shield: .3, melee: 1.55, charge: .75, speed: 1.4,
+  frenchManAtArms1415: u({ name: 'French Men-at-Arms (1415)', men: 52, morale: 82, quality: 1.25, armor: .9, shield: .3, melee: 1.55, charge: .75, speed: 1.4,
     formations: ['line', 'column'], coat: 0x3a5da8, legs: 0xa8adb4, hat: 'helmet', hatColor: 0xd0d4da,
     shieldType: 'none', shieldColor: 0x2e4a8a, weapon: 'sword', // pollaxe; closest visual
     note: 'Dismounted in full plate for the walk across the mud at Agincourt. The armour that turned arrows also exhausted the men inside it; in the press, fallen men suffocated where they fell.' }),
@@ -413,33 +413,36 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
   ],
   river: [{ x1: -220, z1: 34, x2: 220, z2: 22, width: 8 }], // marshy stream at the slope foot
   road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }],
+  // Balance Dec 22: Saxons won survive timer, 433 left vs 291, then
+  // a no-contact stall. Wall thinned (Stamford fatigue), Norman
+  // combined arms scaled up: 519v651, inside modern number ranges.
   units: [
     // English on the crest z=-72, facing south: fyrd wings (Gyrth west,
     // Leofwine east), housecarls centre closed around the standards,
     // Harold in the line, few archers behind the wall.
-    { def: 'fyrd', side: 'a', x: -94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (Gyrth, west)' },
-    { def: 'fyrd', side: 'a', x: -62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (west)' },
-    { def: 'fyrd', side: 'a', x: 62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (east)' },
-    { def: 'fyrd', side: 'a', x: 94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', name: 'Fyrd (Leofwine, east)' },
-    ...line('housecarl', 'a', [-32, 0, 32], -72, S, 'defend', { formation: 'shieldwall' }),
+    { def: 'fyrd', side: 'a', x: -94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (Gyrth, west)' },
+    { def: 'fyrd', side: 'a', x: -62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (west)' },
+    { def: 'fyrd', side: 'a', x: 62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (east)' },
+    { def: 'fyrd', side: 'a', x: 94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (Leofwine, east)' },
+    ...line('housecarl', 'a', [-32, 0, 32], -72, S, 'defend', { formation: 'shieldwall', scale: 0.95 }),
     { def: 'saxonArcher', side: 'a', x: -16, z: -80, facing: S, plan: 'screen' },
     { def: 'saxonArcher', side: 'a', x: 16, z: -80, facing: S, plan: 'screen' },
     { def: 'harold', side: 'a', x: 0, z: -75, facing: S, plan: 'defend', name: 'Harold & Housecarl Guard', tag: 'general' },
     // Normans south, facing north: three named divisions (Bretons west
     // under Alan Rufus, Normans centre, French/Flemish east under
     // Eustace), each layered archers, spear infantry, knights.
-    { def: 'normanArcher', side: 'b', x: -80, z: 38, facing: N, plan: 'screen', name: 'Breton Archers' },
-    { def: 'normanArcher', side: 'b', x: -16, z: 38, facing: N, plan: 'screen', name: 'Norman Archers' },
-    { def: 'normanArcher', side: 'b', x: 16, z: 38, facing: N, plan: 'screen', name: 'Norman Crossbowmen' },
-    { def: 'normanArcher', side: 'b', x: 80, z: 38, facing: N, plan: 'screen', name: 'French Archers' },
-    { def: 'normanInfantry', side: 'b', x: -80, z: 58, facing: N, plan: 'advance', name: 'Breton Infantry (Alan Rufus)' },
-    { def: 'normanInfantry', side: 'b', x: 0, z: 58, facing: N, plan: 'advance', name: 'Norman Infantry' },
-    { def: 'normanInfantry', side: 'b', x: 80, z: 58, facing: N, plan: 'advance', name: 'French & Flemish Infantry (Eustace)' },
-    { def: 'normanKnight', side: 'b', x: -98, z: 84, facing: N, plan: 'flank', name: 'Breton Knights' },
-    { def: 'normanKnight', side: 'b', x: -62, z: 84, facing: N, plan: 'flank', name: 'Breton Knights' },
-    ...line('normanKnight', 'b', [-18, 18], 84, N, 'flank'),
-    { def: 'normanKnight', side: 'b', x: 62, z: 84, facing: N, plan: 'flank', name: 'French Knights' },
-    { def: 'normanKnight', side: 'b', x: 98, z: 84, facing: N, plan: 'flank', name: 'French Knights' },
+    { def: 'normanArcher', side: 'b', x: -80, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'Breton Archers' },
+    { def: 'normanArcher', side: 'b', x: -16, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'Norman Archers' },
+    { def: 'normanArcher', side: 'b', x: 16, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'Norman Crossbowmen' },
+    { def: 'normanArcher', side: 'b', x: 80, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'French Archers' },
+    { def: 'normanInfantry', side: 'b', x: -80, z: 58, facing: N, plan: 'advance', scale: 1.15, name: 'Breton Infantry (Alan Rufus)' },
+    { def: 'normanInfantry', side: 'b', x: 0, z: 58, facing: N, plan: 'advance', scale: 1.15, name: 'Norman Infantry' },
+    { def: 'normanInfantry', side: 'b', x: 80, z: 58, facing: N, plan: 'advance', scale: 1.15, name: 'French & Flemish Infantry (Eustace)' },
+    { def: 'normanKnight', side: 'b', x: -98, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'Breton Knights' },
+    { def: 'normanKnight', side: 'b', x: -62, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'Breton Knights' },
+    ...line('normanKnight', 'b', [-18, 18], 84, N, 'flank', { scale: 1.1 }),
+    { def: 'normanKnight', side: 'b', x: 62, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'French Knights' },
+    { def: 'normanKnight', side: 'b', x: 98, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'French Knights' },
     { def: 'william', side: 'b', x: 0, z: 108, facing: N, plan: 'reserve', name: 'William & Household Knights', tag: 'general' },
   ],
 },
@@ -572,20 +575,23 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
   ],
   river: [{ x1: -185, z1: -160, x2: -165, z2: 160, width: 10 }], // River Maye, west edge
   road: [{ x1: 70, z1: 160, x2: 15, z2: 35 }], // Abbeville road ends at the slope foot
+  // Balance Dec 22: French fighting collapsed at 89s. French waves
+  // scaled up, English bow wings trimmed: 664v906, an evening of
+  // repeated charges with England still favourite on the slope.
   units: [
     // English north, facing south. Prince of Wales battle west/right
     // and forward with its own longbow herse wings; Arundel battle
     // east/left slightly back; Welsh spearmen behind each battle.
-    ...line('longbowman', 'a', [-92, -80], -40, S, 'screen'),
-    { def: 'longbowman', side: 'a', x: -24, z: -40, facing: S, plan: 'screen' },
+    ...line('longbowman', 'a', [-92, -80], -40, S, 'screen', { scale: 0.92 }),
+    { def: 'longbowman', side: 'a', x: -24, z: -40, facing: S, plan: 'screen', scale: 0.92 },
     ...line('englishManAtArms1346', 'a', [-62, -46], -38, S, 'defend'),
     // Welsh spearmen BEHIND the Prince's men-at-arms (z=-38), second
     // rank guarding the longbow wings; z=-26 put them in front of the
     // battle, down-slope of the pits line's own side.
     { def: 'welshSpearman', side: 'a', x: -40, z: -46, facing: S, plan: 'defend', name: 'Welsh Spearmen' },
     { def: 'blackPrince', side: 'a', x: -55, z: -50, facing: S, plan: 'defend', name: 'Edward, Prince of Wales' },
-    { def: 'longbowman', side: 'a', x: 12, z: -48, facing: S, plan: 'screen' },
-    ...line('longbowman', 'a', [80, 92], -48, S, 'screen'),
+    { def: 'longbowman', side: 'a', x: 12, z: -48, facing: S, plan: 'screen', scale: 0.92 },
+    ...line('longbowman', 'a', [80, 92], -48, S, 'screen', { scale: 0.92 }),
     ...line('englishManAtArms1346', 'a', [34, 50], -52, S, 'defend'),
     { def: 'welshSpearman', side: 'a', x: 42, z: -62, facing: S, plan: 'defend', name: 'Welsh Spearmen' }, // behind Arundel's men (z=-52)
     // Early English guns in front, noise effect, presence disputed.
@@ -595,10 +601,10 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     // French south, facing north, arrival-column shape: Genoese van
     // without pavises, Alencon mounted battle, second wave behind,
     // communal foot trailing, Philip in the rearguard.
-    ...line('genoeseCrossbowman', 'b', [-48, -16, 16, 48], 44, N, 'screen'),
-    ...line('frenchKnight1346', 'b', [-75, -45, -15, 15, 45, 75], 76, N, 'assault'),
-    ...line('frenchKnight1346', 'b', [-45, -15, 15, 45], 98, N, 'assault'),
-    ...line('frenchInfantry', 'b', [-54, -18, 18, 54], 118, N, 'column', { formation: 'column' }),
+    ...line('genoeseCrossbowman', 'b', [-48, -16, 16, 48], 44, N, 'screen', { scale: 1.15 }),
+    ...line('frenchKnight1346', 'b', [-75, -45, -15, 15, 45, 75], 76, N, 'assault', { scale: 1.1 }),
+    ...line('frenchKnight1346', 'b', [-45, -15, 15, 45], 98, N, 'assault', { scale: 1.15 }),
+    ...line('frenchInfantry', 'b', [-54, -18, 18, 54], 118, N, 'column', { formation: 'column', scale: 1.1 }),
     { def: 'philipVI', side: 'b', x: 24, z: 132, facing: N, plan: 'reserve', name: 'Philip VI & Royal Household', tag: 'general' },
   ],
 },
@@ -716,20 +722,23 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     { x: 142, z: -40, r: 50, kind: 'woods' }, { x: 134, z: 60, r: 46, kind: 'woods' },
   ],
   road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }], // Calais road through the defile
+  // Balance Dec 22: France won the 720s dusk count at 548v852.
+  // Moved to Curry's 4:3 shape (614v791): archer-heavy English
+  // scaled up, French press trimmed, longbow ammo/melee up.
   units: [
     // English south, facing north: men-at-arms in three battles
     // (Camoys west/left, Henry centre in the line, York east/right),
     // longbow wings angled forward behind the stakes, second archer
     // echelon behind each wing. Archers outnumber men-at-arms about
     // four to one in game, five to one in the historical estimate.
-    { def: 'longbowman', side: 'a', x: -62, z: 62, facing: N, plan: 'screen', name: 'Longbow Wing (west)' },
-    { def: 'longbowman', side: 'a', x: -44, z: 66, facing: N, plan: 'screen' },
-    { def: 'longbowman', side: 'a', x: 44, z: 66, facing: N, plan: 'screen' },
-    { def: 'longbowman', side: 'a', x: 62, z: 62, facing: N, plan: 'screen', name: 'Longbow Wing (east)' },
-    ...line('longbowman', 'a', [-54, -36, 36, 54], 80, N, 'screen'),
-    { def: 'englishManAtArms1415', side: 'a', x: -24, z: 70, facing: N, plan: 'defend', name: 'Camoys\u2019 Battle (left)' },
-    { def: 'englishManAtArms1415', side: 'a', x: 0, z: 70, facing: N, plan: 'defend', name: 'Centre Battle' },
-    { def: 'englishManAtArms1415', side: 'a', x: 24, z: 70, facing: N, plan: 'defend', name: 'York\u2019s Battle (right)' },
+    { def: 'longbowman', side: 'a', x: -62, z: 62, facing: N, plan: 'screen', scale: 1.1, name: 'Longbow Wing (west)' },
+    { def: 'longbowman', side: 'a', x: -44, z: 66, facing: N, plan: 'screen', scale: 1.1 },
+    { def: 'longbowman', side: 'a', x: 44, z: 66, facing: N, plan: 'screen', scale: 1.1 },
+    { def: 'longbowman', side: 'a', x: 62, z: 62, facing: N, plan: 'screen', scale: 1.1, name: 'Longbow Wing (east)' },
+    ...line('longbowman', 'a', [-54, -36, 36, 54], 80, N, 'screen', { scale: 1.1 }),
+    { def: 'englishManAtArms1415', side: 'a', x: -24, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Camoys\u2019 Battle (left)' },
+    { def: 'englishManAtArms1415', side: 'a', x: 0, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Centre Battle' },
+    { def: 'englishManAtArms1415', side: 'a', x: 24, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'York\u2019s Battle (right)' },
     { def: 'henryV', side: 'a', x: 0, z: 77, facing: N, plan: 'defend', name: 'Henry V & Household', tag: 'general' },
     // French north, facing south: mounted horns slightly forward at
     // both wood edges, dismounted vanguard five blocks wider than the
@@ -738,13 +747,13 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     // rearguard and valets behind that.
     { def: 'frenchKnight1346', side: 'b', x: -86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Richemont, west)' },
     { def: 'frenchKnight1346', side: 'b', x: 86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Vendôme, east)' },
-    ...line('frenchManAtArms1415', 'b', [-72, -36, 0, 36, 72], -58, S, 'advance'),
+    ...line('frenchManAtArms1415', 'b', [-72, -36, 0, 36, 72], -58, S, 'advance', { scale: 0.95 }),
     { def: 'frenchCommander1415', side: 'b', x: 0, z: -68, facing: S, plan: 'advance', name: 'Constable d\u2019Albret & Guard', tag: 'general' },
-    ...line('frenchManAtArms1415', 'b', [-54, -18, 18, 54], -88, S, 'reserve'),
-    { def: 'crossbowman', side: 'b', x: -62, z: -104, facing: S, plan: 'screen', name: 'Crossbowmen (no room)' },
-    { def: 'crossbowman', side: 'b', x: 62, z: -104, facing: S, plan: 'screen', name: 'Crossbowmen (no room)' },
+    ...line('frenchManAtArms1415', 'b', [-54, -18, 18, 54], -88, S, 'reserve', { scale: 0.9 }),
+    { def: 'crossbowman', side: 'b', x: -62, z: -104, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (no room)' },
+    { def: 'crossbowman', side: 'b', x: 62, z: -104, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (no room)' },
     { def: 'bombardCrewWest', side: 'b', x: 0, z: -104, facing: S, plan: 'hold', name: 'French Guns (stuck behind)' },
-    ...line('frenchInfantry', 'b', [-40, 0, 40], -120, S, 'reserve'),
+    ...line('frenchInfantry', 'b', [-40, 0, 40], -120, S, 'reserve', { scale: 0.9 }),
   ],
 },
 ];
