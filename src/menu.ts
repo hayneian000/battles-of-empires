@@ -1,6 +1,7 @@
 // menu.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { applyWeather, customFromPoints, ensureRapier, startBattle } from './battle';
+import { playIntro } from './cinematic';
 import { $, ALL_SCENARIOS, G, ROMANIAN_IDS, clamp, doctrineText, isCoarse } from './core';
 import { UNITS } from './data';
 import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
@@ -8,7 +9,7 @@ import { HISTORY } from './history';
 import { clearSelection, toast, tryLandscapeLock, updateRotateHint } from './hud';
 import { showInfo } from './input';
 import { POINTS, unitValue } from './medieval';
-import { SIEGE, customBattleScenario, type ScenarioDef, type Side } from './scenarios';
+import { SIEGE, customBattleScenario, introForScenario, type ScenarioDef, type Side } from './scenarios';
 import { resize } from './scene';
 import { groundH, inWoods, zoneAt } from './terrain';
 
@@ -142,6 +143,15 @@ export function openBriefing(id: string) {
   $('menu').classList.add('hidden');
   $('setup').classList.add('hidden');
   $('briefing').classList.remove('hidden');
+  // cinematic replay hook: button lives beside To Battle (created in wireUI)
+  const introBtn = document.getElementById('briefIntroBtn');
+  if (introBtn) {
+    const hasIntro = !!introForScenario(sc);
+    introBtn.classList.toggle('hidden', !hasIntro);
+    document.getElementById('briefIntroToggle')?.classList.toggle('hidden', !hasIntro);
+    if (hasIntro) introBtn.textContent =
+      localStorage.getItem(`boe-intro-seen-${sc.id}`) ? '▶ Replay Intro' : '▶ Watch Intro';
+  }
   drawDeployment(sc);
   $('briefing').scrollTop = 0;
 }
@@ -259,10 +269,43 @@ export function wireUI() {
     $('briefing').classList.add('hidden'); $('menu').classList.remove('hidden'); G.phase = 'menu'; buildMenu();
   });
   segWire('briefDiff', v => { G.difficulty = v as typeof G.difficulty; });
-  $('briefStart').addEventListener('click', async () => {
+  // Cinematic intro: plays on first To Battle for scenarios that have one,
+  // replayable any time from the briefing button. Headless QA (webdriver)
+  // skips the auto-play so sim lanes see the deployment immediately;
+  // ?intro=1 forces it, the replay button always plays.
+  const startWithIntro = async (force: boolean) => {
     G.audio.unlock(); void tryLandscapeLock(); await ensureRapier();
-    startBattle(G.briefingScenario, G.briefingSide, false);
+    const sc = G.briefingScenario;
+    startBattle(sc, G.briefingSide, false);
+    const intro = introForScenario(sc);
+    const seen = localStorage.getItem(`boe-intro-seen-${sc.id}`);
+    const forced = force || new URLSearchParams(location.search).has('intro');
+    const introsOff = localStorage.getItem('boe-intros-off') === '1';
+    if (intro && (forced || (!seen && !introsOff && !navigator.webdriver))) {
+      localStorage.setItem(`boe-intro-seen-${sc.id}`, '1');
+      void playIntro(intro, G.briefingSide);
+    }
+  };
+  $('briefStart').addEventListener('click', () => { void startWithIntro(false); });
+  const introBtn = document.createElement('button');
+  introBtn.id = 'briefIntroBtn'; introBtn.className = 'ghost-btn hidden';
+  introBtn.textContent = '▶ Watch Intro';
+  introBtn.addEventListener('click', () => { void startWithIntro(true); });
+  $('briefStart').after(introBtn);
+  const introToggle = document.createElement('button');
+  introToggle.id = 'briefIntroToggle'; introToggle.className = 'ghost-btn hidden';
+  const syncToggle = () => {
+    introToggle.textContent = localStorage.getItem('boe-intros-off') === '1'
+      ? 'Intros: Off' : 'Intros: On';
+  };
+  syncToggle();
+  introToggle.addEventListener('click', () => {
+    if (localStorage.getItem('boe-intros-off') === '1')
+      localStorage.removeItem('boe-intros-off');
+    else localStorage.setItem('boe-intros-off', '1');
+    syncToggle();
   });
+  introBtn.after(introToggle);
   segWire('optDiff', v => { G.customOpts.difficulty = v; G.difficulty = v as typeof G.difficulty; updateDiffNote(); });
   segWire('optSize', v => { G.customOpts.size = v; });
   segWire('optTerrain', v => { G.customOpts.terrain = parseInt(v); });

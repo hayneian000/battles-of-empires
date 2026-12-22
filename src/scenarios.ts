@@ -33,6 +33,203 @@ export interface ScenarioDef {
   units: UnitSpawn[];
   aiNotes: string;
   signature: string; // signature mechanism, shown in briefing
+  intro?: CinematicIntro; // optional in-engine intro (src/cinematic.ts)
+}
+
+// ------------------------------------------------- cinematic intro data
+// Data-driven Attila-style intro: letterbox, camera spline shots over the
+// real deployment, units marching/idling at offsets from their spawn,
+// weather, subtitles. The engine (src/cinematic.ts) snapshots the whole
+// deployment and restores it exactly under the closing fade, so a shot may
+// march a unit away from spawn (e.g. archers advancing to replant stakes)
+// without touching the battle that follows. Coordinates are the scenario's
+// own metres; cam yaw/pitch/dist are G.cam's (yaw 0 = camera south of the
+// target looking north, pitch/dist clamped by scene.applyCamera).
+export interface CinematicCamKey { x: number; z: number; yaw: number; dist: number; pitch: number }
+export interface CinematicMove {
+  side: Side;
+  defs?: string[]; // unit def keys; omitted = whole side
+  from: [number, number]; // [dx, dz] offset from spawn at shot start
+  to: [number, number];   // offset at shot end (equal = idle in place)
+}
+export type CinematicSound = 'drum'|'drums'|'horn'|'hornLow'|'volley'|'thud';
+export interface CinematicShot {
+  id: string;
+  dur: number; // seconds
+  subtitle: string; // original narration text, shown in the letterbox
+  subtitleB?: string; // caption variant when the player commands side b
+  cam: CinematicCamKey[]; // spline keys, first -> ... -> last
+  cut?: boolean; // hard cut (brief black dip) instead of a continuous move
+  titleCard?: boolean; // big title + dateline over this shot
+  endAtPlayerCam?: boolean; // last key replaced by the player's start camera
+  rain?: number; // 0..1 rain intensity for this shot
+  fog?: number; // fog density override for this shot
+  dawn?: number; // 0 = pre-dawn gloom, 1 = full overcast morning
+  bannerSide?: Side; // banners of this side loom large (close-up shots)
+  volley?: { from: Side; at: number }; // arrow-volley silhouette at shot time `at`
+  sound?: { kind: CinematicSound; at: number }[]; // synthesized cues, shot-local seconds
+  moves?: CinematicMove[];
+}
+export interface CinematicIntro {
+  id: string;
+  title: string;    // title card, e.g. "AGINCOURT"
+  dateline: string; // letterbox date card, e.g. "25 October 1415"
+  place: string;    // under the dateline
+  mud?: boolean;    // wet-ground sheen/puddles on the field
+  swapForSideB?: [string, string]; // shot ids swapped when playing side b
+  shots: CinematicShot[];
+}
+
+// Agincourt first. Script is original writing; the history follows the
+// briefing record (contested numbers are stated as contested, the stakes
+// advance is future tense because the scenario starts before it).
+export const AGINCOURT_INTRO: CinematicIntro = {
+  id: 'agincourt-intro',
+  title: 'AGINCOURT',
+  dateline: '25 October 1415',
+  place: "St Crispin's Day - between Azincourt and Tramecourt",
+  mud: true,
+  swapForSideB: ['english', 'french'],
+  shots: [
+    { id: 'title', dur: 5.5, titleCard: true, rain: .95, fog: .0034, dawn: 0,
+      sound: [{ kind: 'drum', at: .4 }, { kind: 'hornLow', at: 1.6 }],
+      subtitle: "Rain all night. A ploughed field between two woods.",
+      cam: [ { x: 6, z: 42, yaw: .1, dist: 66, pitch: .36 },
+             { x: -2, z: 22, yaw: -.04, dist: 82, pitch: .44 },
+             { x: -12, z: 2, yaw: -.16, dist: 98, pitch: .52 } ],
+      moves: [ { side: 'a', from: [0, 16], to: [0, 16] },
+               { side: 'b', from: [0, -14], to: [0, -14] } ] },
+    { id: 'english', dur: 6, cut: true, rain: .6, fog: .0023, dawn: .45,
+      subtitle: "Henry's men are sick, hungry, seventeen days from Harfleur. Perhaps six thousand of them, most carrying a longbow.",
+      cam: [ { x: -80, z: 90, yaw: .66, dist: 56, pitch: .34 },
+             { x: -54, z: 82, yaw: .46, dist: 48, pitch: .39 },
+             { x: -32, z: 75, yaw: .28, dist: 60, pitch: .45 } ],
+      moves: [ { side: 'a', from: [0, 14], to: [0, 0] },
+               { side: 'b', from: [0, -14], to: [0, -14] } ] },
+    { id: 'banner-england', dur: 4.5, cut: true, rain: .5, fog: .0021, dawn: .55, bannerSide: 'a',
+      sound: [{ kind: 'horn', at: .3 }],
+      subtitle: 'A king on foot, in the line with his men-at-arms. The only road home runs through France.',
+      cam: [ { x: -14, z: 86, yaw: .85, dist: 30, pitch: .33 },
+             { x: -4, z: 84, yaw: .55, dist: 26, pitch: .36 },
+             { x: 8, z: 80, yaw: .3, dist: 38, pitch: .42 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] },
+               { side: 'b', from: [0, -14], to: [0, -14] } ] },
+    { id: 'funnel', dur: 6, rain: .55, fog: .0024, dawn: .6,
+      sound: [{ kind: 'drums', at: .2 }],
+      subtitle: 'Two woods. One road. A funnel of mud between Azincourt and Tramecourt.',
+      cam: [ { x: -30, z: 96, yaw: -.2, dist: 165, pitch: .66 },
+             { x: 34, z: 58, yaw: .2, dist: 240, pitch: .98 },
+             { x: 10, z: -8, yaw: .04, dist: 268, pitch: 1.04 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] },
+               { side: 'b', from: [0, -14], to: [0, -14] } ] },
+    { id: 'french', dur: 6, cut: true, rain: .45, fog: .002, dawn: .75, bannerSide: 'b',
+      sound: [{ kind: 'hornLow', at: .3 }, { kind: 'drums', at: 3.2 }],
+      subtitle: 'France brings the greater host: too many great lords crowd the vanguard, crossbows and guns pushed behind. The chronicles argue the count. Nobody argues who has more.',
+      cam: [ { x: 16, z: -82, yaw: 2.55, dist: 34, pitch: .36 },
+             { x: 40, z: -90, yaw: 2.95, dist: 95, pitch: .58 },
+             { x: -12, z: -76, yaw: 3.28, dist: 138, pitch: .68 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] },
+               { side: 'b', from: [0, -14], to: [0, 0] } ] },
+    { id: 'stakes', dur: 5.5, rain: .5, fog: .002, dawn: .65,
+      sound: [{ kind: 'drums', at: .2 }, { kind: 'drum', at: 4.6 }],
+      subtitle: 'After three hours, Henry cannot wait. Waiting means starving. Archers: pull the stakes. Advance. Plant them again.',
+      cam: [ { x: 8, z: 80, yaw: .3, dist: 38, pitch: .42 },
+             { x: 34, z: 62, yaw: -.18, dist: 64, pitch: .47 },
+             { x: 58, z: 48, yaw: -.52, dist: 74, pitch: .52 } ],
+      moves: [ { side: 'a', defs: ['longbowman'], from: [0, 0], to: [0, -14] },
+               { side: 'a', defs: ['englishManAtArms1415', 'henryV'], from: [0, 0], to: [0, -6] },
+               { side: 'b', from: [0, 0], to: [0, 0] } ] },
+    { id: 'volley', dur: 5.5, cut: true, rain: .4, fog: .0019, dawn: .85,
+      volley: { from: 'a', at: 1.4 },
+      sound: [{ kind: 'volley', at: 1.4 }, { kind: 'thud', at: 3.9 }],
+      subtitle: 'Soon the sky will darken with something worse than rain.',
+      cam: [ { x: -38, z: 62, yaw: .18, dist: 44, pitch: .34 },
+             { x: -12, z: 48, yaw: .06, dist: 58, pitch: .44 },
+             { x: 16, z: 30, yaw: -.08, dist: 82, pitch: .55 } ],
+      moves: [ { side: 'a', defs: ['longbowman'], from: [0, -14], to: [0, -14] },
+               { side: 'a', defs: ['englishManAtArms1415', 'henryV'], from: [0, -6], to: [0, -6] },
+               { side: 'b', from: [0, 0], to: [0, 0] } ] },
+    { id: 'mud', dur: 6, cut: true, rain: .32, fog: .0018, dawn: 1, endAtPlayerCam: true,
+      sound: [{ kind: 'drums', at: .2 }, { kind: 'horn', at: 4.8 }, { kind: 'drum', at: 5.8 }],
+      subtitle: 'Mud against armour. Numbers against a narrow field. The road north is closed. Open it.',
+      subtitleB: 'Hold the road to nightfall. Hunger is already winning for France.',
+      cam: [ { x: -25, z: 18, yaw: .35, dist: 52, pitch: .37 },
+             { x: 0, z: 22, yaw: .12, dist: 105, pitch: .6 },
+             { x: 0, z: 16, yaw: 0, dist: 145, pitch: .74 } ],
+      moves: [ { side: 'a', defs: ['longbowman'], from: [0, -14], to: [0, -17] },
+               { side: 'a', defs: ['englishManAtArms1415', 'henryV'], from: [0, -6], to: [0, -6] },
+               { side: 'b', defs: ['frenchManAtArms1415', 'frenchCommander1415'], from: [0, 0], to: [0, 8] },
+               { side: 'b', defs: ['frenchKnight1346', 'crossbowman', 'frenchInfantry', 'bombardCrewWest'], from: [0, 0], to: [0, 0] } ] },
+  ],
+};
+
+// Intros for scenarios defined outside this file (medieval.ts owns the
+// Agincourt def; this lane owns intro data). cinematic.introForScenario
+// checks sc.intro first, then this table. Integrator may later inline
+// `intro: AGINCOURT_INTRO` into the medieval def and drop the table entry.
+
+// Second battle, data only (spec acceptance): dawn ridge, shieldwall,
+// Norman divisions below Telham Hill. No engine change.
+export const HASTINGS_INTRO: CinematicIntro = {
+  id: 'hastings-intro',
+  title: 'HASTINGS',
+  dateline: '14 October 1066',
+  place: 'Senlac ridge, Sussex',
+  swapForSideB: ['shieldwall', 'normans'],
+  shots: [
+    { id: 'title', dur: 5.5, titleCard: true, rain: 0, fog: .0026, dawn: .1,
+      sound: [{ kind: 'hornLow', at: 1.2 }],
+      subtitle: 'Dawn over Senlac ridge. Harold holds the high ground.',
+      cam: [ { x: -40, z: 30, yaw: -.3, dist: 120, pitch: .42 },
+             { x: -10, z: 5, yaw: -.1, dist: 140, pitch: .52 },
+             { x: 15, z: -25, yaw: .08, dist: 150, pitch: .6 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] }, { side: 'b', from: [0, 12], to: [0, 12] } ] },
+    { id: 'shieldwall', dur: 6, cut: true, rain: 0, fog: .002, dawn: .4, bannerSide: 'a',
+      sound: [{ kind: 'drums', at: .3 }],
+      subtitle: 'Housecarls and fyrd, shoulder to shoulder. The wall must not chase.',
+      cam: [ { x: -55, z: -58, yaw: 2.6, dist: 42, pitch: .34 },
+             { x: -20, z: -62, yaw: 2.9, dist: 36, pitch: .37 },
+             { x: 18, z: -66, yaw: 3.2, dist: 48, pitch: .42 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] }, { side: 'b', from: [0, 12], to: [0, 12] } ] },
+    { id: 'ridge', dur: 6, rain: 0, fog: .0018, dawn: .65,
+      subtitle: 'One ridge, one wall, marsh at both wings. William must come uphill.',
+      cam: [ { x: 18, z: -66, yaw: 3.2, dist: 48, pitch: .42 },
+             { x: 40, z: -10, yaw: 2.9, dist: 190, pitch: .9 },
+             { x: 0, z: 10, yaw: 3.05, dist: 250, pitch: 1.0 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] }, { side: 'b', from: [0, 12], to: [0, 6] } ] },
+    { id: 'normans', dur: 6, cut: true, rain: 0, fog: .0017, dawn: .8, bannerSide: 'b',
+      sound: [{ kind: 'horn', at: .3 }],
+      subtitle: 'Below, three divisions: archers, foot, and knights. William watches for a crack.',
+      cam: [ { x: 30, z: 95, yaw: .5, dist: 40, pitch: .35 },
+             { x: 0, z: 80, yaw: .15, dist: 70, pitch: .45 },
+             { x: -35, z: 60, yaw: -.25, dist: 95, pitch: .55 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] }, { side: 'b', from: [0, 6], to: [0, 0] } ] },
+    { id: 'volley', dur: 5.5, cut: true, rain: 0, fog: .0016, dawn: .9,
+      volley: { from: 'b', at: 1.4 }, sound: [{ kind: 'volley', at: 1.4 }],
+      subtitle: 'First, arrows against the wall.',
+      cam: [ { x: -30, z: 45, yaw: .1, dist: 52, pitch: .36 },
+             { x: 0, z: 25, yaw: 0, dist: 75, pitch: .48 },
+             { x: 25, z: 5, yaw: -.1, dist: 100, pitch: .58 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] }, { side: 'b', from: [0, 0], to: [0, 0] } ] },
+    { id: 'dusk', dur: 6.5, cut: true, rain: 0, fog: .0016, dawn: 1, endAtPlayerCam: true,
+      sound: [{ kind: 'drums', at: .2 }, { kind: 'horn', at: 4.6 }],
+      subtitle: 'Hold the ridge to dusk. If the wall stands, England stands.',
+      subtitleB: 'Break the wall before dusk. Make them chase, then ride them down.',
+      cam: [ { x: -25, z: -20, yaw: 2.9, dist: 70, pitch: .45 },
+             { x: 0, z: -5, yaw: 3.05, dist: 130, pitch: .62 },
+             { x: 0, z: 0, yaw: 3.14, dist: 170, pitch: .74 } ],
+      moves: [ { side: 'a', from: [0, 0], to: [0, 0] },
+               { side: 'b', defs: ['normanInfantry', 'normanKnight'], from: [0, 0], to: [0, -8] },
+               { side: 'b', defs: ['normanArcher', 'william'], from: [0, 0], to: [0, 0] } ] },
+  ],
+};
+
+export const INTRO_BY_SCENARIO: Record<string, CinematicIntro> = {
+  agincourt: AGINCOURT_INTRO,
+  hastings: HASTINGS_INTRO,
+};
+export function introForScenario(sc: ScenarioDef): CinematicIntro | null {
+  return sc.intro ?? INTRO_BY_SCENARIO[sc.id] ?? null;
 }
 const N = 0, S = Math.PI, E = Math.PI/2, W = -Math.PI/2;
 function line(def:string, side:Side, xs:number[], z:number, facing:number, plan:AIPlan, extra:Partial<UnitSpawn>={}): UnitSpawn[] {
