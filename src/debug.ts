@@ -2,8 +2,9 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { ensureRapier, startBattle } from './battle';
 import { fireGun, fireVolley, nearestEnemy, setFormation } from './combat';
-import { $, ALL_SCENARIOS, G, type Soldier } from './core';
-import { ARTILLERY, WEAPONS } from './data';
+import { $, G, type Soldier } from './core';
+import { ALL_SCENARIOS } from './data/index';
+import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { FLAG_INFO, drawFlag, type FlagKey } from './flags';
 import { selectUnits, updateHUD } from './hud';
 import { handleTap, issueOrderAt } from './input';
@@ -13,7 +14,7 @@ import { soldierRadius } from './movement';
 import { objectiveText } from './objectives';
 import { orderMove } from './orders';
 import { renderMen, updateBoxOverlay } from './render';
-import { SIEGE, customBattleScenario } from './scenarios';
+import { SIEGE, customBattleScenario } from './data/custom';
 import { applyCamera, camera, renderer, scene } from './scene';
 import { wallOccupant } from './siege';
 import { perfMs, stepSim } from './sim';

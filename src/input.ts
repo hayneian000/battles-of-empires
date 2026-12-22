@@ -6,7 +6,7 @@ import { addMarker, clearSelection, handleOrderButton, selectUnits, toast } from
 import { togglePause } from './menu';
 import { lastPathFor, orderAttack, orderMove, previewMoveOrder } from './orders';
 import type { PathResult } from './pathfind';
-import { type Side } from './scenarios';
+import { type Side } from './data/types';
 import { applyCamera, camera, renderer, scene } from './scene';
 import { leaveWallTo, orderToWall } from './siege';
 import { WALL_H } from './sim';

@@ -133,7 +133,7 @@ test('all profiles finite over the battlefield grid', () => {
 });
 
 // ---- Geography batch 2: shaped heights (groundH branch) + profiles ----
-// Medieval scenarios (bannockburn/crecy) live in src/medieval.ts, owned
+// Medieval scenarios (bannockburn/crecy) live in src/data/battles/, owned
 // elsewhere; their height profiles are pinned here, their feature/unit
 // geography is not editable from this branch.
 import { shapedHeight } from '../src/heightmap.ts';

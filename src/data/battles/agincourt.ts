@@ -1,0 +1,205 @@
+// Battle: agincourt. Scenario + history + cinematic intro in one file - edit this file only for agincourt content.
+// Code-split phase 2 (CODE_SPLIT_SCOPE.md 3.4): moved verbatim from the
+// pre-split data files; values unchanged (tests/data-snapshot.json).
+
+import { defineBattle, N, S, line } from '../define.ts';
+
+export default defineBattle({
+  order: 11,
+  chapter: 'western',
+  factionIds: { a: 'england', b: 'france' },
+  scenario: // ----------------------------------------------------------- 1415 Agincourt
+  // Spec: empire-reference/specs-western.md s1 (cinematic gate). English
+  // south at Maisoncelle facing north, French north blocking the Calais
+  // road facing south. Funnel woods stepped/tapered narrowing toward the
+  // English end (gap ~194m at the French line, ~150m at the English),
+  // Azincourt wood west, Tramecourt east, gentle rises both ends with a
+  // shallow dip between (heightmap profile), mud corridor centre, road
+  // N-S, no river. French vanguard wider than the English line, mounted
+  // horns forward at the wood edges, crossbows/guns behind the
+  // men-at-arms; Henry in the centre line, York east, Camoys west,
+  // longbow wings angled forward behind stakes, baggage at Maisoncelle.
+  {
+    id: 'agincourt', title: 'Agincourt', year: '1415', era: 'Late Medieval',
+    factionA: 'England', factionB: 'France', commanderA: 'Henry V', commanderB: 'Charles d\u2019Albret, Constable of France',
+    bannerA: 'cross', bannerB: 'sun', colorA: 0xa52a22, colorB: 0x243a7a, // fleur-de-lis not in glyph set; sun on blue
+    terrain: 2, terrainKind: 'fields', weather: 'overcast', fogDensity: 0.002, sunAngle: 2.0,
+    objective: { type: 'rout',
+      textA: 'Break the French vanguard and main battle and open the Calais road north. You cannot wait: advance into longbow range, replant the stakes, and make the mud fight for you.',
+      textB: 'Destroy Henry\u2019s army or capture Henry. Or simply hold the road to nightfall: a starving English army that cannot pass has already lost. Patience is the winning plan.' },
+    signature: 'Mud and frontage: armour weight against rain-soaked plough, a funnel too narrow for French numbers, stakes before the archers.',
+    aiNotes: 'French AI crowds the vanguard with lords, charges the mounted horns at the archers early, feeds the second line into the press; English advance, stake, shoot horses, convert archers to melee.',
+    features: [
+      // Funnel woods, stepped segments (spec s1.2): west edge x=-95 at
+      // the French end narrowing to x=-73 at the English end, east
+      // mirrored x=99 to x=77.
+      { kind: 'woods', x: -150, z: -95, w: 110, d: 90, label: 'Woods of Azincourt' },
+      { kind: 'woods', x: -140, z: -10, w: 110, d: 90 },
+      { kind: 'woods', x: -128, z: 75, w: 110, d: 90 },
+      { kind: 'woods', x: 152, z: -95, w: 106, d: 90, label: 'Woods of Tramecourt' },
+      { kind: 'woods', x: 142, z: -10, w: 106, d: 90 },
+      { kind: 'woods', x: 130, z: 75, w: 106, d: 90 },
+      { kind: 'building', x: -122, z: -140, w: 24, d: 15, label: 'Azincourt' },
+      { kind: 'building', x: 124, z: -136, w: 24, d: 15, label: 'Tramecourt' },
+      { kind: 'building', x: 0, z: 145, w: 26, d: 15, label: 'Maisoncelle' },
+      { kind: 'supply', x: -30, z: 132, w: 20, d: 12, tag: 'supply', label: 'English baggage' },
+      { kind: 'tent', x: -54, z: 140, w: 14, d: 10 }, { kind: 'tent', x: 40, z: 140, w: 14, d: 10 },
+      { kind: 'stakes', x: -50, z: 52, w: 56, d: 4, label: 'Archers\u2019 stakes' },
+      { kind: 'stakes', x: 50, z: 52, w: 56, d: 4, label: 'Archers\u2019 stakes' },
+    ],
+    zones: [
+      // Mud corridor centre and French approach (mud, not marsh - baked
+      // in from the old core.ts scenario patch); English men-at-arms centre on
+      // firmer rising ground south of the mud, archer wings at its edge.
+      { x: 0, z: -2, r: 62, kind: 'mud' }, { x: 0, z: -42, r: 50, kind: 'mud' },
+      { x: -52, z: 28, r: 38, kind: 'mud' }, { x: 52, z: 28, r: 38, kind: 'mud' },
+      { x: -140, z: -40, r: 52, kind: 'woods' }, { x: -132, z: 60, r: 48, kind: 'woods' },
+      { x: 142, z: -40, r: 50, kind: 'woods' }, { x: 134, z: 60, r: 46, kind: 'woods' },
+    ],
+    road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }], // Calais road through the defile
+    // Balance Dec 22: France won the 720s dusk count at 548v852.
+    // Moved to Curry's 4:3 shape (614v791): archer-heavy English
+    // scaled up, French press trimmed, longbow ammo/melee up.
+    units: [
+      // English south, facing north: men-at-arms in three battles
+      // (Camoys west/left, Henry centre in the line, York east/right),
+      // longbow wings angled forward behind the stakes, second archer
+      // echelon behind each wing. Archers outnumber men-at-arms about
+      // four to one in game, five to one in the historical estimate.
+      { def: 'longbowman', side: 'a', x: -62, z: 62, facing: N, plan: 'screen', scale: 1.1, name: 'Longbow Wing (west)' },
+      { def: 'longbowman', side: 'a', x: -44, z: 66, facing: N, plan: 'screen', scale: 1.1 },
+      { def: 'longbowman', side: 'a', x: 44, z: 66, facing: N, plan: 'screen', scale: 1.1 },
+      { def: 'longbowman', side: 'a', x: 62, z: 62, facing: N, plan: 'screen', scale: 1.1, name: 'Longbow Wing (east)' },
+      ...line('longbowman', 'a', [-54, -36, 36, 54], 80, N, 'screen', { scale: 1.1 }),
+      { def: 'englishManAtArms1415', side: 'a', x: -24, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Camoys\u2019 Battle (left)' },
+      { def: 'englishManAtArms1415', side: 'a', x: 0, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Centre Battle' },
+      { def: 'englishManAtArms1415', side: 'a', x: 24, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'York\u2019s Battle (right)' },
+      { def: 'henryV', side: 'a', x: 0, z: 77, facing: N, plan: 'defend', name: 'Henry V & Household', tag: 'general' },
+      // French north, facing south: mounted horns slightly forward at
+      // both wood edges, dismounted vanguard five blocks wider than the
+      // English line, main battle a bowshot behind, crossbowmen and
+      // guns pushed behind the men-at-arms for lack of room, mounted
+      // rearguard and valets behind that.
+      { def: 'frenchKnight1346', side: 'b', x: -86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Richemont, west)' },
+      { def: 'frenchKnight1346', side: 'b', x: 86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Vendôme, east)' },
+      ...line('frenchManAtArms1415', 'b', [-72, -36, 0, 36, 72], -58, S, 'advance', { scale: 0.95 }),
+      { def: 'frenchCommander1415', side: 'b', x: 0, z: -68, facing: S, plan: 'advance', name: 'Constable d\u2019Albret & Guard', tag: 'general' },
+      ...line('frenchManAtArms1415', 'b', [-54, -18, 18, 54], -88, S, 'reserve', { scale: 0.9 }),
+      { def: 'crossbowman', side: 'b', x: -62, z: -104, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (no room)' },
+      { def: 'crossbowman', side: 'b', x: 62, z: -104, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (no room)' },
+      { def: 'bombardCrewWest', side: 'b', x: 0, z: -104, facing: S, plan: 'hold', name: 'French Guns (stuck behind)' },
+      ...line('frenchInfantry', 'b', [-40, 0, 40], -120, S, 'reserve', { scale: 0.9 }),
+    ],
+  },
+  history: {
+      id: 'agincourt',
+      title: 'Agincourt',
+      year: '1415',
+      era: 'Late Medieval',
+      hook: 'A starving army, a narrow field, and mud that fought for England.',
+      briefing: [
+        'Henry V\u2019s army was sick with dysentery from the Harfleur siege, hungry, and seventeen days into a march with the Somme crossings blocked. On 25 October 1415, St Crispin\u2019s Day, the French blocked the Calais road between Azincourt and Tramecourt, on a narrow ploughed field between two woods, rain-soaked overnight.',
+        'The English were mostly archers, perhaps five to one over men-at-arms. The French had far more men-at-arms than the frontage could deploy, too many great lords crowding the vanguard, and their crossbowmen and guns pushed behind. After three hours of standoff, Henry could not wait: waiting meant starving.',
+        'So the archers pulled their stakes, advanced into longbow range, replanted them, and opened fire. French mounted wings broke on stakes and arrows and panicked back through their own advancing vanguard, which then crossed the mud in full armour into a press where men could barely swing a weapon.',
+        'Make the mud and the corridor fight for you. As France, the winning plan is patience: hold the road, refuse the defile, and let hunger do the work.',
+      ],
+      forces: 'The numbers are the briefing centrepiece. Chroniclers give the French several times the English. Anne Curry, from administrative records, argues about 9,000 English against 12,000 French; Barker, Rogers and Sumption put the English at 6,000-9,000, mostly archers with 1,000-1,500 men-at-arms, against 12,000-15,000 or more French with far more men-at-arms. A popular video account puts the English at about 5,900, the low end of the modern range. This scenario fields the shape, roughly four archers to one man-at-arms in game, not a settled count.',
+      whatHappened: 'English archery provoked the mounted wings, whose panic disordered the dismounted vanguard crossing the mud. The vanguard reached the English men-at-arms and pushed the thin line back; Henry was nearly beaten down and the Duke of York killed. Archers shot the flanks at close range, then dropped their bows and attacked with hatchets, swords and mallets as arrows ran out and the French press became a crush. The second line fed into the same press; French leaders were killed or captured wholesale. A raid on the English baggage and a seeming French regrouping then led Henry to order most prisoners killed, sparing the highest rank; the killing stopped when the threat passed.',
+      whyItMatters: 'French nobility was decimated, the road to the conquest of Normandy and the Treaty of Troyes in 1420 opened, and Shakespeare\u2019s Henry V fixed the myth. The St Crispin speech is Shakespeare, not a transcript, and the numbers in the play are not the record.',
+      aftermathWin: 'The vanguard and main battle break in the mud and the Calais road opens, as on 25 October 1415. The honest frame includes the prisoner killing after the baggage raid: exceptional even by contemporary standards, recorded with unease by chroniclers, and never a rewarded action here.',
+      aftermathLose: 'France holds the road to nightfall or destroys Henry\u2019s army in the defile. Historically French patience was the winning plan and French pride refused it; losing as England to a patient France is the plausible alternate history.',
+      uncertainty: 'Army sizes remain contested between Curry\u2019s administrative-records case and higher traditional estimates; the exact site is disputed, with no battle archaeology on the traditional field, and the woods\u2019 1415 extent is unrecoverable, though the funnel, mud and narrow English end are common ground in every reconstruction. Whether archers also stood between the battles, whether the French guns were present at all, and how many prisoners were killed are all unresolved. Erpingham\u2019s thrown baton and the Burgundian two-fingers story are tradition, labelled as such.',
+      commanders: { a: 'Henry V of England', b: 'Charles d\u2019Albret, Constable of France, with Marshal Boucicaut' },
+      unitNotes: {
+        longbowman: 'Stakes, arrow storm, then hatchet and mallet when the sheaves ran out.',
+        englishManAtArms1415: 'A thin line of full plate in the centre, hungry and sick, that did not break.',
+        frenchManAtArms1415: 'Plate that turned arrows and exhausted its wearer in the mud press.',
+        frenchKnight1346: 'The mounted wings, broken on stakes and arrows, panicking through their own infantry.',
+        bombardCrewWest: 'French guns relegated behind the men-at-arms and stuck in the mud.',
+      },
+      dateLine: '25 October 1415, St Crispin\u2019s Day, wet night, advance late morning',
+      placeLine: 'Between Azincourt and Tramecourt, Pas-de-Calais, about 50.463 N, 2.141 E',
+      geography: 'A narrow open field, frontage roughly 750-900 metres, between the Woods of Azincourt west and Tramecourt east, larger in 1415 than today and narrowing toward the English end like a funnel, freshly ploughed and rain-soaked. Gentle rises at both ends with a shallow dip between: the English are not on a hill and not in the lowest ground. Maisoncelle and the baggage behind the English in the south, Azincourt north-west, Tramecourt north-east, Calais road through the defile, no river on the field.',
+      deployment: 'English south facing north: men-at-arms in three battles, Camoys west, Henry in the centre line, York east, longbow wings angled forward behind stakes. French north facing south: mounted horns forward at the wood edges, a dismounted vanguard wider than the English line, main battle a bowshot behind, crossbowmen and guns pushed behind the men-at-arms for lack of room, rearguard and valets behind that.',
+      compression: 'The corridor, mud and stake line are the battle and are modelled directly; army sizes follow the contested modern range in shape rather than as settled counts. The prisoner killing is narrated history, never a player action.',
+    },
+  intro: {
+    id: 'agincourt-intro',
+    title: 'AGINCOURT',
+    dateline: '25 October 1415',
+    place: "St Crispin's Day - between Azincourt and Tramecourt",
+    mud: true,
+    swapForSideB: ['english', 'french'],
+    shots: [
+      { id: 'title', dur: 5.5, titleCard: true, rain: .95, fog: .0034, dawn: 0,
+        sound: [{ kind: 'drum', at: .4 }, { kind: 'hornLow', at: 1.6 }],
+        subtitle: "Rain all night. A ploughed field between two woods.",
+        cam: [ { x: 6, z: 42, yaw: .1, dist: 66, pitch: .36 },
+               { x: -2, z: 22, yaw: -.04, dist: 82, pitch: .44 },
+               { x: -12, z: 2, yaw: -.16, dist: 98, pitch: .52 } ],
+        moves: [ { side: 'a', from: [0, 16], to: [0, 16] },
+                 { side: 'b', from: [0, -14], to: [0, -14] } ] },
+      { id: 'english', dur: 6, cut: true, rain: .6, fog: .0023, dawn: .45,
+        subtitle: "Henry's men are sick, hungry, seventeen days from Harfleur. Perhaps six thousand of them, most carrying a longbow.",
+        cam: [ { x: -80, z: 90, yaw: .66, dist: 56, pitch: .34 },
+               { x: -54, z: 82, yaw: .46, dist: 48, pitch: .39 },
+               { x: -32, z: 75, yaw: .28, dist: 60, pitch: .45 } ],
+        moves: [ { side: 'a', from: [0, 14], to: [0, 0] },
+                 { side: 'b', from: [0, -14], to: [0, -14] } ] },
+      { id: 'banner-england', dur: 4.5, cut: true, rain: .5, fog: .0021, dawn: .55, bannerSide: 'a',
+        sound: [{ kind: 'horn', at: .3 }],
+        subtitle: 'A king on foot, in the line with his men-at-arms. The only road home runs through France.',
+        cam: [ { x: -14, z: 86, yaw: .85, dist: 30, pitch: .33 },
+               { x: -4, z: 84, yaw: .55, dist: 26, pitch: .36 },
+               { x: 8, z: 80, yaw: .3, dist: 38, pitch: .42 } ],
+        moves: [ { side: 'a', from: [0, 0], to: [0, 0] },
+                 { side: 'b', from: [0, -14], to: [0, -14] } ] },
+      { id: 'funnel', dur: 6, rain: .55, fog: .0024, dawn: .6,
+        sound: [{ kind: 'drums', at: .2 }],
+        subtitle: 'Two woods. One road. A funnel of mud between Azincourt and Tramecourt.',
+        cam: [ { x: -30, z: 96, yaw: -.2, dist: 165, pitch: .66 },
+               { x: 34, z: 58, yaw: .2, dist: 240, pitch: .98 },
+               { x: 10, z: -8, yaw: .04, dist: 268, pitch: 1.04 } ],
+        moves: [ { side: 'a', from: [0, 0], to: [0, 0] },
+                 { side: 'b', from: [0, -14], to: [0, -14] } ] },
+      { id: 'french', dur: 6, cut: true, rain: .45, fog: .002, dawn: .75, bannerSide: 'b',
+        sound: [{ kind: 'hornLow', at: .3 }, { kind: 'drums', at: 3.2 }],
+        subtitle: 'France brings the greater host: too many great lords crowd the vanguard, crossbows and guns pushed behind. The chronicles argue the count. Nobody argues who has more.',
+        cam: [ { x: 16, z: -82, yaw: 2.55, dist: 34, pitch: .36 },
+               { x: 40, z: -90, yaw: 2.95, dist: 95, pitch: .58 },
+               { x: -12, z: -76, yaw: 3.28, dist: 138, pitch: .68 } ],
+        moves: [ { side: 'a', from: [0, 0], to: [0, 0] },
+                 { side: 'b', from: [0, -14], to: [0, 0] } ] },
+      { id: 'stakes', dur: 5.5, rain: .5, fog: .002, dawn: .65,
+        sound: [{ kind: 'drums', at: .2 }, { kind: 'drum', at: 4.6 }],
+        subtitle: 'After three hours, Henry cannot wait. Waiting means starving. Archers: pull the stakes. Advance. Plant them again.',
+        cam: [ { x: 8, z: 80, yaw: .3, dist: 38, pitch: .42 },
+               { x: 34, z: 62, yaw: -.18, dist: 64, pitch: .47 },
+               { x: 58, z: 48, yaw: -.52, dist: 74, pitch: .52 } ],
+        moves: [ { side: 'a', defs: ['longbowman'], from: [0, 0], to: [0, -14] },
+                 { side: 'a', defs: ['englishManAtArms1415', 'henryV'], from: [0, 0], to: [0, -6] },
+                 { side: 'b', from: [0, 0], to: [0, 0] } ] },
+      { id: 'volley', dur: 5.5, cut: true, rain: .4, fog: .0019, dawn: .85,
+        volley: { from: 'a', at: 1.4 },
+        sound: [{ kind: 'volley', at: 1.4 }, { kind: 'thud', at: 3.9 }],
+        subtitle: 'Soon the sky will darken with something worse than rain.',
+        cam: [ { x: -38, z: 62, yaw: .18, dist: 44, pitch: .34 },
+               { x: -12, z: 48, yaw: .06, dist: 58, pitch: .44 },
+               { x: 16, z: 30, yaw: -.08, dist: 82, pitch: .55 } ],
+        moves: [ { side: 'a', defs: ['longbowman'], from: [0, -14], to: [0, -14] },
+                 { side: 'a', defs: ['englishManAtArms1415', 'henryV'], from: [0, -6], to: [0, -6] },
+                 { side: 'b', from: [0, 0], to: [0, 0] } ] },
+      { id: 'mud', dur: 6, cut: true, rain: .32, fog: .0018, dawn: 1, endAtPlayerCam: true,
+        sound: [{ kind: 'drums', at: .2 }, { kind: 'horn', at: 4.8 }, { kind: 'drum', at: 5.8 }],
+        subtitle: 'Mud against armour. Numbers against a narrow field. The road north is closed. Open it.',
+        subtitleB: 'Hold the road to nightfall. Hunger is already winning for France.',
+        cam: [ { x: -25, z: 18, yaw: .35, dist: 52, pitch: .37 },
+               { x: 0, z: 22, yaw: .12, dist: 105, pitch: .6 },
+               { x: 0, z: 16, yaw: 0, dist: 145, pitch: .74 } ],
+        moves: [ { side: 'a', defs: ['longbowman'], from: [0, -14], to: [0, -17] },
+                 { side: 'a', defs: ['englishManAtArms1415', 'henryV'], from: [0, -6], to: [0, -6] },
+                 { side: 'b', defs: ['frenchManAtArms1415', 'frenchCommander1415'], from: [0, 0], to: [0, 8] },
+                 { side: 'b', defs: ['frenchKnight1346', 'crossbowman', 'frenchInfantry', 'bombardCrewWest'], from: [0, 0], to: [0, 0] } ] },
+    ],
+  },
+});

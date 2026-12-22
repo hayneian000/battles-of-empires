@@ -20,17 +20,18 @@
 //     diverging from the mirror. If the circles/movement lane refactors
 //     those lines, update the contract + mirror together - that is the
 //     point of the pin.
-//  3. Scenario/unit data is imported for real (scenarios.ts, medieval.ts,
-//     data.ts are node-importable). core.ts merges MEDIEVAL_* into
-//     UNITS/WEAPONS and applies two tweaks (schiltron formation list,
-//     Agincourt marsh->mud); the merge is replicated below and the tweaks
-//     are contract-checked against core.ts source.
+//  3. Scenario/unit data is imported for real via tests/data-helper.mjs
+//     (registry battles + merged era tables; the old core.ts Object.assign
+//     merge and schiltron/Agincourt-mud tweaks are baked into src/data).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { SCENARIOS, SIEGE, customBattleScenario } from '../src/scenarios.ts';
-import { MEDIEVAL_SCENARIOS, MEDIEVAL_UNITS, MEDIEVAL_WEAPONS } from '../src/medieval.ts';
-import { UNITS, WEAPONS, ARTILLERY } from '../src/data.ts';
+import { SCENARIOS, MEDIEVAL_SCENARIOS } from './data-helper.mjs';
+import { SIEGE, customBattleScenario } from '../src/data/custom.ts';
+import { WESTERN_MEDIEVAL_UNITS as MEDIEVAL_UNITS } from '../src/data/units/western-medieval.ts';
+import { WESTERN_MEDIEVAL_WEAPONS as MEDIEVAL_WEAPONS } from '../src/data/weapons/western-medieval.ts';
+import { UNITS } from '../src/data/units/index.ts';
+import { WEAPONS, ARTILLERY } from '../src/data/weapons/index.ts';
 import { mulberry32 } from '../src/ballistics.ts';
 
 export { mulberry32 };
@@ -43,10 +44,8 @@ export const mainSrc = srcOf('../src/main.ts');
 export const simSrc = srcOf('../src/sim.ts');
 export const coreSrc = srcOf('../src/core.ts');
 
-// ---- data merge (replicates core.ts; tweaks contract-checked in tests) ----
-export const DEFS = { ...UNITS, ...MEDIEVAL_UNITS };
-if (DEFS.schiltronSpearman) DEFS.schiltronSpearman = {
-  ...DEFS.schiltronSpearman, formations: ['schiltron', 'line', 'column'] };
+// ---- merged unit table from the data registry (era files merged once) ----
+export const DEFS = { ...UNITS };
 export const ALL_BATTLES = [...SCENARIOS, ...MEDIEVAL_SCENARIOS, SIEGE,
   customBattleScenario(1, 0, false, 1)];
 

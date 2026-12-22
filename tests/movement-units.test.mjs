@@ -26,13 +26,17 @@ const { unitsFns, pure, featureFns, STEER } = H;
 const DT = 1 / 30;
 const IDLE_SECONDS = process.env.BOE_SLOW_QA ? 20 : 4;
 
-test('steering contracts: direction/sign lines in movement.ts + core merge tweaks', () => {
+test('steering contracts: direction/sign lines in movement.ts + baked data tweaks', () => {
   H.assertSteeringContracts();
-  // core.ts merge tweaks replicated in harness DEFS/ALL_BATTLES
-  assert.ok(/UNITS\.schiltronSpearman\.formations = \['schiltron','line','column'\]/.test(H.coreSrc),
-    'core schiltron formation tweak');
-  assert.ok(/sc\.id === 'agincourt'\)\s*\n?\s*for \(const z of sc\.zones\) if \(z\.kind === 'marsh'\) z\.kind = 'mud'/.test(H.coreSrc)
-    || H.coreSrc.includes("z.kind = 'mud'"), 'core agincourt mud tweak');
+  // Phase 2: the old core.ts merge tweaks are baked into src/data, and
+  // core.ts must not reintroduce Object.assign data merging/patching.
+  assert.deepEqual(H.DEFS.schiltronSpearman.formations, ['schiltron', 'line', 'column'],
+    'schiltron formations baked in data');
+  const agincourt = H.ALL_BATTLES.find(s => s.id === 'agincourt');
+  assert.ok(agincourt.zones.some(z => z.kind === 'mud')
+    && !agincourt.zones.some(z => z.kind === 'marsh'), 'agincourt mud baked in data');
+  assert.ok(!/Object\.assign\((UNITS|WEAPONS|HISTORY)/.test(H.coreSrc),
+    'core.ts has no Object.assign data merge');
   assert.equal(H.ALL_BATTLES.length, 14, '14 battles: 12 + siege + custom');
   assert.deepEqual(H.ALL_BATTLES.map(s => s.id),
     ['sarmizegetusa', 'posada', 'rovine', 'targoviste', 'vaslui', 'calugareni',

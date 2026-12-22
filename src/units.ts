@@ -4,9 +4,10 @@ import { buildHorse, flattenGroup, soldierGeometry, type Pose } from './art/art'
 import { MAT as ARTMAT } from './art/geo';
 import { KIT_BY_ID, type Kit } from './art/kits';
 import { G, clamp, traitMods, type Unit } from './core';
-import { ARTILLERY, UNITS, WEAPONS } from './data';
+import { UNITS } from './data/units/index';
+import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { ZERO_MAT } from './render';
-import { type Side } from './scenarios';
+import { type Side } from './data/types';
 import { buildBanner, buildGun } from './scene';
 import { WALL_H } from './sim';
 import { groundH, inWoods } from './terrain';

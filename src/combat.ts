@@ -5,7 +5,7 @@ import {
   flankPressureRate, formationRanks, gaussian, hedgePowerFactor, laneCasualtyPool, meleeContactMen, meleePushFactor, resolveMusketShot, squareFaceIndex,
 } from './ballistics';
 import { G, angDiff, clamp, lerp, traitMods, type FeatureRT, type Gun, type PhysBody, type Soldier, type Unit } from './core';
-import { ARTILLERY, WEAPONS, bracedFormation } from './data';
+import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { emitSound, emitToast } from './contracts/events';
 import { unitContactInfo } from './movement';

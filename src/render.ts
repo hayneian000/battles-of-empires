@@ -3,7 +3,7 @@
 import { soldierGeometry, type Pose } from './art/art';
 import { contactDepth, contactRank, contactRole, knockdownPitch, meleePoseFor } from './ballistics';
 import { G, angDiff, clamp, type Soldier, type Unit } from './core';
-import { ARTILLERY, WEAPONS } from './data';
+import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { soldierRadius, riderlessHorse } from './movement';
 import { scene } from './scene';
 import { WALL_H } from './sim';

@@ -1,0 +1,57 @@
+// Units: 106 AD, Rome and Dacia.
+// Code-split phase 2 (CODE_SPLIT_SCOPE.md 3.4): moved verbatim from the
+// pre-split data files; values unchanged (tests/data-snapshot.json).
+
+import { unit as u } from '../define.ts';
+import type { UnitDef } from '../types.ts';
+
+export const ROMAN_UNITS: Record<string, UnitDef> = {
+  // ---- 106 AD ----
+    legionary: u({ name:'Legionaries', men:72, morale:86, quality:1.2, armor:.62, shield:.75, melee:1.35, missile:'pilum',
+      formations:['line','column','shieldwall','testudo'], coat:0x9e2b25, legs:0x6b4a35, hat:'helmet', hatColor:0xb8b0a0,
+      shieldType:'scutum', shieldColor:0xa03028, weapon:'sword',
+      note:'Professional Roman heavy infantry. Big curved shield, mail or plate, short sword, and discipline that held an empire together.' }),
+  auxilia: u({ name:'Auxilia', men:60, morale:74, quality:1.0, armor:.45, shield:.6, melee:1.05, missile:'javelin',
+      formations:['line','column','loose','shieldwall'], coat:0x7a4a2e, legs:0x5d4630, hat:'helmet', hatColor:0xa89c88,
+      shieldType:'round', shieldColor:0x7a5a34, weapon:'spear',
+      note:'Non-citizen auxiliary infantry recruited across the empire, often from peoples Rome had just conquered.' }),
+  romanArcher: u({ name:'Auxiliary Archers', men:44, morale:66, quality:1.05, armor:.18, melee:.55, missile:'bow', speed:1.7,
+      formations:['line','loose'], coat:0x8a6a3a, legs:0x6b543a, hat:'cap', hatColor:0x5d4630, weapon:'bow',
+      note:'Eastern auxiliary archers, prized specialists in Roman service.' }),
+  romanCavalry: u({ name:'Auxiliary Cavalry', men:36, morale:76, quality:1.05, armor:.5, shield:.45, melee:1.15, charge:1.25,
+      mounted:true, speed:4.6, formations:['line','column','wedge'], coat:0x8e3324, legs:0x6b4a35, hat:'helmet', hatColor:0xb8b0a0,
+      shieldType:'round', shieldColor:0x8a4a2a, weapon:'lance', horseColor:0x6b4a2e,
+      note:'Auxiliary horsemen for scouting, screening, and running down broken enemies.' }),
+  ballistaCrew: u({ name:'Ballista Battery', men:24, morale:72, quality:1.1, armor:.3, melee:.5, artillery:'ballista', speed:1.0,
+      coat:0x9e2b25, legs:0x6b4a35, hat:'helmet', hatColor:0xb8b0a0, weapon:'sword',
+      note:'Legion artillery: torsion engines maintained by specialist crews.' }),
+  scorpionCrew: u({ name:'Scorpion Battery', men:18, morale:72, quality:1.1, armor:.3, melee:.5, artillery:'scorpion', speed:1.05,
+      coat:0x9e2b25, legs:0x6b4a35, hat:'helmet', hatColor:0xb8b0a0, weapon:'sword',
+      note:'Light bolt-shooters, one per century on paper.' }),
+  romanGeneral: u({ name:'Trajan & Guard', men:18, morale:95, quality:1.35, armor:.7, shield:.7, melee:1.5, mounted:true, general:true,
+      speed:4.8, formations:['line','column'], coat:0xb03028, legs:0x7a3a2a, hat:'helmet', hatColor:0xd8c98a,
+      shieldType:'round', shieldColor:0xc9a24b, weapon:'sword', horseColor:0x3a2a1c,
+      note:'The emperor in person. His presence steadies Romans; his fall would shake the army.' }),
+  dacianWarrior: u({ name:'Dacian Warriors', men:64, morale:76, quality:1.0, armor:.22, shield:.4, melee:1.15,
+      formations:['line','column','loose'], coat:0x5d6b4a, legs:0xe0d8c8, hat:'cap', hatColor:0x8a7a5a,
+      shieldType:'round', shieldColor:0x6b7a4a, weapon:'spear',
+      note:'Dacian infantry in white trousers and the Phrygian-style cap shown on Trajan\u2019s Column.' }),
+  falxman: u({ name:'Falxmen', men:52, morale:82, quality:1.15, armor:.15, melee:1.5, charge:.9, ap:.65,
+      formations:['line','loose','column'], coat:0x6b5a3a, legs:0xe0d8c8, hat:'cap', hatColor:0x7a6a4a, weapon:'falx',
+      note:'The two-handed curved falx could split helmets and shields; Rome reinforced its helmets because of it.' }),
+  dacianArcher: u({ name:'Dacian Archers', men:48, morale:68, quality:1.05, armor:.1, melee:.5, missile:'bow', speed:1.75,
+      formations:['line','loose'], coat:0x7a7a52, legs:0xe0d8c8, hat:'cap', hatColor:0x8a7a5a, weapon:'bow',
+      note:'Dacian bowmen shooting from walls and heights.' }),
+  dacianNoble: u({ name:'Dacian Nobles', men:40, morale:85, quality:1.2, armor:.5, shield:.5, melee:1.35, charge:1.1,
+      formations:['line','column','shieldwall'], coat:0x4a5d3a, legs:0xd8cdb4, hat:'cap', hatColor:0x5d4a2e,
+      shieldType:'round', shieldColor:0x4a5d3a, weapon:'sword',
+      note:'The pileati, cap-wearing Dacian aristocracy, the kingdom\u2019s military core.' }),
+  dacianCavalry: u({ name:'Dacian Cavalry', men:34, morale:76, quality:1.05, armor:.3, shield:.4, melee:1.1, charge:1.15, missile:'javelin',
+      mounted:true, speed:4.8, formations:['line','column','wedge','loose'], coat:0x5d6b4a, legs:0xe0d8c8, hat:'cap', hatColor:0x8a7a5a,
+      shieldType:'round', shieldColor:0x6b7a4a, weapon:'lance', horseColor:0x7a5a3a,
+      note:'Dacian horsemen with the dragon standard, the draco, streaming above them.' }),
+  decebalus: u({ name:'Decebalus & Retinue', men:16, morale:92, quality:1.3, armor:.55, shield:.55, melee:1.45, mounted:true, general:true,
+      speed:4.8, formations:['line','column'], coat:0x3f5233, legs:0xd8cdb4, hat:'cap', hatColor:0xc9a24b,
+      shieldType:'round', shieldColor:0xc9a24b, weapon:'falx', horseColor:0x2e2418,
+      note:'King Decebalus, who twice fought Rome to a standstill. Historically he fled the falling capital and died soon after.' }),
+};

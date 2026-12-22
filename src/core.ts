@@ -3,44 +3,20 @@
 import { SmokeBank } from './art/smoke';
 import { BattleAudio } from './audio';
 import { mulberry32 } from './ballistics';
-import { UNITS, WEAPONS, type UnitDef } from './data';
+import { FACTION_TRAITS } from './data/factions';
+import { ALL_SCENARIOS, FACTION_IDS } from './data/index';
+import type { Feature, ScenarioDef, Side, UnitDef } from './data/types';
 import { type FlagKey } from './flags';
-import { HISTORY } from './history';
 import { type PointerState } from './input';
-import { FACTION_TRAITS, MEDIEVAL_FACTION_IDS, MEDIEVAL_HISTORY, MEDIEVAL_SCENARIOS, MEDIEVAL_UNITS, MEDIEVAL_WEAPONS } from './medieval';
-import { SCENARIOS, type Feature, type ScenarioDef, type Side } from './scenarios';
 import { type PartMeshes } from './scene';
 import { type UnitMesh } from './units';
 import { type StairNode, type WallSegment } from './walls';
 import * as THREE from 'three';
 
-Object.assign(WEAPONS, MEDIEVAL_WEAPONS);
-
-Object.assign(UNITS, MEDIEVAL_UNITS);
-
-Object.assign(HISTORY, MEDIEVAL_HISTORY);
-
-// schiltron formation now exists in engine
-if (UNITS.schiltronSpearman) UNITS.schiltronSpearman.formations = ['schiltron','line','column'];
-
-for (const sc of MEDIEVAL_SCENARIOS) for (const u of sc.units)
-  if (u.def === 'schiltronSpearman') u.formation = 'schiltron';
-
-// Agincourt mud is mud, not marsh
-for (const sc of MEDIEVAL_SCENARIOS) if (sc.id === 'agincourt')
-  for (const z of sc.zones) if (z.kind === 'marsh') z.kind = 'mud';
-
-export const ALL_SCENARIOS: ScenarioDef[] = [...SCENARIOS, ...MEDIEVAL_SCENARIOS];
-
-export const ROMANIAN_IDS = SCENARIOS.map(s2 => s2.id);
-
-export const FACTION_IDS: Record<string, {a:string;b:string}> = {
-  sarmizegetusa:{a:'rome',b:'dacia'}, posada:{a:'wallachia',b:'hungary'},
-  rovine:{a:'wallachia',b:'ottoman'}, targoviste:{a:'wallachia',b:'ottoman'},
-  vaslui:{a:'moldavia',b:'ottoman'}, calugareni:{a:'wallachia',b:'ottoman'},
-  plevna:{a:'romania1877',b:'ottoman1877'}, custom:{a:'redcoats',b:'bluecoats'},
-  siege:{a:'besieger',b:'garrison'}, ...MEDIEVAL_FACTION_IDS,
-};
+// Data tables come from the src/data registry (phase 2): era unit/weapon
+// files merged in data/units|weapons, battles globbed from data/battles.
+// No Object.assign merging or scenario patching here any more - the old
+// schiltron/Agincourt-mud patches are baked into the data files.
 
 export function traitMods(side: Side): Record<string, number> {
   const ids = FACTION_IDS[G.scenario.id];
@@ -230,7 +206,7 @@ export const G: GameState = {
   rng: mulberry32(12345),
   audio: new BattleAudio(),
   phase: 'menu',
-  scenario: SCENARIOS[0],
+  scenario: ALL_SCENARIOS[0],
   playerSide: 'a',
   aiVsAi: false,
   difficulty: 'normal',
@@ -306,7 +282,7 @@ export const G: GameState = {
   minimapTick: 0,
   panelBuilds: 0,
   panelStructSig: '',
-  briefingScenario: SCENARIOS[0],
+  briefingScenario: ALL_SCENARIOS[0],
   briefingSide: 'a',
   menuSort: 'chapters',
   customOpts: { difficulty: 'normal', size: 'standard', terrain: 0, side: 'red' },

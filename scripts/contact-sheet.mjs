@@ -17,9 +17,9 @@
 //
 // Feature positions are not exposed by __game (debug.ts is additive-only
 // contract surface), so they are parsed from the feature literals in
-// src/scenarios.ts + src/medieval.ts. The flipNS mirror in scenarios.ts
+// src/data/battles/*.ts. The registry flipNS mirror
 // (posada/rovine/vaslui/calugareni/plevna have feature z negated at load)
-// is replicated below - keep FLIPPED in sync if that list changes.
+// is replicated below - keep FLIPPED in sync with flipNS in the battle files.
 //
 // Headless-Chrome harness: same pattern as scripts/qa.mjs (playwright-core
 // from ~/workspace/browser-fix, Hatch WebGL domain-policy file + sha256,
@@ -33,7 +33,7 @@
 // exclude HUD DOM - this sheet judges 3D geometry, not UI.
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -57,11 +57,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ------------------------------------------------------- feature positions
-const FLIPPED = new Set(['posada', 'rovine', 'vaslui', 'calugareni', 'plevna']); // flipNS in scenarios.ts
+const FLIPPED = new Set(['posada', 'rovine', 'vaslui', 'calugareni', 'plevna']); // flipNS battles in src/data/battles/
 function parseFeatures() {
   const byId = new Map();
-  for (const file of ['src/scenarios.ts', 'src/medieval.ts']) {
-    const src = readFileSync(path.join(ROOT, file), 'utf8');
+  const battleDir = path.join(ROOT, 'src/data/battles');
+  for (const file of readdirSync(battleDir).filter(f => f.endsWith('.ts')).sort()) {
+    const src = readFileSync(path.join(battleDir, file), 'utf8');
     // Walk scenario ids and feature literals in source order.
     const token = /\bid\s*:\s*'([a-z0-9]+)'|\{\s*kind\s*:\s*'(\w+)'\s*,\s*x\s*:\s*(-?[\d.]+)\s*,\s*z\s*:\s*(-?[\d.]+)\s*,\s*w\s*:\s*([\d.]+)\s*,\s*d\s*:\s*([\d.]+)([^}]*)\}/g;
     let current = null, m;

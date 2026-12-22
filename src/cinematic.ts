@@ -1,5 +1,5 @@
 // cinematic.ts - in-engine battle intros (Attila-style), data-driven from
-// ScenarioDef.intro / INTRO_BY_SCENARIO in scenarios.ts. Owned module; see
+// ScenarioDef.intro / INTRO_BY_SCENARIO from the src/data registry. Owned module; see
 // docs/OWNERSHIP.md. No HUD/index/combat/movement edits: the intro runs on
 // its own RAF over the live deployment, pauses the sim (G.paused), drives
 // G.cam along shot splines, offsets units from spawn, and restores the
@@ -10,7 +10,7 @@
 // inside playIntro (they touch window/localStorage at module scope).
 import * as THREE from 'three';
 import type { CinematicCamKey, CinematicIntro, CinematicShot,
-  CinematicSound } from './scenarios';
+  CinematicSound } from './data/types';
 import type { Unit } from './core';
 
 // ------------------------------------------------------------ pure helpers

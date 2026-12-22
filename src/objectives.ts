@@ -4,7 +4,7 @@ import { spawnParticles } from './combat';
 import { G, clamp, fmtTime } from './core';
 import { emit, emitSound, emitToast } from './contracts/events';
 import { generalOf, sideStrength } from './morale';
-import { type Side } from './scenarios';
+import { type Side } from './data/types';
 import { groundH } from './terrain';
 import { aliveMen } from './units';
 

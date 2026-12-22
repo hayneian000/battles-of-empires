@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Battles of Empires - visual contact sheet</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#1c1f26;color:#e8e4da;margin:24px}
+h1{font-size:20px} h2{font-size:16px;margin:28px 0 8px;text-transform:capitalize}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}
+figure{margin:0;background:#262a33;padding:8px;border-radius:8px}
+img{width:100%;height:auto;display:block;border-radius:4px}
+figcaption{font-size:12px;color:#b9b3a4;margin-top:6px;word-break:break-word}
+</style></head><body>
+<h1>Visual contact sheet - 2026-12-22</h1>
+<p>Every battle start at battle zoom, every building/tower closeup, one unit
+closeup per battle. Eyeball each frame for clipping / floating / sunk
+geometry; process and sign-off checklist in docs/VISUAL_QA.md.
+Regenerate: <code>npm run build &amp;&amp; QA_PORT=4223 node scripts/contact-sheet.mjs</code></p>
+
+</body></html>

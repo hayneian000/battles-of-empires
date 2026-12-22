@@ -4,8 +4,7 @@
 // are EFFECTIVE in-game coords (Posada/Rovine are flipNS-mirrored at load).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCENARIOS } from '../src/scenarios.ts';
-import { HISTORY } from '../src/history.ts';
+import { SCENARIOS, HISTORY } from './data-helper.mjs';
 import { HEIGHT_PROFILES, profileHeight, shapedHeight } from '../src/heightmap.ts';
 
 const sc = (id) => SCENARIOS.find(s => s.id === id);

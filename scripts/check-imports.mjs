@@ -62,7 +62,20 @@ for (const f of files) {
     let target = resolve(dirname(f), spec);
     if (!target.endsWith('.ts')) target += '.ts';
     try { statSync(target); imports.add(rel(target)); }
-    catch { console.log(`WARN unresolved import ${rel(f)} -> ${spec}`); }
+    catch {
+      // Directory import (./data/units) resolves to its index.ts.
+      const idx = resolve(dirname(f), spec, 'index.ts');
+      try { statSync(idx); imports.add(rel(idx)); }
+      catch { console.log(`WARN unresolved import ${rel(f)} -> ${spec}`); }
+    }
+  }
+  // import.meta.glob('./battles/*.ts') is a dependency the import regex
+  // cannot see; add the globbed files as edges so cycles/arrows stay honest.
+  for (const m of text.matchAll(/import\.meta\.glob\('([^']+)'/g)) {
+    const dir = resolve(dirname(f), m[1].replace(/\/\*\.ts$/, ''));
+    try {
+      for (const name of readdirSync(dir)) if (name.endsWith('.ts')) imports.add(rel(join(dir, name)));
+    } catch { console.log(`WARN unresolved glob ${rel(f)} -> ${m[1]}`); }
   }
   nodes.set(rel(f), { imports, external, lines: text.split('\n').length });
 }

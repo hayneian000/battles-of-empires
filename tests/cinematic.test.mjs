@@ -2,8 +2,7 @@
 // geography/troops gate (GEOGRAPHY_AUDIT) the shots are locked against.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AGINCOURT_INTRO, HASTINGS_INTRO, INTRO_BY_SCENARIO, introForScenario } from '../src/scenarios.ts';
-import { MEDIEVAL_SCENARIOS, MEDIEVAL_HISTORY } from '../src/medieval.ts';
+import { AGINCOURT_INTRO, HASTINGS_INTRO, INTRO_BY_SCENARIO, introForScenario, MEDIEVAL_SCENARIOS, MEDIEVAL_HISTORY } from './data-helper.mjs';
 import { HEIGHT_PROFILES, profileHeight, shapedHeight } from '../src/heightmap.ts';
 import { sampleCam, shotAt, introDuration, validateIntro }
   from '../src/cinematic.ts';

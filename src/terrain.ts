@@ -7,7 +7,7 @@ import {
   bakeTerrainField, type ExposureOptions, type LosOptions,
   type MoveClass, type TerrainField, type TerrainSample,
 } from './terrain-field';
-import type { ScenarioDef } from './scenarios';
+import type { ScenarioDef } from './data/types';
 
 // Pure profile data + math live in heightmap.ts (node-testable, no core.G);
 // re-exported here so existing imports from './terrain' keep working.

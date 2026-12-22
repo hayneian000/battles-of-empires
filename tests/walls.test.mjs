@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildWallSegments, segmentAt, wallRoute, gateLeaks, STAIR_WIDTH } from '../src/walls.ts';
-import { SIEGE, SCENARIOS } from '../src/scenarios.ts';
+import { SCENARIOS } from './data-helper.mjs';
+import { SIEGE } from '../src/data/custom.ts';
 
 for (const sc of [SIEGE, SCENARIOS.find(s => s.id === 'sarmizegetusa')]) {
   test(`${sc.id}: gate junctions sealed, no side gaps`, () => {

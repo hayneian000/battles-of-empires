@@ -4,7 +4,8 @@
 // numbers here are the heights units actually stand on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MEDIEVAL_SCENARIOS, MEDIEVAL_UNITS } from '../src/medieval.ts';
+import { MEDIEVAL_SCENARIOS } from './data-helper.mjs';
+import { WESTERN_MEDIEVAL_UNITS as MEDIEVAL_UNITS } from '../src/data/units/western-medieval.ts';
 import {
   HEIGHT_PROFILES, profileHeight, shapedHeight, distToSegment,
 } from '../src/heightmap.ts';

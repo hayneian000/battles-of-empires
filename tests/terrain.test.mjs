@@ -67,7 +67,7 @@ test('variants differ as advertised: northern ridge (1), central valley (2)', ()
 // ---- Geography batch 2: scenario geography (final, post-flip coords) ----
 // scenarios.ts is pure data, so deployments/features/rivers can be pinned
 // in node. Heights use shapedHeight exactly as groundH layers it.
-import { SCENARIOS } from '../src/scenarios.ts';
+import { SCENARIOS } from './data-helper.mjs';
 import { HEIGHT_PROFILES, profileHeight, shapedHeight, distToSegment } from '../src/heightmap.ts';
 
 const sc = (id) => SCENARIOS.find(s => s.id === id);

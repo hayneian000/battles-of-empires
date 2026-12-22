@@ -18,9 +18,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { SCENARIOS, SIEGE } from '../src/scenarios.ts';
-import { MEDIEVAL_SCENARIOS, MEDIEVAL_UNITS } from '../src/medieval.ts';
-import { UNITS, ARTILLERY } from '../src/data.ts';
+import { SCENARIOS, MEDIEVAL_SCENARIOS } from './data-helper.mjs';
+import { SIEGE } from '../src/data/custom.ts';
+import { WESTERN_MEDIEVAL_UNITS as MEDIEVAL_UNITS } from '../src/data/units/western-medieval.ts';
+import { UNITS } from '../src/data/units/index.ts';
+import { ARTILLERY } from '../src/data/weapons/index.ts';
 
 const src = readFileSync(new URL('../src/movement.ts', import.meta.url), 'utf8');
 const begin = src.indexOf('// === PURE COLLISION CORE BEGIN ===');
@@ -236,7 +238,7 @@ test('router through idle friendly: router unpushed, idle steps aside, no orbit'
 });
 
 test('braced facing lock: helper + guards in movement/combat/ai', async () => {
-  const { bracedFormation } = await import('../src/data.ts');
+  const { bracedFormation } = await import('../src/data/weapons/index.ts');
   for (const f of ['square', 'schiltron', 'shieldwall', 'testudo'])
     assert.ok(bracedFormation(f), `${f} braced`);
   for (const f of ['line', 'column', 'loose', 'wedge'])

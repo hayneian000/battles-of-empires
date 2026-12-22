@@ -33,7 +33,7 @@
 // Feature positions parsed from scenario literals with flipNS mirror.
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -61,11 +61,12 @@ const t0 = Date.now();
 const elapsed = () => `${((Date.now() - t0) / 1000).toFixed(0)}s`;
 
 // ------------------------------------------------------- feature positions
-const FLIPPED = new Set(['posada', 'rovine', 'vaslui', 'calugareni', 'plevna']); // flipNS in scenarios.ts
+const FLIPPED = new Set(['posada', 'rovine', 'vaslui', 'calugareni', 'plevna']); // flipNS battles in src/data/battles/
 function parseFeatures() {
   const byId = new Map();
-  for (const file of ['src/scenarios.ts', 'src/medieval.ts']) {
-    const src = readFileSync(path.join(ROOT, file), 'utf8');
+  const battleDir = path.join(ROOT, 'src/data/battles');
+  for (const file of readdirSync(battleDir).filter(f => f.endsWith('.ts')).sort()) {
+    const src = readFileSync(path.join(battleDir, file), 'utf8');
     const token = /\bid\s*:\s*'([a-z0-9]+)'|\{\s*kind\s*:\s*'(\w+)'\s*,\s*x\s*:\s*(-?[\d.]+)\s*,\s*z\s*:\s*(-?[\d.]+)\s*,\s*w\s*:\s*([\d.]+)\s*,\s*d\s*:\s*([\d.]+)([^}]*)\}/g;
     let current = null, m;
     while ((m = token.exec(src))) {

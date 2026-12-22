@@ -38,12 +38,9 @@
                 "contracts",
                 "data"
             ],
-            "owner": "data/factions + scenarios/history",
+            "owner": "data: per-battle files (battles/), era units/weapons, factions, registry",
             "paths": [
-                "src/data.ts",
-                "src/medieval.ts",
-                "src/scenarios.ts",
-                "src/history.ts"
+                "src/data/**"
             ]
         },
         "docs": {
@@ -152,11 +149,9 @@
         "src/movement.ts",
         "src/art/equipment.ts",
         "src/combat.ts",
-        "src/medieval.ts",
         "src/scene.ts",
         "src/render.ts",
-        "src/hud.ts",
-        "src/scenarios.ts"
+        "src/hud.ts"
     ],
     "version": 1
 }

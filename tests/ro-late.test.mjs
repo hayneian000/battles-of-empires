@@ -5,9 +5,9 @@
 // cinematic shots are separate gates, not pinned here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCENARIOS } from '../src/scenarios.ts';
-import { UNITS, WEAPONS } from '../src/data.ts';
-import { HISTORY } from '../src/history.ts';
+import { SCENARIOS, HISTORY } from './data-helper.mjs';
+import { UNITS } from '../src/data/units/index.ts';
+import { WEAPONS } from '../src/data/weapons/index.ts';
 import { HEIGHT_PROFILES, profileHeight, shapedHeight } from '../src/heightmap.ts';
 
 const sc = id => SCENARIOS.find(s => s.id === id);

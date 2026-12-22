@@ -14,7 +14,7 @@
 // Unreachable destinations explain themselves and order to the nearest
 // reachable point instead (no circling at a wall/deep-water edge).
 import { G, clamp, type Unit } from './core';
-import { WEAPONS } from './data';
+import { WEAPONS } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import {
   findPath, idleAnchorCorrection, waypointArrival,

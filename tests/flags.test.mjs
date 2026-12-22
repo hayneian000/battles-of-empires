@@ -1,13 +1,13 @@
 // Historical flag keys (src/flags.ts): every FlagKey carries label+primary
 // info, and flagKeyFor maps each scenario's real factionA/factionB display
-// strings (src/scenarios.ts, src/medieval.ts) to that faction's own flag -
+// strings (src/data/battles/*.ts) to that faction's own flag -
 // never the generic red/blue of the custom 1700s battle. Ian Dec 21 2026:
 // "If I am england, my flag should be the medieval english flag".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FLAG_INFO, flagKeyFor } from '../src/flags.ts';
-import { SCENARIOS, SIEGE, customBattleScenario } from '../src/scenarios.ts';
-import { MEDIEVAL_SCENARIOS } from '../src/medieval.ts';
+import { SCENARIOS, MEDIEVAL_SCENARIOS } from './data-helper.mjs';
+import { SIEGE, customBattleScenario } from '../src/data/custom.ts';
 
 // The FlagKey union in src/flags.ts, spelled out: types are erased at
 // runtime, so this list is what pins FLAG_INFO to the union. Adding a key

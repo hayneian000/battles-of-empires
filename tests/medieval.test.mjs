@@ -1,14 +1,22 @@
-// Medieval roster batch tests: data integrity for src/medieval.ts against
-// the existing tables in src/data.ts (same direct-TS import pattern as
-// combat.test.mjs).
+// Medieval roster batch tests: data integrity for the western medieval
+// era files + registry battles against the merged tables (direct-TS
+// import pattern, via tests/data-helper.mjs for registry data).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  MEDIEVAL_WEAPONS, MEDIEVAL_UNITS, MEDIEVAL_SCENARIOS, MEDIEVAL_HISTORY,
-  MEDIEVAL_CHAPTER, MEDIEVAL_FACTION_IDS, FACTION_TRAITS,
-  unitValue, POINTS, POINTS_BUDGET,
-} from '../src/medieval.ts';
-import { UNITS, WEAPONS, ARTILLERY } from '../src/data.ts';
+import { MEDIEVAL_SCENARIOS, MEDIEVAL_HISTORY, REGISTRY } from './data-helper.mjs';
+import { WESTERN_MEDIEVAL_UNITS as MEDIEVAL_UNITS } from '../src/data/units/western-medieval.ts';
+import { WESTERN_MEDIEVAL_WEAPONS as MEDIEVAL_WEAPONS } from '../src/data/weapons/western-medieval.ts';
+import { FACTION_TRAITS, MEDIEVAL_CHAPTER } from '../src/data/factions.ts';
+import { unitValue, POINTS, POINTS_BUDGET } from '../src/data/points.ts';
+import { UNITS } from '../src/data/units/index.ts';
+import { ROMAN_UNITS } from '../src/data/units/roman.ts';
+import { MEDIEVAL_UNITS as RO_MEDIEVAL_UNITS } from '../src/data/units/medieval.ts';
+import { GUNPOWDER_UNITS } from '../src/data/units/gunpowder.ts';
+import { DEPTH_UNITS } from '../src/data/units/depth.ts';
+const NON_WESTERN_UNITS = { ...ROMAN_UNITS, ...RO_MEDIEVAL_UNITS, ...GUNPOWDER_UNITS, ...DEPTH_UNITS };
+import { WEAPONS, ARTILLERY } from '../src/data/weapons/index.ts';
+const MEDIEVAL_FACTION_IDS = Object.fromEntries(
+  REGISTRY.westernIds.map(id => [id, REGISTRY.factionIds[id]]));
 
 const REQUIRED_UNITS = [
   'housecarl', 'fyrd', 'saxonArcher', 'normanKnight', 'normanArcher',
@@ -61,12 +69,13 @@ test('all required medieval units exist with sane, union-valid fields', () => {
         `${id} missile ${d.missile} resolves`);
     }
     if (d.artillery) assert.ok(ARTILLERY[d.artillery], `${id} artillery ${d.artillery} resolves`);
-    assert.ok(!(id in UNITS), `${id} does not shadow an existing unit id`);
+    assert.ok(!(id in NON_WESTERN_UNITS), `${id} does not shadow a non-western unit id`);
   }
-  // Longbowmen actually carry the longbow; schiltron uses square until a
-  // schiltron formation exists in the engine.
+  // Longbowmen actually carry the longbow; schiltron formation list is the
+  // runtime list (baked from the old core.ts patch).
   assert.equal(MEDIEVAL_UNITS.longbowman.missile, 'longbow');
-  assert.ok(MEDIEVAL_UNITS.schiltronSpearman.formations.includes('square'));
+  assert.deepEqual(MEDIEVAL_UNITS.schiltronSpearman.formations, ['schiltron', 'line', 'column'],
+    'schiltron formations baked from the old core.ts patch (square removed)');
   // Secondary commanders must not carry general:true (engine takes the
   // first general per side).
   assert.ok(!MEDIEVAL_UNITS.blackPrince.general);
@@ -99,7 +108,7 @@ test('five scenarios: refs resolve, one general per side, men totals sane', () =
     assert.ok(men.b >= 400 && men.b <= 900, `${sc.id} side b men ${men.b}`);
     for (const f of sc.features) assert.ok(FEATURE_KINDS.has(f.kind), `${sc.id} feature ${f.kind}`);
     for (const z of sc.zones) {
-      assert.ok(['marsh', 'woods', 'rough', 'stream'].includes(z.kind), `${sc.id} zone ${z.kind}`);
+      assert.ok(['marsh', 'woods', 'rough', 'stream', 'mud'].includes(z.kind), `${sc.id} zone ${z.kind}`);
     }
     assert.ok(sc.objective.textA.length > 20 && sc.objective.textB.length > 20, `${sc.id} objective text`);
     assert.ok(sc.signature.length > 20 && sc.aiNotes.length > 20, `${sc.id} briefing fields`);
@@ -116,7 +125,8 @@ test('signature terrain is present per battle', () => {
   assert.ok(hasMarsh(byId.bannockburn) && hasStakes(byId.bannockburn) && byId.bannockburn.river, 'Bannockburn burn/marsh/pits');
   assert.ok(hasStakes(byId.crecy) && hasWoods(byId.crecy), 'Crecy pits + woods');
   assert.ok(hasStakes(byId.grunwald) && hasMarsh(byId.grunwald) && hasWoods(byId.grunwald), 'Grunwald pits/marsh/woods');
-  assert.ok(hasMarsh(byId.agincourt) && hasStakes(byId.agincourt) && hasWoods(byId.agincourt), 'Agincourt mud/stakes/woods corridor');
+  assert.ok(byId.agincourt.zones.some(z => z.kind === 'mud') && !hasMarsh(byId.agincourt)
+    && hasStakes(byId.agincourt) && hasWoods(byId.agincourt), 'Agincourt mud (not marsh)/stakes/woods corridor');
   // Grunwald and Crecy field bombards.
   for (const id of ['crecy', 'grunwald']) {
     assert.ok(byId[id].units.some(sp => (MEDIEVAL_UNITS[sp.def] || {}).artillery === 'bombard'),

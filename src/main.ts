@@ -7,7 +7,7 @@ import { updateHUD, updateSelPanel } from './hud';
 import { wireInput } from './input';
 import { wireUI } from './menu';
 import { renderMen, updateBoxOverlay } from './render';
-import { SCENARIOS } from './scenarios';
+import { ALL_SCENARIOS } from './data/index';
 import { applyCamera, buildFeature, buildSoldierMeshes, buildTerrain, buildTrees, camera, renderer, resize, scene } from './scene';
 import { stepSim } from './sim';
 import { attachUnitVisuals, createUnits } from './units';
@@ -64,7 +64,7 @@ export async function init() {
   wireInput();
   void ensureRapier(); // menu is interactive while physics chunk loads
   // scenic backdrop: Vaslui valley behind the menu
-  G.scenario = SCENARIOS.find(s => s.id==='vaslui')!;
+  G.scenario = ALL_SCENARIOS.find(s => s.id==='vaslui')!;
   G.playerSide = 'a'; G.aiVsAi = false;
   G.worldGroup = new THREE.Group(); scene.add(G.worldGroup);
   applyWeather();

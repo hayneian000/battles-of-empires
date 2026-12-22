@@ -4,7 +4,7 @@ import { moraleTarget } from './ballistics';
 import { nearestEnemy } from './combat';
 import { G, angDiff, clamp, traitMods, type Unit } from './core';
 import { emitSound, emitToast } from './contracts/events';
-import { type Side } from './scenarios';
+import { type Side } from './data/types';
 import { aliveMen } from './units';
 
 // ============================================================ simulation

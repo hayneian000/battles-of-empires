@@ -2,7 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { spawnDebris, spawnParticles } from './combat';
 import { G, angDiff, clamp, lerp, traitMods, type Soldier, type Unit } from './core';
-import { ARTILLERY, WEAPONS, bracedFormation } from './data';
+import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import { haltUnit } from './orders';
 import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';

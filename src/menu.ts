@@ -2,14 +2,15 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { applyWeather, customFromPoints, ensureRapier, startBattle } from './battle';
 import { playIntro } from './cinematic';
-import { $, ALL_SCENARIOS, G, ROMANIAN_IDS, clamp, doctrineText, isCoarse } from './core';
-import { UNITS } from './data';
+import { $, G, clamp, doctrineText, isCoarse } from './core';
+import { UNITS } from './data/units/index';
 import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
-import { HISTORY } from './history';
+import { ALL_SCENARIOS, HISTORY, ROMANIAN_IDS, introForScenario } from './data/index';
 import { clearSelection, syncModalStability, toast, tryLandscapeLock, updateRotateHint } from './hud';
 import { showInfo } from './input';
-import { POINTS, unitValue } from './medieval';
-import { SIEGE, customBattleScenario, introForScenario, type ScenarioDef, type Side } from './scenarios';
+import { POINTS, unitValue } from './data/points';
+import { SIEGE, customBattleScenario } from './data/custom';
+import type { ScenarioDef, Side } from './data/types';
 import { resize } from './scene';
 import { groundH, inWoods, zoneAt } from './terrain';
 

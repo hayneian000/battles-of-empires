@@ -1,0 +1,369 @@
+{
+  "note": "Pre-split snapshot from main 4314c13 with core.ts patches applied. tests/data-registry.test.mjs recomputes from src/data registry and must match exactly. Regenerate only with a deliberate data change, in the same commit.",
+  "battleOrder": [
+    "sarmizegetusa",
+    "posada",
+    "rovine",
+    "targoviste",
+    "vaslui",
+    "calugareni",
+    "plevna",
+    "hastings",
+    "bannockburn",
+    "crecy",
+    "grunwald",
+    "agincourt"
+  ],
+  "romanianIds": [
+    "sarmizegetusa",
+    "posada",
+    "rovine",
+    "targoviste",
+    "vaslui",
+    "calugareni",
+    "plevna"
+  ],
+  "battles": {
+    "sarmizegetusa": {
+      "scenario": "b9b4469bb479f05c",
+      "history": "719e5586a4a43080",
+      "intro": null,
+      "men": {
+        "a": 628,
+        "b": 628
+      },
+      "spawns": 26,
+      "features": 32,
+      "zones": 4
+    },
+    "posada": {
+      "scenario": "1c3c5c7c68592ede",
+      "history": "7ccfcb457c744279",
+      "intro": null,
+      "men": {
+        "a": 604,
+        "b": 338
+      },
+      "spawns": 20,
+      "features": 11,
+      "zones": 4
+    },
+    "rovine": {
+      "scenario": "10443bbe19fb8ea3",
+      "history": "32aec414d893f670",
+      "intro": null,
+      "men": {
+        "a": 532,
+        "b": 681
+      },
+      "spawns": 25,
+      "features": 9,
+      "zones": 7
+    },
+    "targoviste": {
+      "scenario": "2b62ed0b5c91646d",
+      "history": "c294d29fd14ff2df",
+      "intro": null,
+      "men": {
+        "a": 266,
+        "b": 458
+      },
+      "spawns": 17,
+      "features": 31,
+      "zones": 3
+    },
+    "vaslui": {
+      "scenario": "0b60a4aba66d388e",
+      "history": "e2fa20c8575a994b",
+      "intro": null,
+      "men": {
+        "a": 644,
+        "b": 832
+      },
+      "spawns": 32,
+      "features": 9,
+      "zones": 6
+    },
+    "calugareni": {
+      "scenario": "5620357ccff65cd2",
+      "history": "a095f344884099fe",
+      "intro": null,
+      "men": {
+        "a": 732,
+        "b": 657
+      },
+      "spawns": 31,
+      "features": 16,
+      "zones": 6
+    },
+    "plevna": {
+      "scenario": "edea7fec0f6426ff",
+      "history": "5f102bd9e6cbc912",
+      "intro": null,
+      "men": {
+        "a": 781,
+        "b": 552
+      },
+      "spawns": 26,
+      "features": 13,
+      "zones": 4
+    },
+    "hastings": {
+      "scenario": "70a204c937901cf6",
+      "history": "7cdbdeda3b171df2",
+      "intro": "4ad55b3930bf6b98",
+      "men": {
+        "a": 519,
+        "b": 651
+      },
+      "spawns": 24,
+      "features": 9,
+      "zones": 10
+    },
+    "bannockburn": {
+      "scenario": "918be904758dac90",
+      "history": "bea964b713ff10ef",
+      "intro": null,
+      "men": {
+        "a": 446,
+        "b": 680
+      },
+      "spawns": 23,
+      "features": 10,
+      "zones": 6
+    },
+    "crecy": {
+      "scenario": "ad8815c8a3357af1",
+      "history": "c2b123e884ccb672",
+      "intro": null,
+      "men": {
+        "a": 664,
+        "b": 906
+      },
+      "spawns": 35,
+      "features": 13,
+      "zones": 5
+    },
+    "grunwald": {
+      "scenario": "c5cf49cd860542c2",
+      "history": "249157d2c4aa40fc",
+      "intro": null,
+      "men": {
+        "a": 762,
+        "b": 712
+      },
+      "spawns": 39,
+      "features": 10,
+      "zones": 5
+    },
+    "agincourt": {
+      "scenario": "4f43be65abb4ed0c",
+      "history": "ff7749829466d837",
+      "intro": "4f87137b0042e0f3",
+      "men": {
+        "a": 614,
+        "b": 791
+      },
+      "spawns": 30,
+      "features": 14,
+      "zones": 8
+    }
+  },
+  "siege": "46e23ef2a8bfcde0",
+  "custom": "fe9ca798972a5d65",
+  "units": "a8a14bee337680a6",
+  "unitKeys": [
+    "legionary",
+    "auxilia",
+    "romanArcher",
+    "romanCavalry",
+    "ballistaCrew",
+    "scorpionCrew",
+    "romanGeneral",
+    "dacianWarrior",
+    "falxman",
+    "dacianArcher",
+    "dacianNoble",
+    "dacianCavalry",
+    "decebalus",
+    "knight",
+    "hungarianInf",
+    "hungarianArcher",
+    "crossbowman",
+    "wallachianInf",
+    "peasantMilitia",
+    "wallachianArcher",
+    "boyarCavalry",
+    "lightCavalryMed",
+    "voivode",
+    "kingGuard",
+    "janissary",
+    "janissaryBow",
+    "azap",
+    "akinci",
+    "sipahi",
+    "ottomanInf",
+    "ottomanArcher",
+    "sultanGuard",
+    "bombardCrew",
+    "handgunner",
+    "szekelyInf",
+    "moldavianInf",
+    "moldavianArcher",
+    "cannonCrewMed",
+    "lineInfRed",
+    "lineInfBlue",
+    "grenadierRed",
+    "grenadierBlue",
+    "lightInfRed",
+    "lightInfBlue",
+    "heavyCavRed",
+    "heavyCavBlue",
+    "hussarRed",
+    "hussarBlue",
+    "artilleryRed",
+    "artilleryBlue",
+    "generalRed",
+    "generalBlue",
+    "romanianInf1877",
+    "romanianHunter1877",
+    "russianInf1877",
+    "ottomanInf1877",
+    "ottomanReserve1877",
+    "artillery1877Ro",
+    "artillery1877Ot",
+    "cavalry1877",
+    "commander1877Ro",
+    "commander1877Ot",
+    "sekban",
+    "azapSpear",
+    "ottomanCavalry1877",
+    "moldavianHorseArcher",
+    "voivodeGuard",
+    "dragoonRed",
+    "dragoonBlue",
+    "rifleLightRed",
+    "horseArtilleryBlue",
+    "ladderTeam",
+    "wallArcher",
+    "gateGuard",
+    "sallyCavalry",
+    "besiegerGeneral",
+    "castellan",
+    "housecarl",
+    "fyrd",
+    "saxonArcher",
+    "normanKnight",
+    "normanArcher",
+    "normanInfantry",
+    "schiltronSpearman",
+    "scotsArcher",
+    "scotsLightHorse",
+    "englishKnight1314",
+    "englishArcher1314",
+    "englishInfantry1314",
+    "longbowman",
+    "englishManAtArms1346",
+    "englishManAtArms1415",
+    "welshSpearman",
+    "genoeseCrossbowman",
+    "frenchKnight1346",
+    "frenchManAtArms1415",
+    "frenchInfantry",
+    "bombardCrewWest",
+    "teutonicBrother",
+    "teutonicInfantry",
+    "polishKnight",
+    "lithuanianHorse",
+    "tatarAuxiliary",
+    "czechMercenary",
+    "smolenskBanner",
+    "harold",
+    "william",
+    "bruce",
+    "edwardII",
+    "edwardIII",
+    "blackPrince",
+    "philipVI",
+    "jagiello",
+    "vytautas",
+    "ulrich",
+    "henryV",
+    "frenchCommander1415"
+  ],
+  "weapons": "191fd96915e13aed",
+  "artillery": "3bc5aa16dd583f87",
+  "factionTraits": "6ebbe775e980eaf7",
+  "factionIds": {
+    "sarmizegetusa": {
+      "a": "rome",
+      "b": "dacia"
+    },
+    "posada": {
+      "a": "wallachia",
+      "b": "hungary"
+    },
+    "rovine": {
+      "a": "wallachia",
+      "b": "ottoman"
+    },
+    "targoviste": {
+      "a": "wallachia",
+      "b": "ottoman"
+    },
+    "vaslui": {
+      "a": "moldavia",
+      "b": "ottoman"
+    },
+    "calugareni": {
+      "a": "wallachia",
+      "b": "ottoman"
+    },
+    "plevna": {
+      "a": "romania1877",
+      "b": "ottoman1877"
+    },
+    "custom": {
+      "a": "redcoats",
+      "b": "bluecoats"
+    },
+    "siege": {
+      "a": "besieger",
+      "b": "garrison"
+    },
+    "hastings": {
+      "a": "angloSaxon",
+      "b": "normandy"
+    },
+    "bannockburn": {
+      "a": "scotland",
+      "b": "england1314"
+    },
+    "crecy": {
+      "a": "england",
+      "b": "france"
+    },
+    "grunwald": {
+      "a": "poland",
+      "b": "teutonicOrder"
+    },
+    "agincourt": {
+      "a": "england",
+      "b": "france"
+    }
+  },
+  "historyKeys": [
+    "agincourt",
+    "bannockburn",
+    "calugareni",
+    "crecy",
+    "grunwald",
+    "hastings",
+    "plevna",
+    "posada",
+    "rovine",
+    "sarmizegetusa",
+    "targoviste",
+    "vaslui"
+  ]
+}

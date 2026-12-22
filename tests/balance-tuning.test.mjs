@@ -8,9 +8,10 @@
 // column 70% intact), targoviste, vaslui and calugareni.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCENARIOS } from '../src/scenarios.ts';
-import { MEDIEVAL_SCENARIOS, MEDIEVAL_UNITS, MEDIEVAL_WEAPONS } from '../src/medieval.ts';
-import { UNITS } from '../src/data.ts';
+import { SCENARIOS, MEDIEVAL_SCENARIOS } from './data-helper.mjs';
+import { UNITS } from '../src/data/units/index.ts';
+import { WESTERN_MEDIEVAL_UNITS as MEDIEVAL_UNITS } from '../src/data/units/western-medieval.ts';
+import { WESTERN_MEDIEVAL_WEAPONS as MEDIEVAL_WEAPONS } from '../src/data/weapons/western-medieval.ts';
 
 const ALL = Object.fromEntries([...SCENARIOS, ...MEDIEVAL_SCENARIOS].map(s => [s.id, s]));
 const men = (id, side) => ALL[id].units.filter(u => u.side === side)

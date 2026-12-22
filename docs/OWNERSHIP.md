@@ -16,7 +16,7 @@ conflict source.
 | File | Owner system | Contents |
 |---|---|---|
 | src/main.ts | integrator | frame loop + init wiring only (~80 lines). Nobody else edits. |
-| src/core.ts | integrator (contract) | shared state `G` + `GameState`, core types (Unit/Soldier/...), utils, faction ids/traits, data merge. Adding a `G` field or changing a type = contract change. |
+| src/core.ts | integrator (contract) | shared state `G` + `GameState`, core types (Unit/Soldier/...), utils, trait mods. Adding a `G` field or changing a type = contract change. (Data merge/patches removed in phase 2 - see src/data/.) |
 | src/terrain.ts | terrain/geography | height profiles, groundH, zones (river/woods/marsh) |
 | src/terrain-field.ts | terrain/geography | terrain bake + query API (Lane A) |
 | src/heightmap.ts | terrain/geography | pure heightmap math (unit-tested, imports nothing) |
@@ -43,8 +43,9 @@ conflict source.
 | src/debug.ts | QA/debug | window.__game QA API. Additive only; never rename/remove a probe without integrator OK (QA scripts depend on it). |
 | src/audio.ts | audio | synthesized WebAudio |
 | src/flags.ts | flags/factions | historical flag drawing + faction flag keys |
-| src/data.ts, src/medieval.ts | data/factions | unit/weapon defs, faction traits, points |
-| src/scenarios.ts, src/history.ts | scenarios/history | battle definitions, briefings/aftermaths |
+| src/data/battles/*.ts | data (one battle per file) | scenario + history + cinematic shots per battle; glob-registered, validated by src/data/registry.ts. Edit only your battle's file. |
+| src/data/units/, src/data/weapons/ | data/factions | era unit/weapon defs, merged once in each index.ts |
+| src/data/{types,define,registry,index,factions,points,custom}.ts | data/factions | shared types, registry builder/validation, faction traits, points, siege/custom scenarios |
 | src/ballistics.ts | combat (pure) | shot/charge/morale math (unit-tested) |
 | index.html | HUD/UI (shared, careful) | DOM + CSS. High conflict risk: one HUD task at a time touches it; integrator merges it first. |
 | tests/*.test.mjs | whoever owns the system | add regression tests in your system's suite; discovered by glob (scripts/run-tests.mjs), no registry to edit |
