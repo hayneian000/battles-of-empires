@@ -3,7 +3,7 @@
 import { aiControlled } from './ai';
 import { applyCasualties, spawnParticles } from './combat';
 import { G, type Unit } from './core';
-import { addMarker, toast } from './hud';
+import { emit, emitSound, emitToast } from './contracts/events';
 import { orderAttack, orderMove } from './orders';
 import { MAT } from './scene';
 import { WALL_H } from './sim';
@@ -22,7 +22,7 @@ export function updateSiegeSystems(dt: number) {
     !u.onWall && Math.hypot(u.x-gate.def.x, u.z-gate.def.z) < 15);
   if (!gate.destroyed && !G.gatehouseCaptured && attackersAtGate.length) {
     if (G.oilCd < 3 && !G.oilWarned) { G.oilWarned = true;
-      toast('Boiling oil is being readied above the gate - move or take it!', attackersAtGate.some(u=>isPlayer(u)) ? 'bad' : ''); }
+      emitToast('Boiling oil is being readied above the gate - move or take it!', attackersAtGate.some(u=>isPlayer(u)) ? 'bad' : ''); }
     if (G.oilCd <= 0) {
       G.oilCd = 18; G.oilWarned = false;
       for (const u of attackersAtGate) {
@@ -30,8 +30,8 @@ export function updateSiegeSystems(dt: number) {
         applyCasualties(u, cas, null); u.morale -= 7;
         spawnParticles(u.x, groundH(u.x,u.z)+3.4, u.z, 22, 2, 4, .6, 1.2);
       }
-      toast('Boiling oil pours from the gatehouse!', attackersAtGate.some(u=>isPlayer(u)) ? 'bad' : 'good');
-      G.audio.thud(.7);
+      emitToast('Boiling oil pours from the gatehouse!', attackersAtGate.some(u=>isPlayer(u)) ? 'bad' : 'good');
+      emitSound({ kind: 'thud', volume: .7 });
     }
   }
   // gatehouse capture: attackers on the wall walk above the gate hold it 15s
@@ -47,8 +47,8 @@ export function updateSiegeSystems(dt: number) {
       if (G.gatehouseTimer > 15) {
         G.gatehouseCaptured = true;
         if (!gate.destroyed) { gate.destroyed = true; gate.group.visible = false; }
-        toast('Gatehouse captured! Oil and tower fire stop, the gate stands open.', G.playerSide==='a' ? 'good' : 'bad');
-        G.audio.bugle(G.playerSide==='a');
+        emitToast('Gatehouse captured! Oil and tower fire stop, the gate stands open.', G.playerSide==='a' ? 'good' : 'bad');
+        emitSound({ kind: 'bugle', good: G.playerSide==='a' });
       }
     } else G.gatehouseTimer = Math.max(0, G.gatehouseTimer - dt);
   }
@@ -61,7 +61,7 @@ export function updateSiegeSystems(dt: number) {
       const cas = Math.max(1, Math.round(u.climbed * .5));
       applyCasualties(u, cas, null);
       u.ladderT = 0; u.climbed = 0; u.hasDest = false; u.order = 'idle'; u.morale -= 6;
-      toast(`Ladder pushed off the wall! ${u.name} loses ${cas} climbers.`, isPlayer(u) ? 'bad' : 'good');
+      emitToast(`Ladder pushed off the wall! ${u.name} loses ${cas} climbers.`, isPlayer(u) ? 'bad' : 'good');
     }
   }
   // defender sally: reserve cavalry sorties vs exposed artillery once gate is open
@@ -71,7 +71,7 @@ export function updateSiegeSystems(dt: number) {
       if (u.side === 'b' && u.def.mounted && u.plan === 'reserve' && !u.committed && aiControlled(u)) {
         const guns = G.units.find(e => e.side === 'a' && e.def.artillery && e.state !== 'destroyed');
         if (guns) { u.committed = true; u.plan = 'flank';
-          toast('The garrison sallies against the guns!', G.playerSide==='b' ? 'good' : 'bad'); }
+          emitToast('The garrison sallies against the guns!', G.playerSide==='b' ? 'good' : 'bad'); }
       }
     }
   }
@@ -160,7 +160,7 @@ function bestStairFor(u: Unit, seg: WallSegment): StairNode | null {
 /** Order a unit onto a wall segment: stairs from inside, walk along the
  *  top, or ladders from outside. Returns false with a reason toast. */
 export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
-  const say = (msg: string) => { if (!quiet && isPlayer(u)) toast(msg, 'bad'); };
+  const say = (msg: string) => { if (!quiet && isPlayer(u)) emitToast(msg, 'bad'); };
   if (u.def.mounted && !u.dismounted) { say(`${u.name}: cavalry cannot man walls. Dismount first.`); return false; }
   if (u.def.artillery) { say(`${u.name}: guns cannot go on the wall walk.`); return false; }
   const occ = wallOccupant(seg.id, u);
@@ -179,7 +179,7 @@ export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
       // outside: ladders (existing climb triggers when ordered beyond wall)
       u.wallSeg = seg.id;
       orderMove(u, seg.cx, seg.cz - Math.sign(seg.cz - insideZ) * 14, seg.outwardFacing, 0, quiet);
-      if (!quiet && isPlayer(u)) toast(`${u.name}: ladders against the ${seg.kind === 'gatehouse' ? 'gatehouse' : 'wall'} - climbers are defenseless.`);
+      if (!quiet && isPlayer(u)) emitToast(`${u.name}: ladders against the ${seg.kind === 'gatehouse' ? 'gatehouse' : 'wall'} - climbers are defenseless.`);
       return true;
     }
     const stair = G.wallStairs.filter(st => st.segmentId === seg.id)[0] ?? bestStairFor(u, seg);
@@ -193,8 +193,8 @@ export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
   u.hasDest = false; u.order = 'move'; u.target = null;
   u.destFacing = seg.outwardFacing;
   if (!quiet && isPlayer(u)) {
-    addMarker(seg.cx, seg.cz, 0xffd98a);
-    toast(`${u.name} to the ${seg.kind === 'gatehouse' ? 'gatehouse top' : 'wall walk'} (capacity ~${seg.capacityMen} men, parapet cover vs fire from outside).`, 'good');
+    emit({ type: 'marker', x: seg.cx, z: seg.cz, color: 0xffd98a });
+    emitToast(`${u.name} to the ${seg.kind === 'gatehouse' ? 'gatehouse top' : 'wall walk'} (capacity ~${seg.capacityMen} men, parapet cover vs fire from outside).`, 'good');
   }
   return true;
 }

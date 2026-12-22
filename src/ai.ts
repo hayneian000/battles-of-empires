@@ -3,7 +3,7 @@
 import { nearestEnemy, setFormation } from './combat';
 import { G, angDiff, clamp, type Unit } from './core';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data';
-import { toast } from './hud';
+import { emitToast } from './contracts/events';
 import { generalOf, sideStrength } from './morale';
 import { haltUnit, orderAttack, orderMove } from './orders';
 import { leaveWallTo, orderToWall, wallOccupant } from './siege';
@@ -154,7 +154,7 @@ export function updateAI(u: Unit, dt: number) {
   const react = G.aiVsAi || u.side===G.playerSide ? 1 : G.difficulty==='hard' ? .55 : G.difficulty==='easy' ? 1.7 : 1;
   u.aiTimer = (0.85 + G.rng()*.5) * react;
   if (!u.awake) {
-    if (G.alarm > 22 + (u.id%5)*9) { u.awake = true; if (u.side!==G.playerSide) toast(`${u.name} wakes and forms up!`, 'bad'); }
+    if (G.alarm > 22 + (u.id%5)*9) { u.awake = true; if (u.side!==G.playerSide) emitToast(`${u.name} wakes and forms up!`, 'bad'); }
     else return;
   }
   const enemy = nearestEnemy(u, 900);
@@ -166,7 +166,7 @@ export function updateAI(u: Unit, dt: number) {
   if (u.plan === 'ambush' && u.hidden && !u.revealed) {
     if (enemy && (dEnemy < 92 || G.ambushSprung)) {
       u.revealed = true; G.ambushSprung = true;
-      toast(`${u.name} springs the ambush!`, u.side===G.playerSide ? 'good' : 'bad');
+      emitToast(`${u.name} springs the ambush!`, u.side===G.playerSide ? 'good' : 'bad');
       if (u.def.missile) orderAttack(u, enemy, false, true);
       else orderAttack(u, enemy, true, true);
     }

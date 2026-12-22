@@ -3,7 +3,7 @@
 import { moraleTarget } from './ballistics';
 import { nearestEnemy } from './combat';
 import { G, angDiff, clamp, traitMods, type Unit } from './core';
-import { toast } from './hud';
+import { emitSound, emitToast } from './contracts/events';
 import { type Side } from './scenarios';
 import { aliveMen } from './units';
 
@@ -59,15 +59,15 @@ export function updateMorale(u: Unit, dt: number) {
       if (u.morale < 6 || alive < u.initial*.32) u.shattered = true;
       u.hasDest = false; u.order = 'idle'; u.target = null;
       const mine = u.side === G.playerSide && !G.aiVsAi;
-      toast(`${u.name} is routing!`, mine ? 'bad' : 'good');
-      G.audio.bugle(!mine);
+      emitToast(`${u.name} is routing!`, mine ? 'bad' : 'good');
+      emitSound({ kind: 'bugle', good: !mine });
     } else u.state = u.morale < 38 ? 'wavering' : 'steady';
   } else if (u.state === 'routing') {
     const enemyNear = nearestEnemy(u, 78);
     const genNear = gen && !gen.generalDead && Math.hypot(gen.x-u.x, gen.z-u.z) < 70;
     if (!u.shattered && G.battleTime-u.routSince > 42 && u.morale > 42 && (!enemyNear || genNear) && alive > 5) {
       u.state = 'wavering'; u.hasDest = false;
-      toast(`${u.name} rallies!`, u.side === G.playerSide ? 'good' : '');
+      emitToast(`${u.name} rallies!`, u.side === G.playerSide ? 'good' : '');
     }
   }
 }

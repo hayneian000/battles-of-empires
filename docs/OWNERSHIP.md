@@ -4,11 +4,24 @@ One owner system per file. An agent task names its owned files; it edits
 only those (plus its own test file). Anything else is a contract change and
 goes through the integrator. See docs/PARALLEL_AGENTS.md for the workflow.
 
+Machine-readable map: `docs/ownership.json` (domain -> path globs -> owner,
+target domains contracts/data/sim/render/ui/app). `scripts/check-ownership.mjs`
+validates it covers every src file exactly once and, with `--domain <name>`,
+that a branch diff stayed inside its domain. `scripts/check-imports.mjs`
+reports import cycles, domain-arrow violations and size-budget warnings
+(report-only until code-split phase 3 flips it to `--strict`). Update
+ownership.json in the same commit as any file move/add - a stale map is a
+conflict source.
+
 | File | Owner system | Contents |
 |---|---|---|
 | src/main.ts | integrator | frame loop + init wiring only (~80 lines). Nobody else edits. |
 | src/core.ts | integrator (contract) | shared state `G` + `GameState`, core types (Unit/Soldier/...), utils, faction ids/traits, data merge. Adding a `G` field or changing a type = contract change. |
 | src/terrain.ts | terrain/geography | height profiles, groundH, zones (river/woods/marsh) |
+| src/terrain-field.ts | terrain/geography | terrain bake + query API (Lane A) |
+| src/heightmap.ts | terrain/geography | pure heightmap math (unit-tested, imports nothing) |
+| src/cinematic.ts | rendering/art | cinematic intro camera + sound design |
+| src/contracts/*.ts | integrator (contract) | typed event bus etc.; imports nothing, additive-only between batches |
 | src/scene.ts | rendering/art | renderer/camera, textures, terrain/feature/tree building, soldier meshes, guns, banners |
 | src/render.ts | rendering/art | per-frame renderMen, box overlay |
 | src/art/*.ts | rendering/art | procedural kits, equipment, smoke |
@@ -34,7 +47,7 @@ goes through the integrator. See docs/PARALLEL_AGENTS.md for the workflow.
 | src/scenarios.ts, src/history.ts | scenarios/history | battle definitions, briefings/aftermaths |
 | src/ballistics.ts | combat (pure) | shot/charge/morale math (unit-tested) |
 | index.html | HUD/UI (shared, careful) | DOM + CSS. High conflict risk: one HUD task at a time touches it; integrator merges it first. |
-| tests/*.test.mjs | whoever owns the system | add regression tests in your system's suite |
+| tests/*.test.mjs | whoever owns the system | add regression tests in your system's suite; discovered by glob (scripts/run-tests.mjs), no registry to edit |
 | scripts/qa*.mjs | QA/debug | browser QA lanes |
 | docs/GAPS.md | integrator | gap ledger; agents report, integrator records |
 
@@ -51,5 +64,7 @@ goes through the integrator. See docs/PARALLEL_AGENTS.md for the workflow.
 - index.html (DOM+CSS in one file) - serialize HUD tasks that touch it.
 - src/core.ts `G` - every system reads it; field additions are small and
   merge cleanly if done as their own commit first.
-- src/combat.ts / src/scene.ts are the biggest owned files (~600-670
-  lines); split further only if two agents repeatedly collide there.
+- src/movement.ts (1,422) / src/art/equipment.ts (1,295) / src/combat.ts
+  (977) / src/scene.ts (900) are the biggest owned files; size budget is
+  warn 700 / fail 1,000 with exemptions in ownership.json. Split further
+  only if two agents repeatedly collide there (scope section 4).

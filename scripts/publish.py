@@ -8,10 +8,13 @@ REPO = "hayneian000/battles-of-empires"
 MSG = sys.argv[1] if len(sys.argv) > 1 else "Update Battles of Empires"
 INCLUDE = ["README.md","index.html","package.json","package-lock.json","tsconfig.json",
            "vite.config.ts",".gitignore",".github/workflows/pages.yml"]
-for d in ["src","docs","scripts","tests"]:
-    for f in sorted((ROOT/d).rglob("*")):
-        if f.is_file() and "qa/screenshots" not in str(f.relative_to(ROOT)) and "qa/videos" not in str(f.relative_to(ROOT)) and f.suffix not in (".log",".webm"):
-            INCLUDE.append(str(f.relative_to(ROOT)))
+# Glob, never a hand-maintained file list (code-split scope 3.9): new
+# domain files under src/** ship without a publish-list edit.
+for pattern in ["src/**/*", "docs/**/*", "scripts/**/*", "tests/**/*"]:
+    for f in sorted(ROOT.glob(pattern)):
+        rel = str(f.relative_to(ROOT))
+        if f.is_file() and rel not in INCLUDE and "qa/screenshots" not in rel and "qa/videos" not in rel and f.suffix not in (".log", ".webm"):
+            INCLUDE.append(rel)
 print(f"{len(INCLUDE)} files")
 def api(method, path, body=None, fatal=True):
     cmd = [GHP, "api", method, path]

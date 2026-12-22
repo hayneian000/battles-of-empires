@@ -9,8 +9,8 @@ explicit contract object `G` in src/core.ts.
 ## The system in one paragraph
 
 Local git is the merge machinery (the tree was not a repo; publishing to
-GitHub still happens through scripts/publish.py, which uploads an explicit
-file list and never sees .git). Each agent works in its own git worktree on
+GitHub still happens through scripts/publish.py, which uploads a glob
+(src/**, docs/**, scripts/**, tests/**) and never sees .git). Each agent works in its own git worktree on
 a branch named `agent/<system>-<slug>`, editing only its owned files. One
 integrator agent owns main, core.ts contracts, sim.ts tick order, and the
 merge queue: it merges branches one at a time, runs the gates, publishes
@@ -108,3 +108,22 @@ First fan-out after the split: three agents in three worktrees on
 disjoint systems (HUD, flags, terrain) merged by the integrator with
 zero conflicts, then published rolling. Details in the integrator report
 for that batch; the pattern above is the standing workflow.
+
+## Code-split guardrails (phase 0, Dec 22 2026)
+
+- Domains, not just files: `docs/ownership.json` assigns every src file to
+  contracts/data/sim/render/ui/app. Task briefs name a domain;
+  `node scripts/check-ownership.mjs --domain <name>` verifies the branch
+  diff stayed inside it (tests/** and docs/changelog/** are universal;
+  contracts/core/main/sim/index.html are integrator-only).
+- `gate:fast` runs check-imports (cycles/arrows/size, report-only until
+  phase 3) + check-ownership (map completeness) + glob-discovered tests
+  (`scripts/run-tests.mjs`, count floor asserted; no tests/index.mjs
+  registry - adding a suite is just adding the file).
+- Changelog: agents write `docs/changelog/<branch>.md` fragments, never
+  ROLLING_CHANGELOG.md/GAPS.md directly; integrator folds + deletes at
+  merge. QA artifacts (result JSON, screenshots, videos) stay out of git.
+  See docs/changelog/README.md.
+- Branch naming carries the domain where practical:
+  `agent/<domain>-<slug>`; integrator merges contracts -> data -> sim ->
+  render -> ui -> app/docs.

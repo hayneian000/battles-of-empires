@@ -3,7 +3,7 @@
 import { spawnDebris, spawnParticles } from './combat';
 import { G, angDiff, clamp, lerp, traitMods, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data';
-import { toast } from './hud';
+import { emitToast } from './contracts/events';
 import { haltUnit } from './orders';
 import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';
 import { WALL_H } from './sim';
@@ -930,7 +930,7 @@ export function applySeparation(dt: number) {
       if (f.hp <= 0) {
         f.destroyed = true; f.group.visible = false;
         spawnDebris(f.def.x, groundH(f.def.x,f.def.z)+2.5, f.def.z, 12, MAT.wood);
-        toast('The gate is forced!', 'good');
+        emitToast('The gate is forced!', 'good');
       }
     }
   }
@@ -1047,7 +1047,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
       const wantsBeyond = destZ < f.def.z - 4;
       if (nearFace && wantsBeyond && u.ladderT === 0) {
         u.ladderT = 0.0001; u.ladderX = u.x; u.ladderZ = f.def.z; u.climbed = 0;
-        toast(`Ladders against the wall! ${u.name} climbs - one man every few seconds, defenseless.`,
+        emitToast(`Ladders against the wall! ${u.name} climbs - one man every few seconds, defenseless.`,
           u.side===G.playerSide && !G.aiVsAi ? 'good' : 'bad');
         if (G.worldGroup) {
           const lad = new THREE.Group();
@@ -1087,7 +1087,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
       u.onWall = true; u.wallBlend = 1; u.ladderT = 0; u.x = u.ladderX; u.z = u.ladderZ;
       if (!u.wallSeg) u.wallSeg = segmentAt(G.wallSegments, u.x, u.z, 30)?.id ?? null;
       u.hasDest = false; u.order = 'idle';
-      toast(`${u.name} is on the wall walk!`, u.side===G.playerSide && !G.aiVsAi ? 'good' : 'bad');
+      emitToast(`${u.name} is on the wall walk!`, u.side===G.playerSide && !G.aiVsAi ? 'good' : 'bad');
     }
     return;
   }

@@ -1,6 +1,7 @@
 // hud.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { meleeMoraleRead } from './ballistics';
+import { onGameEvent, type SoundCue } from './contracts/events';
 import { nearestEnemy, releaseRocks, setFormation } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data';
@@ -170,6 +171,29 @@ export function addMarker(x: number, z: number, color = 0xffd98a) {
   m.rotation.x = -Math.PI/2; m.position.set(x, groundH(x,z)+.35, z);
   G.worldGroup.add(m); G.markers.push({ mesh: m, life: 1.6 });
 }
+
+// Sim -> ui notifications arrive on the contracts event bus (code-split
+// phase 1): sim modules emit, hud renders/plays. Sound cues dispatch to
+// G.audio here so sim never touches audio either.
+function playSoundCue(cue: SoundCue) {
+  switch (cue.kind) {
+    case 'bugle': G.audio.bugle(cue.good); break;
+    case 'volley': G.audio.volley(cue.volume, cue.muskets); break;
+    case 'cannon': G.audio.cannon(cue.volume); break;
+    case 'clash': G.audio.clash(cue.volume, cue.fighters); break;
+    case 'thud': G.audio.thud(cue.volume); break;
+    case 'drum': G.audio.drum(); break;
+  }
+}
+onGameEvent(event => {
+  switch (event.type) {
+    case 'toast': toast(event.msg, event.kind); break;
+    case 'advisor': advise(event.text, event.action); break;
+    case 'sound': playSoundCue(event.cue); break;
+    case 'marker': addMarker(event.x, event.z, event.color); break;
+    case 'results': showResults(event.playerWon, event.stars, event.menFrac, event.foe); break;
+  }
+});
 
 // ============================================================ UI
 // Morale ladder (Attila A8): one vocabulary everywhere - the

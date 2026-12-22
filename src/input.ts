@@ -4,7 +4,8 @@ import { $, G, angDiff, clamp, type Unit } from './core';
 import { classifyRelease, panDelta, pinchRatio, rightDragMode, tiltDelta, twistDelta, type PointerTrack, wheelZoomFactor, worldPerPixel } from './gestures';
 import { addMarker, clearSelection, handleOrderButton, selectUnits, toast } from './hud';
 import { togglePause } from './menu';
-import { orderAttack, orderMove } from './orders';
+import { lastPathFor, orderAttack, orderMove, previewMoveOrder } from './orders';
+import type { PathResult } from './pathfind';
 import { type Side } from './scenarios';
 import { applyCamera, camera, renderer, scene } from './scene';
 import { leaveWallTo, orderToWall } from './siege';
@@ -90,7 +91,15 @@ export function unitAtGround(x: number, z: number, side: Side | null): Unit | nu
 
 export function clearFormationPreview() {
   G.previewState = null;
-  if (G.previewGroup) { scene.remove(G.previewGroup); G.previewGroup = null; }
+  if (G.previewGroup) {
+    G.previewGroup.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose?.();
+      const mat = mesh.material as THREE.Material | undefined;
+      mat?.dispose?.();
+    });
+    scene.remove(G.previewGroup); G.previewGroup = null;
+  }
   $('formationDragLabel').classList.add('hidden');
 }
 
@@ -104,7 +113,16 @@ export function previewBlocked(x: number, z: number): boolean {
   return inRiver(x, z);
 }
 
-export function updateFormationPreview(cx: number, cz: number, facing: number, width: number) {
+// Terrain Lane E order preview: least-cost route for the lead unit,
+// cost-tinted line + tooltip (spec s3.6). Recomputed only when the drag
+// centre/width/mode moves materially - A* per pointermove would hitch.
+let previewRouteCache: {
+  cx: number; cz: number; sx: number; sz: number;
+  width: number; direct: boolean;
+  unitId: number; result: PathResult;
+} | null = null;
+
+export function updateFormationPreview(cx: number, cz: number, facing: number, width: number, direct = false) {
   const list = G.selected.filter(u => isPlayer(u));
   if (!list.length || !G.worldGroup) return;
   clearFormationPreview();
@@ -166,10 +184,43 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
   holder.position.set(cx, groundH(cx,cz)+.4, cz);
   holder.rotation.y = -facing;
   G.previewGroup.add(holder);
+  // Route preview (lead unit to drag centre; offsets for the rest).
+  const lead = list[0];
+  if (!previewRouteCache || previewRouteCache.unitId !== lead.id
+      || previewRouteCache.direct !== direct
+      || Math.hypot(previewRouteCache.cx - cx, previewRouteCache.cz - cz) > 5
+      || Math.hypot(previewRouteCache.sx - lead.x, previewRouteCache.sz - lead.z) > 5
+      || Math.abs(previewRouteCache.width - width) > 4) {
+    previewRouteCache = {
+      cx, cz, sx: lead.x, sz: lead.z, width, direct, unitId: lead.id,
+      result: previewMoveOrder(lead, cx, cz, width, { direct }),
+    };
+  }
+  const route = previewRouteCache.result;
+  if (route.segments.length) {
+    const pos: number[] = [], col: number[] = [];
+    const c = new THREE.Color();
+    for (const seg of route.segments) {
+      c.setHex(seg.color);
+      pos.push(seg.from.x, groundH(seg.from.x, seg.from.z) + .55, seg.from.z,
+               seg.to.x, groundH(seg.to.x, seg.to.z) + .55, seg.to.z);
+      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+      vertexColors: true, transparent: true, opacity: .95, depthTest: false,
+    }));
+    line.renderOrder = 6;
+    line.name = 'pathPreview';
+    G.previewGroup.add(line);
+  }
+  if (route.status === 'unreachable') valid = false;
   scene.add(G.previewGroup);
   G.previewState = { cx, cz, facing, width, ranks, valid };
   const label = $('formationDragLabel');
-  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${ranks} ranks · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${valid ? '' : ' · BLOCKED'}`;
+  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${ranks} ranks · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${valid ? '' : ' · BLOCKED'} · ${direct ? 'Shift direct: ' : ''}${route.tooltip}`;
   label.classList.toggle('invalid', !valid);
   label.classList.remove('hidden');
 }
@@ -183,7 +234,7 @@ export function dragFormation(start: {x:number;z:number}, gp: {x:number;z:number
   return { cx, cz, facing, width };
 }
 
-export function issueOrderAt(x: number, z: number, facing: number | null = null, width = 0) {
+export function issueOrderAt(x: number, z: number, facing: number | null = null, width = 0, opts: { direct?: boolean } = {}) {
   $('hint').classList.add('hidden'); // first order: hint has done its job
   const list = G.selected.filter(u => isPlayer(u));
   if (!list.length) { toast('Select one of your units first (left-click or tap a unit card).', 'bad'); return; }
@@ -209,9 +260,18 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
   for (const u of list) {
     const ox = list.length > 1 ? u.x-cx : 0, oz = list.length > 1 ? u.z-cz : 0;
     if (u.onWall && facing === null) { leaveWallTo(u, x+ox, z+oz); any = true; }
-    else if (orderMove(u, x+ox, z+oz, facing, width)) any = true;
+    else if (orderMove(u, x+ox, z+oz, facing, width, false, opts)) any = true;
   }
-  if (any) { G.orderLog.push({kind: facing!==null?'facing':'move', unit:list[0].name, t:G.battleTime}); addMarker(x, z); G.audio.drum(); }
+  if (any) {
+    G.orderLog.push({kind: facing!==null?'facing':'move', unit:list[0].name, t:G.battleTime});
+    // Unreachable: marker goes on the nearest reachable ground the unit
+    // is actually marching to, not the impossible requested point.
+    const lp = lastPathFor(list[0]);
+    if (lp?.result.status === 'unreachable')
+      addMarker(lp.result.destination.x, lp.result.destination.z, 0xe8b34b);
+    else addMarker(x, z);
+    G.audio.drum();
+  }
 }
 
 export interface PointerState extends PointerTrack {
@@ -409,7 +469,7 @@ export function wireInput() {
       if (gp && Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy) > 14
           && !G.previewCancelled) {
         const d = dragFormation(G.rightDragStart, gp);
-        updateFormationPreview(d.cx, d.cz, d.facing, d.width);
+        updateFormationPreview(d.cx, d.cz, d.facing, d.width, ev.shiftKey);
       }
       p.x = ev.clientX; p.y = ev.clientY;
       return;
@@ -496,13 +556,16 @@ export function wireInput() {
           Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy) > 26) {
         const d = dragFormation(G.rightDragStart, gp);
         clearFormationPreview();
-        issueOrderAt(d.cx, d.cz, d.facing, d.width);
+        issueOrderAt(d.cx, d.cz, d.facing, d.width,
+          { direct: ev.shiftKey || p.shift });
         toast(`Forming line ${Math.round(d.width)}m wide, facing ${Math.round(((d.facing*180/Math.PI)%360+360)%360)}°.`);
       } else if (G.previewCancelled) {
         clearFormationPreview();
         toast('Formation drag cancelled.');
       } else {
-        issueOrderAt(gp.x, gp.z);
+        // Shift+right-click: direct order, straight line regardless of
+        // terrain cost (spec s3.6 direct modifier; default least-cost).
+        issueOrderAt(gp.x, gp.z, null, 0, { direct: ev.shiftKey || p.shift });
       }
       G.rightDragStart = null;
     }

@@ -2,7 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { spawnParticles } from './combat';
 import { G, clamp, fmtTime } from './core';
-import { showResults, toast } from './hud';
+import { emit, emitSound, emitToast } from './contracts/events';
 import { generalOf, sideStrength } from './morale';
 import { type Side } from './scenarios';
 import { groundH } from './terrain';
@@ -43,7 +43,7 @@ export function endBattle(winSide: Side, reason: string) {
   if (G.winner) return;
   G.winner = winSide; G.winReason = reason; G.phase = 'results';
   const playerWon = G.aiVsAi ? winSide === 'a' : winSide === G.playerSide;
-  G.audio.bugle(playerWon);
+  emitSound({ kind: 'bugle', good: playerWon });
   // stars
   const mine = sideStrength(G.playerSide), foe = sideStrength(G.playerSide==='a'?'b':'a');
   const menFrac = mine.total / Math.max(1, G.initialMen[G.playerSide]);
@@ -57,7 +57,7 @@ export function endBattle(winSide: Side, reason: string) {
       localStorage.setItem(key, JSON.stringify(prog));
     } catch { /* storage unavailable */ }
   }
-  showResults(playerWon, stars, menFrac, foe);
+  emit({ type: 'results', playerWon, stars, menFrac, foe });
 }
 
 export function checkObjectives(dt: number) {
@@ -96,7 +96,7 @@ export function checkObjectives(dt: number) {
         }
       } else if (holder === 'b' && o.type==='captureHold' && G.objectivePhase===1) {
         G.holdTimer = Math.max(0, G.holdTimer - dt*2);
-        if (G.holdTimer <= 0 && G.captureTimer > 12) { G.captureTimer = 0; G.objectivePhase = 0; toast('The redoubt is retaken by its defenders!', G.playerSide==='a'?'bad':'good'); }
+        if (G.holdTimer <= 0 && G.captureTimer > 12) { G.captureTimer = 0; G.objectivePhase = 0; emitToast('The redoubt is retaken by its defenders!', G.playerSide==='a'?'bad':'good'); }
       } else G.captureTimer = Math.max(0, G.captureTimer - dt*.6);
       if (o.type==='capture' && G.battleTime > 900)
         return endBattle(B.fighting > A.fighting ? 'b' : 'a', 'Night falls on the siege.');
@@ -129,9 +129,9 @@ export function checkObjectives(dt: number) {
             spawnParticles(f.def.x, groundH(f.def.x,f.def.z)+4, f.def.z, 30, 0, 5, 2.2, 5);
             f.group.visible = false;
             G.alarm = Math.min(100, G.alarm + 16);
-            if (f.def.tag === 'sultanTent') { G.sultanTentStruck = true; G.raidScore += 3; toast('The sultan\u2019s tent is burning!', G.playerSide==='a'?'good':'bad'); }
-            else if (f.def.tag === 'decoyTent') { G.raidScore += 1; toast('A grand tent burns, but it was a decoy. The sultan is elsewhere.', G.playerSide==='a'?'bad':'good'); }
-            else if (f.def.kind === 'supply') { G.suppliesBurned++; G.raidScore += 1; toast('Supply park burned.', G.playerSide==='a'?'good':'bad'); }
+            if (f.def.tag === 'sultanTent') { G.sultanTentStruck = true; G.raidScore += 3; emitToast('The sultan\u2019s tent is burning!', G.playerSide==='a'?'good':'bad'); }
+            else if (f.def.tag === 'decoyTent') { G.raidScore += 1; emitToast('A grand tent burns, but it was a decoy. The sultan is elsewhere.', G.playerSide==='a'?'bad':'good'); }
+            else if (f.def.kind === 'supply') { G.suppliesBurned++; G.raidScore += 1; emitToast('Supply park burned.', G.playerSide==='a'?'good':'bad'); }
             else G.raidScore += .3;
           }
         }
@@ -166,7 +166,7 @@ export function checkObjectives(dt: number) {
     }
     case 'checkWithdraw': {
       if (G.objectivePhase === 0 && (B.total < G.initialMen.b*.8 || G.battleTime > 210)) {
-        G.objectivePhase = 1; toast('The crossing is checked. Countercharge, then withdraw north in order.', G.playerSide==='a'?'good':'');
+        G.objectivePhase = 1; emitToast('The crossing is checked. Countercharge, then withdraw north in order.', G.playerSide==='a'?'good':'');
       }
       if (G.objectivePhase === 1 && G.battleTime > 360) G.objectivePhase = 2;
       const withdrawn = G.units.filter(u => u.side==='a' && (u.state==='escaped' || u.z < -128))

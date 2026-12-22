@@ -1,0 +1,162 @@
+{
+    "domains": {
+        "app": {
+            "external": [
+                "three",
+                "@dimforge/rapier3d-compat"
+            ],
+            "mayImport": [
+                "contracts",
+                "data",
+                "sim",
+                "render",
+                "ui",
+                "app"
+            ],
+            "owner": "integrator",
+            "paths": [
+                "src/battle.ts",
+                "src/core.ts",
+                "src/debug.ts",
+                "src/main.ts",
+                "src/sim.ts"
+            ]
+        },
+        "contracts": {
+            "external": [],
+            "mayImport": [
+                "contracts"
+            ],
+            "owner": "integrator",
+            "paths": [
+                "src/contracts/**"
+            ]
+        },
+        "data": {
+            "external": [],
+            "mayImport": [
+                "contracts",
+                "data"
+            ],
+            "owner": "data/factions + scenarios/history",
+            "paths": [
+                "src/data.ts",
+                "src/medieval.ts",
+                "src/scenarios.ts",
+                "src/history.ts"
+            ]
+        },
+        "docs": {
+            "external": [],
+            "mayImport": [],
+            "owner": "integrator (agents write docs/changelog/<branch>.md fragments only)",
+            "paths": [
+                "docs/**",
+                "README.md"
+            ]
+        },
+        "render": {
+            "external": [
+                "three"
+            ],
+            "mayImport": [
+                "contracts",
+                "data",
+                "render"
+            ],
+            "owner": "rendering/art/audio/cinematic",
+            "paths": [
+                "src/art/**",
+                "src/audio.ts",
+                "src/cinematic.ts",
+                "src/flags.ts",
+                "src/render.ts",
+                "src/scene.ts"
+            ]
+        },
+        "scripts": {
+            "external": [],
+            "mayImport": [],
+            "owner": "QA/debug + integrator",
+            "paths": [
+                "scripts/**"
+            ]
+        },
+        "sim": {
+            "external": [],
+            "mayImport": [
+                "contracts",
+                "data",
+                "sim"
+            ],
+            "owner": "simulation systems (combat/movement/morale/ai/orders/objectives/siege/terrain)",
+            "paths": [
+                "src/ai.ts",
+                "src/ballistics.ts",
+                "src/combat.ts",
+                "src/heightmap.ts",
+                "src/morale.ts",
+                "src/movement.ts",
+                "src/objectives.ts",
+                "src/orders.ts",
+                "src/siege.ts",
+                "src/terrain.ts",
+                "src/terrain-field.ts",
+                "src/units.ts",
+                "src/walls.ts"
+            ]
+        },
+        "tests": {
+            "external": [],
+            "mayImport": [],
+            "owner": "whoever owns the system under test",
+            "paths": [
+                "tests/**"
+            ]
+        },
+        "ui": {
+            "external": [
+                "three"
+            ],
+            "mayImport": [
+                "contracts",
+                "data",
+                "ui"
+            ],
+            "owner": "HUD/UI/input",
+            "paths": [
+                "src/gestures.ts",
+                "src/hud.ts",
+                "src/input.ts",
+                "src/menu.ts",
+                "index.html"
+            ]
+        }
+    },
+    "integratorOnly": [
+        "src/contracts/**",
+        "src/core.ts",
+        "src/main.ts",
+        "src/sim.ts",
+        "index.html",
+        "docs/GAPS.md",
+        "docs/ROLLING_CHANGELOG.md",
+        "package.json"
+    ],
+    "note": "Machine-readable ownership map (code-split phase 0, scope 3.6). Domains are the target shape in CODE_SPLIT_SCOPE.md section 2; current flat src/ files are assigned to their future domain so import arrows can be measured before any file moves. Update this file in the same commit as any move/add. docs/OWNERSHIP.md is the human-readable companion.",
+    "sizeBudget": {
+        "failLines": 1000,
+        "warnLines": 700
+    },
+    "sizeExempt": [
+        "src/movement.ts",
+        "src/art/equipment.ts",
+        "src/combat.ts",
+        "src/medieval.ts",
+        "src/scene.ts",
+        "src/render.ts",
+        "src/hud.ts",
+        "src/scenarios.ts"
+    ],
+    "version": 1
+}

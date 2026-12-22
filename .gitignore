@@ -7,3 +7,5 @@ docs/qa/screenshots/
 docs/qa/videos/
 docs/qa/contact-sheet/
 docs/qa/contact-sheet-before/
+docs/qa/*results*.json
+*.webm

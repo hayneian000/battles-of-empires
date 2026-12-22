@@ -7,7 +7,7 @@ import {
 import { G, angDiff, clamp, lerp, traitMods, type FeatureRT, type Gun, type PhysBody, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
-import { toast } from './hud';
+import { emitSound, emitToast } from './contracts/events';
 import { unitContactInfo } from './movement';
 import { MAT, box } from './scene';
 import { WALL_H } from './sim';
@@ -72,8 +72,8 @@ export function killSoldier(m: Soldier, shooter: Unit | null, fling = 0) {
   if (u.def.general && aliveMen(u) <= Math.max(2, u.initial*0.25) && !u.generalDead) {
     u.generalDead = true;
     const mine = u.side === G.playerSide;
-    toast(`${u.name} has fallen! ${mine ? 'Your' : 'The enemy'} army is shaken.`, mine ? 'bad' : 'good');
-    G.audio.bugle(!mine);
+    emitToast(`${u.name} has fallen! ${mine ? 'Your' : 'The enemy'} army is shaken.`, mine ? 'bad' : 'good');
+    emitSound({ kind: 'bugle', good: !mine });
     for (const f of G.units) if (f.side === u.side && f.state !== 'destroyed') f.morale -= 13;
     if (G.scenario.id === 'targoviste' && u.side === 'b') { G.sultanTentStruck = true; G.raidScore += 3; }
   }
@@ -278,8 +278,8 @@ export function fireVolley(u: Unit, target: Unit) {
   }
   const camD = Math.hypot(u.x-G.cam.x, u.z-G.cam.z);
   const vol = clamp(1.15 - camD/260, .06, .95);
-  if (w.smoke > 0) G.audio.volley(vol, nShoot);
-  else if (wkey === 'bow' || wkey === 'compositeBow') G.audio.thud(vol*.25);
+  if (w.smoke > 0) emitSound({ kind: 'volley', volume: vol, muskets: nShoot });
+  else if (wkey === 'bow' || wkey === 'compositeBow') emitSound({ kind: 'thud', volume: vol*.25 });
   if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + (w.smoke>0 ? 9 : 3));
   if (u.hidden) u.revealed = true;
   void hits;
@@ -322,7 +322,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
   gun.recoil = 1;
   G.stats.cannonFired++;
   const camD = Math.hypot(gx-G.cam.x, gz-G.cam.z);
-  G.audio.cannon(clamp(1.2 - camD/320, .1, 1));
+  emitSound({ kind: 'cannon', volume: clamp(1.2 - camD/320, .1, 1) });
   if (G.smokeBank && !art.bolt) G.smokeBank.cannonShot(G.battleTime,
     new THREE.Vector3(gx + dx/dh*2.4, gy, gz + dz/dh*2.4), new THREE.Vector3(dx/dh, .05, dz/dh));
   else spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 2, 0, 1.7, 1.9, 13);
@@ -387,8 +387,8 @@ export function releaseRocks(feature: FeatureRT) {
     spawnPhysBody('log', mesh, x, groundH(x,z)+2.6, z, dirX*3.4, 0, (G.rng()-.5)*2, .5, 180, .25, null, .3);
   }
   feature.group.visible = false;
-  G.audio.thud(.9);
-  toast('Rocks and logs crash down into the pass!', feature.def.x > 0 ? '' : '');
+  emitSound({ kind: 'thud', volume: .9 });
+  emitToast('Rocks and logs crash down into the pass!', feature.def.x > 0 ? '' : '');
 }
 
 export function spawnDebris(x:number,y:number,z:number,n:number,mat:THREE.Material = MAT.wood) {
@@ -458,10 +458,10 @@ export function updatePhysics(dt: number) {
                   f.group.add(rock);
                 }
               } else f.group.visible = false;
-              if (f.def.kind === 'wall') toast('Breach! A wall section collapses into rubble.', 'good');
+              if (f.def.kind === 'wall') emitToast('Breach! A wall section collapses into rubble.', 'good');
               spawnDebris(f.def.x, groundH(f.def.x,f.def.z)+2, f.def.z, 10,
                 f.def.kind==='tent' ? MAT.tent : MAT.wood);
-              if (f.def.kind === 'gate') toast('The gate is smashed open!', 'good');
+              if (f.def.kind === 'gate') emitToast('The gate is smashed open!', 'good');
             } else if (f.def.kind==='wall' && f.hp < 450) { f.group.scale.y = .72; if (G.rng() < .5) spawnDebris(t.x, t.y, t.z, 3, MAT.stone); }
             else if (G.rng() < .5) {
               spawnDebris(t.x, t.y, t.z, 3, f.def.kind==='wall'||f.def.kind==='building' ? MAT.stone : MAT.wood);
@@ -746,7 +746,7 @@ export function updateMeleeAndCharges(dt: number) {
       let cavCas = Math.round(impact.cavCasualties * (0.75+G.rng()*.5));
       if (bracedSpears) cavCas += Math.round(aliveMen(cav)*.06); // + base anti-cav rate = ~11% impact
       if (onStakes) cavCas += Math.round(aliveMen(cav)*.22);
-      if (bracedSpears || onStakes) toast(`${cav.name} breaks on ${onStakes?'the stakes':'braced spears'}: ${cavCas} horsemen down!`,
+      if (bracedSpears || onStakes) emitToast(`${cav.name} breaks on ${onStakes?'the stakes':'braced spears'}: ${cavCas} horsemen down!`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
       const burst = chargeBurstThrough({
         defenderRanks: defRanks, squareLike, flank, bracedSpears,
@@ -777,8 +777,8 @@ export function updateMeleeAndCharges(dt: number) {
         });
       }
       spawnParticles(def.x, groundH(def.x,def.z)+1, def.z, 16, 1, 5, 1.6, 1.8);
-      G.audio.thud(.8);
-      if (defCas >= 6) toast(`${cav.name} charges ${def.name}${flank?' in the flank':''}: ${defCas} down!`,
+      emitSound({ kind: 'thud', volume: .8 });
+      if (defCas >= 6) emitToast(`${cav.name} charges ${def.name}${flank?' in the flank':''}: ${defCas} down!`,
         def.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
       contact = true;
     }
@@ -928,7 +928,7 @@ export function updateMeleeAndCharges(dt: number) {
   clashTimer -= dt;
   if (clashFighters > 0 && clashTimer <= 0) {
     clashTimer = 0.18;
-    G.audio.clash(clamp(1.1 - clashDist/240, .05, .9), clashFighters);
+    emitSound({ kind: 'clash', volume: clamp(1.1 - clashDist/240, .05, .9), fighters: clashFighters });
   }
 }
 
