@@ -176,7 +176,7 @@ export function addMarker(x: number, z: number, color = 0xffd98a) {
 // meleeMoraleRead label (Eager >=58, Steady 38-57, Wavering <38,
 // Routing/Shattered). moraleWord mirrors those thresholds so the
 // panel number, the read line and the cards can never disagree
-// (morale 27 is Wavering, never Ready/Confident/Shaken).
+// (morale 27 is Wavering, never Ready or old ladder words).
 export function moraleWord(u: Unit): string {
   if (u.state==='routing') return u.shattered ? 'Shattered' : 'Routing';
   if (u.state==='destroyed') return 'Destroyed';

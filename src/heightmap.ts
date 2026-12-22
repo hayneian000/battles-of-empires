@@ -83,12 +83,17 @@ export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
   // Rolling near-flat (specs-western.md s5: Order h~3-4, allies
   // h~1.5-2.5, Jagiełło knoll h~4 viewpoint; no dominant hill).
   grunwald: { slopeZ: -0.008, hills: [[0,-40,1.9,110],[0,0,1.0,180],[-20,116,2.6,42]] },
-  // Gentle rises both ends, shallow dip between, nothing above h~3.8
-  // and that in the woods (specs-western.md s1: Maisoncelle h~3.4,
-  // English line h~3.0, dip h~1.2, French vanguard h~2.8, rear h~3.2;
-  // English centre is not the lowest ground, French final approach
-  // slightly uphill into the press). Not a hill position.
-  agincourt: { slopeZ: 0.002, hills: [[-130,95,1.55,85],[130,95,1.55,85],[-130,-95,1.75,85],[130,-95,1.75,85],[-55,0,-1.6,58],[55,0,-1.6,58],[0,0,1.95,300],[0,82,0.8,50],[0,-88,0.55,62]] },
+  // Gentle rises both ends, shallow dip between (specs-western.md
+  // s1.2 transect, centreline raw profile: Maisoncelle h~3.3-3.4,
+  // English line h~3.0, stakes h~2.5, dip h~1.2, French vanguard
+  // h~2.8, rear h~3.1-3.2; English centre is not the lowest ground,
+  // French final approach slightly uphill into the press). Centreline
+  // stays under h~3.5; the field max ~3.7 is a micro-noise crest on
+  // the baggage slope behind the English line, not a hill position.
+  // South/north centre gaussians sit on the two rises (z=60/-80) and
+  // the paired negatives carve the midfield dip; side gaussians keep
+  // the archer wings level with the centre.
+  agincourt: { slopeZ: 0.0035, hills: [[-130,95,1.32,85],[130,95,1.32,85],[-130,-95,1.6,85],[130,-95,1.6,85],[-55,0,-2.12,58],[55,0,-2.12,58],[0,0,1.82,300],[0,60,1.72,44],[0,-80,1.5,52]] },
   test: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
   custom: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
 };

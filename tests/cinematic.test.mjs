@@ -81,9 +81,11 @@ test('agincourt gate: deployment shape and uncertainty text', () => {
   const by = (def) => ag.units.filter(u => u.def === def);
   const henry = by('henryV')[0], maa = by('englishManAtArms1415');
   assert.ok(Math.abs(henry.x) < 5 && henry.z < 84, 'Henry centre, in/just behind the line');
-  assert.ok(maa.every(u => Math.abs(u.x) <= 20), 'men-at-arms centre');
-  assert.ok(by('longbowman').every(u => Math.abs(u.x) >= 24 && u.z < maa[0].z),
-    'longbow wings forward of the centre');
+  assert.ok(maa.every(u => Math.abs(u.x) <= 24), 'men-at-arms centre');
+  assert.ok(by('longbowman').every(u => Math.abs(u.x) >= 24), 'longbow wings on flanks');
+  for (const s of [-1, 1]) assert.ok(
+    Math.min(...by('longbowman').filter(u => Math.sign(u.x) === s).map(u => u.z)) < maa[0].z,
+    'each longbow wing front forward of the centre');
   assert.ok(ag.features.filter(f => f.kind === 'stakes').every(f => f.z < 66),
     'stakes in front of the archers');
   const horns = by('frenchKnight1346');

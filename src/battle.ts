@@ -1,5 +1,6 @@
 // battle.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { resetAIState } from './ai';
 import { SmokeBank } from './art/smoke';
 import { mulberry32 } from './ballistics';
 import { buildPhysics } from './combat';
@@ -89,17 +90,64 @@ export function customFromPoints(base: ScenarioDef, army: Record<string, number>
   return { ...base, title:'Custom Battle: Points Army', units:[...deploy(mine,'a',suf), ...deploy(enemy,'b',eSuf)] };
 }
 
-export function startBattle(sc: ScenarioDef, side: Side, ai = false) {
+// === PURE SEED CORE BEGIN ===
+// Per-battle seed. Explicit seed wins (balance/QA reruns); otherwise a
+// stable hash of scenario id + side, so the same battle always starts
+// from the same stream and different scenarios do not collide the way
+// the old id.length formula did (vaslui/rovine both length 6).
+export function battleSeed(scenarioId: string, side: string,
+                           seed?: number): number {
+  if (seed !== undefined && Number.isFinite(seed)) return seed >>> 0;
+  let h = 2166136261;
+  const s = `${scenarioId}:${side}`;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+// === PURE SEED CORE END ===
+
+export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: number) {
+  const seedValue = battleSeed(sc.id, side, seed);
   G.scenario = sc; G.playerSide = side; G.aiVsAi = ai;
-  G.rng = mulberry32(1000 + sc.id.length*777 + (side==='b'?31:0));
+  G.rng = mulberry32(seedValue);
+  resetAIState();
+  // Full battle-state reset (determinism, docs/BALANCE.md: 3 of 5 exact
+  // re-runs in one page differed). Every per-battle G field returns to
+  // its core.ts initial value here; only user prefs (difficulty, quality,
+  // showBoxes, showRangeRings, advisorOn, flagMode, menuSort, customOpts),
+  // loaded resources (RAPIER, audio, flagTexCache) and menu state
+  // (briefingScenario/Side) deliberately persist. Notable former leaks:
+  // pendingOrders (queued orders firing in the next battle), sepAcc
+  // (separation phase), advisor timers, orderLog, input/preview state.
+  G.phase = 'menu';
   G.battleTime = 0; G.winner = null; G.winReason = ''; G.paused = false; G.speedMul = 1;
   G.alarm = 0; G.objectivePhase = 0; G.captureTimer = 0; G.holdTimer = 0; G.raidScore = 0;
   G.suppliesBurned = 0; G.sultanTentStruck = false; G.ambushSprung = false; G.routedEver = false;
   G.gatehouseCaptured = false; G.gatehouseTimer = 0; G.oilCd = 0; G.oilWarned = false;
   G.decoyActiveUntil = sc.id === 'vaslui' ? 95 : 0;
   G.particles = []; G.scheduledHits = []; G.gunQueue = []; G.physBodies = []; G.markers = [];
-  G.selected = []; G.groups = {};
+  G.pendingOrders = []; G.orderLog = []; G.sepAcc = 0; G.simming = false;
+  G.selected = []; G.groups = {}; G.selSig = ''; G.selExpanded = false;
   G.stats = { shotsFired: 0, cannonFired: 0, charges: 0 };
+  G.units = []; G.features = []; G.wallSegments = []; G.wallStairs = [];
+  G.initialMen = { a: 0, b: 0 }; G.nextUnitId = 1;
+  G.trees = []; G.treeGrid = new Map();
+  G.parts = {}; G.usedPartKeys = []; G.unitMeshes = new Map();
+  G.particlePoints = null; G.smokeBank = null; G.rapierWorld = null;
+  G.rangeRing = null; G.rangeRingInner = null;
+  G.rangeLabel = null; G.rangeLabelText = '';
+  G.extraRings = []; G.objectiveMarker = null;
+  G.advisorAction = null; G.advisorCooldownUntil = 0; G.advisorDismissedUntil = 0;
+  G.hudCache = {}; G.minimapTick = 0; G.panelBuilds = 0; G.panelStructSig = '';
+  G.hudTimer = 0; G.frameCount = 0; G.fps = 0; G.fpsCount = 0; G.fpsTime = 0;
+  if (G.previewGroup) { scene.remove(G.previewGroup); G.previewGroup = null; }
+  G.previewState = null; G.previewCancelled = false;
+  G.pointers.clear(); G.keys.clear();
+  G.dragStart = null; G.rightDragStart = null;
+  G.pinchDist = 0; G.pinchAngle = 0; G.pinchMid = { x: 0, y: 0 };
+  G.boxMode = false;
   if (G.worldGroup) { scene.remove(G.worldGroup); }
   G.worldGroup = new THREE.Group(); scene.add(G.worldGroup);
   applyWeather();
@@ -116,7 +164,15 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false) {
   buildSoldierMeshes(G.worldGroup, totalMen);
   attachUnitVisuals(G.worldGroup);
   buildPhysics();
+  // Reseed for the simulation itself: setup above draws from G.rng for
+  // unit timers/phases AND for purely visual work (attachUnitVisuals
+  // instance colours, ~5 draws per man). If visual draw counts ever
+  // depend on what the previous battle left cached, the sim stream
+  // shifts and same-seed reruns diverge. A fresh stream here makes the
+  // battle a function of the seed alone.
+  G.rng = mulberry32(seedValue ^ 0x9e3779b9);
   G.phase = 'battle';
+  G.lastT = performance.now(); // first realtime frame dt ~ 0, not menu time
   // camera start behind player army looking at enemy
   const mine = G.units.filter(u => u.side === G.playerSide);
   const cx = mine.reduce((s,u)=>s+u.x,0)/Math.max(1,mine.length);

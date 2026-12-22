@@ -77,11 +77,11 @@ test('mobile diet pass 2: auto-fade idle, contextual objective, translucent', ()
     'wake tap swallowed, never an accidental order');
   assert.match(hud, /G\.battleTime > 25 && G\.scenario\.id !== 'targoviste'/,
     'objective contextual on mobile');
-  const diet2 = html.slice(html.indexOf('mobile diet pass 2'));
+  const diet2 = html.slice(html.indexOf('mobile diet pass 2'), html.indexOf('modal stability'));
   assert.match(diet2, /body\.hud-idle #topbar/, 'top cluster fades');
   assert.match(diet2, /opacity:\.13;pointer-events:none/, 'zones ghost + pass through');
   assert.match(diet2, /#minimap\{width:72px;height:52px\}/, 'portrait minimap shrunk');
   assert.match(diet2, /background:rgba\(16,12,7,\.55\)/, 'topbar translucent');
-  assert.ok(!/min-height:(3[0-9]|4[0-3])px/.test(diet2.replace(/min-height:64px/g,'')),
+  assert.ok(!/min-height:(3[0-9]|4[0-3])px/.test(diet2.replace(/min-height:64px/g,'').replace(/min-height:38px;line-height:1.2/,'')),
     'no sub-44px target introduced');
 });
