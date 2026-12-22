@@ -407,6 +407,33 @@
     #leftStack{max-height:calc(100dvh - 216px);overflow:hidden}
     #infoBar{bottom:calc(100px + env(safe-area-inset-bottom))}
   }
+  /* morale read (Attila A8/D4): named factor + combat read on unit
+     cards and the selected panel. Card state line wraps into a
+     reserved 3 lines - worst case "Wavering: Casualties · losing"
+     at card width (no truncated state text, no strip height jump
+     as reads change); the card name clamps to 2 lines and bars
+     slim down to part-fund it, full name stays in the panel.
+     Zones above the taller strip shift up to stay clear of it. */
+  .uc-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .unit-card .bar{height:5px;margin-top:2px}
+  .uc-state{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;
+    min-height:38px;line-height:1.2;margin-top:2px;font-weight:bold;color:var(--ink)}
+  .morale-read{font-weight:bold;color:var(--ink)}
+  .read-winning{color:var(--good)}
+  .read-losing,.read-routing{color:var(--bad)}
+  .read-even{color:var(--brass)}
+  .read-wavering{color:#e0a83c}
+  @media (pointer:fine){
+    #infoBar{bottom:calc(124px + env(safe-area-inset-bottom))}
+    #formationDragLabel{bottom:calc(166px + env(safe-area-inset-bottom))}
+  }
+  @media (max-width:760px){
+    #selPanel{bottom:calc(118px + env(safe-area-inset-bottom))}
+    #touchControls{bottom:calc(118px + env(safe-area-inset-bottom))}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    #infoBar{bottom:calc(116px + env(safe-area-inset-bottom))}
+  }
 </style>
 </head>
 <body>

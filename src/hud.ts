@@ -1,12 +1,13 @@
 // hud.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { meleeMoraleRead } from './ballistics';
 import { nearestEnemy, releaseRocks, setFormation } from './combat';
-import { $, G, clamp, fmtTime, isCoarse, type Unit } from './core';
+import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data';
 import { FLAG_INFO } from './flags';
 import { HISTORY } from './history';
 import { showInfo } from './input';
-import { sideStrength } from './morale';
+import { generalOf, sideStrength } from './morale';
 import { objectiveText } from './objectives';
 import { haltUnit, orderAttack, orderMove } from './orders';
 import { type Side } from './scenarios';
@@ -94,26 +95,38 @@ export function addMarker(x: number, z: number, color = 0xffd98a) {
 }
 
 // ============================================================ UI
+// Morale ladder (Attila A8): one vocabulary everywhere - the
+// meleeMoraleRead label (Eager >=58, Steady 38-57, Wavering <38,
+// Routing/Shattered). moraleWord mirrors those thresholds so the
+// panel number, the read line and the cards can never disagree
+// (morale 27 is Wavering, never Ready/Confident/Shaken).
 export function moraleWord(u: Unit): string {
-  if (u.state==='routing') return u.shattered ? 'SHATTERED' : 'ROUTING';
+  if (u.state==='routing') return u.shattered ? 'Shattered' : 'Routing';
   if (u.state==='destroyed') return 'Destroyed';
   if (u.state==='escaped') return 'Escaped';
   if (!u.awake) return 'Asleep';
-  if (u.morale > 72) return 'Steady';
-  if (u.morale > 52) return 'Confident';
-  if (u.morale > 38) return 'Shaken';
-  return 'Wavering';
+  if (u.morale < 38) return 'Wavering';
+  if (u.morale < 58) return 'Steady';
+  return 'Eager';
+}
+
+export function isCharging(u: Unit): boolean {
+  return u.state !== 'routing' &&
+    (u.order==='attack'||u.order==='melee') && !!u.target && !u.engaged &&
+    Math.hypot(u.target.x-u.x,u.target.z-u.z) < (u.def.mounted?58:30) &&
+    (u.run || u.order==='melee');
 }
 
 export function unitStateWord(u: Unit): string {
-  if ((u.order==='attack'||u.order==='melee') && u.target && !u.engaged &&
-      Math.hypot(u.target.x-u.x,u.target.z-u.z) < (u.def.mounted?58:30) &&
-      (u.run || u.order==='melee')) return 'Charging';
+  if (isCharging(u)) return 'Charging';
   if (u.state==='routing') return u.shattered ? 'Shattered' :
     `Broken - rally in ${Math.max(0, Math.ceil(42-(G.battleTime-u.routSince)))}s`;
   if (u.engaged) return 'In melee';
   if (u.hidden && !u.revealed) return 'Hidden';
   if (!u.awake) return 'Asleep';
+  // Wavering outranks activity words: a morale-27 unit is Wavering,
+  // not Ready/Reloading/Marching (the read line names the factor).
+  if (u.state==='wavering' || u.morale < 38) return 'Wavering';
   if (u.speedNow > .4) return u.run ? 'Running' : 'Marching';
   if (u.def.artillery) return u.artilleryMode==='canister' ? 'Canister loaded' : 'Round shot loaded';
   if (u.def.missile && u.ammo<=0) return 'Out of ammo';
@@ -124,10 +137,136 @@ export function unitStateWord(u: Unit): string {
     if (foe && Math.hypot(foe.x-u.x, foe.z-u.z) > WEAPONS[u.def.missile].range * .82)
       return 'Holding volley';
   }
-  if (u.state==='wavering') return 'Wavering';
   if (!u.fireAtWill && (u.def.missile || u.def.artillery)) return 'Holding fire';
   if (u.meleeMode && u.def.missile) return 'Melee mode';
   return 'Ready';
+}
+
+// ---- morale read (A8): named dominant factor + combat read ----
+// Unit has cumulative kills/casualties but no recent-kills field, so
+// the HUD samples both counters on its 0.3s tick and diffs them over
+// a rolling window for the winning/even/losing exchange. HUD-local
+// state only; combat/morale own the numbers behind the helper.
+const EXCHANGE_WINDOW = 12; // sim-seconds of casualty exchange
+interface ExchangeSample { t: number; kills: number; cas: number }
+const exchangeHist = new WeakMap<Unit, ExchangeSample[]>();
+export function recentExchange(u: Unit): { kills: number; cas: number } {
+  const now = G.battleTime;
+  let h = exchangeHist.get(u);
+  if (!h) { h = []; exchangeHist.set(u, h); }
+  const last = h[h.length-1];
+  if (last && (u.kills < last.kills || u.casualties < last.cas)) h.length = 0;
+  if (!h.length || now - h[h.length-1].t >= 0.25)
+    h.push({ t: now, kills: u.kills, cas: u.casualties });
+  // keep the newest sample at/before the window edge as the baseline
+  while (h.length > 2 && h[1].t <= now - EXCHANGE_WINDOW) h.shift();
+  const base = h[0];
+  return { kills: Math.max(0, u.kills - base.kills),
+           cas: Math.max(0, u.casualties - base.cas) };
+}
+
+export interface MoraleRead {
+  label: string; factor: string; combat: 'winning'|'even'|'losing';
+  inCombat: boolean; exchange: { kills: number; cas: number };
+}
+
+// Flank/rear threat mirrors morale.ts (enemy within 62m off the front
+// face); a ring formation has no flank. Display only calls it
+// "Flanked" when engaged or the threat is close, so a distant unit
+// off the flank never masks a Charging read.
+function flankedNow(u: Unit): boolean {
+  if (u.formation === 'square' || u.formation === 'schiltron') return false;
+  let nearest = Infinity;
+  for (const e of G.units) {
+    if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped' ||
+        (e.hidden && !e.revealed)) continue;
+    const d = Math.hypot(e.x-u.x, e.z-u.z);
+    if (d >= 62) continue;
+    const ang = Math.abs(angDiff(Math.atan2(e.x-u.x, -(e.z-u.z)), u.facing));
+    if (ang > 1.25) nearest = Math.min(nearest, d);
+  }
+  return u.engaged ? nearest < 62 : nearest < 34;
+}
+
+export function moraleRead(u: Unit): MoraleRead | null {
+  if (u.state === 'destroyed' || u.state === 'escaped' || !u.awake) return null;
+  const alive = aliveMen(u);
+  if (!alive) return null;
+  const gen = generalOf(u.side);
+  const charging = isCharging(u);
+  const exchange = recentExchange(u);
+  const read = meleeMoraleRead({
+    state: u.state, morale: u.morale,
+    lossFraction: 1 - alive / Math.max(1, u.initial),
+    fatigue: u.fatigue, charging,
+    // same aura radius as morale.ts; the general is not "nearby" himself
+    generalNear: !!gen && gen !== u && !gen.generalDead &&
+      Math.hypot(gen.x-u.x, gen.z-u.z) < 78 * (traitMods(u.side).auraRadius || 1),
+    flanked: flankedNow(u),
+    recentCasualties: exchange.cas, recentKills: exchange.kills,
+  });
+  // sim shattered flag is authority: helper guesses from morale<6,
+  // but a routing unit at morale 5 with shattered=false can still
+  // rally, and one shattered at <32% strength may sit above 6
+  const label = u.state === 'routing'
+    ? (u.shattered ? 'Shattered' : 'Routing') : read.label;
+  // combat word only once blows are actually exchanged: a charge
+  // not yet landed and a rout not being pursued have no exchange
+  const inCombat = u.engaged || exchange.kills + exchange.cas > 0;
+  return { label, factor: read.factor, combat: read.combat, inCombat, exchange };
+}
+
+// The helper's fallback factor assumes melee; out of melee there is
+// no dominant factor to name, so the label stands alone. A positive
+// factor on a routing unit ("Routing: General nearby") contradicts
+// the state, so routing only names adverse factors.
+function factorShown(u: Unit, r: MoraleRead): string | null {
+  if (r.factor === 'In melee' && !u.engaged) return null;
+  if (u.state === 'routing' &&
+      (r.factor === 'General nearby' || r.factor === 'Charging')) return null;
+  return r.factor;
+}
+
+const FACTOR_SHORT: Record<string, string> = {
+  'Casualties sustained': 'Casualties',
+  'General nearby': 'General near',
+  'In melee': 'Melee',
+};
+
+// Full read for the selected panel: "Wavering: Casualties sustained
+// · combat losing" (combat word only when actually in a fight).
+export function panelReadText(u: Unit, r: MoraleRead): { main: string; combat: string } {
+  const f = factorShown(u, r);
+  return { main: f ? `${r.label}: ${f}` : r.label,
+           combat: r.inCombat ? ` · combat ${r.combat}` : '' };
+}
+
+// Compact read for unit cards (reserved 2-line wrap, no truncation).
+// In a fight or wavering/routing the read owns the line; otherwise
+// the activity word shares it, with a real factor named when idle.
+export function cardReadText(u: Unit, r: MoraleRead | null): string {
+  if (!r) return moraleWord(u);
+  const f = factorShown(u, r);
+  const short = f ? (FACTOR_SHORT[f] || f) : null;
+  if (r.inCombat)
+    return short ? `${r.label}: ${short} · ${r.combat}` : `${r.label} · ${r.combat}`;
+  if (r.label === 'Routing' || r.label === 'Shattered' || r.factor === 'Charging')
+    return short ? `${r.label}: ${short}` : r.label;
+  if (r.label === 'Wavering')
+    return short ? `${r.label}: ${short}` : r.label;
+  const act = unitStateWord(u);
+  if (short && (act === 'Ready' || act === 'Holding fire' || act === 'Melee mode'))
+    return `${r.label}: ${short}`;
+  return `${r.label} · ${act}`;
+}
+
+// Colour class: severity (routing/wavering) outranks the combat word
+// on cards; the panel colours its combat span separately.
+export function readClass(r: MoraleRead | null): string {
+  if (!r) return '';
+  if (r.label === 'Routing' || r.label === 'Shattered') return 'read-routing';
+  if (r.label === 'Wavering') return 'read-wavering';
+  return r.inCombat ? `read-${r.combat}` : '';
 }
 
 export function buildUnitCards() {
@@ -145,6 +284,11 @@ export function buildUnitCards() {
     b.setAttribute('data-tip', `${u.name}: ${u.def.note}`);
     b.innerHTML = `<div class="uc-name">${u.name}</div><div class="uc-men"></div>
       <div class="bar hp"><i></i></div><div class="bar mo"><i></i></div><div class="uc-state"></div>`;
+    // cache child refs once; the 0.3s tick diffs text/width/class only
+    (b as any)._men = b.querySelector('.uc-men');
+    (b as any)._hp = b.querySelector('.bar.hp>i');
+    (b as any)._mo = b.querySelector('.bar.mo>i');
+    (b as any)._state = b.querySelector('.uc-state');
     b.addEventListener('click', () => {
       if (G.selected.length === 1 && G.selected[0] === u) clearSelection(`${u.name} deselected.`);
       else { selectUnits([u]); centerOnUnit(u); }
@@ -233,22 +377,30 @@ export function updateHUD(force = false) {
     alarmWrap.classList.remove('hidden');
     setWidth('alarmFill', G.alarm);
   } else alarmWrap.classList.add('hidden');
+  // warm the exchange history for every unit, so selecting any unit
+  // (enemy included) mid-fight shows a real combat read immediately
+  for (const u of G.units) recentExchange(u);
   // cards
   const cards = $('unitCards').children;
   const mineUnits = G.units.filter(x => x.side === G.playerSide);
   for (let i = 0; i < cards.length && i < mineUnits.length; i++) {
     const u = mineUnits[i], card = cards[i] as HTMLElement;
     const alive = aliveMen(u);
-    const sig = `${alive}|${Math.round(u.morale/2)}|${u.state}|${G.selected.includes(u)?1:0}|${unitStateWord(u)}`;
+    const read = moraleRead(u);
+    const readText = cardReadText(u, read), rClass = readClass(read);
+    const sig = `${alive}|${Math.round(u.morale)}|${G.selected.includes(u)?1:0}|${readText}|${rClass}`;
     if ((card as any)._sig === sig) continue;
     (card as any)._sig = sig;
     card.classList.toggle('sel', G.selected.includes(u));
     card.classList.toggle('routing', u.state==='routing');
     card.classList.toggle('dead', alive===0);
-    (card.querySelector('.uc-men') as HTMLElement).textContent = `${alive}/${u.initial} men`;
-    (card.querySelector('.bar.hp>i') as HTMLElement).style.width = `${alive/u.initial*100}%`;
-    (card.querySelector('.bar.mo>i') as HTMLElement).style.width = `${clamp(u.morale,0,100)}%`;
-    (card.querySelector('.uc-state') as HTMLElement).textContent = `${moraleWord(u)} · ${unitStateWord(u)}`;
+    (card as any)._men.textContent = `${alive}/${u.initial} men`;
+    (card as any)._hp.style.width = `${alive/u.initial*100}%`;
+    (card as any)._mo.style.width = `${clamp(u.morale,0,100)}%`;
+    const stateEl = (card as any)._state as HTMLElement;
+    if (stateEl.textContent !== readText) stateEl.textContent = readText;
+    const cls = 'uc-state' + (rClass ? ' ' + rClass : '');
+    if (stateEl.className !== cls) stateEl.className = cls;
   }
   if (force) updateSelPanel();
   if (force || (++G.minimapTick % 3 === 0)) drawMinimap();
@@ -273,11 +425,68 @@ export function formationTip(u: Unit, f: string): string {
   return tips[f] || f;
 }
 
+
+// Diff-only panel refresh: every dynamic value lives in a data-ss
+// span created by the structure build; ticks set textContent/class
+// only where changed. No innerHTML rebuild per tick, so buttons and
+// the formation dropdown are never orphaned mid-press.
+function setNodeText(el: Element | null, v: string) {
+  if (el && el.textContent !== v) el.textContent = v;
+}
+
+function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
+  const alive = aliveMen(u);
+  const w = u.def.missile ? WEAPONS[u.def.missile] : null;
+  const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
+  const read = moraleRead(u);
+  const q = (k: string) => panel.querySelector(`[data-ss="${k}"]`);
+  setNodeText(panel.querySelector('#selName'), u.name + extra);
+  setNodeText(q('men'), `${alive}/${u.initial}`);
+  setNodeText(q('morale'), String(Math.round(u.morale)));
+  setNodeText(q('moraleWord'), moraleWord(u));
+  setNodeText(q('state'), unitStateWord(u));
+  const pr = read ? panelReadText(u, read) : { main: '', combat: '' };
+  const main = q('readMain'), comb = q('readCombat');
+  setNodeText(main, pr.main);
+  setNodeText(comb, pr.combat);
+  const sev = read && (read.label === 'Routing' || read.label === 'Shattered')
+    ? ' read-routing' : read && read.label === 'Wavering' ? ' read-wavering' : '';
+  if (main && main.className !== 'morale-read' + sev) main.className = 'morale-read' + sev;
+  const combCls = read && read.inCombat ? `morale-read read-${read.combat}` : 'morale-read';
+  if (comb && comb.className !== combCls) comb.className = combCls;
+  setNodeText(q('fatigue'), String(Math.round(u.fatigue)));
+  setNodeText(q('formation'), formationLabel(u.formation));
+  if (w) setNodeText(q('weapon'),
+    `${w.name}: range ${w.range}m \u00b7 ammo ${Math.ceil(u.ammo)} volleys \u00b7 ${u.fireDrill} fire`);
+  if (art) setNodeText(q('artillery'), `${art.name}: range ${art.range}m \u00b7 ammo ${u.ammo}`);
+  setNodeText(q('factors'),
+    `Morale factors: losses ${Math.round((1-alive/Math.max(1,u.initial))*100)}% \u00b7 fatigue ${Math.round(u.fatigue)}` +
+    (u.engaged ? ' \u00b7 in melee' : '') +
+    (read && read.inCombat
+      ? ` \u00b7 exchange +${read.exchange.kills}/-${read.exchange.cas} (${EXCHANGE_WINDOW}s)` : '') +
+    (u.state === 'routing'
+      ? (u.shattered ? ' \u00b7 shattered, will not rally'
+                     : ' \u00b7 broken, may rally if left alone ~45s') : ''));
+  const setBtn = (act: string, label: string, on: boolean) => {
+    const b = panel.querySelector(`button[data-act="${act}"]`) as HTMLElement | null;
+    if (b) { if (b.textContent !== label) b.textContent = label; b.classList.toggle('on', on); }
+  };
+  setBtn('run', u.run ? 'Run: ON (default)' : 'Run: OFF (walk)', u.run);
+  if (w) setBtn('meleemode', u.meleeMode ? '\u2694 Melee' : '\u2694 Fire', u.meleeMode);
+  setBtn('fire', u.fireAtWill ? 'Fire at will: ON' : 'Hold fire', u.fireAtWill);
+  if (w) setBtn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF', u.autoRetreat);
+  if (w) setBtn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire', u.fireDrill==='platoon');
+  if (art) setBtn('ammo', u.artilleryMode==='canister' ? 'Canister' : 'Round shot',
+    u.artilleryMode==='canister');
+  const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
+  if (formSel && document.activeElement !== formSel && formSel.value !== u.formation)
+    formSel.value = u.formation;
+}
+
 export function updateSelPanel() {
   const panel = $('selPanel');
   const u = G.selected[0];
   if (!u || G.phase !== 'battle') { panel.classList.add('hidden'); G.selSig = ''; G.panelStructSig = ''; return; }
-  const alive = aliveMen(u);
   const w = u.def.missile ? WEAPONS[u.def.missile] : null;
   const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
   const extra = G.selected.length > 1 ? ` +${G.selected.length-1} more selected` : '';
@@ -292,33 +501,22 @@ export function updateSelPanel() {
   const structSig = [G.selected.map(x=>x.id).join(','), G.selExpanded?1:0,
     u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, G.scenario.id,
     formHint].join('|');
-  const statsHtml = G.selExpanded ? `
-      <b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> (${moraleWord(u)})<br>
-      Fatigue <b>${Math.round(u.fatigue)}</b> · Formation <b>${formationLabel(u.formation)}</b> · ${unitStateWord(u)}<br>
-      ${w ? `${w.name}: range ${w.range}m · ammo ${Math.ceil(u.ammo)} volleys · ${u.fireDrill} fire<br>` : ''}
-      ${art ? `${art.name}: range ${art.range}m · ammo ${u.ammo}<br>` : ''}
-      Morale factors: losses ${Math.round((1-alive/u.initial)*100)}% · fatigue ${Math.round(u.fatigue)}${u.engaged?' · in melee':''}${u.state==='routing'?(u.shattered?' · shattered, will not rally':' · broken, may rally if left alone ~45s'):''}<br>
-      <span style="font-style:italic">${u.def.note}</span>`
-    : `<b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> · ${unitStateWord(u)}`;
+  // Stats skeleton: fixed data-ss spans filled by diffSelPanel.
+  // Rebuilt only with the panel structure (selection/expand/controls),
+  // never per tick.
+  const readLine = `<div><span data-ss="readMain" class="morale-read"></span><span data-ss="readCombat" class="morale-read"></span></div>`;
+  const statsSkeleton = G.selExpanded ? `
+      <div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> (<span data-ss="moraleWord"></span>)</div>
+      ${readLine}
+      <div>Fatigue <b data-ss="fatigue"></b> \u00b7 Formation <b data-ss="formation"></b> \u00b7 <span data-ss="state"></span></div>
+      ${w ? '<div data-ss="weapon"></div>' : ''}
+      ${art ? '<div data-ss="artillery"></div>' : ''}
+      <div data-ss="factors"></div>
+      <div style="font-style:italic">${u.def.note}</div>`
+    : `<div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> \u00b7 <span data-ss="state"></span></div>
+      ${readLine}`;
   if (structSig === G.panelStructSig && !panel.classList.contains('hidden')) {
-    const stats = panel.querySelector('#selStats') as HTMLElement | null;
-    if (stats && stats.innerHTML !== statsHtml) stats.innerHTML = statsHtml;
-    const name = panel.querySelector('#selName') as HTMLElement | null;
-    if (name) name.textContent = u.name + extra;
-    const setBtn = (act: string, label: string, on: boolean) => {
-      const b = panel.querySelector(`button[data-act="${act}"]`) as HTMLElement | null;
-      if (b) { if (b.textContent !== label) b.textContent = label; b.classList.toggle('on', on); }
-    };
-    setBtn('run', u.run ? 'Run: ON (default)' : 'Run: OFF (walk)', u.run);
-    if (w) setBtn('meleemode', u.meleeMode ? '\u2694 Melee' : '\u2694 Fire', u.meleeMode);
-    setBtn('fire', u.fireAtWill ? 'Fire at will: ON' : 'Hold fire', u.fireAtWill);
-    if (w) setBtn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF', u.autoRetreat);
-    if (w) setBtn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire', u.fireDrill==='platoon');
-    if (art) setBtn('ammo', u.artilleryMode==='canister' ? 'Canister' : 'Round shot',
-      u.artilleryMode==='canister');
-    const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
-    if (formSel && document.activeElement !== formSel && formSel.value !== u.formation)
-      formSel.value = u.formation;
+    diffSelPanel(panel, u, extra);
     return;
   }
   G.panelStructSig = structSig;
@@ -376,7 +574,7 @@ export function updateSelPanel() {
   panel.innerHTML = `
     <button id="selClose" data-act="deselect" aria-label="Deselect unit" data-tip="Deselect (Esc)">&#10005;</button>
     <div id="selName">${u.name}${extra}</div>
-    <div id="selStats">${statsHtml}</div>
+    <div id="selStats">${statsSkeleton}</div>
     <div>${formSelect}</div><div id="orderBtns">${btns}<button class="obtn" data-act="${G.selExpanded?'collapse':'expand'}" data-tip="${G.selExpanded?'Compact panel':'More orders and details'}">${G.selExpanded?'Less':'More'}</button></div>`;
   panel.querySelectorAll('button[data-act]').forEach(b => {
     b.addEventListener('click', () => handleOrderButton((b as HTMLElement).dataset.act!));
@@ -387,6 +585,7 @@ export function updateSelPanel() {
     formSel.blur();
     updateSelPanel();
   });
+  diffSelPanel(panel, u, extra);
 }
 
 export function handleOrderButton(act: string) {

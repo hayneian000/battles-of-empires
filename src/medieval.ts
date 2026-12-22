@@ -465,10 +465,19 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     { kind: 'woods', x: -150, z: -118, w: 100, d: 64 },
     { kind: 'building', x: -130, z: -145, w: 26, d: 16, label: 'Stirling Castle' },
     { kind: 'building', x: -72, z: -122, w: 20, d: 13, label: 'St Ninians' },
-    // Day-1 covered pits flanking the Falkirk-Stirling road at the park
-    // edge, road running through the gap between them.
-    { kind: 'stakes', x: -56, z: 100, w: 38, d: 4, rot: 0.35, label: 'Covered pits (Day 1)' },
-    { kind: 'stakes', x: -84, z: 128, w: 38, d: 4, rot: 0.35, label: 'Covered pits (Day 1)' },
+    // Day-1 covered pits flanking the Falkirk-Stirling road on its
+    // south-east approach at the park edge: centres 14m either side of
+    // the road line through (-20,125), long axes parallel to the road,
+    // so the road runs through the 24m gap between them. (The old
+    // centres sat 9m and 30m from the road, one of them across the
+    // burn from the approach.)
+    { kind: 'stakes', x: -18, z: 111, w: 38, d: 4, rot: -0.13, label: 'Covered pits (Day 1)' },
+    { kind: 'stakes', x: -22, z: 139, w: 38, d: 4, rot: -0.13, label: 'Covered pits (Day 1)' },
+    // Ford where the road crosses the Bannock Burn at (-86,90): the
+    // crossing the English used to reach the Carse. Bridge kind is the
+    // engine's inRiver exemption, i.e. the one wadeable point on the
+    // burn; everywhere else the burn carves and slows as a river.
+    { kind: 'bridge', x: -86, z: 90, w: 14, d: 30, rot: 0.95, label: 'Ford over the Bannock Burn' },
     { kind: 'tent', x: 122, z: 8, w: 18, d: 13, label: 'English camp on the Carse' },
     { kind: 'tent', x: 132, z: 36, w: 15, d: 11 }, { kind: 'supply', x: 118, z: -22, w: 18, d: 12, tag: 'supply' },
   ],
@@ -500,16 +509,23 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     { def: 'schiltronSpearman', side: 'a', x: -95, z: 0, facing: E, plan: 'reserve', formation: 'schiltron', name: 'Bruce\u2019s Schiltron (reserve)' },
     { def: 'scotsArcher', side: 'a', x: -75, z: -35, facing: E, plan: 'screen' },
     { def: 'scotsArcher', side: 'a', x: -75, z: 35, facing: E, plan: 'screen' },
-    { def: 'scotsLightHorse', side: 'a', x: -85, z: 80, facing: E, plan: 'flank', name: 'Keith\u2019s Light Horse' },
+    // Keith south-west, north of the burn and clear of its carve
+    // (spec coord z=80 sat inside the burn's width at this x), with an
+    // uncrossed ride east along the south flank to the Welsh archers.
+    { def: 'scotsLightHorse', side: 'a', x: -85, z: 70, facing: E, plan: 'flank', name: 'Keith\u2019s Light Horse' },
     { def: 'bruce', side: 'a', x: -98, z: -16, facing: E, plan: 'reserve', name: 'Robert the Bruce & Guard', tag: 'general' },
     // English east, facing west, all on the same side of both burns:
     // heavy cavalry forward, Welsh archers offset on the south flank
     // where Keith can reach them, foot compressed behind, Edward II
     // and the camp on the carse tongue behind that.
-    ...[-52, -26, 0, 26, 52].map(z => ({ def: 'englishKnight1314', side: 'b' as Side, x: 35, z, facing: W, plan: 'assault' as AIPlan })),
+    // Knight flank units at z=+/-46 (spec frontage -45..45): at +/-52
+    // their formations reached into both burns' carves.
+    ...[-46, -23, 0, 23, 46].map(z => ({ def: 'englishKnight1314', side: 'b' as Side, x: 35, z, facing: W, plan: 'assault' as AIPlan })),
     { def: 'englishArcher1314', side: 'b', x: 56, z: 26, facing: W, plan: 'screen', name: 'Welsh Archers' },
-    { def: 'englishArcher1314', side: 'b', x: 64, z: 46, facing: W, plan: 'screen', name: 'Welsh Archers' },
-    { def: 'englishArcher1314', side: 'b', x: 56, z: 64, facing: W, plan: 'screen', name: 'Welsh Archers' },
+    { def: 'englishArcher1314', side: 'b', x: 64, z: 44, facing: W, plan: 'screen', name: 'Welsh Archers' },
+    // Southernmost Welsh unit clear of the Bannock Burn carve (was
+    // (56,64), inside the burn's width, spawning in depressed ground).
+    { def: 'englishArcher1314', side: 'b', x: 58, z: 52, facing: W, plan: 'screen', name: 'Welsh Archers' },
     ...[-40, -13, 13, 40].map(z => ({ def: 'englishInfantry1314', side: 'b' as Side, x: 80, z, facing: W, plan: 'advance' as AIPlan })),
     { def: 'englishInfantry1314', side: 'b', x: 92, z: -27, facing: W, plan: 'reserve' },
     { def: 'englishInfantry1314', side: 'b', x: 92, z: 27, facing: W, plan: 'reserve' },
@@ -563,12 +579,15 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     ...line('longbowman', 'a', [-92, -80], -40, S, 'screen'),
     { def: 'longbowman', side: 'a', x: -24, z: -40, facing: S, plan: 'screen' },
     ...line('englishManAtArms1346', 'a', [-62, -46], -38, S, 'defend'),
-    { def: 'welshSpearman', side: 'a', x: -54, z: -26, facing: S, plan: 'defend', name: 'Welsh Spearmen' },
+    // Welsh spearmen BEHIND the Prince's men-at-arms (z=-38), second
+    // rank guarding the longbow wings; z=-26 put them in front of the
+    // battle, down-slope of the pits line's own side.
+    { def: 'welshSpearman', side: 'a', x: -40, z: -46, facing: S, plan: 'defend', name: 'Welsh Spearmen' },
     { def: 'blackPrince', side: 'a', x: -55, z: -50, facing: S, plan: 'defend', name: 'Edward, Prince of Wales' },
     { def: 'longbowman', side: 'a', x: 12, z: -48, facing: S, plan: 'screen' },
     ...line('longbowman', 'a', [80, 92], -48, S, 'screen'),
     ...line('englishManAtArms1346', 'a', [34, 50], -52, S, 'defend'),
-    { def: 'welshSpearman', side: 'a', x: 42, z: -40, facing: S, plan: 'defend', name: 'Welsh Spearmen' },
+    { def: 'welshSpearman', side: 'a', x: 42, z: -62, facing: S, plan: 'defend', name: 'Welsh Spearmen' }, // behind Arundel's men (z=-52)
     // Early English guns in front, noise effect, presence disputed.
     { def: 'bombardCrewWest', side: 'a', x: -14, z: -26, facing: S, plan: 'hold', name: 'Ribauldequins (disputed)' },
     { def: 'bombardCrewWest', side: 'a', x: 14, z: -26, facing: S, plan: 'hold', name: 'Ribauldequins (disputed)' },

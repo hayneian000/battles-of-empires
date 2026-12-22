@@ -88,3 +88,16 @@ swords 16.0% cav 2.0%, spears 5.6% cav 12.0%. Grind contactMen
 0.27-0.31%/s. Square push 0.33m/60s, per-face fire, AI cav check/breakoff.
 103/103 tests. Owed: proof clips (browser starved VM load), movement
 pose=sword reach + overhang fold, HUD meleeMoraleRead, art rider poses.
+
+## Dec 22, 2026 - overhang fold + HUD morale + Bannockburn/Crecy geo
+Overhang fold: wide foot unit wraps narrow block (48x2 vs 12x8 contactMen
+1.58-1.62x at +15s, flank/rear >70%, span 38.5->12.1m, overlap 0.025m;
+controls 1.08/1.14). Seek-gate formation discipline added.
+HUD morale read: named factor + winning/even/losing on panel and cards,
+one vocabulary (27=Wavering), diff-only panel stats.
+Geography: Bannockburn ford/pits/burn clearance (no unit in carve, river
+does not bisect English), Crecy Welsh behind battles, bombards English only.
+112/112 tests, build green. Owed: in-game proof clips (wide/narrow pair,
+matched 1v1), balance table, Agincourt cinematic lock awaits Ian approval
+of geography/troops gate, deployment phase after quality debt, rank-fire
+stretch after melee.

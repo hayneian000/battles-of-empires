@@ -411,6 +411,187 @@ export function pressureSpeedFactor(oppVel: number, speed: number): number {
   if (oppVel <= 0) return 1;
   return Math.max(.12, Math.min(1, 1 - oppVel / Math.max(1.2, speed * 1.15)));
 }
+
+/** Overhang fold (footage clip 4, INFANTRY_DEPTH_EVAL): a wide unit in
+ *  melee with a narrow one must not leave its wing files dressed in
+ *  empty air 10-19m past the enemy flank. Men beyond the enemy
+ *  half-width get a target on the enemy footprint perimeter - edge
+ *  files take the front flank, farther files walk deeper along the
+ *  flank face, wing tips come around the rear corner and across the
+ *  rear face - so the line visibly curls into a U and contactMen
+ *  (who combat/morale read) reflects frontage, not just headcount.
+ *  Pure: frame/target/step here, game wiring in updateUnitMovement,
+ *  acceptance sim in tests/overhang-fold.test.mjs. */
+export interface FoldFrame {
+  cx: number; cz: number;                 // enemy men centroid
+  rightX: number; rightZ: number;         // enemy local +lat axis
+  fwdX: number; fwdZ: number;             // enemy local +dep axis, toward the attacker (front)
+  halfWidth: number;                      // robust enemy half frontage, m
+  front: number; rear: number;            // robust dep extremes rel centroid (front > rear)
+  depth: number;                          // front - rear
+}
+export interface FoldTarget {
+  x: number; z: number; lat: number; dep: number;
+  side: -1 | 1; rear: boolean;            // rear = target is on/behind the rear face
+}
+
+function foldQuantile(sorted: number[], q: number): number {
+  if (!sorted.length) return 0;
+  const i = Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)));
+  return sorted[i];
+}
+
+/** Enemy footprint frame from its alive men. Extremes are robust
+ *  quantiles, not max: one enemy man seeking out past his flank must
+ *  not inflate the half-width and switch the fold off, and the frame
+ *  must not jump as flank men die. Front is whichever dep extreme
+ *  faces the attacker, so the fold wraps the footprint actually being
+ *  fought, whatever the slot/facing convention that placed the men. */
+export function foldFrameFor(enemyMen: { x: number; z: number }[],
+  enemyFacing: number, attackerX: number, attackerZ: number): FoldFrame | null {
+  if (enemyMen.length < 6) return null;
+  let cx = 0, cz = 0;
+  for (const m of enemyMen) { cx += m.x; cz += m.z; }
+  cx /= enemyMen.length; cz /= enemyMen.length;
+  const rightX = Math.cos(enemyFacing), rightZ = Math.sin(enemyFacing);
+  let fwdX = Math.sin(enemyFacing), fwdZ = -Math.cos(enemyFacing);
+  if ((attackerX - cx) * fwdX + (attackerZ - cz) * fwdZ < 0) { fwdX = -fwdX; fwdZ = -fwdZ; }
+  const absLat: number[] = [], deps: number[] = [];
+  for (const m of enemyMen) {
+    const dx = m.x - cx, dz = m.z - cz;
+    absLat.push(Math.abs(dx * rightX + dz * rightZ));
+    deps.push(dx * fwdX + dz * fwdZ);
+  }
+  absLat.sort((a, b) => a - b); deps.sort((a, b) => a - b);
+  const halfWidth = foldQuantile(absLat, .92) + .25;
+  const front = foldQuantile(deps, .95), rear = foldQuantile(deps, .05);
+  return { cx, cz, rightX, rightZ, fwdX, fwdZ,
+    halfWidth, front, rear, depth: Math.max(1, front - rear) };
+}
+
+export function foldLocal(frame: FoldFrame, x: number, z: number): { lat: number; dep: number } {
+  const dx = x - frame.cx, dz = z - frame.cz;
+  return { lat: dx * frame.rightX + dz * frame.rightZ,
+    dep: dx * frame.fwdX + dz * frame.fwdZ };
+}
+export function foldWorld(frame: FoldFrame, lat: number, dep: number): { x: number; z: number } {
+  return { x: frame.cx + lat * frame.rightX + dep * frame.fwdX,
+    z: frame.cz + lat * frame.rightZ + dep * frame.fwdZ };
+}
+
+/** Gate + frame in one call: fold only on a clear frontage overhang
+ *  (own span projected on the enemy lat axis beats the enemy span by
+ *  35% + 2m) with the two frontages actually overlapping. Wide-vs-wide
+ *  and narrow-vs-narrow (span ratio ~1) return null and keep the old
+ *  seek/slot behaviour exactly; a pure flank/rear attack (no lat
+ *  overlap) also returns null - normal contact seeking already owns it.
+ *  dressedSpan is the caller's formation width: the gate must read the
+ *  dressed frontage, not the live span, or the fold self-extinguishes -
+ *  a successful wrap shrinks the live span to the enemy's, the gate
+ *  closes, and non-contact wing men walk back to their dressed slots
+ *  (measured: 32x3 vs 16x6 span fully rebounded to dressed by +20s). */
+export function overhangFoldFrame(ownMen: { x: number; z: number }[],
+  enemyMen: { x: number; z: number }[], enemyFacing: number,
+  ownX: number, ownZ: number, dressedSpan?: number): FoldFrame | null {
+  const frame = foldFrameFor(enemyMen, enemyFacing, ownX, ownZ);
+  if (!frame || ownMen.length < 6) return null;
+  const lats = ownMen.map(m => foldLocal(frame, m.x, m.z).lat).sort((a, b) => a - b);
+  const ownLo = foldQuantile(lats, .04), ownHi = foldQuantile(lats, .96);
+  const ownSpan = dressedSpan ?? (ownHi - ownLo), enemySpan = frame.halfWidth * 2;
+  if (ownSpan < enemySpan * 1.35 + 2) return null;
+  if (ownHi < -frame.halfWidth || ownLo > frame.halfWidth) return null; // no frontage overlap
+  return frame;
+}
+
+/** Perimeter target for one overhang man, or null if he is inside the
+ *  enemy frontage (normal contact seek owns him). How far past the
+ *  flank his DRESSED file stands maps to how far around the perimeter
+ *  he aims: edge files -> front flank, mid wing -> flank face, wing
+ *  tips -> rear corner and across the rear face (second row behind it
+ *  if the wing is longer than flank + rear). dressedLat is his slot's
+ *  lat in the enemy frame; it must not be his live lat, or the target
+ *  collapses back to the front corner as soon as he reaches the flank
+ *  face (|lat| ~ halfWidth + reach reads as a barely-overhanging edge
+ *  file) and nobody ever reaches the rear - measured 0 men at the rear
+ *  at +20s with live-lat targets. alongOffset queues rear ranks /
+ *  jittered men along the perimeter instead of stacking every rank of
+ *  a file on one point. Targets sit one weapon-reach outside the
+ *  footprint faces, i.e. exactly where contactMen counts him. */
+export function overhangFoldTarget(man: { x: number; z: number }, frame: FoldFrame,
+  opts: { reach?: number; spacing?: number; alongOffset?: number;
+    dressedLat?: number } = {}): FoldTarget | null {
+  const reach = opts.reach ?? .98, spacing = opts.spacing ?? .82;
+  const lat = opts.dressedLat ?? foldLocal(frame, man.x, man.z).lat;
+  const over = Math.abs(lat) - frame.halfWidth;
+  if (over < .55) return null;
+  const side: -1 | 1 = lat >= 0 ? 1 : -1;
+  // Perimeter targets are packed slightly tighter than dressed file
+  // spacing (.95): the queue behind compresses the ring toward body
+  // spacing, which is how a real wrap puts more men in contact than
+  // the defender's perimeter file count, without collapsing to a blob
+  // at the front corner (measured: .8 underfills the rear, 1.05
+  // spreads targets past the rear face into a second row).
+  const along = Math.max(0, (over - .55) * .95 + (opts.alongOffset ?? 0));
+  const flankRun = frame.depth + reach * .6;
+  let tLat: number, tDep: number, rear = false;
+  if (along <= flankRun) {
+    tLat = side * (frame.halfWidth + reach);
+    tDep = frame.front + reach * .35 - along;
+  } else {
+    rear = true;
+    const past = along - flankRun;
+    if (past <= frame.halfWidth * 2) {
+      tDep = frame.rear - reach;
+      tLat = side * (frame.halfWidth - past);
+    } else { // rear face full: second row behind it, folding back out
+      const past2 = past - frame.halfWidth * 2;
+      tDep = frame.rear - reach - spacing;
+      tLat = side * Math.min(frame.halfWidth, past2 - frame.halfWidth);
+    }
+  }
+  const w = foldWorld(frame, tLat, tDep);
+  return { x: w.x, z: w.z, lat: tLat, dep: tDep, side, rear };
+}
+
+/** One step toward a fold target. Rear-face targets route via the
+ *  rear corner on the man's own side: the straight line from a wing
+ *  tip to the rear face cuts through the enemy block, and shoving
+ *  through its ranks is interpenetration, not a wrap. Flank targets
+ *  are safe straight (both endpoints outside the flank face). Arrival
+ *  eases off; the ally cap mirrors seekContactStep so two folders
+ *  converging between 10Hz solves do not step through each other. */
+export function foldStep(man: CollisionBody, target: FoldTarget, frame: FoldFrame,
+  dt: number, maxSpeed: number, ally?: CollisionBody):
+  { x: number; z: number; dist: number; viaCorner: boolean } {
+  const reach = Math.abs(target.lat) - frame.halfWidth > .2
+    ? Math.abs(target.lat) - frame.halfWidth : .98;
+  let tx = target.x, tz = target.z, viaCorner = false;
+  if (target.rear) {
+    const { lat, dep } = foldLocal(frame, man.x, man.z);
+    if (dep > frame.rear - reach * .5 && Math.abs(lat) > frame.halfWidth) {
+      const corner = foldWorld(frame,
+        target.side * (frame.halfWidth + reach), frame.rear - reach);
+      if (Math.hypot(corner.x - man.x, corner.z - man.z) > .8) {
+        tx = corner.x; tz = corner.z; viaCorner = true;
+      }
+    }
+  }
+  const dx = tx - man.x, dz = tz - man.z;
+  const dist = Math.hypot(dx, dz) || 1e-4;
+  const ease = viaCorner ? 1 : Math.max(.25, Math.min(1, dist / 1.4));
+  const step = Math.min(dist, maxSpeed * dt * ease);
+  let x = man.x + dx / dist * step, z = man.z + dz / dist * step;
+  if (ally) {
+    const rr = man.r + ally.r;
+    const d0 = Math.hypot(ally.x - man.x, ally.z - man.z);
+    const floor = Math.min(rr, d0) - .005;
+    let scale = 1;
+    while (scale > .25 && Math.hypot(ally.x - (man.x + (x - man.x) * scale),
+        ally.z - (man.z + (z - man.z) * scale)) < floor) scale -= .25;
+    x = man.x + (x - man.x) * scale; z = man.z + (z - man.z) * scale;
+  }
+  return { x, z, dist, viaCorner };
+}
 // === PURE COLLISION CORE END ===
 
 export function soldierRadius(u: Unit): number {
@@ -463,6 +644,43 @@ const nearestAllyState = new WeakMap<Soldier, Soldier>();
 let lastStats: OverlapStats = { men: 0, pairs: 0, severe: 0, maxOverlap: 0, interpenetrating: 0, pctInterpenetrating: 0 };
 /** Latest measurable interpenetration (debug/QA contract). */
 export function lastCollisionStats(): OverlapStats { return lastStats; }
+
+/** Overhang-fold context for one unit this tick, or null. Foot only:
+ *  cavalry wrap is the charge-stall mechanism (combat), braced shapes
+ *  (square/shieldwall/testudo/schiltron) hold their faces by design,
+ *  and a routing enemy is pursued, not enveloped. The enemy is the
+ *  ordered target when valid, else the nearest enemy centre - engaged
+ *  with no target (defender caught in melee) folds too. Wings start
+ *  curling once the frontages are close (centroid dep gap < 12m), not
+ *  during the dressed approach: footage shows the line straight until
+ *  contact, dissolution/wrap after it. */
+function foldFrameForUnit(u: Unit): FoldFrame | null {
+  if (u.def.mounted || u.def.artillery || u.state === 'routing' || u.onWall) return null;
+  const f = u.formation;
+  if (f === 'square' || f === 'schiltron' || f === 'testudo' || f === 'shieldwall') return null;
+  if (!(u.engaged || u.order === 'melee' || (u.order === 'attack' && !u.def.missile))) return null;
+  let enemy: Unit | null = null;
+  const valid = (e: Unit | null): e is Unit => !!e && e.side !== u.side &&
+    !e.def.mounted && !e.def.artillery && !e.onWall &&
+    e.state !== 'routing' && e.state !== 'destroyed' && e.state !== 'escaped';
+  if (valid(u.target)) enemy = u.target;
+  else {
+    let bestD = 34;
+    for (const e of G.units) {
+      if (!valid(e)) continue;
+      const d = Math.hypot(e.x - u.x, e.z - u.z);
+      if (d < bestD) { bestD = d; enemy = e; }
+    }
+  }
+  if (!enemy) return null;
+  const ownMen = u.men.filter(m => m.alive);
+  const enemyMen = enemy.men.filter(m => m.alive);
+  const frame = overhangFoldFrame(ownMen, enemyMen, enemy.facing, u.x, u.z, unitWidth(u));
+  if (!frame) return null;
+  const ownDep = foldLocal(frame, u.x, u.z).dep;
+  if (ownDep - frame.front > 12) return null; // still closing dressed
+  return frame;
+}
 
 interface BodyRef { body: CollisionBody; man?: Soldier; horse?: RiderlessHorse; unit: Unit }
 
@@ -923,6 +1141,12 @@ export function updateUnitMovement(u: Unit, dt: number) {
   const disorder = updateDisorder(u, dt);
   const routing = u.state === 'routing';
   const halfWidth = unitWidth(u) / 2 + 1;
+  // Overhang fold frame (null unless this unit clearly out-frontages
+  // the enemy it is fighting; see foldFrameForUnit). Computed once per
+  // unit per tick from live men positions, so it tracks the enemy
+  // footprint as flank men die and the wrap deepens.
+  const foldFrame = routing || walkFr ? null : foldFrameForUnit(u);
+  const foldSpeed = Math.min(3.1, Math.max(2.1, u.def.speed * 1.75));
   for (const m of aliveMenList) {
     const s = slots[m.slotIdx] || slots[0] || {x:0,z:0};
     m.slotX = s.x; m.slotZ = s.z;
@@ -941,8 +1165,65 @@ export function updateUnitMovement(u: Unit, dt: number) {
       (u.engaged || u.order === 'melee' ||
         (u.order === 'attack' && !u.def.missile)) &&
       !(u.def.mounted && u.speedNow > 3.1);
+    // Overhang fold: a wing man past the enemy flank runs to his
+    // perimeter target (flank/rear face) instead of holding his
+    // dressed slot in empty air. Deliberately NOT gated on `near`:
+    // nearestEnemyState only scans 7m, so the wing tips who most need
+    // to fold have no near enemy at all. Fold owns him until he
+    // ARRIVES at his target, even through contact: stopping at first
+    // contact lets seek capture every folder at the front corner man
+    // he passes, the flank/rear never fill, and the wrap is a pile at
+    // the corner (measured 0 men at the rear). On arrival seek below
+    // owns him and he fights the man in front of his spot.
+    let foldMan = false;
+    if (foldFrame) {
+      const alongOffset = Math.min(s.z, 2.3) * .36 +
+        (hash01(m.phase * 91.3 + u.id * 7.7) - .5) * .35;
+      const slotW = slotWorld(u, s);
+      const ft = overhangFoldTarget(m, foldFrame,
+        { reach: weaponReach(u.def.weapon), alongOffset,
+          dressedLat: foldLocal(foldFrame, slotW.x, slotW.z).lat });
+      if (ft) {
+        foldMan = true;
+        if (Math.hypot(ft.x - m.x, ft.z - m.z) > .45) { // arrival: seek/spread owns him from here; .3 unreachable when his spot is taken, folders queue-push instead of interleaving
+          const manBody: CollisionBody = { x: m.x, z: m.z, y: m.y, r: soldierRadius(u),
+            invMass: 1, side: u.side, kind: 'man', weapon: u.def.weapon,
+            mounted: false, idx: m.renderIdx, corrX: 0, corrZ: 0 };
+          const allyMan = nearestAllyState.get(m);
+          const allyBody: CollisionBody | undefined = allyMan && allyMan.alive
+            ? { x: allyMan.x, z: allyMan.z, y: allyMan.y, r: soldierRadius(allyMan.unit),
+                invMass: 1, side: u.side, kind: 'man', idx: allyMan.renderIdx, corrX: 0, corrZ: 0 }
+            : undefined;
+          const stepped = foldStep(manBody, ft, foldFrame, dt, foldSpeed, allyBody);
+          m.x = stepped.x; m.z = stepped.z;
+          if (nearBlocking || nearTrees)
+            resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
+          m.y = groundH(m.x, m.z) + WALL_H * u.wallBlend;
+          continue;
+        }
+      }
+    }
+    // Formation discipline in melee (footage clip 4): seek-at-range is
+    // the FRONT rank only (s.z < .6), rear ranks seek only an enemy
+    // right on them (reach + .65, just outside contact - a spearman's
+    // second rank still qualifies, reach 1.55), and a man seeks only
+    // an enemy in his front arc (arcDot > .2), holding his dressing
+    // against flank/rear contact instead of stepping out sideways to
+    // meet a wrapper. Without this a deep block dissolves outward:
+    // its second layer seeks through its own perimeter (old 2.3m
+    // clause), its flank/rear men vacate their slots to chase the
+    // ring, and contactMen shows no wrap advantage (measured 59 vs 52
+    // for a full U-wrap; with discipline narrow caps near its
+    // perimeter and the wrap registers). Depth stays depth: rear
+    // ranks are the reserve, promoted to front slots as men fall.
+    // Exempt: fold men (the wrap itself), mounted (charge-stall wrap
+    // is theirs), and pursuit of a routing enemy.
+    const arcDot = near && near.dist > .01
+      ? ((near.enemy.x - m.x) * Math.sin(u.facing) -
+         (near.enemy.z - m.z) * Math.cos(u.facing)) / near.dist : 0;
     if (canSeek && near.dist < (u.def.mounted ? 6.5 : 4.6) &&
-        (s.z < 1.8 || near.dist < 2.3)) {
+        (foldMan || u.def.mounted || near.enemy.unit.state === 'routing' || arcDot > .2) &&
+        (s.z < .6 || near.dist < weaponReach(u.def.weapon, u.def.mounted) + .65 || foldMan)) {
       const e = near.enemy;
       const manBody: CollisionBody = { x: m.x, z: m.z, y: m.y, r: soldierRadius(u),
         invMass: 1, side: u.side, kind: 'man', weapon: u.def.weapon,
