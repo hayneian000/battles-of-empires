@@ -15,6 +15,36 @@ import { groundH } from './terrain';
 import { aliveMen, isPlayer, unitVisible } from './units';
 import * as THREE from 'three';
 
+
+// ---- mobile HUD auto-fade (UI diet pass 2, Ian: still a little cluttered)
+// On coarse pointers the HUD zones fade to ghosts after 4s without a touch,
+// order, selection change, toast or advisor event, so the battlefield owns
+// the screen like the footage. The first tap while faded only wakes the HUD
+// (swallowed in capture phase) so it can never become an accidental order
+// through a pointer-events:none zone. Desktop (fine pointer) never fades.
+let lastHudActivity = performance.now();
+export function pokeHud() {
+  lastHudActivity = performance.now();
+  document.body.classList.remove('hud-idle');
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', (ev) => {
+    if (document.body.classList.contains('hud-idle') && isCoarse() && G.phase === 'battle') {
+      pokeHud();
+      ev.stopPropagation(); ev.preventDefault();
+    } else pokeHud();
+  }, true);
+  window.addEventListener('keydown', pokeHud);
+  window.addEventListener('wheel', pokeHud, { passive: true });
+  window.setInterval(() => {
+    const sheetOpen = !$('pauseSheet').classList.contains('hidden') ||
+      !$('help').classList.contains('hidden');
+    const idle = isCoarse() && G.phase === 'battle' && !G.paused && !sheetOpen &&
+      performance.now() - lastHudActivity > 4000;
+    document.body.classList.toggle('hud-idle', idle);
+  }, 400);
+}
+
 export function updateRotateHint() {
   const el = document.getElementById('rotateHint'); if (!el) return;
   const show = G.phase === 'battle' && !G.rotateDismissed && isCoarse() &&
@@ -38,6 +68,7 @@ export async function tryLandscapeLock() {
 export function advise(text: string, action: () => void) {
   if (G.battleTime < G.advisorCooldownUntil || G.battleTime < G.advisorDismissedUntil) return;
   if (G.phase !== 'battle' || G.aiVsAi || !G.advisorOn) return;
+  pokeHud();
   G.advisorCooldownUntil = G.battleTime + 45;
   G.advisorAction = action;
   $('advisorText').textContent = text;
@@ -45,6 +76,7 @@ export function advise(text: string, action: () => void) {
 }
 
 export function toast(msg: string, kind: ''|'bad'|'good' = '') {
+  pokeHud();
   const el = document.createElement('div');
   el.className = 'toast' + (kind ? ' '+kind : '');
   el.textContent = msg;
@@ -129,6 +161,7 @@ export function clearSelection(msg = 'Selection cleared. Tap a unit or card to s
 }
 
 export function selectUnits(list: Unit[]) {
+  pokeHud();
   G.selected = list.filter(u => u.state!=='destroyed' && u.state!=='escaped');
   const cb = document.getElementById('clearSelBtn');
   if (cb) cb.classList.toggle('hidden', G.selected.length === 0);
@@ -189,6 +222,12 @@ export function updateHUD(force = false) {
     foe.fighting > mine.fighting*1.15 ? 'Enemy ahead' : 'Evenly matched');
   setText('clock', fmtTime(G.battleTime));
   setText('objectiveText', objectiveText());
+  // Mobile diet: the objective row is contextual - shown at battle start
+  // (first 25 sim-seconds) and whenever the alarm mechanic is live
+  // (Targoviste); otherwise the top cluster collapses to balance+clock.
+  if (isCoarse())
+    $('objectiveBar').classList.toggle('hidden',
+      G.battleTime > 25 && G.scenario.id !== 'targoviste');
   const alarmWrap = $('alarmWrap');
   if (G.scenario.id === 'targoviste') {
     alarmWrap.classList.remove('hidden');

@@ -1,6 +1,7 @@
 // UI diet regression guards (Attila/Empire footage): battlefield-dominant
 // HUD zones. Static DOM/CSS contract checks; live geometry (no-overlap at
-// 1440x900 / 390x844 / 844x390) is tests/ui-diet-geometry.mjs, run manually
+// MacBook 16 1728x1117 / iPhone 17 402x874 / 874x402) is
+// tests/ui-diet-geometry.mjs, run manually
 // because it needs the browser lane.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,4 +55,33 @@ test('standing UX rules survive the diet', () => {
   assert.ok(menu.includes("localStorage.setItem('boe-hint-dismissed'"),
     'hint dismissal is remembered');
   assert.ok(hud.includes('advisorDismissedUntil'), 'advisor stays dismissible/capped');
+});
+
+test('help text matches current controls (run default, melee, tilt, formation, exit)', () => {
+  const help = between('<div id="help"', '<div id="results"');
+  assert.match(help, /run is ON by default/i, 'run default stated');
+  assert.ok(!/shakes formation/.test(html), 'no phantom formation-shake claim');
+  assert.match(help, /<b>Melee \/ fire mode<\/b> M /, 'melee mode M documented');
+  assert.match(help, /dropdown in the selected-unit panel/, 'formation dropdown documented');
+  assert.match(help, /tilts and rotates/, 'camera tilt documented');
+  assert.match(help, /Exit to Main Menu \(tap it twice to confirm/, 'exit confirm documented');
+  assert.match(html, /Run is the default pace/, 'setup help states run default');
+  assert.match(menu, /Run is default; walk, melee\/fire, formation in panel; exit in pause/, 'touch hint current');
+});
+
+test('mobile diet pass 2: auto-fade idle, contextual objective, translucent', () => {
+  assert.ok(hud.includes("classList.toggle('hud-idle'"), 'idle class toggled in hud');
+  assert.ok(hud.includes('export function pokeHud'), 'pokeHud exported');
+  assert.match(hud, /performance\.now\(\) - lastHudActivity > 4000/, '4s idle threshold');
+  assert.match(hud, /ev\.stopPropagation\(\); ev\.preventDefault\(\);/,
+    'wake tap swallowed, never an accidental order');
+  assert.match(hud, /G\.battleTime > 25 && G\.scenario\.id !== 'targoviste'/,
+    'objective contextual on mobile');
+  const diet2 = html.slice(html.indexOf('mobile diet pass 2'));
+  assert.match(diet2, /body\.hud-idle #topbar/, 'top cluster fades');
+  assert.match(diet2, /opacity:\.13;pointer-events:none/, 'zones ghost + pass through');
+  assert.match(diet2, /#minimap\{width:72px;height:52px\}/, 'portrait minimap shrunk');
+  assert.match(diet2, /background:rgba\(16,12,7,\.55\)/, 'topbar translucent');
+  assert.ok(!/min-height:(3[0-9]|4[0-3])px/.test(diet2.replace(/min-height:64px/g,'')),
+    'no sub-44px target introduced');
 });

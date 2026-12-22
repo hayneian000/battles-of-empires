@@ -58,3 +58,20 @@ forced-side routes with the human idle: *idle attacker* = AI defenders vs an
 attacker that never orders; *idle defender* = AI attackers vs a garrison that
 never orders (wall archers still shoot). Those rows measure the AI against a
 static opponent, not a fair fight. Neither has completed yet.
+
+## Hastings recheck attempt, 2026-12-22 (relief + thinner lines)
+
+`BALANCE_PORT=4205 node scripts/balance.mjs hastings` against a fresh
+`dist/` build of main c8cbb3c + agent/ui-balance2 (Hastings Senlac relief
+7c328c2 and thinner 2-rank missile lines 3a80b25 are both in main).
+Sample size honesty: even a completed run is n=1 - the engine seed is
+fixed per scenario, so the script's re-run only proves determinism, it
+is not an independent sample.
+
+Result: **no completed row.** The page loaded and the AI-vs-AI run
+started (`AI-vs-AI balance: hastings (cap 900 sim-s each)`), but the
+first 60 sim-second `simulate()` chunk had not returned after ~12
+wall-minutes (VM load average 12-22 on 1.5 shared CPUs, parallel agent
+batch), so the run was stopped. No winner, duration, or men-left figure
+for Hastings exists yet; do not cite one. Re-run on an idle machine:
+`npm run build && node scripts/balance.mjs hastings`.

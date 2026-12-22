@@ -203,7 +203,7 @@ export function wireUI() {
     // the touch hint undismissible.
     const hint = $('hint'), dismiss = $('hintDismiss');
     for (const node of [...hint.childNodes]) if (node !== dismiss) node.remove();
-    hint.insertAdjacentHTML('beforeend', 'Tap unit = select &middot; tap ground = move &middot; tap enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; &#9673; = focus<br>&#9634; = box select several units');
+    hint.insertAdjacentHTML('beforeend', 'Tap unit = select &middot; ground = move &middot; enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; &#9634; = box select<br>Run is default; walk, melee/fire, formation in panel; exit in pause');
   }
   $('boxesBtn').addEventListener('click', () => {
     G.showBoxes = !G.showBoxes;

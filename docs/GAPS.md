@@ -114,3 +114,14 @@ Queue, in order, as module patches per ownership map:
    contact ranks, block/reactions, charge state machine, clash audio.
 5. Balance table full AI-vs-AI; TW parity re-score after Ian device retest.
 6. Phase 1: deployment phase, guard, waypoints, group UI, camera edge scroll.
+
+### Queued stretch (Ian Dec 22, after melee)
+Rank-fire animation from Ian Prussian/Napoleon footage
+(~/workspace/user/media_library/video/62/622e5ad801ff64ef099c9201698c64b42e322dc754b559f2a413bd3b9feff5ad.mp4):
+present/aim/volley smoke, front rank kneels reload, rear ranks fire over,
+cycle; per-rank animation states, kneel pose, officer/flag, smoke timing.
+Not priority over melee collision/hand-to-hand.
+Firing footage 2 (Napoleon massed fire, ~/workspace/user/media_library/video/46/46b9ad82c68ace5706632cf7137b0d7486fd83b95a51693d9b0c6a061f7bb495.mp4):
+ripple volley down files, smoke wall builds/drifts, small blue selection
+discs, banner icons, red range lines. With rank-fire stretch: ripple
+timing, smoke bank density, musket crack layering by distance.

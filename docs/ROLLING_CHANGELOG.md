@@ -68,3 +68,12 @@ contact all quadrants; thin line penetrated, 6-rank shieldwall stalls.
 90/90 tests. Contract: unitContactInfo for combat grind, per-man
 facing/pose fields. Owed: browser eyeball + proof clips, combat contact
 ranks/animation wiring.
+
+## Dec 22, 2026 - mobile UI diet pass 2 (Ian: cluttered but much better)
+Idle auto-fade HUD ghost .13 after 4s coarse-pointer (wake tap swallowed,
+never an accidental order), contextual objective, smaller translucent
+zones/minimap/cards, overlap fixes, stale help text corrected (run default,
+melee mode, formation dropdown, Esc/exit). Battlefield visible portrait
+steady 62.7% awake / 91.9% idle, landscape 63.6% / 93.2% (DOM harness).
+90/90 tests. Owed: real-app browser lane + Hastings balance on idle VM,
+Ian iPhone wake-tap ground truth.

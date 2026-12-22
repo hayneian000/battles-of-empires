@@ -1,5 +1,6 @@
-// UI diet geometry proof: HUD zones must not overlap at laptop, portrait
-// phone, and landscape phone sizes, with worst-case transients forced on
+// UI diet geometry proof: HUD zones must not overlap at MacBook 16
+// (1728x1117 CSS px), iPhone 17 portrait (402x874) and iPhone 17 landscape
+// (874x402) sizes, with worst-case transients forced on
 // (advisor + 3 toasts + info + hint + rotate tip + formation label +
 // selected panel). Also captures laptop + mobile-landscape screenshots.
 // Manual lane (needs the browser): npm run build && node tests/ui-diet-geometry.mjs
@@ -43,10 +44,11 @@ async function newPage(w, h, touch) {
       const body = await new Promise((resolve,reject)=>{ http.get({host:'127.0.0.1',port:PORT,path:u.pathname+u.search,headers:route.request().headers()},r=>{const c=[];r.on('data',d=>c.push(d));r.on('end',()=>resolve({status:r.statusCode,headers:{'content-type':r.headers['content-type']},body:Buffer.concat(c)}));}).on('error',reject); });
       await route.fulfill(body);
     } else await route.continue().catch(()=>{}); });
-  await page.goto('https://example.com/?test', { waitUntil:'commit', timeout:120000 });
-  for (let i = 0; i < 60; i++) {
+  console.log(`loading ${w}x${h}...`);
+  await page.goto('https://example.com/?test&quality=low', { waitUntil:'commit', timeout:120000 });
+  for (let i = 0; i < 120; i++) {
     const phase = await page.evaluate(() => window.__game?.getState().phase).catch(()=>null);
-    if (phase === 'battle') break;
+    if (phase === 'battle') { await page.evaluate(() => window.__game.setPaused?.(true)).catch(()=>{}); break; }
     await new Promise(r => setTimeout(r, 1500));
   }
   return { ctx, page };
@@ -93,9 +95,9 @@ const forceAndMeasure = () => {
 };
 
 for (const [tag, w, h, touch, shot] of [
-    ['laptop 1440x900', 1440, 900, false, 'ui-diet-laptop.png'],
-    ['portrait 390x844', 390, 844, true, null],
-    ['landscape 844x390', 844, 390, true, 'ui-diet-mobile-landscape.png']]) {
+    ['macbook16 1728x1117', 1728, 1117, false, 'ui-diet-laptop.png'],
+    ['iphone17-portrait 402x874', 402, 874, true, 'ui-diet-iphone17-portrait.png'],
+    ['iphone17-landscape 874x402', 874, 402, true, 'ui-diet-mobile-landscape.png']]) {
   const { ctx, page } = await newPage(w, h, touch);
   await page.evaluate(() => window.__game.selectUnit(0));
   await new Promise(r => setTimeout(r, 1200));
@@ -122,7 +124,7 @@ for (const [tag, w, h, touch, shot] of [
       .map(([k,t]) => `${k} ${Math.round(t.w)}x${Math.round(t.h)}`);
     check(`${tag} touch targets >=44px`, small.length === 0, small.join('; ') || 'clean');
   }
-  if (tag.startsWith('landscape')) {
+  if (tag.includes('landscape')) {
     // pause sheet: every control reachable, resume works by real tap
     const pb = await page.evaluate(() => { const r = document.getElementById('pauseBtn').getBoundingClientRect();
       return { x:r.x + r.width/2, y:r.y + r.height/2 }; });

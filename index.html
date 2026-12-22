@@ -361,6 +361,52 @@
     /* third toast would push the left stack into the selected panel */
     #toasts .toast:nth-child(n+3){display:none}
   }
+
+  /* ---------- mobile diet pass 2 (Ian verdict on c033776: still a little
+     cluttered, much better): battlefield dominant like the footage.
+     Smaller + translucent zones, contextual objective (hud.ts), and
+     auto-fade to ghosts after 4s idle (body.hud-idle, hud.ts pokeHud);
+     first tap wakes and is swallowed, never an accidental order.
+     44px touch targets and zone geometry are unchanged. ---------- */
+  @media (pointer:coarse){
+    #topbar,#leftStack,#minimapWrap,#selPanel,#unitCards,#touchControls{
+      transition:opacity .45s ease}
+    #topbar{background:rgba(16,12,7,.55)}
+    #minimapWrap{background:rgba(24,20,14,.5)}
+    #advisor{background:rgba(24,20,14,.62)}
+    .toast{background:rgba(24,20,14,.6)}
+    #selPanel{background:rgba(24,20,14,.66);padding:6px 8px}
+    #selName{font-size:14px}
+    #selStats{font-size:11.5px}
+    .unit-card{background:rgba(24,20,14,.6);min-height:64px;width:78px;padding:4px 5px 5px}
+    .uc-name{min-height:0;font-size:10.5px;line-height:1.15}
+    .uc-men{font-size:11px}.uc-state{font-size:10px}
+    body.hud-idle #topbar,body.hud-idle #leftStack,body.hud-idle #minimapWrap,
+    body.hud-idle #unitCards,body.hud-idle #touchControls{
+      opacity:.13;pointer-events:none}
+    body.hud-idle #selPanel{opacity:.3;pointer-events:none}
+    #advisorDismiss{min-width:44px}
+  }
+  @media (max-width:760px){
+    /* portrait: top cluster no longer full-width; minimap shrinks;
+       stack starts higher now that the objective row is contextual */
+    #topbar{left:calc(8px + env(safe-area-inset-left));right:auto;
+      width:min(272px,calc(100vw - 96px))}
+    #leftStack{top:calc(104px + env(safe-area-inset-top))}
+    #minimapWrap{top:calc(8px + env(safe-area-inset-top))}
+    #minimap{width:72px;height:52px}
+    .unit-card{width:76px}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    #topbar{width:min(420px,42vw)}
+    #leftStack{width:min(200px,23vw)}
+    #minimap{width:84px;height:54px}
+    #selPanel{width:216px;max-width:216px}
+    #unitCards{left:calc(232px + env(safe-area-inset-left))}
+    /* worst-case stack (advisor+toasts+rotate) must not reach the panel */
+    #leftStack{max-height:calc(100dvh - 216px);overflow:hidden}
+    #infoBar{bottom:calc(100px + env(safe-area-inset-bottom))}
+  }
 </style>
 </head>
 <body>
@@ -459,7 +505,8 @@
     <button id="startBtn">Start Battle</button> <button class="ghost-btn" id="customBackBtn">Back</button>
     <div class="setup-help">
       <b>Command:</b> left-click / drag-box to select &middot; right-click to move or attack &middot; right-drag to set facing &amp; line width &middot;
-      <b>WASD</b> pan, <b>Q/E</b> rotate, wheel zoom. <b>Space</b> pause.
+      <b>WASD</b> pan, <b>Q/E</b> rotate, wheel zoom, right-drag with nothing selected tilts the camera. <b>Space</b> pause.
+      Run is the default pace (<b>R</b> toggles walk); <b>M</b> toggles melee/fire mode for missile troops; formation is the dropdown in the selected-unit panel. <b>Esc</b> opens the pause sheet, where Exit to Main Menu lives.
       Form <b>square</b> against cavalry, use <b>canister</b> up close, keep your general near wavering troops, and watch morale &mdash; armies rout before they are annihilated.
     </div>
   </div>
@@ -484,7 +531,7 @@
     <button id="advisorDo">Do it</button><button id="advisorDismiss" aria-label="Dismiss advice">&#10005;</button></div>
   <div id="infoBar" class="hidden"></div>
   <div id="toasts"></div>
-  <div id="hint" class="hidden"><button id="hintDismiss" aria-label="Dismiss controls hint">&#10005;</button>Left-click select &middot; right-click move/attack &middot; right-drag facing (unit selected)<br>Right-drag with none selected, Alt+right-drag, or middle-drag: tilt/rotate camera<br>WASD / Alt-drag pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Tap a unit card below to select. Pause (top) holds all other controls and exit.</div>
+  <div id="hint" class="hidden"><button id="hintDismiss" aria-label="Dismiss controls hint">&#10005;</button>Left-click select &middot; right-click move/attack &middot; right-drag facing (unit selected)<br>Right-drag with none selected, Alt+right-drag, or middle-drag: tilt/rotate camera<br>WASD / Alt-drag pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Run is default (R = walk) &middot; M = melee/fire &middot; formation in selected panel &middot; Pause/Esc = exit</div>
   <div id="rotateHint" class="hidden"><span>Tip: rotate your phone sideways for a wider battlefield.</span><button id="rotateDismiss" aria-label="Dismiss rotate tip">&#10005;</button></div>
 </div>
 <div id="pauseSheet" class="overlay hidden"><div class="card" style="max-width:440px">
@@ -520,13 +567,15 @@
     <div><b>Move / attack</b> right-click ground to march, right-click an enemy to attack it</div>
     <div><b>Facing &amp; width</b> with a unit selected, hold right mouse and drag: the line forms where you drag</div>
     <div><b>Camera</b> WASD / arrows / Alt-drag pan, Q/E rotate, wheel zoom, minimap click jumps. Right-drag with nothing selected (or Alt+right-drag, or middle-drag) tilts and rotates: drag up toward the horizon, down for top-down, sideways to turn</div>
-    <div><b>Pause / speed</b> Space, and the 1x button (0.5x to 3x)</div>
-    <div><b>Run</b> R or the Run button: faster, but tires men and shakes formation</div>
+    <div><b>Pause / speed / exit</b> Space or the pause button, and the 1x button (0.5x to 3x). Esc (with nothing selected) opens the pause sheet: sound, quality, help, boxes, restart, and Exit to Main Menu (tap it twice to confirm; progress is lost)</div>
+    <div><b>Run / walk</b> run is ON by default for every unit. R or the Run button toggles walk: slower, but far less fatigue. The choice persists per unit until toggled back</div>
+    <div><b>Melee / fire mode</b> M or the Melee/Fire button (missile troops): melee mode closes and auto-charges instead of stopping to shoot; fire mode advances into range and shoots. Dragoons default to melee</div>
+    <div><b>Formation</b> the dropdown in the selected-unit panel (line, loose, square, shieldwall and the like, as the unit allows). Formation never changes on its own; G is the quick square/shieldwall toggle</div>
     <div><b>Hold fire</b> H: save the volley for point-blank. Fire at will is the default</div>
-    <div><b>Square</b> G: infantry square breaks cavalry charges, but is a fat target for guns</div>
+    <div><b>Square / shieldwall</b> G toggles square (or shieldwall where that is the unit's braced formation) and back to line: it blunts cavalry charges, but is slow and a fat target for guns and archery</div>
     <div><b>Attack</b> tap/right-click enemy: troops advance and auto-charge at proper distance (cavalry 58m, infantry 30m) if formed and not exhausted. Spears, square and stakes stop cavalry. V = attack nearest enemy.</div>
     <div><b>Canister</b> C: artillery switches round shot / canister (devastating under 90m)</div>
-    <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom/rotate, drag to pan, tap selected unit again to deselect</div>
+    <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom/rotate, drag to pan, tap selected unit again to deselect. Run, melee/fire and the formation dropdown are in the selected-unit panel; exit is in the pause sheet (pause button, top)</div>
     <div><b>Winning</b> break the enemy army: when most of it is routing or destroyed, it quits the field. Morale, flanks, and your general matter more than body count</div>
   </div>
   <div style="text-align:center"><button class="big-btn" id="helpClose">Back to Battle</button></div>
