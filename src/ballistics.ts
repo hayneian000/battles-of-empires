@@ -377,6 +377,9 @@ export function moraleTarget(opts: {
   base: number; lossFraction: number; recentCasualties: number; men: number;
   flankThreat: boolean; rearThreat: boolean; nearbyRouting: number;
   generalNear: boolean; generalDead: boolean; fatigue: number; winningMelee: boolean; inSquareVsCav: boolean;
+  /** Named terrain morale (Lane F): good ground +4, uphill -4,
+   *  caught at crossing -6, pre-clamped by terrain-combat. */
+  terrainMorale?: number;
 }): number {
   let m = opts.base;
   m -= opts.lossFraction * 55;
@@ -389,6 +392,7 @@ export function moraleTarget(opts: {
   m -= opts.fatigue * 0.18;
   if (opts.winningMelee) m += 8;
   if (opts.inSquareVsCav) m += 12;
+  m += opts.terrainMorale ?? 0;
   return Math.max(0, Math.min(105, m));
 }
 

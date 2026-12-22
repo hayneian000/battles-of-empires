@@ -99,6 +99,7 @@
                 "src/pathfind.ts",
                 "src/siege.ts",
                 "src/terrain.ts",
+                "src/terrain-combat.ts",
                 "src/terrain-field.ts",
                 "src/units.ts",
                 "src/walls.ts",

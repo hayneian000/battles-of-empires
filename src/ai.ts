@@ -7,6 +7,12 @@ import { emitToast } from './contracts/events';
 import { generalOf, sideStrength } from './morale';
 import { haltUnit, orderAttack, orderMove } from './orders';
 import { leaveWallTo, orderToWall, wallOccupant } from './siege';
+import { Surface, slopeAlong, terrainField } from './terrain';
+import {
+  bestGroundNear, difficultyTerrainScale, isCrossingSurface,
+  routeBadness, sampleAt, scoreGround, type AiRole,
+} from './terrain-combat';
+import { isConcealed, spottingRangeFor, unitWidth } from './units';
 import { segmentAt } from './walls';
 
 // ============================================================ AI
@@ -63,6 +69,125 @@ export function pressureAction(plan: string, level: number,
 let lastCasualtyAt = 0;
 let lastCasualtyTotal = 0;
 let lastStallCheckAt = -1;
+
+
+// ---- Terrain Lane F: AI terrain use (spec s3.7) ----
+// Deployment scoring, maneuver routing, reserve dead ground, threat
+// weighting (orders.ts stamp). Historical deployments stay authored:
+// a unit only shifts pre-contact, once (deployment) or on a long
+// cooldown (reserve/screen), and only to ground that scores clearly
+// better. Difficulty is the dial: easy ignores ground entirely.
+const terrainRedeployed = new WeakSet<Unit>();
+const terrainShiftAt = new WeakMap<Unit, number>();
+
+function aiRole(u: Unit): AiRole {
+  if (u.def.artillery) return 'artillery';
+  if (u.def.general) return 'general';
+  if (u.plan === 'reserve') return 'reserve';
+  if (u.def.mounted) return 'cavalry';
+  if (u.plan === 'screen' || u.plan === 'skirmish'
+      || u.formation === 'loose') return 'skirmish';
+  if (u.def.missile) return 'missile';
+  return 'line';
+}
+function terrainScale(): number {
+  return difficultyTerrainScale(G.difficulty, G.aiVsAi);
+}
+/** Enemy this AI unit can honestly know about (no x-ray targeting). */
+function knownEnemy(u: Unit, e: Unit): boolean {
+  if (e.hidden && !e.revealed) return false;
+  const d = Math.hypot(e.x - u.x, e.z - u.z);
+  return !(isConcealed(e) && d > spottingRangeFor(e));
+}
+function scoreOpts(u: Unit, enemy: Unit | null, facing = u.facing) {
+  return {
+    role: aiRole(u), facing,
+    enemyX: enemy?.x, enemyZ: enemy?.z,
+    width: unitWidth(u), difficulty: G.difficulty, aiVsAi: G.aiVsAi,
+  };
+}
+/** Shift to clearly better ground nearby. Returns true if ordered. */
+function maybeTerrainShift(u: Unit, enemy: Unit | null, opts: {
+  radius: number; threshold: number; once?: boolean; cooldown?: number;
+}): boolean {
+  if (terrainScale() <= 0 || u.engaged || u.onWall || u.wallPath.length)
+    return false;
+  // Authored works/objective guard: never abandon a trench, redoubt,
+  // wall line or the objective point for prettier ground.
+  for (const f of G.features) {
+    if (f.destroyed) continue;
+    if ((f.def.kind === 'trench' || f.def.kind === 'redoubt'
+        || f.def.kind === 'wall' || f.def.kind === 'tower')
+        && Math.abs(u.x - f.def.x) < f.def.w / 2 + 9
+        && Math.abs(u.z - f.def.z) < f.def.d / 2 + 9) return false;
+  }
+  const obj = G.scenario.objective;
+  if (obj && obj.x !== undefined && obj.z !== undefined
+      && Math.hypot(u.x - obj.x, u.z - obj.z) < 45) return false;
+  if (opts.once && terrainRedeployed.has(u)) return false;
+  const last = terrainShiftAt.get(u) ?? -999;
+  if (G.battleTime - last < (opts.cooldown ?? 0)) return false;
+  // Cooldown gates the CHECK, not just the shift: scoreGround does
+  // exposure marches, so re-scoring every AI tick is a frame sink.
+  terrainShiftAt.set(u, G.battleTime);
+  const field = terrainField();
+  const so = scoreOpts(u, enemy);
+  const cur = scoreGround(field, u.x, u.z, so);
+  const best = bestGroundNear(field, u.x, u.z,
+    { ...so, radius: opts.radius, step: 14 });
+  if (best.score <= cur.score + opts.threshold) {
+    if (opts.once) terrainRedeployed.add(u); // authored ground is good
+    return false;
+  }
+  if (Math.hypot(best.x - u.x, best.z - u.z) < 10) return false;
+  if (opts.once) terrainRedeployed.add(u);
+  orderMove(u, best.x, best.z, u.facing, 0, true);
+  return true;
+}
+/** Advance on an enemy, routing via the pather (least cost + threat
+ *  stamp) when the direct line crosses bad ground - marsh, river
+ *  without a ford, steep slope - instead of steering straight
+ *  through it. Open ground keeps the direct attack order, and
+ *  close range always closes directly (anti-stall timing intact). */
+function aiAdvance(u: Unit, enemy: Unit, melee: boolean): void {
+  const d = Math.hypot(enemy.x - u.x, enemy.z - u.z);
+  const cls = u.def.artillery ? 'artillery'
+    : u.def.mounted && !u.dismounted ? 'mounted' : 'foot';
+  if (terrainScale() > 0 && d > 85
+      && routeBadness(terrainField(), u.x, u.z, enemy.x, enemy.z, cls).bad) {
+    const dirX = (enemy.x - u.x) / (d || 1), dirZ = (enemy.z - u.z) / (d || 1);
+    const stop = melee ? 20
+      : u.def.artillery ? ARTILLERY[u.def.artillery].range * 0.7
+      : u.def.missile ? WEAPONS[u.def.missile].range * 0.72 : 20;
+    const ax = enemy.x - dirX * stop, az = enemy.z - dirZ * stop;
+    const facing = Math.atan2(dirX, -dirZ);
+    const best = scoredPoint(u, enemy, ax, az, 36);
+    orderMove(u, best.x, best.z, facing, 0, true);
+    return;
+  }
+  orderAttack(u, enemy, melee, true);
+}
+/** Scored maneuver waypoint near a desired point (flank/retreat).
+ *  Cached per unit: flank waypoints re-score at most every 6s or
+ *  when the desired point moves >18m (no per-tick exposure marches,
+ *  no waypoint jitter). */
+const scoredCache = new WeakMap<Unit,
+  { at: number; tx: number; tz: number; x: number; z: number }>();
+function scoredPoint(u: Unit, enemy: Unit | null, x: number, z: number,
+                     radius = 42): { x: number; z: number } {
+  if (terrainScale() <= 0) return { x, z };
+  const hit = scoredCache.get(u);
+  if (hit && G.battleTime - hit.at < 6
+      && Math.hypot(x - hit.tx, z - hit.tz) < 18)
+    return { x: hit.x, z: hit.z };
+  const facing = enemy
+    ? Math.atan2(enemy.x - x, -(enemy.z - z)) : u.facing;
+  const best = bestGroundNear(terrainField(), x, z,
+    { ...scoreOpts(u, enemy, facing), radius, step: 14 });
+  scoredCache.set(u, { at: G.battleTime, tx: x, tz: z,
+    x: best.x, z: best.z });
+  return { x: best.x, z: best.z };
+}
 
 export function resetAIState() {
   lastCasualtyAt = 0; lastCasualtyTotal = 0; lastStallCheckAt = -1;
@@ -138,7 +263,8 @@ function applyPressure(u: Unit, enemy: Unit | null, level: 0 | 1 | 2): boolean {
   }
   if (enemy && (act !== 'objective' || dEnemy <= 70)) {
     const melee = !u.def.missile || u.ammo <= 0 || dEnemy < 42;
-    orderAttack(u, enemy, melee, true);
+    if (level >= 2) orderAttack(u, enemy, melee, true);
+    else aiAdvance(u, enemy, melee);
     if (melee) u.run = true;
     return true;
   }
@@ -176,29 +302,45 @@ export function updateAI(u: Unit, dt: number) {
   if (u.def.artillery) {
     const art = ARTILLERY[u.def.artillery];
     u.artilleryMode = art.canisterRange && dEnemy < art.canisterRange*.92 ? 'canister' : 'round';
-    if (u.plan==='assault' && obj.x!==undefined && dEnemy > art.range*.8) orderMove(u, u.x, u.z - 40*(u.side==='a'?1:-1), null, 0, true);
+    // Deployment: guns refuse dense wood/marsh and seek a crest with
+    // a field of fire, pre-contact and once (authored good ground
+    // stays). Assault guns limber to scored ground, not just forward.
+    if (enemy && dEnemy > art.range * .55
+        && maybeTerrainShift(u, enemy,
+          { radius: 48, threshold: 10, once: true })) return;
+    if (u.plan==='assault' && obj.x!==undefined && dEnemy > art.range*.8) {
+      const dest = scoredPoint(u, enemy, u.x, u.z - 40*(u.side==='a'?1:-1), 36);
+      orderMove(u, dest.x, dest.z, null, 0, true);
+    }
     // anti-stall: guns out of range of a silent battlefield limber forward
     else if (level >= 1 && enemy && u.ammo > 0 && dEnemy > art.range*.8 &&
              pressureAction(u.plan, level, false) !== 'none')
-      orderAttack(u, enemy, false, true);
+      aiAdvance(u, enemy, false);
     return;
   }
   if (!enemy) { applyPressure(u, null, level); return; }
   // square vs cavalry (1700s infantry)
   if (!u.def.mounted && u.def.formations.includes('square')) {
-    const cav = G.units.find(e => e.side!==u.side && e.def.mounted && e.state!=='routing' &&
+    const cav = G.units.find(e => e.side!==u.side && e.def.mounted && e.state!=='routing' && knownEnemy(u, e) &&
       e.state!=='destroyed' && Math.hypot(e.x-u.x,e.z-u.z) < 88);
     if (cav && u.formation !== 'square') { setFormation(u,'square'); haltUnit(u); return; }
     if (!cav && u.formation === 'square' && dEnemy > 60) setFormation(u,'line');
   }
   // testudo/shieldwall under missile fire while advancing (Romans / shield infantry)
   if (u.def.formations.includes('testudo')) {
-    const archers = G.units.some(e => e.side!==u.side && e.def.missile && e.state!=='destroyed' &&
+    const archers = G.units.some(e => e.side!==u.side && e.def.missile && e.state!=='destroyed' && knownEnemy(u, e) &&
       Math.hypot(e.x-u.x,e.z-u.z) < 175);
     setFormation(u, archers && dEnemy > 42 ? 'testudo' : 'line');
   }
   // anti-stall pressure overrides the plan while the battlefield is silent
   if (level >= 1 && applyPressure(u, enemy, level)) return;
+  // Deployment scoring (s3.7): defenders/screens take clearly better
+  // ground nearby before contact - crest, anchored flank, wood edge.
+  // Authored historical positions that already score well do not move.
+  if ((u.plan === 'hold' || u.plan === 'defend' || u.plan === 'screen')
+      && dEnemy > 105
+      && maybeTerrainShift(u, enemy,
+        { radius: 42, threshold: 16, once: true })) return;
   const dirToEnemy = Math.sign(enemy.z - u.z) || (u.side === 'a' ? -1 : 1);
   switch (u.plan) {
     case 'wall': {
@@ -257,12 +399,21 @@ export function updateAI(u: Unit, dt: number) {
     }
     case 'screen': case 'skirmish': {
       const cavThreat = G.units.find(e => e.side!==u.side && e.def.mounted && e.state!=='routing' &&
-        Math.hypot(e.x-u.x,e.z-u.z) < 74);
-      if (cavThreat) { orderMove(u, u.x, u.z - dirToEnemy*46, null, 0, true); u.run = true; return; }
+        knownEnemy(u, e) && Math.hypot(e.x-u.x,e.z-u.z) < 74);
+      if (cavThreat) {
+        const dest = scoredPoint(u, enemy, u.x, u.z - dirToEnemy*46, 36);
+        orderMove(u, dest.x, dest.z, null, 0, true); u.run = true; return;
+      }
       if (u.def.missile) {
         const want = WEAPONS[u.def.missile].range * .72;
-        if (dEnemy > want + 14) orderAttack(u, enemy, false, true);
-        else if (dEnemy < want*.55) orderMove(u, u.x, u.z - dirToEnemy*30, null, 0, true);
+        if (dEnemy > want + 14) aiAdvance(u, enemy, false);
+        else if (dEnemy < want*.55) {
+          const dest = scoredPoint(u, enemy, u.x, u.z - dirToEnemy*30, 30);
+          orderMove(u, dest.x, dest.z, null, 0, true);
+        }
+        // Skirmishers seek the wood edge / hedge / crest (s3.7).
+        else if (maybeTerrainShift(u, enemy,
+          { radius: 36, threshold: 14, cooldown: 45 })) return;
         else { haltUnit(u); if (!bracedFormation(u.formation)) u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
       } else if (dEnemy < 60) orderAttack(u, enemy, true, true);
       return;
@@ -272,9 +423,20 @@ export function updateAI(u: Unit, dt: number) {
       // pick exposed target: artillery, light troops, routers, flank of line
       let target: Unit | null = null, best = -1;
       for (const e of G.units) {
-        if (e.side===u.side || e.state==='destroyed' || e.state==='escaped' || (e.hidden&&!e.revealed)) continue;
+        if (e.side===u.side || e.state==='destroyed' || e.state==='escaped' || !knownEnemy(u, e)) continue;
         const d = Math.hypot(e.x-u.x,e.z-u.z);
         let score = 220 - d;
+        // Cavalry avoids charging into marsh/woods/crossings and
+        // uphill into formed troops (s3.7): target ground adjusts.
+        if (terrainScale() > 0) {
+          const tg = sampleAt(terrainField(), e.x, e.z);
+          if (tg.surface === Surface.Marsh || tg.surface === Surface.Mud
+              || isCrossingSurface(tg.surface)) score -= 70;
+          if (tg.canopy > 0.4) score -= 60 * tg.canopy;
+          const grade = slopeAlong(u.x, u.z,
+            Math.atan2(e.x-u.x, -(e.z-u.z)));
+          if (grade > 0.1) score -= 160 * grade;
+        }
         if (e.def.artillery) score += 130;
         if (e.state==='routing') score += 110;
         if (e.formation==='loose') score += 60;
@@ -285,10 +447,15 @@ export function updateAI(u: Unit, dt: number) {
       }
       if (!target) return;
       const td = Math.hypot(target.x-u.x, target.z-u.z);
-      if (td < 95 || u.committed) { u.committed = true; orderAttack(u, target, true, true); u.run = true; }
-      else {
+      if (td < 95 || u.committed) {
+        u.committed = true;
+        if (td >= 60) aiAdvance(u, target, true);
+        else orderAttack(u, target, true, true);
+        u.run = true;
+      } else {
         const sideX = target.x + (u.x < target.x ? -95 : 95);
-        orderMove(u, sideX, target.z - dirToEnemy*10, null, 0, true); u.run = td < 170;
+        const dest = scoredPoint(u, target, sideX, target.z - dirToEnemy*10, 48);
+        orderMove(u, dest.x, dest.z, null, 0, true); u.run = td < 170;
       }
       return;
     }
@@ -301,15 +468,24 @@ export function updateAI(u: Unit, dt: number) {
         const wavering = G.units.filter(f => f.side===u.side && f.state==='wavering')
           .sort((p,q) => p.morale-q.morale)[0];
         if (wavering) orderMove(u, wavering.x, wavering.z - dirToEnemy*26, null, 0, true);
-        else if (dEnemy < 55) orderMove(u, u.x, u.z - dirToEnemy*40, null, 0, true);
+        else if (dEnemy < 55) {
+          const dest = scoredPoint(u, enemy, u.x, u.z - dirToEnemy*40, 36);
+          orderMove(u, dest.x, dest.z, null, 0, true);
+        }
         return;
       }
-      if (friendsEngaged || losing || dEnemy < 85) { u.committed = true; orderAttack(u, enemy, !u.def.missile, true); u.run = !!u.def.mounted; }
+      if (friendsEngaged || losing || dEnemy < 85) {
+        u.committed = true; aiAdvance(u, enemy, !u.def.missile);
+        u.run = !!u.def.mounted; return;
+      }
+      // Reserves wait in dead ground (s3.7): shift behind the crest /
+      // into concealment while uncommitted, on a long cooldown.
+      maybeTerrainShift(u, enemy, { radius: 48, threshold: 12, cooldown: 35 });
       return;
     }
     case 'counterattack': {
       if (dEnemy < 78 || G.units.some(f => f.side===u.side && f.engaged)) {
-        orderAttack(u, enemy, true, true); u.run = true;
+        aiAdvance(u, enemy, true); u.run = true;
       }
       return;
     }
@@ -317,7 +493,7 @@ export function updateAI(u: Unit, dt: number) {
       if (obj.x !== undefined && obj.z !== undefined &&
           Math.hypot(obj.x-u.x, obj.z-u.z) > (obj.r||30)*.7 && dEnemy > 52) {
         orderMove(u, obj.x + (u.id%5-2)*16, obj.z + 14, null, 0, true); u.run = dEnemy < 130;
-      } else orderAttack(u, enemy, (!u.def.missile && !u.def.artillery) || dEnemy < 42, true);
+      } else aiAdvance(u, enemy, (!u.def.missile && !u.def.artillery) || dEnemy < 42);
       return;
     }
     default: { // advance
@@ -330,13 +506,17 @@ export function updateAI(u: Unit, dt: number) {
       }
       if (u.def.missile && !u.def.mounted) {
         const want = WEAPONS[u.def.missile].range * (u.def.missile==='rifle1877' ? .52 : .64);
-        if (dEnemy > want + 10) { orderAttack(u, enemy, false, true); u.run = false; }
+        if (dEnemy > want + 10) { aiAdvance(u, enemy, false); u.run = false; }
         else { haltUnit(u); if (!bracedFormation(u.formation)) u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
       } else if (u.def.mounted) {
-        if (dEnemy < 105) { orderAttack(u, enemy, true, true); u.run = true; }
-        else orderMove(u, enemy.x + (u.x<enemy.x?-55:55), enemy.z, null, 0, true);
+        if (dEnemy < 105) { aiAdvance(u, enemy, true); u.run = true; }
+        else {
+          const dest = scoredPoint(u, enemy,
+            enemy.x + (u.x<enemy.x?-55:55), enemy.z, 42);
+          orderMove(u, dest.x, dest.z, null, 0, true);
+        }
       } else {
-        orderAttack(u, enemy, true, true);
+        aiAdvance(u, enemy, true);
         u.run = dEnemy < 58;
       }
     }

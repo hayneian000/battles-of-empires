@@ -14,14 +14,17 @@
 // Unreachable destinations explain themselves and order to the nearest
 // reachable point instead (no circling at a wall/deep-water edge).
 import { G, clamp, type Unit } from './core';
-import { WEAPONS } from './data/weapons/index';
+import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import {
   findPath, idleAnchorCorrection, waypointArrival,
   type MoveClass, type PathPoint, type PathResult,
 } from './pathfind';
 import { terrainField } from './terrain';
-import { isPlayer, unitWidth } from './units';
+import {
+  difficultyTerrainScale, threatCostAt, type ThreatSource,
+} from './terrain-combat';
+import { isConcealed, isPlayer, spottingRangeFor, unitWidth } from './units';
 
 export interface MoveOrderOptions {
   /** Straight line regardless of cost (direct-order modifier). */
@@ -94,6 +97,39 @@ function friendlyStamp(u: Unit): (x: number, z: number) => number {
   };
 }
 
+/** Combined dynamic stamp for an order: friendly soft stamp plus,
+ *  for AI-controlled units, enemy-threat weighting (spec s3.6/s3.7).
+ *  Threat reads only known enemies (hidden/concealed beyond spotting
+ *  range do not bend AI routes - no x-ray), scaled by the difficulty
+ *  terrain dial (easy: none, normal: partial, hard/AI-vs-AI: full).
+ *  Player orders/previews never pay threat cost: Ian's route is his. */
+function orderStamp(u: Unit): (x: number, z: number) => number {
+  const friendly = friendlyStamp(u);
+  const aiUnit = G.aiVsAi || u.side !== G.playerSide;
+  if (!aiUnit) return friendly;
+  const strength = difficultyTerrainScale(G.difficulty, G.aiVsAi);
+  if (strength <= 0) return friendly;
+  const threats: ThreatSource[] = [];
+  for (const e of G.units) {
+    if (e.side === u.side || e.state === 'destroyed'
+        || e.state === 'escaped' || e.state === 'routing') continue;
+    if (e.hidden && !e.revealed) continue;
+    const d = Math.hypot(e.x - u.x, e.z - u.z);
+    if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+    if (e.def.artillery)
+      threats.push({ x: e.x, z: e.z,
+        range: ARTILLERY[e.def.artillery].range * 0.8, power: 0.9 });
+    else if (e.def.missile)
+      threats.push({ x: e.x, z: e.z,
+        range: WEAPONS[e.def.missile].range, power: 0.65 });
+    else if (e.def.mounted)
+      threats.push({ x: e.x, z: e.z, range: 70, power: 0.5 });
+    else threats.push({ x: e.x, z: e.z, range: 45, power: 0.35 });
+  }
+  if (!threats.length) return friendly;
+  return (x, z) => friendly(x, z) * threatCostAt(threats, x, z, strength);
+}
+
 /** Order-preview data for a hypothetical move (input lane): same
  *  search, class, width and stamp as the order itself. No state change. */
 export function previewMoveOrder(
@@ -104,7 +140,7 @@ export function previewMoveOrder(
       cls: moveClassForUnit(u),
       width: width > 0 ? width : unitWidth(u),
       direct: !!opts.direct,
-      extraCostAt: friendlyStamp(u),
+      extraCostAt: orderStamp(u),
     });
 }
 
@@ -196,7 +232,7 @@ function followPath(u: Unit, gen: number) {
     const result = findPath(terrainField(), u.x, u.z,
       st.final.x, st.final.z, {
         cls: st.cls, width: st.width, direct: st.direct,
-        extraCostAt: friendlyStamp(u),
+        extraCostAt: orderStamp(u),
       });
     st.result = result;
     st.points = result.points;
@@ -244,7 +280,7 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
                destination: { x: destX, z: destZ } };
   } else {
     result = findPath(terrainField(), u.x, u.z, destX, destZ, {
-      cls, width: effWidth, direct, extraCostAt: friendlyStamp(u),
+      cls, width: effWidth, direct, extraCostAt: orderStamp(u),
     });
   }
   clearPath(u);

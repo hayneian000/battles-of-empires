@@ -141,7 +141,14 @@ export const featureFns = evalExtracted([
   extractFnText(movementSrc, 'updateDisorder', 'movement.ts'),
   extractFnText(movementSrc, 'unitDisorder', 'movement.ts'),
   'exports.__hash01 = hash01;',
-], { G: moveG, clamp, angDiff, BLOCKING },
+], { G: moveG, clamp, angDiff, BLOCKING,
+  // Terrain Lane F disorder inputs: flat open ground in the harness
+  // (terrain cohesion itself is pinned in terrain-combat.test.mjs).
+  terrainField: () => ({}),
+  sampleAt: () => ({ surface: 0, canopy: 0, wetness: 0, waterDepth: 0, roadClass: null }),
+  Surface: { Marsh: 4, Mud: 3 },
+  isCrossingSurface: () => false,
+  slopeAlong: () => 0 },
   ['resolveFeatureCollision', 'resolveMountedCollision', 'updateDisorder', 'unitDisorder']);
 export const hash01 = featureFns.__hash01;
 
@@ -159,7 +166,7 @@ export const STEER = {
   runFoot: parseNum(/wantRun \? \(u\.def\.mounted \? [\d.]+ : ([\d.]+)\)/, 'run mult foot'),
   unalignedFactor: parseNum(/if \(!aligned\) speed \*= ([\d.]+);/, 'unaligned factor'),
   arrivalRadius: parseNum(/const d = Math\.hypot\(u\.destX-u\.x, u\.destZ-u\.z\);\s*\n\s*if \(d < ([\d.]+)\)/, 'arrival radius'),
-  speedNowLerp: parseNum(/const step = Math\.min\(d, speed\*dt\);[\s\S]{0,200}?u\.speedNow = lerp\(u\.speedNow, speed, ([\d.]+)\);/, 'speedNow lerp'),
+  speedNowLerp: parseNum(/const step = Math\.min\(d, speed\*dt\);[\s\S]{0,420}?u\.speedNow = lerp\(u\.speedNow, speed, ([\d.]+)\);/, 'speedNow lerp'),
   slotWalkMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?[\d.]+:([\d.]+)\)/, 'slot walk mult'),
   slotRunMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?([\d.]+):[\d.]+\)/, 'slot run mult'),
   slotCatchup: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?[\d.]+:[\d.]+\) \+ d\*([\d.]+)\) \* dt/, 'slot catchup'),
@@ -181,7 +188,7 @@ export function assertSteeringContracts() {
     [/u\.facing \+= clamp\(angDiff\(wantFacing, u\.facing\), -dt\*turnRate, dt\*turnRate\);/, 'centre turn toward wantFacing'],
     [/u\.x \+= \(tx-u\.x\)\/d \* step; u\.z \+= \(tz-u\.z\)\/d \* step;/, 'centre steps toward target'],
     [/const dx = w\.x-m\.x, dz = w\.z-m\.z, d = Math\.hypot\(dx,dz\);/, 'man slot delta toward slot'],
-    [/if \(!slotBlocked && d > deadband\) \{ const st = Math\.min\(d, maxStep\); m\.x \+= dx\/d\*st; m\.z \+= dz\/d\*st; \}/, 'man steps toward slot (not away)'],
+    [/if \(!slotBlocked && d > deadband\) \{[\s\S]{0,220}?m\.x \+= dx\/d\*st; m\.z \+= dz\/d\*st;/, 'man steps toward slot (not away)'],
     [/const cosF = Math\.cos\(-u\.facing\), sinF = Math\.sin\(-u\.facing\);/, 'slot assignment inverse rotation'],
     [/speed \*= pressureSpeedFactor\(unitContactInfo\(u\)\.pressure, speed\);/, 'pressure drag wiring'],
     [/G\.sepAcc \+= dt; if \(G\.sepAcc >= \.1\) \{ applySeparation\(G\.sepAcc\); G\.sepAcc = 0; \}/, 'separation 10Hz schedule (sim.ts)'],

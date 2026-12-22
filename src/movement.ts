@@ -7,36 +7,91 @@ import { emitToast } from './contracts/events';
 import { haltUnit } from './orders';
 import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';
 import { WALL_H } from './sim';
-import { canopyAt, distToSegment, groundH, inRiver, zoneAt } from './terrain';
-import { rectDepth, woodsSpeedFactor } from './woods';
+import { Surface, groundH, slopeAlong, terrainField } from './terrain';
+import {
+  chooseRoutX, isCrossingSurface, isImpassableSample, sampleAt,
+  sideSlopeSpeedFactor, slopeRecoveryFactor, slopeSpeedFactor,
+  surfaceSpeedFactor, terrainFatigueFactor, type MoveClass,
+} from './terrain-combat';
+import { rectDepth } from './woods';
 import { aliveMen, formationSlots, slotWorld, unitVisible, unitWidth } from './units';
 import { segmentAt } from './walls';
 import * as THREE from 'three';
 
 export function onRoad(x: number, z: number): boolean {
-  return !!G.scenario.road?.some(r => distToSegment(x,z,r.x1,r.z1,r.x2,r.z2) < 5);
+  return terrainField().roadClassAt(x, z) !== null;
 }
 
+export function moveClassOf(u: Unit): MoveClass {
+  if (u.def.artillery) return 'artillery';
+  if (u.def.mounted && !u.dismounted) return 'mounted';
+  return 'foot';
+}
+
+/** Sim crossing/slope speed from the bake (Terrain Lane F, spec
+ *  s3.1/s3.3/s3.4): surface factor from WATER_SPEED / ROAD_CLASS /
+ *  marsh-mud wetness / canopy, sampled over the footprint (centre +
+ *  front rank + flanks, so a 60m line half in marsh no longer moves
+ *  at centre speed), times continuous grade via slopeAlong and the
+ *  side-slope factor. Deep water at the centre is a wall (factor
+ *  floor + positional guard in updateUnitMovement), at a flank it
+ *  is disorder/slow, not a stop - a column on a bridge still crosses. */
 export function terrainSpeedFactor(u: Unit, x: number, z: number): number {
-  let f = 1;
-  if (zoneAt(x,z,'mud')) f *= u.def.mounted ? .35 : .55;
-  if (zoneAt(x,z,'marsh')) f *= u.def.mounted ? .42 : .62;
-  if (onRoad(x,z) && !zoneAt(x,z,'mud') && !zoneAt(x,z,'marsh')) f *= 1.18;
-  // Lane C canopy gradient (was flat .74/.58 anywhere in a woods
-  // rect): edge ~full speed, deep oak ~.70 foot / .53 mounted,
-  // orchard ~.87/.79; artillery capped .45 in real canopy.
-  f *= woodsSpeedFactor(canopyAt(x, z),
-    { mounted: !!u.def.mounted, artillery: !!u.def.artillery });
-  if (inRiver(x,z)) f *= .4;
-  if (zoneAt(x,z,'rough')) f *= .66;
+  const field = terrainField();
+  const cls = moveClassOf(u);
+  const heading = u.facing;
+  const fwdX = Math.sin(heading), fwdZ = -Math.cos(heading);
+  const latX = Math.cos(heading), latZ = Math.sin(heading);
+  const halfW = Math.min(14, unitWidth(u) / 2);
+  const sampleF = (sx: number, sz: number, centre: boolean): number => {
+    const s = sampleAt(field, sx, sz);
+    if (isImpassableSample(s, cls)) return centre ? 0.05 : 0.35;
+    return surfaceSpeedFactor(s, cls);
+  };
+  let f = 0.4 * sampleF(x, z, true)
+    + 0.3 * sampleF(x + fwdX * 4, z + fwdZ * 4, false)
+    + 0.15 * sampleF(x + fwdX * 2 + latX * halfW,
+                     z + fwdZ * 2 + latZ * halfW, false)
+    + 0.15 * sampleF(x + fwdX * 2 - latX * halfW,
+                     z + fwdZ * 2 - latZ * halfW, false);
+  // Fence/stakes crossing (destroyed-aware, feature rects).
   for (const ft of G.features) {
     if (ft.destroyed || (ft.def.kind!=='fence' && ft.def.kind!=='stakes')) continue;
     if (Math.abs(x-ft.def.x) < ft.def.w/2 && Math.abs(z-ft.def.z) < ft.def.d/2+2.5) { f *= .5; break; }
   }
-  const slope = groundH(x + Math.sin(u.facing)*4, z - Math.cos(u.facing)*4) - groundH(x,z);
-  if (slope > 1.2) f *= clamp(1 - slope*.09, .45, 1);
-  else if (slope < -1.2) f *= 1.08;
-  return f;
+  // Continuous grade (spec s3.1): sampled at the front rank, not the
+  // old >30%-only centre rule. Bridge decks are engineered flat.
+  const centreSurface = field.surfaceAt(x, z);
+  if (centreSurface !== Surface.BridgeDeck) {
+    const grade = slopeAlong(x + fwdX * 3, z + fwdZ * 3, heading);
+    f *= slopeSpeedFactor(grade, cls === 'mounted');
+    f *= sideSlopeSpeedFactor(slopeAlong(x, z, heading + Math.PI / 2));
+  }
+  return Math.max(0.04, f);
+}
+
+/** Fatigue rate multiplier from ground + grade (spec s3.1/s3.3). */
+export function terrainFatigueRate(u: Unit, running: boolean): number {
+  const field = terrainField();
+  return terrainFatigueFactor(sampleAt(field, u.x, u.z),
+    slopeAlong(u.x, u.z, u.facing), running);
+}
+
+/** Deep-water wall for a moving point (unit centre or soldier):
+ *  if the step lands on impassable ground for this class and the
+ *  previous point was passable, slide along the bank (x-only, then
+ *  z-only) or stay. Spawned/placed inside impassable ground can
+ *  always leave - the guard only blocks entry. */
+export function guardImpassable(m: { x: number; z: number },
+                                prevX: number, prevZ: number,
+                                cls: MoveClass) {
+  const field = terrainField();
+  const imp = (x: number, z: number) =>
+    isImpassableSample(sampleAt(field, x, z), cls);
+  if (!imp(m.x, m.z) || imp(prevX, prevZ)) return;
+  if (!imp(m.x, prevZ)) { m.z = prevZ; return; }
+  if (!imp(prevX, m.z)) { m.x = prevX; return; }
+  m.x = prevX; m.z = prevZ;
 }
 
 // ---- collision: oriented feature rects, tree trunks, soldier separation ----
@@ -874,7 +929,10 @@ export function applySeparation(dt: number) {
       agg.opp += Math.max(0, -(body.corrX * fx + body.corrZ * fz));
       if (moved < .001) continue;
       const m = ref.man;
+      const prevMX = m.x, prevMZ = m.z;
       m.x = body.x; m.z = body.z;
+      if (!onWalk(ref.unit))
+        guardImpassable(m, prevMX, prevMZ, moveClassOf(ref.unit));
       if (onWalk(ref.unit)) {
         const fr = wallWalkFrame(ref.unit);
         if (fr) clampToWalk(fr, m);
@@ -913,6 +971,8 @@ export function applySeparation(dt: number) {
       vx: Math.sin(u.facing) * u.speedNow, vz: -Math.cos(u.facing) * u.speedNow,
       facing: u.facing, mobility: routing ? 0 : active ? 1 : .08, active };
   };
+  const centrePrev = new Map<Unit, { x: number; z: number }>();
+  for (const u of G.units) centrePrev.set(u, { x: u.x, z: u.z });
   for (let i = 0; i < G.units.length; i++) for (let j = i + 1; j < G.units.length; j++) {
     const a = G.units[i], b = G.units[j];
     if (a.side !== b.side) continue;
@@ -923,6 +983,10 @@ export function applySeparation(dt: number) {
       const s = friendlyAvoidanceStep(friendlyBody(a), friendlyBody(b), minD, dt);
       a.x += s.ax; a.z += s.az; b.x += s.bx; b.z += s.bz;
     }
+  }
+  for (const u of G.units) {
+    const prev = centrePrev.get(u);
+    if (prev && !onWalk(u)) guardImpassable(u, prev.x, prev.z, moveClassOf(u));
   }
   // gates can be forced by infantry at close quarters
   for (const f of G.features) {
@@ -949,6 +1013,7 @@ export function applySeparation(dt: number) {
 // formed), so a charge aftermath stays a loose crowd for ~15s, not a
 // rectangle that snaps back. Visual only: casualties/morale untouched.
 const disorderState = new WeakMap<Unit, number>();
+const routLanes = new WeakMap<Unit, { at: number; x: number }>();
 export function unitDisorder(u: Unit): number { return disorderState.get(u) || 0; }
 
 function disorderTarget(u: Unit): number {
@@ -958,6 +1023,22 @@ function disorderTarget(u: Unit): number {
   else if (u.engaged) t = (u.def.mounted ? .8 : .6) + Math.min(.2, u.recentCas * .04);
   else if (u.state === 'wavering') t = .45 + Math.min(.25, u.recentCas * .04);
   else t = Math.min(.45, u.recentCas * .045); // under fire loosens, formed march ~0
+  // Terrain cohesion (spec s3.1/s3.2/s3.3): woods/marsh/crossing and
+  // steep side/downhill slopes break formations, cavalry especially.
+  if (!u.onWall && u.state !== 'routing') {
+    const ground = sampleAt(terrainField(), u.x, u.z);
+    if (isCrossingSurface(ground.surface)) t = Math.max(t, .55);
+    else if (ground.surface === Surface.Marsh
+             || ground.surface === Surface.Mud)
+      t = Math.max(t, u.def.mounted ? .5 : .35);
+    if (ground.canopy > 0.3)
+      t = Math.max(t, u.def.mounted ? .45 : .28);
+    const side = Math.abs(slopeAlong(u.x, u.z, u.facing + Math.PI / 2));
+    if (side > 0.12) t = Math.max(t, .22);
+    if (u.def.mounted && u.speedNow > 2.6
+        && slopeAlong(u.x, u.z, u.facing) < -0.18)
+      t = Math.max(t, .4); // downhill gallop disorder (s3.1)
+  }
   const f = u.formation;
   if (f === 'square' || f === 'shieldwall' || f === 'schiltron' || f === 'testudo') t *= .35;
   else if (f === 'column') t *= .7;
@@ -1123,10 +1204,18 @@ export function updateUnitMovement(u: Unit, dt: number) {
   if (u.onWall && u.hasDest) { u.destZ = u.z; }
   let tx = u.x, tz = u.z, wantMove = false, wantRun = u.run;
   if (u.state === 'routing') {
+    // Rout lane cached 4s: prefer road/ford/downhill exits (s3.7).
     const homeNorthA = ['rovine','vaslui','calugareni','plevna'].includes(G.scenario.id);
     const exitZ = u.side === 'a' ? (homeNorthA ? -175 : 175)
       : (G.scenario.id==='posada' || G.scenario.id==='sarmizegetusa' || G.scenario.id==='targoviste' || homeNorthA ? (homeNorthA ? 175 : -175) : -175);
-    tx = u.x * .55; tz = exitZ; wantMove = true; wantRun = true;
+    const exitDir = Math.sign(exitZ - u.z) || 1;
+    let lane = routLanes.get(u);
+    if (!lane || G.battleTime - lane.at > 4) {
+      lane = { at: G.battleTime,
+        x: chooseRoutX(terrainField(), u.x, u.z, exitDir, moveClassOf(u)) };
+      routLanes.set(u, lane);
+    }
+    tx = lane.x; tz = exitZ; wantMove = true; wantRun = true;
     if (Math.abs(u.z) > 168) { u.state = 'escaped'; if (u.banner) u.banner.visible = false; return; }
   } else if (u.order === 'attack' || u.order === 'melee') {
     const t = u.target;
@@ -1184,16 +1273,21 @@ export function updateUnitMovement(u: Unit, dt: number) {
     const d = Math.hypot(tx-u.x, tz-u.z);
     const step = Math.min(d, speed*dt);
     if (d > .01) {
+      const prevX = u.x, prevZ = u.z;
       u.x += (tx-u.x)/d * step; u.z += (tz-u.z)/d * step;
+      // Deep water impassable in movement (s3.3), wall-walk exempt.
+      if (!onWalk(u)) guardImpassable(u, prevX, prevZ, moveClassOf(u));
     }
     u.speedNow = lerp(u.speedNow, speed, .18);
-    u.fatigue = clamp(u.fatigue + dt * (wantRun ? (u.def.mounted ? 1.05 : .8) : .16) * (zoneAt(u.x,u.z,'mud') ? 2.4 : zoneAt(u.x,u.z,'marsh') ? 1.7 : onRoad(u.x,u.z) ? .7 : 1), 0, 100);
+    u.fatigue = clamp(u.fatigue + dt * (wantRun ? (u.def.mounted ? 1.05 : .8) : .16) * terrainFatigueRate(u, wantRun), 0, 100);
     if (u.def.mounted && u.speedNow > 4.4 && G.rng() < dt*7)
       spawnParticles(u.x, groundH(u.x,u.z)+.6, u.z, 2, 1, unitWidth(u)*.3, .8, 1.6);
   } else {
     u.speedNow = lerp(u.speedNow, 0, .2);
     if (u.speedNow < .25) { if (!u.stillSince) u.stillSince = G.battleTime; } else u.stillSince = 0;
-    u.fatigue = clamp(u.fatigue - dt * (u.engaged ? .12 : 1.05), 0, 100);
+    // Resting on a steep slope recovers at half rate (s3.1).
+    u.fatigue = clamp(u.fatigue - dt * (u.engaged ? .12 : 1.05)
+      * slopeRecoveryFactor(terrainField().slopeAt(u.x, u.z)), 0, 100);
     if (u.destFacing !== null && !u.hasDest) {
       u.facing += clamp(angDiff(u.destFacing, u.facing), -dt*1.2, dt*1.2);
     }
@@ -1349,7 +1443,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
                 invMass: 1, side: u.side, kind: 'man', idx: allyMan.renderIdx, corrX: 0, corrZ: 0 }
             : undefined;
           const stepped = foldStep(manBody, ft, foldFrame, dt, foldSpeed, allyBody);
+          const prevFX = m.x, prevFZ = m.z;
           m.x = stepped.x; m.z = stepped.z;
+          guardImpassable(m, prevFX, prevFZ, moveClassOf(u));
           if (nearBlocking || nearTrees)
             resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
           m.y = groundH(m.x, m.z) + WALL_H * u.wallBlend;
@@ -1396,7 +1492,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
             invMass: 1, side: u.side, kind: 'man', idx: allyMan.renderIdx, corrX: 0, corrZ: 0 }
         : undefined;
       const stepped = seekContactStep(manBody, foeBody, dt, seekSpeed, foeRouting, allyBody);
+      const prevSX = m.x, prevSZ = m.z;
       m.x = stepped.x; m.z = stepped.z;
+      guardImpassable(m, prevSX, prevSZ, moveClassOf(u));
       if (nearBlocking || nearTrees) {
         if (u.def.mounted) resolveMountedCollision(m, u.facing, nearBlocking, nearTrees);
         else resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
@@ -1485,7 +1583,12 @@ export function updateUnitMovement(u: Unit, dt: number) {
             soldierRadius(u) + soldierRadius(near.enemy.unit) - .05)
         maxStep *= .25; // slot under an enemy body: creep, don't ram/jitter
     }
-    if (!slotBlocked && d > deadband) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
+    if (!slotBlocked && d > deadband) {
+      const st = Math.min(d, maxStep);
+      const prevPX = m.x, prevPZ = m.z;
+      m.x += dx/d*st; m.z += dz/d*st;
+      if (!walkFr) guardImpassable(m, prevPX, prevPZ, moveClassOf(u));
+    }
     if (walkFr) clampToWalk(walkFr, m); // never end a tick hanging off the slab
     else if (nearBlocking || nearTrees) {
       if (u.def.mounted) resolveMountedCollision(m, u.facing, nearBlocking, nearTrees);

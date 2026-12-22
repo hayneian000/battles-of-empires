@@ -1,7 +1,7 @@
 // debug.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { ensureRapier, getBattleSeed, nextSeed, startBattle, takeControl } from './battle';
-import { fireGun, fireVolley, nearestEnemy, setFormation } from './combat';
+import { coverDetailFor, fireGun, fireVolley, nearestEnemy, setFormation } from './combat';
 import { $, G, type Soldier } from './core';
 import { ALL_SCENARIOS } from './data/index';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
@@ -18,7 +18,7 @@ import { SIEGE, customBattleScenario } from './data/custom';
 import { applyCamera, camera, renderer, scene } from './scene';
 import { wallOccupant } from './siege';
 import { perfMs, stepSim } from './sim';
-import { groundH } from './terrain';
+import { groundH, terrainField } from './terrain';
 import { aliveMen } from './units';
 import * as THREE from 'three';
 
@@ -133,6 +133,19 @@ export function getState() {
     return { name: u.name, x: (v.x*.5+.5)*window.innerWidth, y: (-v.y*.5+.5)*window.innerHeight };
   },
   selectedNames: () => G.selected.map(u => u.name),
+  // Terrain Lane F probe (additive): bake sample + exposure read
+  // between two units by index, for observer/QA verification.
+  terrainAt: (x: number, z: number) => {
+    const t = terrainField().terrainAt(x, z);
+    return { ...t, moveCost: { ...t.moveCost } };
+  },
+  coverBetween: (targetIdx: number, fromIdx: number, arc = 0) => {
+    const t = G.units[targetIdx], f = G.units[fromIdx];
+    if (!t || !f) return null;
+    const r = coverDetailFor(t, f.x, f.z, arc);
+    return { exposure: r.exposure, cover: r.cover, label: r.coverLabel,
+      canTargetFlat: r.canTargetFlat, deadGround: r.deadGround };
+  },
   // Dead-body freeze regression: kill men, move/turn their unit, assert
   // these rows are bit-identical afterwards (x/y/z/deadFacing never move
   // once deadT=1 and any fling has settled).

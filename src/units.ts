@@ -10,7 +10,7 @@ import { ZERO_MAT } from './render';
 import { type Side } from './data/types';
 import { buildBanner, buildGun } from './scene';
 import { WALL_H } from './sim';
-import { concealAt, groundH, inWoods } from './terrain';
+import { concealAt, groundH, inWoods, terrainField } from './terrain';
 import { spottingRange } from './woods';
 import * as THREE from 'three';
 
@@ -19,12 +19,14 @@ export function aliveMen(u: Unit): number { let n = 0; for (const m of u.men) if
 export function isPlayer(u: Unit): boolean { return !G.aiVsAi && u.side === G.playerSide; }
 
 export function isConcealed(u: Unit): boolean {
-  // Dynamic woods concealment (Lane C gradient): silent troops in
-  // woods are hidden beyond their spotting range (below) until they
-  // run/gallop, shoot (revealed 6s), or fight. Marching pace stays
-  // half-hidden at a longer spotting range, per spec s3.2.
-  return inWoods(u.x, u.z) && u.speedNow < 3.2 && !u.engaged &&
-    G.battleTime - u.lastFiredAt > 6 && u.state !== 'routing';
+  // Ground concealment (Lane C gradient + Lane F): silent troops in
+  // woods/reeds (bake conceal >= 0.28) are hidden beyond their
+  // spotting range until they run/gallop, shoot (revealed 6s), or
+  // fight. Marching pace stays half-hidden at a longer spotting
+  // range, per spec s3.2.
+  return (inWoods(u.x, u.z) || concealAt(u.x, u.z) >= 0.28)
+    && u.speedNow < 3.2 && !u.engaged
+    && G.battleTime - u.lastFiredAt > 6 && u.state !== 'routing';
 }
 
 /** Distance (m) at which this unit is spotted in its current ground:
@@ -37,22 +39,52 @@ export function spottingRangeFor(u: Unit): number {
   });
 }
 
-export function unitVisible(u: Unit): boolean {
-  if (u.side === G.playerSide || G.aiVsAi) return true;
-  if (u.hidden && !u.revealed) return false;
-  if (isConcealed(u)) {
-    const spot = spottingRangeFor(u);
-    const near = G.units.some(f => f.side === G.playerSide && f.state !== 'destroyed' &&
-      Math.hypot(f.x-u.x, f.z-u.z) < spot);
-    if (!near) return false;
-  }
-  return true;
-}
-
 export function visibilityRange(): number {
   if (G.scenario.weather === 'night') return 78;
   if (G.scenario.weather === 'fog') return 105;
   return 900;
+}
+
+// Spotting honesty cache (spec s3.5): minimap/render/input all read
+// unitVisible per frame; the LOS part recomputes at 4Hz per unit or
+// when it has moved >5m, whichever first.
+const visibleCache = new WeakMap<Unit,
+  { at: number; x: number; z: number; visible: boolean }>();
+
+/** Is this enemy honestly spotted by the player's army (spec s3.5)?
+ *  Hidden ambush, ground concealment beyond spotting range, fog/
+ *  night visibility cap, and dead ground (no friendly unit within
+ *  320m has eye-level LOS over crest/works/canopy) all hide it from
+ *  minimap, banners and picking alike. Firing/engaged/routing units
+ *  are known. Beyond 320m with no friendly near, army-level
+ *  knowledge stands (scripted hidden flags own true ambush). */
+export function unitVisible(u: Unit): boolean {
+  if (u.side === G.playerSide || G.aiVsAi) return true;
+  if (u.hidden && !u.revealed) return false;
+  if (u.engaged || u.state === 'routing'
+      || G.battleTime - u.lastFiredAt <= 6) return true;
+  const hit = visibleCache.get(u);
+  if (hit && G.battleTime - hit.at < 0.25
+      && Math.hypot(u.x - hit.x, u.z - hit.z) < 5) return hit.visible;
+  const friends = G.units
+    .filter(f => f.side === G.playerSide && f.state !== 'destroyed'
+      && f.state !== 'escaped')
+    .map(f => ({ f, d: Math.hypot(f.x - u.x, f.z - u.z) }))
+    .sort((a, b) => a.d - b.d);
+  let visible = true;
+  const nearest = friends[0]?.d ?? Infinity;
+  if (isConcealed(u) && nearest >= spottingRangeFor(u)) visible = false;
+  else if (nearest > visibilityRange()) visible = false;
+  else if (nearest < 320) {
+    // Dead ground: visible only if one of the nearest friendly units
+    // actually sees it over the crest/through the wood edge.
+    const field = terrainField();
+    visible = friends.slice(0, 4).some(({ f, d }) => d < 320
+      && field.losClear(f.x, f.z, u.x, u.z,
+        1.7 + (f.onWall ? WALL_H : 0), 1.7 + (u.onWall ? WALL_H : 0)));
+  }
+  visibleCache.set(u, { at: G.battleTime, x: u.x, z: u.z, visible });
+  return visible;
 }
 
 export function formationSlots(u: Unit): { x:number; z:number }[] {

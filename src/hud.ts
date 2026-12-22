@@ -2,18 +2,19 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { meleeMoraleRead } from './ballistics';
 import { onGameEvent, requestTakeControl, type SoundCue } from './contracts/events';
-import { nearestEnemy, releaseRocks, setFormation } from './combat';
+import { coverDetailFor, nearestEnemy, releaseRocks, setFormation } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { FLAG_INFO } from './flags';
 import { HISTORY } from './data/index';
 import { showInfo } from './input';
-import { generalOf, sideStrength } from './morale';
+import { generalOf, sideStrength, terrainMoraleFor } from './morale';
 import { objectiveText } from './objectives';
 import { haltUnit, orderAttack, orderMove } from './orders';
 import { type Side } from './data/types';
 import { camera, sideFlagKey } from './scene';
-import { groundH } from './terrain';
+import { groundH, slopeAlong, terrainField } from './terrain';
+import { groundLabel, sampleAt } from './terrain-combat';
 import { aliveMen, isPlayer, unitVisible, unitWidth } from './units';
 import * as THREE from 'three';
 
@@ -924,6 +925,21 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
   if (w) setNodeText(q('weapon'),
     `${w.name}: range ${w.range}m \u00b7 ammo ${Math.ceil(u.ammo)} volleys \u00b7 ${u.fireDrill} fire`);
   if (art) setNodeText(q('artillery'), `${art.name}: range ${art.range}m \u00b7 ammo ${u.ammo}`);
+  // Named cover readout (spec s3.5): ground the unit stands on plus
+  // exposure-model cover vs the nearest enemy, source named. Same
+  // coverDetailFor the volley math consumes - no display-only number.
+  {
+    const field = terrainField();
+    const ground = sampleAt(field, u.x, u.z);
+    const label = groundLabel(ground, slopeAlong(u.x, u.z, u.facing),
+      field.concealAt(u.x, u.z));
+    const foe = nearestEnemy(u, 240);
+    const tm = terrainMoraleFor(u);
+    setNodeText(q('ground'),
+      `Ground: ${label}` +
+      (foe ? ` \u00b7 ${coverDetailFor(u, foe.x, foe.z).coverLabel}` : '') +
+      (tm.label ? ` \u00b7 ${tm.label} (${tm.delta > 0 ? '+' : ''}${tm.delta})` : ''));
+  }
   setNodeText(q('factors'),
     `Morale factors: losses ${Math.round((1-alive/Math.max(1,u.initial))*100)}% \u00b7 fatigue ${Math.round(u.fatigue)}` +
     (u.engaged ? ' \u00b7 in melee' : '') +
@@ -980,11 +996,12 @@ export function updateSelPanel() {
       <div>Fatigue <b data-ss="fatigue"></b> \u00b7 Formation <b data-ss="formation"></b> \u00b7 <span data-ss="state"></span></div>
       ${w ? '<div data-ss="weapon"></div>' : ''}
       ${art ? '<div data-ss="artillery"></div>' : ''}
+      <div data-ss="ground"></div>
       <div data-ss="factors"></div>
       ${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}
       <div style="font-style:italic">${u.def.note}</div>`
     : `<div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> \u00b7 <span data-ss="state"></span></div>
-      ${readLine}${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}`;
+      ${readLine}<div data-ss="ground"></div>${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}`;
   if (structSig === G.panelStructSig && !panel.classList.contains('hidden')) {
     diffSelPanel(panel, u, extra);
     return;

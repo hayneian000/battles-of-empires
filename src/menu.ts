@@ -126,7 +126,8 @@ export function openBriefing(id: string) {
     <h3>Doctrine</h3><p><b>${sc.factionA}:</b> ${doctrineText('a') || 'No special doctrine.'}</p>
     <p><b>${sc.factionB}:</b> ${doctrineText('b') || 'No special doctrine.'}</p>`
     : `<p>${sc.signature}</p>`;
-  $('briefMapNote').textContent = (hist ? hist.compression + ' ' : '') +
+  $('briefMapNote').textContent = (hist ? hist.compression + ' ' : '')
+    + 'Difficulty also sets enemy terrain competence: Easy ignores ground, Normal uses it, Hard uses it fully. ' +
     'Deployment diagram generated from the actual scenario data: red/blue blocks are units (arrow = facing), dashed line is the road, gold star is the objective. North is up.';
   const sideSeg = $('briefSide'); sideSeg.innerHTML = '';
   for (const side of ['a','b'] as Side[]) {
@@ -446,10 +447,10 @@ export function wireUI() {
 
 export function updateDiffNote() {
   $('diffNote').textContent = G.customOpts.difficulty==='easy'
-    ? 'Easy: enemy fields 15% fewer men, shoots 20% worse, reacts slowly.'
+    ? 'Easy: enemy fields 15% fewer men, shoots 20% worse, reacts slowly, and ignores terrain.'
     : G.customOpts.difficulty==='hard'
-    ? 'Hard: enemy fields 15% more men, +15% accuracy and morale, reacts fast. No hidden cheats beyond that.'
-    : 'Normal: even armies, even skill. The honest fight.';
+    ? 'Hard: enemy fields 15% more men, +15% accuracy and morale, reacts fast, and uses terrain fully - crest, wood edge, dead ground, threat-aware routes. No hidden cheats beyond that.'
+    : 'Normal: even armies, even skill, enemy uses terrain. The honest fight.';
 }
 
 export function applyQuality() {
