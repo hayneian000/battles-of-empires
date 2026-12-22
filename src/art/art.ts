@@ -634,16 +634,19 @@ export function flattenGroup(root: THREE.Group): THREE.BufferGeometry {
 
 const _geoCache = new Map<string, THREE.BufferGeometry>();
 /** Whole-soldier merged geometry for a kit+pose: 1 draw call per unit type. */
-export function soldierGeometry(kit: Kit, pose: Pose = 'stand'): THREE.BufferGeometry {
-  const key = `${kit.id}:${pose}`;
+export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0): THREE.BufferGeometry {
+  const key = `${kit.id}:${pose}:${phase}`;
   let geo = _geoCache.get(key);
   if (!geo) {
     if (kit.mounted) {
       const h = buildHorse(kit, { seed: 3 });
-      h.setGait(pose === 'charge' || pose === 'march' ? 'gallop' : 'stand', 0.4);
+      h.setGait(pose === 'charge' || pose === 'march' ? 'gallop' : 'stand', phase);
       geo = flattenGroup(h.group);
     } else {
       const s = buildSoldier(kit, { pose, seed: 3 });
+      // locomotion poses are time-parameterised: phase is cycle fraction
+      if (pose === 'march' || pose === 'rout' || pose === 'melee' || pose === 'thrust')
+        s.setPose(pose, phase * (Math.PI * 2 / 7.5));
       geo = flattenGroup(s.group);
     }
     _geoCache.set(key, geo);

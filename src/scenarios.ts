@@ -52,7 +52,7 @@ export const SCENARIOS: ScenarioDef[] = [
   signature:'Testudo under arrow fire, ballistae, falxmen, terraced walls and a gate.',
   aiNotes:'Romans advance in column then deploy; Dacians hold walls, sally with falxmen.',
   features:[
-    {kind:'wall',x:-70,z:-92,w:110,d:5,label:'Fortress wall'},{kind:'wall',x:70,z:-92,w:110,d:5},
+    {kind:'wall',x:-70,z:-92,w:126,d:5,label:'Fortress wall'},{kind:'wall',x:70,z:-92,w:126,d:5},
     {kind:'wall',x:-128,z:-118,w:5,d:58},{kind:'wall',x:128,z:-118,w:5,d:58},
     {kind:'wall',x:0,z:-146,w:260,d:5},
     {kind:'gate',x:0,z:-92,w:16,d:6,label:'Main gate'},
@@ -389,7 +389,7 @@ export const SIEGE: ScenarioDef = {
   signature:'Wall-top garrison with parapet cover, ladders (1 man per ~1.4s, climbers defenseless), gate forcing, artillery breach.',
   aiNotes:'Attackers ladder two sectors and push the gate; defenders man walls and counterattack breaches.',
   features:[
-    {kind:'wall',x:-62,z:-70,w:104,d:5,label:'Curtain wall'},{kind:'wall',x:62,z:-70,w:104,d:5,label:'Curtain wall'},
+    {kind:'wall',x:-62,z:-70,w:110,d:5,label:'Curtain wall'},{kind:'wall',x:62,z:-70,w:110,d:5,label:'Curtain wall'},
     {kind:'wall',x:-114,z:-98,w:5,d:62},{kind:'wall',x:114,z:-98,w:5,d:62},
     {kind:'wall',x:0,z:-128,w:232,d:5},
     {kind:'gate',x:0,z:-70,w:16,d:6,label:'Gatehouse'},

@@ -567,8 +567,11 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
   signature: 'Mud and frontage: armour weight against rain-soaked plough, a corridor too narrow for French numbers, stakes before the archers.',
   aiNotes: 'French AI crowds the vanguard with lords, charges cavalry at the archers early, feeds the second line into the press; English advance, stake, shoot horses, convert archers to melee.',
   features: [
-    { kind: 'woods', x: -148, z: 0, w: 110, d: 260, label: 'Woods of Tramecourt' },
-    { kind: 'woods', x: 150, z: 0, w: 106, d: 260, label: 'Woods of Azincourt' },
+    // funnel: woods converge toward the English (south), Azincourt west,
+    // Tramecourt east; Maisoncelle behind the English line
+    { kind: 'woods', x: -142, z: -10, w: 104, d: 270, rot: 0.1, label: 'Woods of Azincourt' },
+    { kind: 'woods', x: 144, z: -10, w: 100, d: 270, rot: -0.1, label: 'Woods of Tramecourt' },
+    { kind: 'building', x: -70, z: 146, w: 26, d: 16, label: 'Maisoncelle' },
     { kind: 'stakes', x: -64, z: 52, w: 64, d: 4, label: 'Archers\u2019 stakes' },
     { kind: 'stakes', x: 64, z: 52, w: 64, d: 4, label: 'Archers\u2019 stakes' },
     { kind: 'supply', x: 0, z: 138, w: 22, d: 13, tag: 'supply', label: 'English baggage' },
@@ -590,7 +593,7 @@ export const MEDIEVAL_SCENARIOS: ScenarioDef[] = [
     // French: mounted wings, two dismounted lines, missile troops behind.
     { def: 'frenchKnight1346', side: 'b', x: -72, z: -44, facing: S, plan: 'flank', name: 'Mounted Wing' },
     { def: 'frenchKnight1346', side: 'b', x: 72, z: -44, facing: S, plan: 'flank', name: 'Mounted Wing' },
-    ...line('frenchManAtArms1415', 'b', [-52, -18, 18, 52], -58, S, 'advance'),
+    ...line('frenchManAtArms1415', 'b', [-68, -24, 24, 68], -58, S, 'advance'),
     ...line('frenchManAtArms1415', 'b', [-34, 34], -88, S, 'reserve'),
     ...line('crossbowman', 'b', [-62, 62], -104, S, 'screen'),
     ...line('frenchInfantry', 'b', [-28, 28], -112, S, 'reserve'),

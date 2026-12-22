@@ -10,7 +10,7 @@ INCLUDE = ["README.md","index.html","package.json","package-lock.json","tsconfig
            "vite.config.ts",".gitignore",".github/workflows/pages.yml"]
 for d in ["src","docs","scripts","tests"]:
     for f in sorted((ROOT/d).rglob("*")):
-        if f.is_file() and "qa/screenshots" not in str(f.relative_to(ROOT)):
+        if f.is_file() and "qa/screenshots" not in str(f.relative_to(ROOT)) and "qa/videos" not in str(f.relative_to(ROOT)) and f.suffix not in (".log",".webm"):
             INCLUDE.append(str(f.relative_to(ROOT)))
 print(f"{len(INCLUDE)} files")
 def api(method, path, body=None, fatal=True):

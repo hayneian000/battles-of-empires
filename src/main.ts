@@ -45,6 +45,9 @@ function doctrineText(side: Side): string {
   return fac ? fac.traits.map((t:any) => `${t.label}: ${t.detail}`).join(' ') : '';
 }
 import { BattleAudio } from './audio';
+import { drawFlag, flagKeyFor, FLAG_INFO, type FlagKey } from './flags';
+import { buildWallSegments, segmentAt, wallRoute, type WallSegment, type StairNode } from './walls';
+import { classifyRelease, panDelta, worldPerPixel, twistDelta, pinchRatio, wheelZoomFactor, type PointerTrack } from './gestures';
 
 // ============================================================ types / state
 type Phase = 'menu' | 'briefing' | 'battle' | 'results';
@@ -65,12 +68,13 @@ interface Unit {
   plan: string; hidden: boolean; revealed: boolean; tag: string;
   recentCas: number; casAcc: number; aiTimer: number; chargeCd: number; lastFiredAt: number;
   speedNow: number; kills: number; casualties: number; artilleryMode: 'round' | 'canister';
-  guns: Gun[]; banner: THREE.Group | null; ring: THREE.Mesh | null; moraleTimer: number;
+  guns: Gun[]; banner: THREE.Group | null; ring: THREE.Mesh | null; baseRing: THREE.Mesh | null; moraleTimer: number;
   awake: boolean; waypoint: { x: number; z: number } | null; committed: boolean;
   slotsCache: {x:number;z:number}[] | null; slotsKey: string;
   formationReadyAt: number; shattered: boolean; stillSince: number; routSince: number;
   fireQueue: number; volleyAt: number; generalDead: boolean; engaged: boolean;
   onWall: boolean; ladderT: number; ladderX: number; ladderZ: number; climbed: number;
+  wallSeg: string | null; wallPath: {x:number;z:number;onWall:boolean}[]; wallBlend: number;
   fireDrill: 'volley'|'platoon'; autoRetreat: boolean; feignUntil: number; feignFromX: number; feignFromZ: number;
   dismounted: boolean; bannerFallen: boolean; orderDelayUntil: number;
 }
@@ -112,6 +116,7 @@ let groups: Record<string, Unit[]> = {};
 let alarm = 0, objectivePhase = 0, captureTimer = 0, holdTimer = 0, raidScore = 0;
 let suppliesBurned = 0, sultanTentStruck = false, decoyActiveUntil = 0, ambushSprung = false;
 let gatehouseCaptured = false, gatehouseTimer = 0, oilCd = 0, oilWarned = false;
+let wallSegments: WallSegment[] = []; let wallStairs: StairNode[] = [];
 let initialMen: Record<Side, number> = { a: 0, b: 0 };
 let stats = { shotsFired: 0, cannonFired: 0, charges: 0 };
 let trees: { x:number; z:number; s:number; rot:number; fallT:number; fallDir:number }[] = [];
@@ -148,6 +153,11 @@ let rapierPromise: Promise<void> | null = null;
 
 const cam = { x: 0, z: 60, yaw: 0, dist: 190, pitch: 0.8 };
 function applyCamera() {
+  // bound the camera so the map-edge void is never in frame (Ian approved)
+  cam.x = clamp(cam.x, -205, 205);
+  cam.z = clamp(cam.z, -148, 148);
+  cam.dist = clamp(cam.dist, 20, 300);
+  cam.pitch = clamp(cam.pitch, 0.32, 1.25);
   const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
   const tx = cam.x, tz = cam.z, ty = groundH(cam.x, cam.z);
   camera.position.set(tx - Math.sin(cam.yaw) * cp * cam.dist, ty + sp * cam.dist, tz + Math.cos(cam.yaw) * cp * cam.dist);
@@ -162,6 +172,7 @@ function resize() {
   camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', () => { resize(); applyCamera(); updateRotateHint(); });
+window.visualViewport?.addEventListener('resize', () => { resize(); applyCamera(); });
 window.addEventListener('orientationchange', () => {
   // battle state and camera are untouched; just refit the canvas
   setTimeout(() => { resize(); applyCamera(); updateRotateHint(); }, 60);
@@ -172,6 +183,7 @@ function updateRotateHint() {
   const show = phase === 'battle' && !rotateDismissed && isCoarse() &&
     window.innerHeight > window.innerWidth;
   el.classList.toggle('hidden', !show);
+  if (show) window.setTimeout(() => { rotateDismissed = true; el.classList.add('hidden'); }, 7000);
 }
 async function tryLandscapeLock() {
   // Android Chrome: fullscreen + orientation lock after a user tap.
@@ -187,9 +199,38 @@ async function tryLandscapeLock() {
 
 // ============================================================ terrain
 function smoothstep(a: number, b: number, x: number) { const t = clamp((x-a)/(b-a), 0, 1); return t*t*(3-2*t); }
+// Per-battle height profiles (geography audit Dec 21 2026): generic
+// procedural hills handed real slope advantages to whoever spawned under
+// them and inverted Plevna/Agincourt/Hastings. Profile = gentle slope +
+// named gaussians in final (post-flip) coordinates; micro-noise only.
+const HEIGHT_PROFILES: Record<string, { slopeZ: number; hills: [number,number,number,number][] }> = {
+  sarmizegetusa: { slopeZ: -0.01, hills: [[-140,-60,6,90],[140,-60,6,90]] },
+  posada: { slopeZ: 0.01, hills: [] },
+  rovine: { slopeZ: 0, hills: [[-150,0,2,80],[150,0,2,80]] },
+  targoviste: { slopeZ: 0.004, hills: [[-160,-120,3,90]] },
+  vaslui: { slopeZ: -0.028, hills: [[-120,-40,4,80],[120,-40,4,80]] },
+  calugareni: { slopeZ: -0.014, hills: [[-140,-60,3,90],[140,-60,3,90]] },
+  plevna: { slopeZ: 0.014, hills: [[0,86,5,58],[-90,70,2.5,60],[90,70,2.5,60]] },
+  siege: { slopeZ: -0.008, hills: [[-160,40,3,90],[160,40,3,90]] },
+  hastings: { slopeZ: -0.042, hills: [[40,-72,2.6,95],[-90,-72,0.8,80],[0,120,2,90]] },
+  bannockburn: { slopeZ: -0.024, hills: [[-80,-80,2.5,90],[120,90,-1.5,90]] },
+  crecy: { slopeZ: -0.03, hills: [[0,-58,2.4,95],[-150,60,2,80]] },
+  grunwald: { slopeZ: 0.004, hills: [[-160,-40,1.2,90],[160,40,1.2,90]] },
+  agincourt: { slopeZ: 0.018, hills: [[0,72,1.8,85],[0,-82,1.1,85],[0,0,-1.1,62]] },
+  test: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
+  custom: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
+};
 function groundH(x: number, z: number): number {
   const k = scenario.terrainKind;
-  let h = terrainHeight(x, z, scenario.terrain);
+  const prof = HEIGHT_PROFILES[scenario.id];
+  let h: number;
+  if (prof) {
+    h = prof.slopeZ * z + 0.35 * Math.sin(x * 0.045 - z * 0.03);
+    for (const [hx, hz, hh, hr] of prof.hills) {
+      const dx = x - hx, dz = z - hz;
+      h += hh * Math.exp(-(dx*dx + dz*dz) / (2 * hr * hr));
+    }
+  } else h = terrainHeight(x, z, scenario.terrain);
   if (k === 'pass') {
     const side = Math.max(0, Math.abs(x) - 38);
     h = h * 0.25 + Math.pow(side / 52, 2) * 42 + Math.sin(z * 0.05 + Math.abs(x) * 0.04) * Math.min(6, side * 0.08);
@@ -203,10 +244,9 @@ function groundH(x: number, z: number): number {
       const d = Math.hypot(x - zn.x, z - zn.z);
       if (d < zn.r) h = lerp(h, -0.7, (1 - d / zn.r) * 0.75);
     }
-  } else if (k === 'redoubt') {
-    const d = Math.hypot(x - 0, z + 86);
+  } else if (k === 'redoubt' && !prof) {
+    const d = Math.hypot(x - 0, z - 86);
     h += 4.2 * Math.exp(-(d*d) / (2 * 46 * 46));
-    h += smoothstep(30, -70, z) * 2.4;
   } else if (k === 'camp') {
     h *= 0.55;
   }
@@ -401,14 +441,21 @@ function buildTerrain(group: THREE.Group) {
     w.position.set((r.x1+r.x2)/2, -0.55, (r.z1+r.z2)/2);
     group.add(w);
   }
-  // distant hills + clouds
+  // terrain apron to the horizon: no sky void past the map edge
+  const apron = new THREE.Mesh(new THREE.CircleGeometry(1500, 40),
+    new THREE.MeshStandardMaterial({ color: scenario.weather==='night' ? 0x232d26 : 0x77875f, roughness: 1 }));
+  apron.rotation.x = -Math.PI/2; apron.position.y = -0.55;
+  group.add(apron);
+  // backdrop per battle: mountains only where they belong
+  const mountainous = ['posada','sarmizegetusa','vaslui'].includes(scenario.id);
   const hillMat = new THREE.MeshStandardMaterial({ color: scenario.weather==='night' ? 0x1c2632 : 0x6b7f5e, roughness: 1, flatShading: true });
   const hr = mulberry32(4242);
   for (let i = 0; i < 26; i++) {
     const a = (i/26) * Math.PI*2 + hr()*0.2;
-    const d = 430 + hr()*160, hgt = 46 + hr()*95;
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(120+hr()*130, hgt, 7), hillMat);
-    hill.position.set(Math.cos(a)*d, hgt/2 - 8, Math.sin(a)*d);
+    const d = 520 + hr()*220;
+    const hgt = mountainous ? 60 + hr()*110 : 14 + hr()*22; // low treeline hills elsewhere
+    const hill = new THREE.Mesh(new THREE.ConeGeometry(150+hr()*160, hgt, 7), hillMat);
+    hill.position.set(Math.cos(a)*d, hgt/2 - 6, Math.sin(a)*d);
     group.add(hill);
   }
   if (scenario.weather !== 'night') {
@@ -617,6 +664,8 @@ let rangeLabel: THREE.Sprite | null = null;
 let rangeLabelText = '';
 let showRangeRings = true;
 let advisorOn = true;
+let flagMode: 'obvious'|'subtle'|'off' = 'obvious';
+const orderLog: {kind:string; unit:string; t:number}[] = [];
 const extraRings: THREE.Line[] = [];
 let objectiveMarker: THREE.Mesh | null = null;
 
@@ -752,13 +801,59 @@ function buildGun(defKey: string): Gun {
   return { x: 0, z: 0, group: g, recoil: 0, barrel: null };
 }
 
+const flagTexCache = new Map<FlagKey, THREE.CanvasTexture>();
+function flagTexture(key: FlagKey): THREE.CanvasTexture {
+  let tex = flagTexCache.get(key);
+  if (!tex) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 176;
+    drawFlag(c.getContext('2d')!, key, 256, 176);
+    tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    flagTexCache.set(key, tex);
+  }
+  return tex;
+}
+function sideFlagKey(side: Side): FlagKey {
+  return flagKeyFor(scenario.id, side, side === 'a' ? scenario.factionA : scenario.factionB);
+}
 function buildBanner(unit: Unit): THREE.Group {
   const glyph0 = unit.side === 'a' ? scenario.bannerA : scenario.bannerB;
   const bg0 = unit.side === 'a' ? scenario.colorA : scenario.colorB;
   const glyphMap: Record<string, any> = { eagle:'eagle', aurochs:'aurochs', crescent:'crescent',
     cross:'cross', dragon:'draco', sun:'cross', lion:'cross' };
   const g = artBanner(glyphMap[glyph0] || 'cross', bg0);
-  g.scale.setScalar(1.25);
+  const own = unit.side === playerSide && !aiVsAi;
+  const cloth = g.getObjectByName('cloth') as THREE.Mesh | undefined;
+  if (cloth) {
+    const mat = cloth.material as THREE.MeshStandardMaterial;
+    mat.map = flagTexture(sideFlagKey(unit.side));
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
+    if (own) {
+      // white outline backing + slight emissive so own flags read at battle
+      // zoom, in fog and at night; enemy cloth is dimmed instead
+      mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = mat.map; mat.emissiveIntensity = .32;
+      const outline = new THREE.Mesh(new THREE.PlaneGeometry(1.46, 1.04),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+      outline.name = 'flagOutline';
+      outline.position.copy(cloth.position); outline.position.z -= .03;
+      g.add(outline);
+      // bright pennant above the cloth: own-unit beacon
+      const shape = new THREE.Shape([new THREE.Vector2(0,0), new THREE.Vector2(.85,.17),
+        new THREE.Vector2(0,.34)]);
+      const pennant = new THREE.Mesh(new THREE.ShapeGeometry(shape),
+        new THREE.MeshBasicMaterial({ color: bg0, side: THREE.DoubleSide }));
+      pennant.name = 'pennant';
+      pennant.position.set(.05, 3.42, 0);
+      const pEdge = new THREE.Mesh(new THREE.ShapeGeometry(shape),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+      pEdge.scale.set(1.18, 1.35, 1); pEdge.position.set(.03, 3.38, -.02);
+      g.add(pEdge); g.add(pennant);
+    } else {
+      mat.color.setScalar(.78); // enemy flags dimmer, no outline/pennant
+    }
+  }
+  g.scale.setScalar(own ? 1.55 : 1.2);
   return g;
 }
 
@@ -918,15 +1013,16 @@ function createUnits() {
                                spawn.side !== playerSide && !aiVsAi && difficulty==='easy' ? .9 : 1),
       fatigue: 0, state: 'steady', reload: 2 + rng()*4,
       ammo: def.missile ? Math.round(WEAPONS[def.missile].ammo * (traitMods(spawn.side).ammoMult || 1)) : def.artillery ? 40 : 0,
-      fireAtWill: true, run: false, meleeMode: false, order: 'idle', target: null,
+      fireAtWill: true, run: false, meleeMode: spawn.def.startsWith('dragoon'), order: 'idle', target: null,
       plan: spawn.plan || 'advance', hidden: !!spawn.hidden, revealed: !spawn.hidden,
       tag: spawn.tag || '', recentCas: 0, casAcc: 0, aiTimer: rng()*1.2, chargeCd: 0,
       lastFiredAt: -99, speedNow: 0, kills: 0, casualties: 0, artilleryMode: 'round',
-      guns: [], banner: null, ring: null, moraleTimer: rng()*.5,
+      guns: [], banner: null, ring: null, baseRing: null, moraleTimer: rng()*.5,
       slotsCache: null, slotsKey: '', formationReadyAt: 0, shattered: false, stillSince: 0, routSince: 0,
       awake: !(scenario.id === 'targoviste' && spawn.side === 'b' && spawn.plan !== 'screen'),
       waypoint: null, committed: false, fireQueue: 0, volleyAt: -99, generalDead: false, engaged: false,
       onWall: !!spawn.onWall, ladderT: 0, ladderX: 0, ladderZ: 0, climbed: 0,
+      wallSeg: null, wallPath: [], wallBlend: spawn.onWall ? 1 : 0,
       fireDrill: 'volley', autoRetreat: true, feignUntil: 0, feignFromX: 0, feignFromZ: 0,
       dismounted: false, bannerFallen: false, orderDelayUntil: 0,
     };
@@ -974,7 +1070,8 @@ function kitFor(u: Unit): Kit {
 }
 function poseFor(u: Unit): Pose {
   if (u.state === 'routing') return u.def.mounted ? 'charge' : 'rout';
-  if (u.engaged) return u.def.mounted ? 'charge' : 'melee';
+  if (u.engaged) return u.def.mounted ? 'charge'
+    : (u.def.weapon === 'sword' && u.def.shieldType !== 'none') ? 'thrust' : 'melee';
   if (u.speedNow > .4) return u.def.mounted ? (u.speedNow > 3.4 ? 'charge' : 'march') : 'march';
   if (u.def.missile && battleTime - u.volleyAt < .45) return 'fire';
   if (u.def.missile && u.reload < 1.2 && u.fireAtWill && u.ammo > 0) return 'aim';
@@ -1018,6 +1115,12 @@ function attachUnitVisuals(group: THREE.Group) {
       new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false }));
     ring.rotation.x = -Math.PI/2; ring.visible = false;
     u.ring = ring; group.add(ring);
+    // own-unit base marker: subtle faction ring under every player unit
+    const base = new THREE.Mesh(new THREE.RingGeometry(.94, 1, 48),
+      new THREE.MeshBasicMaterial({ color: u.side === playerSide ? 0xff6a4a : 0x4a79c4,
+        transparent: true, opacity: .4, side: THREE.DoubleSide, depthWrite: false }));
+    base.rotation.x = -Math.PI/2; base.visible = false;
+    u.baseRing = base; group.add(base);
     // instance colors
     for (const m of u.men) {
       const i = m.renderIdx, v = .9 + rng()*.2;
@@ -1069,7 +1172,7 @@ function orderMove(u: Unit, x: number, z: number, facing: number | null = null, 
   if (u.state === 'destroyed' || u.state === 'escaped') return false;
   if (!u.awake) { if (!quiet && isPlayer(u)) toast(`${u.name} is asleep. The alarm must rise before they can act.`, 'bad'); return false; }
   u.destX = clamp(x, -225, 225); u.destZ = clamp(z, -165, 165);
-  u.hasDest = true; u.order = 'move'; u.target = null; u.meleeMode = false;
+  u.hasDest = true; u.order = 'move'; u.target = null; // meleeMode stance persists
   u.destFacing = facing; if (width > 0) u.width = width;
   u.revealed = true;
   return true;
@@ -1077,7 +1180,7 @@ function orderMove(u: Unit, x: number, z: number, facing: number | null = null, 
 function orderAttack(u: Unit, target: Unit, melee = false, quiet = false): boolean {
   if (u.state === 'routing') { if (!quiet && isPlayer(u)) toast(`${u.name} is routing and will not obey orders.`, 'bad'); return false; }
   if (!u.awake) { if (!quiet && isPlayer(u)) toast(`${u.name} is asleep and cannot attack yet.`, 'bad'); return false; }
-  u.target = target; u.order = melee ? 'melee' : 'attack'; u.meleeMode = melee; u.hasDest = false;
+  u.target = target; u.order = melee ? 'melee' : 'attack'; u.hasDest = false;
   u.revealed = true;
   if (!quiet && isPlayer(u)) {
     const friendNear = units.find(f => f.side === u.side && f !== u && f.state !== 'destroyed' &&
@@ -1090,7 +1193,7 @@ function orderAttack(u: Unit, target: Unit, melee = false, quiet = false): boole
   }
   return true;
 }
-function haltUnit(u: Unit) { u.hasDest = false; u.order = 'idle'; u.target = null; u.meleeMode = false; }
+function haltUnit(u: Unit) { u.hasDest = false; u.order = 'idle'; u.target = null; }
 
 // ============================================================ combat helpers
 function killSoldier(m: Soldier, shooter: Unit | null, fling = 0) {
@@ -1733,13 +1836,37 @@ function updateUnitMovement(u: Unit, dt: number) {
     });
     u.climbed = shouldBeUp;
     if (shouldBeUp >= Math.max(8, menAlive.length * .62)) {
-      u.onWall = true; u.ladderT = 0; u.x = u.ladderX; u.z = u.ladderZ;
+      u.onWall = true; u.wallBlend = 1; u.ladderT = 0; u.x = u.ladderX; u.z = u.ladderZ;
+      if (!u.wallSeg) u.wallSeg = segmentAt(wallSegments, u.x, u.z, 30)?.id ?? null;
       u.hasDest = false; u.order = 'idle';
       toast(`${u.name} is on the wall walk!`, u.side===playerSide && !aiVsAi ? 'good' : 'bad');
     }
     return;
   }
-  // on-wall units move along the walk only (x), stay at wall z
+  // wall-walk path: stairs up, along segments, stairs down
+  u.wallBlend = clamp(u.wallBlend + ((u.onWall ? 1 : 0) - u.wallBlend) * Math.min(1, dt*1.6), 0, 1);
+  if (u.wallPath.length && u.state !== 'routing') {
+    const wp = u.wallPath[0];
+    const d = Math.hypot(wp.x-u.x, wp.z-u.z);
+    if (d < 2.4) {
+      u.wallPath.shift();
+      u.onWall = wp.onWall;
+      if (!u.wallPath.length) {
+        u.order = 'idle';
+        if (u.onWall && u.destFacing !== null) u.facing = u.destFacing;
+      }
+    } else {
+      const wantFacing = Math.atan2(wp.x-u.x, -(wp.z-u.z));
+      u.facing += clamp(angDiff(wantFacing, u.facing), -dt*1.6, dt*1.6);
+      const speed = u.def.speed * (u.run ? 1.5 : 1) * (wp.onWall ? .92 : 1);
+      u.x += (wp.x-u.x)/d * Math.min(d, speed*dt);
+      u.z += (wp.z-u.z)/d * Math.min(d, speed*dt);
+      u.speedNow = lerp(u.speedNow, speed, .2);
+      u.onWall = wp.onWall || u.wallBlend > .5;
+    }
+    return;
+  }
+  // on-wall units ordered along the walk stay at wall z
   if (u.onWall && u.hasDest) { u.destZ = u.z; }
   let tx = u.x, tz = u.z, wantMove = false, wantRun = u.run;
   if (u.state === 'routing') {
@@ -1753,11 +1880,14 @@ function updateUnitMovement(u: Unit, dt: number) {
     if (!t || t.state === 'destroyed' || t.state === 'escaped') { haltUnit(u); }
     else {
       const d = Math.hypot(t.x-u.x, t.z-u.z);
-      let stopAt = 11;
+      // melee stop distance is centre-to-centre; front ranks sit near the
+      // centre, so 11m left an 11m no-contact gap (Ian Hastings stall)
+      let stopAt = 4.5;
       if (u.order === 'attack' && u.def.missile) stopAt = WEAPONS[u.def.missile].range * .8;
       else if (u.order === 'attack' && u.def.artillery) stopAt = ARTILLERY[u.def.artillery].range * .75;
-      else if (u.def.mounted) stopAt = 7;
-      if (d > stopAt) { tx = t.x; tz = t.z; wantMove = true; if (u.def.mounted && d < 85) wantRun = true; }
+      else if (u.def.mounted) stopAt = 5;
+      if (d > stopAt) { tx = t.x; tz = t.z; wantMove = true;
+        if (u.order === 'melee' && (u.def.mounted ? d < 85 : d < 34)) wantRun = true; }
       else {
         const wantFacing = Math.atan2(t.x-u.x, -(t.z-u.z));
         u.facing += clamp(angDiff(wantFacing, u.facing), -dt*1.4, dt*1.4);
@@ -1842,7 +1972,7 @@ function updateUnitMovement(u: Unit, dt: number) {
     const maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt;
     if (d > .03) { const st = Math.min(d, maxStep); m.x += dx/d*st; m.z += dz/d*st; }
     if (nearBlocking || nearTrees) resolveFeatureCollision(m, u.def.mounted ? .75 : .5, nearBlocking, nearTrees);
-    m.y = groundH(m.x, m.z) + (u.onWall ? WALL_H : 0);
+    m.y = groundH(m.x, m.z) + WALL_H * u.wallBlend;
   });
   // guns follow battery slots
   if (u.def.artillery) {
@@ -1858,7 +1988,7 @@ function updateUnitMovement(u: Unit, dt: number) {
       gun.recoil = Math.max(0, gun.recoil - dt*1.5);
       const back = gun.recoil * 1.15;
       gun.group.position.set(gun.x - Math.sin(u.facing)*back, groundH(gun.x,gun.z), gun.z + Math.cos(u.facing)*back);
-      gun.group.rotation.y = -u.facing + Math.PI;
+      gun.group.rotation.y = -u.facing;
       gun.group.visible = aliveMen(u) > 2 && unitVisible(u);
     });
   }
@@ -1866,16 +1996,49 @@ function updateUnitMovement(u: Unit, dt: number) {
     const back = slotWorld(u, { x: 0, z: u.def.mounted ? 2 : 3.2 });
     u.banner.position.set(back.x, groundH(back.x,back.z) + (u.def.mounted?1.2:0), back.z);
     u.banner.rotation.y = -u.facing + Math.sin(battleTime*2.2+u.id)*.12;
-    u.banner.visible = aliveMen(u) > 0 && unitVisible(u);
-    const flag = u.banner.getObjectByName('flag');
-    if (flag) {
-      flag.rotation.y = Math.sin(battleTime*3.1+u.id*2)*.28;
-      const flash = u.state==='wavering' ? 1 + Math.sin(battleTime*9)*.22 : 1;
-      flag.scale.set(flash, flash, 1);
+    const own = u.side === playerSide && !aiVsAi;
+    u.banner.visible = flagMode !== 'off' && aliveMen(u) > 0 && unitVisible(u);
+    // flags grow as the camera pulls back so they stay readable at battle
+    // zoom, and shrink zoomed in so they do not swamp the men
+    const zoomScale = clamp(cam.dist / 150, .72, 1.85);
+    const baseScale = (own ? 1.55 : 1.2) * (flagMode === 'subtle' ? .68 : 1);
+    u.banner.scale.setScalar(baseScale * zoomScale);
+    const cloth = u.banner.getObjectByName('cloth') as THREE.Mesh | undefined;
+    if (cloth) {
+      cloth.rotation.y = Math.sin(battleTime*3.1+u.id*2)*.28;
+      // morale on the flag: wavering pulses, routing droops and flashes red
+      const flash = u.state==='wavering' ? 1 + Math.sin(battleTime*5)*.12 : 1;
+      cloth.scale.set(flash, flash, 1);
+      cloth.rotation.z = u.state==='routing' ? -.5 : 0;
+      const mat = cloth.material as THREE.MeshStandardMaterial;
+      if (u.state==='routing' && u.shattered) {
+        // shattered: stays white and dim, no flash - they are done
+        mat.emissive.set(0xffffff); mat.emissiveIntensity = .45;
+      } else if (u.state==='routing') {
+        // Total War routing tell: flag flashes white at ~2Hz, both sides
+        const on = Math.floor(battleTime*2 + u.id*.37) % 2 === 0;
+        mat.emissiveMap = null; // white flash overlays the faction flag
+        mat.emissive.set(0xffffff); mat.emissiveIntensity = on ? 1.15 : 0;
+      } else if (u.state==='wavering') {
+        // wavering: slower amber pulse, distinct from routing white
+        mat.emissive.set(0xffb03a);
+        mat.emissiveIntensity = .3 + (Math.sin(battleTime*5)*.5+.5)*.45;
+      }
+      else if (own) { mat.emissiveMap = mat.map; mat.emissive.set(0xffffff);
+        mat.emissiveIntensity = .32; }
+      else { mat.emissiveMap = null; mat.emissiveIntensity = 0; }
     }
+    const outline = u.banner.getObjectByName('flagOutline');
+    if (outline) outline.visible = flagMode === 'obvious';
+    const pennant = u.banner.getObjectByName('pennant') as THREE.Mesh | undefined;
+    if (pennant) (pennant.material as THREE.MeshBasicMaterial).color.set(
+      u.state==='routing' ? (u.shattered || Math.floor(battleTime*2 + u.id*.37) % 2 === 0
+        ? 0xffffff : (u.side==='a' ? scenario.colorA : scenario.colorB))
+      : u.meleeMode && u.def.missile ? 0xe4572e : (u.side==='a' ? scenario.colorA : scenario.colorB));
   }
 }
 function updateFire(u: Unit, dt: number) {
+  if (u.order === 'melee') { u.reload -= dt; return; } // melee mode: close, don't stop to fire
   u.reload -= dt;
   u.chargeCd -= dt;
   if (u.state === 'routing' || u.state === 'destroyed' || !u.awake) return;
@@ -1930,12 +2093,15 @@ function updateMeleeAndCharges(dt: number) {
     const d = Math.hypot(a.x-b.x, a.z-b.z);
     if (d > 30) continue;
     // soldier contact sample
-    let contact = d < 9;
+    // contact by footprint edge distance, not just sampled men: wide lines
+    // fighting at their ends and surrounded units must engage
+    const edge = d - (Math.min(unitWidth(a), 26) + Math.min(unitWidth(b), 26)) * .28;
+    let contact = d < 13 || edge < 5;
     if (!contact) {
       const aMen = a.men.filter(m => m.alive), bMen = b.men.filter(m => m.alive);
       outer: for (let mi = 0; mi < aMen.length; mi += 2) { const m = aMen[mi];
         for (let ni = 0; ni < bMen.length; ni += 2) { const n = bMen[ni];
-          if (Math.abs(m.x-n.x) < 2.6 && Math.abs(m.z-n.z) < 2.6) { contact = true; break outer; } } }
+          if (Math.abs(m.x-n.x) < 3.4 && Math.abs(m.z-n.z) < 3.4) { contact = true; break outer; } } }
     }
     if (!contact) continue;
     a.engaged = b.engaged = true;
@@ -2091,6 +2257,12 @@ function updateAI(u: Unit, dt: number) {
       return;
     }
     case 'hold': case 'defend': {
+      // defender reserve mans the wall segment nearest a climber (graph AI)
+      const climber2 = units.find(e => e.side !== u.side && e.ladderT > 0 && e.state !== 'destroyed');
+      if (climber2 && !u.onWall && !u.def.mounted && !u.def.artillery && wallSegments.length) {
+        const seg2 = segmentAt(wallSegments, climber2.ladderX, climber2.ladderZ, 40);
+        if (seg2 && !wallOccupant(seg2.id, u)) { orderToWall(u, seg2, true); return; }
+      }
       if (dEnemy < 46 && !u.def.missile) orderAttack(u, enemy, true, true);
       else if (u.def.missile && dEnemy < WEAPONS[u.def.missile].range) { u.target = enemy; u.order='attack'; }
       return;
@@ -2597,7 +2769,11 @@ function renderMen() {
     const um = unitMeshes.get(u.id);
     if (um) {
       const pose = poseFor(u);
-      if (pose !== um.pose) { um.pose = pose; um.im.geometry = soldierGeometry(um.kit, pose); }
+      const loco = pose === 'march' || pose === 'rout' || pose === 'charge' || pose === 'melee' || pose === 'thrust';
+      const phaseBucket = loco ? Math.floor(battleTime * 7.5 / (Math.PI*2) * 4) % 4 : 0;
+      const poseKey = pose + ':' + phaseBucket;
+      if (poseKey !== um.pose) { um.pose = poseKey;
+        um.im.geometry = soldierGeometry(um.kit, pose, phaseBucket / 4); }
       um.im.visible = visible;
       if (visible) {
         const moving2 = u.speedNow > .25;
@@ -2606,7 +2782,7 @@ function renderMen() {
           const bob = m.alive && moving2 ? Math.abs(Math.sin(battleTime*(u.state==='routing'?11:7.5)+m.phase))*.09 : 0;
           dummy.position.set(m.x, m.y + bob + (m.alive ? 0 : .12), m.z);
           dummy.rotation.set(-fall*Math.PI/2*.94 + (m.alive&&moving2?Math.sin(battleTime*7.5+m.phase)*.045:0),
-            -u.facing + Math.PI, 0, 'YXZ');
+            -u.facing, 0, 'YXZ');
           dummy.scale.setScalar(u.def.general ? 1.38 : 1.3);
           dummy.updateMatrix();
           um.im.setMatrixAt(i, dummy.matrix);
@@ -2626,7 +2802,7 @@ function renderMen() {
       const bob = m.alive && moving ? Math.abs(Math.sin(battleTime*(routing?11:7.5)+m.phase))*.09 : 0;
       const swing = m.alive && moving ? Math.sin(battleTime*(routing?11:7.5)+m.phase)*.62 : 0;
       dummy.position.set(m.x, m.y + bob, m.z);
-      dummy.rotation.set(-fall*Math.PI/2*.94, -u.facing + Math.PI, 0, 'YXZ');
+      dummy.rotation.set(-fall*Math.PI/2*.94, -u.facing, 0, 'YXZ');
       dummy.scale.setScalar(1.16);
       dummy.updateMatrix();
       baseMat.copy(dummy.matrix);
@@ -2681,7 +2857,18 @@ function renderMen() {
         if (u.def.mounted && dead) { /* rider falls, horse gone (fled) - acceptable abstraction */ }
       }
     }
-    // selection ring
+    // own-unit base ring (subtle) + selection ring (bright)
+    if (u.baseRing) {
+      const own = u.side === playerSide && !aiVsAi;
+      u.baseRing.visible = own && flagMode === 'obvious' && aliveMen(u) > 0 && unitVisible(u);
+      if (u.baseRing.visible) {
+        const r = Math.max(4.5, unitWidth(u)*.44);
+        u.baseRing.scale.set(r, r, 1);
+        u.baseRing.position.set(u.x, groundH(u.x,u.z)+.28, u.z);
+        (u.baseRing.material as THREE.MeshBasicMaterial).opacity =
+          u.state==='routing' ? .25 + Math.abs(Math.sin(battleTime*6))*.4 : .38;
+      }
+    }
     if (u.ring) {
       const sel = selected.includes(u);
       u.ring.visible = sel && aliveMen(u) > 0;
@@ -2886,8 +3073,12 @@ function startBattle(sc: ScenarioDef, side: Side, ai = false) {
   buildTerrain(worldGroup);
   smokeBank = new SmokeBank(2400); worldGroup.add(smokeBank.points);
   features = sc.features.map(f => { const rt = buildFeature(f); worldGroup!.add(rt.group); return rt; });
+  const wallModel = buildWallSegments(sc.features, sc.objective.z ?? -100);
+  wallSegments = wallModel.segments; wallStairs = wallModel.stairs;
+  buildStairGeometry(worldGroup);
   buildTrees(worldGroup);
   createUnits();
+  for (const u of units) if (u.onWall) u.wallSeg = segmentAt(wallSegments, u.x, u.z, 30)?.id ?? null;
   const totalMen = units.reduce((s,u) => s+u.men.length, 0);
   buildSoldierMeshes(worldGroup, totalMen);
   attachUnitVisuals(worldGroup);
@@ -2916,7 +3107,10 @@ function startBattle(sc: ScenarioDef, side: Side, ai = false) {
   $('minimapWrap').classList.remove('hidden');
   $('unitCards').classList.remove('hidden');
   $('objectiveBar').classList.remove('hidden');
-  $('hint').classList.remove('hidden');
+  if (!localStorage.getItem('boe-hint-dismissed')) {
+    $('hint').classList.remove('hidden');
+    window.setTimeout(() => $('hint').classList.add('hidden'), 30000);
+  } else $('hint').classList.add('hidden');
   $('touchControls').classList.remove('hidden');
   $('toasts').innerHTML = '';
   buildUnitCards();
@@ -2943,8 +3137,9 @@ function moraleWord(u: Unit): string {
   return 'Wavering';
 }
 function unitStateWord(u: Unit): string {
-  if (u.run && (u.order==='attack'||u.order==='melee') && u.target && !u.engaged &&
-      Math.hypot(u.target.x-u.x,u.target.z-u.z) < (u.def.mounted?58:30)) return 'Charging';
+  if ((u.order==='attack'||u.order==='melee') && u.target && !u.engaged &&
+      Math.hypot(u.target.x-u.x,u.target.z-u.z) < (u.def.mounted?58:30) &&
+      (u.run || u.order==='melee')) return 'Charging';
   if (u.state==='routing') return u.shattered ? 'Shattered' :
     `Broken - rally in ${Math.max(0, Math.ceil(42-(battleTime-u.routSince)))}s`;
   if (u.engaged) return 'In melee';
@@ -2960,15 +3155,25 @@ function unitStateWord(u: Unit): string {
     if (foe && Math.hypot(foe.x-u.x, foe.z-u.z) > WEAPONS[u.def.missile].range * .82)
       return 'Holding volley';
   }
+  if (u.state==='wavering') return 'Wavering';
+  if (!u.fireAtWill && (u.def.missile || u.def.artillery)) return 'Holding fire';
+  if (u.meleeMode && u.def.missile) return 'Melee mode';
   return 'Ready';
 }
 function buildUnitCards() {
   const wrap = $('unitCards'); wrap.innerHTML = '';
+  let downX = 0, downY = 0, suppressClick = false;
+  wrap.onpointerdown = (ev) => { downX = ev.clientX; downY = ev.clientY; suppressClick = false; };
+  wrap.onpointermove = (ev) => {
+    if (Math.hypot(ev.clientX-downX, ev.clientY-downY) > 10) suppressClick = true;
+  };
+  wrap.onclick = (ev) => { if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); suppressClick = false; } };
   for (const u of units.filter(x => x.side === playerSide)) {
     const b = document.createElement('button');
     b.className = 'unit-card'; b.dataset.unitId = String(u.id);
+    b.style.borderTop = `3px solid ${FLAG_INFO[sideFlagKey(u.side)].primary}`;
     b.setAttribute('data-tip', `${u.name}: ${u.def.note}`);
-    b.innerHTML = `<div class="uc-name">${u.name}</div><div class="uc-sub">${unitValue(u.def)} pts</div><div class="uc-men"></div>
+    b.innerHTML = `<div class="uc-name">${u.name}</div><div class="uc-men"></div>
       <div class="bar hp"><i></i></div><div class="bar mo"><i></i></div><div class="uc-state"></div>`;
     b.addEventListener('click', () => {
       if (selected.length === 1 && selected[0] === u) clearSelection(`${u.name} deselected.`);
@@ -2990,8 +3195,15 @@ function selectUnits(list: Unit[]) {
   updateSelPanel(); updateHUD(true);
   const u = selected[0];
   if (u) {
+    // only scroll the strip if the card is actually off-screen, and never
+    // smooth-scroll under the player's finger
     const card = document.querySelector(`.unit-card[data-unit-id="${u.id}"]`) as HTMLElement | null;
-    card?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    const wrap = $('unitCards');
+    if (card) {
+      const cr = card.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+      if (cr.left < wr.left || cr.right > wr.right)
+        wrap.scrollLeft += (cr.left + cr.width/2) - (wr.left + wr.width/2);
+    }
   }
 }
 function centerOnUnit(u: Unit) { cam.x = u.x; cam.z = u.z; }
@@ -3077,43 +3289,84 @@ function formationTip(u: Unit, f: string): string {
   };
   return tips[f] || f;
 }
+let panelBuilds = 0;
+let panelStructSig = '';
 function updateSelPanel() {
   const panel = $('selPanel');
   const u = selected[0];
-  if (!u || phase !== 'battle') { panel.classList.add('hidden'); selSig = ''; return; }
-  const sig = [selected.map(x=>x.id).join(','), aliveMen(u), Math.round(u.morale/3),
-    Math.round(u.fatigue/5), u.formation, u.run?1:0, u.fireAtWill?1:0, u.meleeMode?1:0,
-    u.artilleryMode, u.ammo, unitStateWord(u), u.engaged?1:0,
-    features.some(f=>f.def.tag==='rocks'&&!f.destroyed)?1:0, selExpanded?1:0].join('|');
-  if (sig === selSig && !panel.classList.contains('hidden')) return;
-  selSig = sig;
-  panel.classList.remove('hidden');
+  if (!u || phase !== 'battle') { panel.classList.add('hidden'); selSig = ''; panelStructSig = ''; return; }
   const alive = aliveMen(u);
   const w = u.def.missile ? WEAPONS[u.def.missile] : null;
   const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
   const extra = selected.length > 1 ? ` +${selected.length-1} more selected` : '';
+  const cavNear = units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
+    Math.hypot(e.x-u.x, e.z-u.z) < 95);
+  const formHint = cavNear && u.def.formations.includes('square') && u.formation !== 'square'
+    ? ' (cavalry near - square?)' : '';
+  // Structure signature: only rebuild the DOM when the set of controls
+  // changes. Stats/labels update in place below, so a finger resting on a
+  // button or the formation dropdown is never orphaned mid-press (the old
+  // code rebuilt innerHTML whenever morale/state changed).
+  const structSig = [selected.map(x=>x.id).join(','), selExpanded?1:0,
+    u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, scenario.id,
+    formHint].join('|');
+  const statsHtml = selExpanded ? `
+      <b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> (${moraleWord(u)})<br>
+      Fatigue <b>${Math.round(u.fatigue)}</b> · Formation <b>${formationLabel(u.formation)}</b> · ${unitStateWord(u)}<br>
+      ${w ? `${w.name}: range ${w.range}m · ammo ${Math.ceil(u.ammo)} volleys · ${u.fireDrill} fire<br>` : ''}
+      ${art ? `${art.name}: range ${art.range}m · ammo ${u.ammo}<br>` : ''}
+      Morale factors: losses ${Math.round((1-alive/u.initial)*100)}% · fatigue ${Math.round(u.fatigue)}${u.engaged?' · in melee':''}${u.state==='routing'?(u.shattered?' · shattered, will not rally':' · broken, may rally if left alone ~45s'):''}<br>
+      <span style="font-style:italic">${u.def.note}</span>`
+    : `<b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> · ${unitStateWord(u)}`;
+  if (structSig === panelStructSig && !panel.classList.contains('hidden')) {
+    const stats = panel.querySelector('#selStats') as HTMLElement | null;
+    if (stats && stats.innerHTML !== statsHtml) stats.innerHTML = statsHtml;
+    const name = panel.querySelector('#selName') as HTMLElement | null;
+    if (name) name.textContent = u.name + extra;
+    const setBtn = (act: string, label: string, on: boolean) => {
+      const b = panel.querySelector(`button[data-act="${act}"]`) as HTMLElement | null;
+      if (b) { if (b.textContent !== label) b.textContent = label; b.classList.toggle('on', on); }
+    };
+    setBtn('run', u.run ? 'Run: ON' : 'Run', u.run);
+    if (w) setBtn('meleemode', u.meleeMode ? '\u2694 Melee' : '\u2694 Fire', u.meleeMode);
+    setBtn('fire', u.fireAtWill ? 'Fire at will: ON' : 'Hold fire', u.fireAtWill);
+    if (w) setBtn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF', u.autoRetreat);
+    if (w) setBtn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire', u.fireDrill==='platoon');
+    if (art) setBtn('ammo', u.artilleryMode==='canister' ? 'Canister' : 'Round shot',
+      u.artilleryMode==='canister');
+    const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
+    if (formSel && document.activeElement !== formSel && formSel.value !== u.formation)
+      formSel.value = u.formation;
+    return;
+  }
+  panelStructSig = structSig;
+  panelBuilds++;
+  panel.classList.remove('hidden');
   let btns = '';
   const btn = (id:string,label:string,tip:string,on=false,dis=false) =>
     `<button class="obtn ${on?'on':''}" data-act="${id}" data-tip="${tip}" ${dis?'disabled':''}>${label}</button>`;
   btns += btn('run', u.run?'Run: ON':'Run', 'Run: 70% faster, tires men, shakes formation (R)', u.run);
   btns += btn('halt', 'Halt', 'Halt and face the nearest enemy');
-  if (w) btns += btn('fire', u.fireAtWill?'Fire at will':'Hold fire',
-    `Toggle fire discipline (H). ${w.name}: range ${w.range}m, reload ${w.reload}s. Holding for point-blank can break a charge`, !u.fireAtWill);
+  if (w && !art) btns += btn('meleemode', u.meleeMode?'\u2694 Melee':'\u2694 Fire',
+    'Melee mode (M): attack order closes to melee and auto-charges instead of stopping to fire. Fire mode: attack advances into range and shoots. Dragoons default to melee', u.meleeMode);
+  if (w || art) btns += btn('fire', u.fireAtWill?'Fire at will: ON':'Hold fire',
+    `Fire at will is ON by default (H toggles hold fire). ${w ? `${w.name}: range ${w.range}m, reload ${w.reload}s. ` : ''}Volleys hold to effective range automatically; holding fire for point-blank can break a charge`, u.fireAtWill);
   if (selExpanded && w) btns += btn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF',
     'Skirmisher auto-retreat: loose missile troops fall back from melee threat. Toggle per unit', u.autoRetreat);
   if (selExpanded && w && w.smoke > 0) btns += btn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire',
     'Fire drill: Volley = 68% of men every ~26s. Platoon = half the shooters every ~9s, steady ripple, less shock', u.fireDrill==='platoon');
   // no Charge button: attack order auto-charges at proper distance
   // formation is a manual dropdown (Ian decision), never auto-changed
-  const cavNear2 = units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
-    Math.hypot(e.x-u.x, e.z-u.z) < 95);
-  const formHint = cavNear2 && u.def.formations.includes('square') && u.formation !== 'square'
-    ? ' (cavalry near - square?)' : '';
   const formSelect = u.def.formations.length > 1
     ? `<label class="form-dd"><span>Formation${formHint}</span><select id="formSelect" aria-label="Formation">` +
       u.def.formations.map(f => {
-        const short: Record<string,string> = { line:'68% fire', column:'+12% march, 40% fire',
+        const short: Record<string,string> = u.def.missile
+          ? { line:'68% fire', column:'+12% march, 40% fire',
           loose:'95% fire, 22% missile cover', square:'anti-cavalry, 34% fire',
+          schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
+          testudo:'78% missile cover, slow', wedge:'charge x1.3' }
+          : { line:'full frontage', column:'+12% march speed',
+          loose:'22% missile cover, melee x0.75', square:'anti-cavalry ring',
           schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
           testudo:'78% missile cover, slow', wedge:'charge x1.3' };
         return `<option value="${f}" ${f===u.formation?'selected':''}>${formationLabel(f)} - ${short[f] || ''}</option>`;
@@ -3129,32 +3382,22 @@ function updateSelPanel() {
     btns += btn('decoy', 'Sound decoy trumpets', 'Trumpets and drums in the fog draw the Ottomans toward your chosen ground');
   if ((scenario.id==='calugareni' || scenario.id==='targoviste') && playerSide==='a')
     btns += btn('withdraw', scenario.id==='calugareni' ? 'Withdraw north' : 'Withdraw south', 'Order selected units to retire in good order toward home');
-  panel.innerHTML = selExpanded ? `
+  panel.innerHTML = `
     <button id="selClose" data-act="deselect" aria-label="Deselect unit" data-tip="Deselect (Esc)">&#10005;</button>
     <div id="selName">${u.name}${extra}</div>
-    <div id="selStats">
-      <b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> (${moraleWord(u)})<br>
-      Fatigue <b>${Math.round(u.fatigue)}</b> · Formation <b>${formationLabel(u.formation)}</b> · ${unitStateWord(u)}<br>
-      ${w ? `${w.name}: range ${w.range}m · ammo ${Math.ceil(u.ammo)} volleys · ${u.fireDrill} fire<br>` : ''}
-      ${art ? `${art.name}: range ${art.range}m · ammo ${u.ammo}<br>` : ''}
-      Morale factors: losses ${Math.round((1-alive/u.initial)*100)}% · fatigue ${Math.round(u.fatigue)}${u.engaged?' · in melee':''}${u.state==='routing'?(u.shattered?' · shattered, will not rally':' · broken, may rally if left alone ~45s'):''}<br>
-      <span style="font-style:italic">${u.def.note}</span>
-    </div>
-    <div>${formSelect}</div><div id="orderBtns">${btns}<button class="obtn" data-act="collapse" data-tip="Compact panel">Less</button></div>`
-  : `
-    <button id="selClose" data-act="deselect" aria-label="Deselect unit" data-tip="Deselect (Esc)">&#10005;</button>
-    <div id="selName">${u.name}${extra}</div>
-    <div id="selStats"><b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> · ${unitStateWord(u)}</div>
-    <div>${formSelect}</div><div id="orderBtns">${btns}<button class="obtn" data-act="expand" data-tip="More orders and details">More</button></div>`;
+    <div id="selStats">${statsHtml}</div>
+    <div>${formSelect}</div><div id="orderBtns">${btns}<button class="obtn" data-act="${selExpanded?'collapse':'expand'}" data-tip="${selExpanded?'Compact panel':'More orders and details'}">${selExpanded?'Less':'More'}</button></div>`;
   panel.querySelectorAll('button[data-act]').forEach(b => {
     b.addEventListener('click', () => handleOrderButton((b as HTMLElement).dataset.act!));
   });
   const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
   if (formSel) formSel.addEventListener('change', () => {
     for (const uu of selected) setFormation(uu, formSel.value as any);
-    selSig = ''; updateSelPanel();
+    formSel.blur();
+    updateSelPanel();
   });
 }
+
 function handleOrderButton(act: string) {
   if (act === 'expand') { selExpanded = true; selSig=''; updateSelPanel(); return; }
   if (act === 'collapse') { selExpanded = false; selSig=''; updateSelPanel(); return; }
@@ -3176,7 +3419,7 @@ function handleOrderButton(act: string) {
   else if (act === 'halt') { list.forEach(haltUnit); toast('Halted.'); }
   else if (act === 'fire') {
     const v = !list[0].fireAtWill; list.forEach(u => u.fireAtWill = v);
-    toast(v ? 'Fire at will.' : 'Hold fire. Save it for point-blank.');
+    toast(v ? 'Fire at will ON.' : 'Hold fire. Save it for point-blank.');
   }
   else if (act === 'skirmish') {
     const v = !list[0].autoRetreat;
@@ -3189,9 +3432,21 @@ function handleOrderButton(act: string) {
     list.forEach(u => u.fireDrill = v);
     toast(v === 'platoon' ? 'Platoon fire: steady ripple, half the men every ~9s.' : 'Volley fire: full crash every ~26s.');
   }
+  else if (act === 'meleemode') {
+    const v = !list[0].meleeMode;
+    for (const u of list) {
+      u.meleeMode = v;
+      // retarget current attack order immediately
+      if (u.target && (u.order === 'attack' || u.order === 'melee'))
+        u.order = v || !u.def.missile ? 'melee' : 'attack';
+    }
+    toast(v ? 'Melee mode: attack orders close and charge, no stopping to fire.'
+            : 'Fire mode: attack orders advance into range and shoot.');
+    updateSelPanel();
+  }
   else if (act === 'melee') {
     let any = false;
-    for (const u of list) { const e = nearestEnemy(u, 900, false); if (e && orderAttack(u, e, true)) any = true; }
+    for (const u of list) { u.meleeMode = true; const e = nearestEnemy(u, 900, false); if (e && orderAttack(u, e, true)) any = true; }
     if (any) { toast('Charge!'); audio.drum(); }
   }
   else if (act.startsWith('form:')) {
@@ -3247,10 +3502,12 @@ function drawMinimap() {
   }
   for (const u of units) {
     if (u.state==='destroyed' || u.state==='escaped' || !unitVisible(u)) continue;
-    g.fillStyle = u.side===playerSide ? '#ff7a5c' : '#6aa2ff';
+    g.fillStyle = FLAG_INFO[sideFlagKey(u.side)].primary;
     if (u.state==='routing') g.fillStyle = '#e8e2d2';
-    const s = u.def.general ? 7 : 5;
+    const s = u.side===playerSide ? 7 : 5;
     g.fillRect(mx(u.x)-s/2, mz(u.z)-s/2, s, s);
+    if (u.side===playerSide) { g.strokeStyle = '#ffffff'; g.lineWidth = 1.4;
+      g.strokeRect(mx(u.x)-s/2, mz(u.z)-s/2, s, s); }
     if (selected.includes(u)) { g.strokeStyle = '#ffd98a'; g.lineWidth = 2; g.strokeRect(mx(u.x)-6, mz(u.z)-6, 12, 12); }
   }
   g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5;
@@ -3365,7 +3622,7 @@ function drawDeployment(sc: ScenarioDef) {
   for (const s of sc.units) {
     const def = UNITS[s.def];
     g.save(); g.translate(mx(s.x), mz(s.z)); g.rotate(s.facing);
-    g.fillStyle = s.side==='a' ? '#d2543f' : '#4a79c4';
+    g.fillStyle = FLAG_INFO[flagKeyFor(sc.id, s.side, s.side==='a' ? sc.factionA : sc.factionB)].primary;
     if (s.hidden) g.globalAlpha = .55;
     const wpx = def?.mounted ? 15 : def?.artillery ? 17 : 21;
     g.fillRect(-wpx/2, -5, wpx, 10);
@@ -3375,10 +3632,10 @@ function drawDeployment(sc: ScenarioDef) {
   g.fillStyle = '#f3e9d2'; g.font = 'bold 19px Georgia'; g.fillText('N', W-34, 28);
   g.beginPath(); g.moveTo(W-26,34); g.lineTo(W-33,52); g.lineTo(W-19,52); g.closePath(); g.fill();
   g.font = '14px Georgia';
-  g.fillStyle = '#d2543f'; g.fillRect(14, H-30, 16, 10);
-  g.fillStyle = '#f3e9d2'; g.fillText(sc.factionA, 36, H-20);
-  g.fillStyle = '#4a79c4'; g.fillRect(14, H-52, 16, 10);
-  g.fillStyle = '#f3e9d2'; g.fillText(sc.factionB, 36, H-42);
+  g.save(); g.translate(14, H-34); drawFlag(g, flagKeyFor(sc.id,'a',sc.factionA), 30, 20); g.restore();
+  g.fillStyle = '#f3e9d2'; g.fillText(sc.factionA, 52, H-20);
+  g.save(); g.translate(14, H-60); drawFlag(g, flagKeyFor(sc.id,'b',sc.factionB), 30, 20); g.restore();
+  g.fillStyle = '#f3e9d2'; g.fillText(sc.factionB, 52, H-46);
 }
 function openBriefing(id: string) {
   const sc = ALL_SCENARIOS.find(s => s.id === id) || ALL_SCENARIOS[0];
@@ -3455,11 +3712,15 @@ function wireUI() {
   if (new URLSearchParams(location.search).has('siege')) startSiege('a');
   if (new URLSearchParams(location.search).has('test')) startTest();
   $('rotateDismiss').addEventListener('click', () => { rotateDismissed = true; updateRotateHint(); });
-  $('zoomInBtn').addEventListener('click', () => { cam.dist = clamp(cam.dist*.72, 34, 300); });
-  $('zoomOutBtn').addEventListener('click', () => { cam.dist = clamp(cam.dist*1.38, 34, 300); });
+  $('hintDismiss').addEventListener('click', () => {
+    localStorage.setItem('boe-hint-dismissed', '1');
+    $('hint').classList.add('hidden');
+  });
+  $('zoomInBtn').addEventListener('click', () => { cam.dist = clamp(cam.dist*.72, 20, 300); });
+  $('zoomOutBtn').addEventListener('click', () => { cam.dist = clamp(cam.dist*1.38, 20, 300); });
   $('focusBtn').addEventListener('click', () => {
     const u = selected[0];
-    if (u) { cam.x = u.x; cam.z = u.z; cam.dist = clamp(Math.min(cam.dist, 95), 52, 300); showInfo(`Focused ${u.name}.`); }
+    if (u) { cam.x = u.x; cam.z = u.z; cam.dist = clamp(Math.min(cam.dist, 70), 20, 300); showInfo(`Focused ${u.name}.`); }
     else showInfo('Select a unit first, then tap focus.');
   });
   $('clearSelBtn').addEventListener('click', () => clearSelection());
@@ -3468,13 +3729,7 @@ function wireUI() {
     $('boxBtn').classList.toggle('on', boxMode);
     showInfo(boxMode ? 'Box select ON: drag a rectangle around your units.' : 'Box select off. Tap units to select.');
   });
-  // tap-for-info: any data-tip control explains itself on touch (action still runs)
-  document.addEventListener('click', (ev) => {
-    if (!isCoarse()) return;
-    const t = (ev.target as HTMLElement).closest?.('[data-tip]') as HTMLElement | null;
-    if (t?.dataset.tip) showInfo(t.dataset.tip);
-  }, true);
-  if (isCoarse()) $('hint').innerHTML = 'Tap unit = select &middot; tap ground = move &middot; tap enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; double-tap = focus<br>&#9634; = box select several units';
+  if (isCoarse()) $('hint').innerHTML = 'Tap unit = select &middot; tap ground = move &middot; tap enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; &#9673; = focus<br>&#9634; = box select several units';
   $('boxesBtn').addEventListener('click', () => {
     showBoxes = !showBoxes;
     $('boxesBtn').classList.toggle('on', showBoxes);
@@ -3563,6 +3818,15 @@ function wireUI() {
     if (!advisorOn) $('advisor').classList.add('hidden');
   });
   $('pauseBtns').appendChild(advBtn);
+  const flagBtn = document.createElement('button');
+  flagBtn.className = 'tbtn'; flagBtn.textContent = 'Flags: OBVIOUS';
+  flagBtn.addEventListener('click', () => {
+    flagMode = flagMode === 'obvious' ? 'subtle' : flagMode === 'subtle' ? 'off' : 'obvious';
+    flagBtn.textContent = `Flags: ${flagMode.toUpperCase()}`;
+    showInfo(flagMode === 'obvious' ? 'Your units: big outlined flags, pennant and base ring. Enemy flags dimmer.'
+      : flagMode === 'subtle' ? 'Flags subtle: smaller, no base rings.' : 'Flags off.');
+  });
+  $('pauseBtns').appendChild(flagBtn);
   for (const id of ['soundBtn','qualityBtn','helpBtn','boxesBtn','restartBtn','menuBtn','fps'])
     $('pauseBtns').appendChild($(id));
   $('advisorDo').addEventListener('click', () => {
@@ -3584,7 +3848,18 @@ function wireUI() {
   });
   $('helpBtn').addEventListener('click', () => $('help').classList.remove('hidden'));
   $('helpClose').addEventListener('click', () => $('help').classList.add('hidden'));
-  $('menuBtn').addEventListener('click', backToMenu);
+  let exitArmed = 0;
+  $('menuBtn').addEventListener('click', () => {
+    if (phase === 'battle' && !winner && performance.now() - exitArmed > 4000) {
+      exitArmed = performance.now();
+      $('menuBtn').textContent = 'Tap again to exit battle';
+      toast('Exit to main menu? Tap Exit again to confirm - battle progress is lost.', 'bad');
+      window.setTimeout(() => { $('menuBtn').textContent = 'Exit to Main Menu'; }, 4200);
+      return;
+    }
+    exitArmed = 0; $('menuBtn').textContent = 'Exit to Main Menu';
+    backToMenu();
+  });
   $('rematchBtn').addEventListener('click', async () => {
     $('results').classList.add('hidden'); await ensureRapier();
     startBattle(scenario, playerSide, aiVsAi);
@@ -3620,8 +3895,13 @@ function cycleSpeed() {
   $('speedBtn').textContent = `${speedMul}x`;
 }
 function backToMenu() {
-  phase = 'menu'; winner = null;
-  for (const id of ['topbar','minimapWrap','unitCards','objectiveBar','hint','selPanel','results','briefing','setup','touchControls','infoBar'])
+  phase = 'menu'; winner = null; paused = false; speedMul = 1;
+  selected = []; panelStructSig = '';
+  $('pauseBtn').innerHTML = '&#10073;&#10073;'; $('pauseBtn').classList.remove('on');
+  $('speedBtn').textContent = '1x';
+  $('toasts').innerHTML = ''; $('advisor').classList.add('hidden');
+  $('rotateHint').classList.add('hidden'); $('banner').classList.add('hidden');
+  for (const id of ['topbar','minimapWrap','unitCards','objectiveBar','hint','selPanel','results','briefing','setup','touchControls','infoBar','help'])
     $(id).classList.add('hidden');
   $('pauseSheet').classList.add('hidden');
   $('menu').classList.remove('hidden');
@@ -3633,6 +3913,9 @@ function backToMenu() {
 const keys = new Set<string>();
 window.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
+  const tag = (ev.target as HTMLElement)?.tagName;
+  if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (k === ' ' && tag === 'BUTTON') ev.preventDefault(); // no double-trigger
   keys.add(k);
   if (phase !== 'battle') return;
   if (k === ' ') { ev.preventDefault(); togglePause(); }
@@ -3640,6 +3923,7 @@ window.addEventListener('keydown', (ev) => {
   else if (k === 'h') handleOrderButton('fire');
   else if (k === 'v') handleOrderButton('melee');
   else if (k === 'c') handleOrderButton('ammo');
+  else if (k === 'm') handleOrderButton('meleemode');
   else if (k === 'g') {
     const u = selected[0];
     if (u) handleOrderButton('form:' + (u.formation==='square' ? 'line' :
@@ -3650,9 +3934,15 @@ window.addEventListener('keydown', (ev) => {
     if (ev.ctrlKey || ev.metaKey) { groups[k] = [...selected]; toast(`Group ${k} set (${selected.length} units).`); ev.preventDefault(); }
     else if (groups[k]?.length) selectUnits(groups[k]);
   }
-  else if (k === 'escape') { selectUnits([]); $('help').classList.add('hidden'); }
+  else if (k === 'escape') {
+    if (previewState) { previewCancelled = true; clearFormationPreview(); toast('Formation drag cancelled.'); }
+    else if (!$('help').classList.contains('hidden')) $('help').classList.add('hidden');
+    else if (selected.length && !paused) selectUnits([]);
+    else togglePause(); // Esc menu: pause sheet with Exit to Main Menu
+  }
 });
 window.addEventListener('keyup', (ev) => keys.delete(ev.key.toLowerCase()));
+window.addEventListener('blur', () => keys.clear());
 
 function groundPoint(clientX: number, clientY: number): { x:number; z:number } | null {
   const rect = renderer.domElement.getBoundingClientRect();
@@ -3691,14 +3981,194 @@ function unitAtGround(x: number, z: number, side: Side | null): Unit | null {
   }
   return best;
 }
+function buildStairGeometry(group: THREE.Group) {
+  // visible stone stairs on the inside face: access points you can see
+  for (const st of wallStairs) {
+    const steps = 7;
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const x = st.groundX + (st.topX - st.groundX) * t;
+      const z = st.groundZ + (st.topZ - st.groundZ) * t;
+      const step = new THREE.Mesh(new THREE.BoxGeometry(4.6, .8, 1.7), MAT.stone);
+      step.position.set(x, groundH(x, z) + WALL_H * t - .4, z);
+      step.castShadow = true; step.receiveShadow = true;
+      group.add(step);
+    }
+  }
+}
+function wallOccupant(segId: string, except?: Unit): Unit | null {
+  return units.find(u => u !== except && u.wallSeg === segId && u.onWall &&
+    u.state !== 'destroyed' && u.state !== 'escaped' && aliveMen(u) > 0) ?? null;
+}
+function nearestStair(x: number, z: number): StairNode | null {
+  let best: StairNode | null = null, bd = 1e9;
+  for (const st of wallStairs) {
+    const d = Math.hypot(st.groundX - x, st.groundZ - z);
+    if (d < bd) { bd = d; best = st; }
+  }
+  return best;
+}
+/** Order a unit onto a wall segment: stairs from inside, walk along the
+ *  top, or ladders from outside. Returns false with a reason toast. */
+function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
+  const say = (msg: string) => { if (!quiet && isPlayer(u)) toast(msg, 'bad'); };
+  if (u.def.mounted && !u.dismounted) { say(`${u.name}: cavalry cannot man walls. Dismount first.`); return false; }
+  if (u.def.artillery) { say(`${u.name}: guns cannot go on the wall walk.`); return false; }
+  const occ = wallOccupant(seg.id, u);
+  if (occ && occ.side === u.side) { say(`Wall segment full: ${occ.name} holds it (capacity ~${seg.capacityMen} men).`); return false; }
+  if (occ && occ.side !== u.side) { orderAttack(u, occ, true, quiet); return true; }
+  const segById = new Map(wallSegments.map(s2 => [s2.id, s2]));
+  const path: {x:number;z:number;onWall:boolean}[] = [];
+  if (u.onWall && u.wallSeg) {
+    const route = wallRoute(wallSegments, u.wallSeg, seg.id);
+    if (!route.length) { say('No wall-walk route to that segment.'); return false; }
+    for (const id of route.slice(1)) { const s2 = segById.get(id)!; path.push({ x: s2.cx, z: s2.cz, onWall: true }); }
+  } else {
+    const insideZ = scenario.objective.z ?? -100;
+    const inside = Math.sign(u.z - seg.cz) === Math.sign(insideZ - seg.cz) || u.z === seg.cz;
+    if (!inside) {
+      // outside: ladders (existing climb triggers when ordered beyond wall)
+      u.wallSeg = seg.id;
+      orderMove(u, seg.cx, seg.cz - Math.sign(seg.cz - insideZ) * 14, seg.outwardFacing, 0, quiet);
+      if (!quiet && isPlayer(u)) toast(`${u.name}: ladders against the ${seg.kind === 'gatehouse' ? 'gatehouse' : 'wall'} - climbers are defenseless.`);
+      return true;
+    }
+    const stair = wallStairs.filter(st => st.segmentId === seg.id)[0] ?? nearestStair(u.x, u.z);
+    if (!stair) { say('No stairs reachable.'); return false; }
+    path.push({ x: stair.groundX, z: stair.groundZ, onWall: false });
+    path.push({ x: stair.topX, z: stair.topZ, onWall: true });
+    const route = wallRoute(wallSegments, stair.segmentId, seg.id);
+    for (const id of route) { const s2 = segById.get(id)!; path.push({ x: s2.cx, z: s2.cz, onWall: true }); }
+  }
+  u.wallPath = path; u.wallSeg = seg.id;
+  u.hasDest = false; u.order = 'move'; u.target = null;
+  u.destFacing = seg.outwardFacing;
+  if (!quiet && isPlayer(u)) {
+    addMarker(seg.cx, seg.cz, 0xffd98a);
+    toast(`${u.name} to the ${seg.kind === 'gatehouse' ? 'gatehouse top' : 'wall walk'} (capacity ~${seg.capacityMen} men, parapet cover vs fire from outside).`, 'good');
+  }
+  return true;
+}
+function leaveWallTo(u: Unit, x: number, z: number) {
+  const stair = nearestStair(u.x, u.z);
+  if (!stair) { orderMove(u, x, z, null, 0, true); return; }
+  u.wallPath = [
+    { x: stair.topX, z: stair.topZ, onWall: true },
+    { x: stair.groundX, z: stair.groundZ, onWall: false },
+    { x, z, onWall: false },
+  ];
+  u.wallSeg = null; u.hasDest = false; u.order = 'move'; u.target = null;
+}
+// ---- formation drag preview (Ian: drag shows ghost footprint + slots) ----
+let previewGroup: THREE.Group | null = null;
+let previewState: { cx:number; cz:number; facing:number; width:number; ranks:number; valid:boolean } | null = null;
+let previewCancelled = false;
+function clearFormationPreview() {
+  previewState = null;
+  if (previewGroup) { scene.remove(previewGroup); previewGroup = null; }
+  $('formationDragLabel').classList.add('hidden');
+}
+function previewBlocked(x: number, z: number): boolean {
+  if (Math.abs(x) > 228 || Math.abs(z) > 168) return true;
+  for (const f of features) {
+    if (f.destroyed) continue;
+    if (['wall','gate','tower','building','tent','supply'].includes(f.def.kind) &&
+        Math.abs(x-f.def.x) < f.def.w/2 && Math.abs(z-f.def.z) < f.def.d/2) return true;
+  }
+  return inRiver(x, z);
+}
+function updateFormationPreview(cx: number, cz: number, facing: number, width: number) {
+  const list = selected.filter(u => isPlayer(u));
+  if (!list.length || !worldGroup) return;
+  clearFormationPreview();
+  previewGroup = new THREE.Group();
+  const sin = Math.sin(facing), cos = Math.cos(facing);
+  const toWorld = (lx: number, lz: number, ox: number, oz: number) =>
+    ({ x: cx+ox + lx*cos + lz*sin, z: cz+oz + lx*sin - lz*cos });
+  let valid = true, ranks = 0;
+  const allSlots: {x:number;z:number}[] = [];
+  const baseCx = list.reduce((a,u)=>a+u.x,0)/list.length;
+  const baseCz = list.reduce((a,u)=>a+u.z,0)/list.length;
+  for (const u of list) {
+    const ox = list.length > 1 ? u.x-baseCx : 0, oz = list.length > 1 ? u.z-baseCz : 0;
+    const savedWidth = u.width; u.width = width;
+    const slots = computeFormationSlots(u);
+    u.width = savedWidth;
+    let maxZ = 0, maxX = 0;
+    for (const sl of slots) {
+      const w = toWorld(sl.x, sl.z, ox, oz);
+      allSlots.push(w); maxZ = Math.max(maxZ, sl.z); maxX = Math.max(maxX, Math.abs(sl.x));
+    }
+    ranks = Math.max(ranks, Math.round(maxZ/1.15)+1);
+    const c = toWorld(0, maxZ/2, ox, oz);
+    const fp = new THREE.Mesh(new THREE.PlaneGeometry(maxX*2+2, maxZ+3),
+      new THREE.MeshBasicMaterial({ color: 0x7dd87d, transparent: true, opacity: .18,
+        side: THREE.DoubleSide, depthWrite: false }));
+    fp.rotation.x = -Math.PI/2; fp.rotation.z = facing;
+    fp.position.set(c.x, groundH(c.x,c.z)+.3, c.z);
+    fp.name = 'footprint';
+    previewGroup.add(fp);
+    for (let i = 0; i < slots.length; i += 4) {
+      const w = toWorld(slots[i].x, slots[i].z, ox, oz);
+      if (previewBlocked(w.x, w.z)) valid = false;
+    }
+  }
+  if (previewBlocked(cx, cz)) valid = false;
+  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(.42, 8),
+    new THREE.MeshBasicMaterial({ color: valid ? 0xbff0bf : 0xff9d7a,
+      transparent: true, opacity: .85, side: THREE.DoubleSide, depthWrite: false }),
+    allSlots.length);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion()
+    .setFromEuler(new THREE.Euler(-Math.PI/2, 0, 0));
+  allSlots.forEach((w, i) => {
+    m4.compose(new THREE.Vector3(w.x, groundH(w.x,w.z)+.45, w.z), q, new THREE.Vector3(1,1,1));
+    dots.setMatrixAt(i, m4);
+  });
+  previewGroup.add(dots);
+  previewGroup.traverse(o => { if (o.name === 'footprint')
+    (o as THREE.Mesh).material = new THREE.MeshBasicMaterial({
+      color: valid ? 0x7dd87d : 0xe4572e, transparent: true, opacity: .18,
+      side: THREE.DoubleSide, depthWrite: false }); });
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.6, 5, 4),
+    new THREE.MeshBasicMaterial({ color: valid ? 0xffd98a : 0xe4572e, depthWrite: false }));
+  arrow.rotation.x = Math.PI/2;
+  const holder = new THREE.Group();
+  arrow.position.set(0, .6, -6);
+  holder.add(arrow);
+  holder.position.set(cx, groundH(cx,cz)+.4, cz);
+  holder.rotation.y = -facing;
+  previewGroup.add(holder);
+  scene.add(previewGroup);
+  previewState = { cx, cz, facing, width, ranks, valid };
+  const label = $('formationDragLabel');
+  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${ranks} ranks · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${valid ? '' : ' · BLOCKED'}`;
+  label.classList.toggle('invalid', !valid);
+  label.classList.remove('hidden');
+}
+function dragFormation(start: {x:number;z:number}, gp: {x:number;z:number}) {
+  const cx = (start.x+gp.x)/2, cz = (start.z+gp.z)/2;
+  const width = clamp(Math.hypot(gp.x-start.x, gp.z-start.z), 10, 64);
+  let facing = Math.atan2(gp.x-start.x, -(gp.z-start.z)) + Math.PI/2;
+  const u = selected[0];
+  if (u && Math.abs(angDiff(facing, u.facing)) > Math.PI/2) facing += Math.PI;
+  return { cx, cz, facing, width };
+}
 function issueOrderAt(x: number, z: number, facing: number | null = null, width = 0) {
+  $('hint').classList.add('hidden'); // first order: hint has done its job
   const list = selected.filter(u => isPlayer(u));
   if (!list.length) { toast('Select one of your units first (left-click or tap a unit card).', 'bad'); return; }
+  const seg = facing === null ? segmentAt(wallSegments, x, z, 8) : null;
+  if (seg && list.some(u => !u.def.mounted && !u.def.artillery)) {
+    let any = false;
+    for (const u of list) if (orderToWall(u, seg)) any = true;
+    if (any) { orderLog.push({kind:'wall', unit:list[0].name, t:battleTime}); audio.drum(); }
+    return;
+  }
   const enemy = unitAtGround(x, z, playerSide==='a' ? 'b' : 'a');
   if (enemy && facing === null) {
     let any = false;
     for (const u of list) if (orderAttack(u, enemy, u.meleeMode || !u.def.missile && !u.def.artillery)) any = true;
-    if (any) { addMarker(enemy.x, enemy.z, 0xe4572e); audio.drum();
+    if (any) { orderLog.push({kind:'attack', unit:list[0].name, t:battleTime}); addMarker(enemy.x, enemy.z, 0xe4572e); audio.drum();
       toast(`Attacking ${enemy.name}.`); }
     return;
   }
@@ -3708,26 +4178,28 @@ function issueOrderAt(x: number, z: number, facing: number | null = null, width 
   let any = false;
   for (const u of list) {
     const ox = list.length > 1 ? u.x-cx : 0, oz = list.length > 1 ? u.z-cz : 0;
-    if (orderMove(u, x+ox, z+oz, facing, width)) any = true;
+    if (u.onWall && facing === null) { leaveWallTo(u, x+ox, z+oz); any = true; }
+    else if (orderMove(u, x+ox, z+oz, facing, width)) any = true;
   }
-  if (any) { addMarker(x, z); audio.drum(); }
+  if (any) { orderLog.push({kind: facing!==null?'facing':'move', unit:list[0].name, t:battleTime}); addMarker(x, z); audio.drum(); }
 }
 
-interface PointerState { id:number; x:number; y:number; button:number; type:string; moved:boolean; startX:number; startY:number; startT:number }
+interface PointerState extends PointerTrack {
+  id: number; button: number; type: string; alt: boolean; shift: boolean;
+  forming?: boolean; startGround?: {x:number;z:number} | null;
+}
 const pointers = new Map<number, PointerState>();
 let dragStart: { x:number; y:number } | null = null;
 let rightDragStart: { x:number; z:number; cx:number; cy:number } | null = null;
-let pinchDist = 0, pinchAngle = 0, pinchMid = { x: 0, y: 0 }, pinchActive = false;
+let pinchDist = 0, pinchAngle = 0, pinchMid = { x: 0, y: 0 }, twistAcc = 0;
 let boxMode = false;
 let selSig = '';
 let selExpanded = false;
-let lastDeselected = { id: -1, t: 0 };
-let lastTap = { t: 0, x: 0, y: 0 };
 let infoTimer = 0;
 function showInfo(text: string) {
   const el = $('infoBar'); el.textContent = text; el.classList.remove('hidden');
   window.clearTimeout(infoTimer);
-  infoTimer = window.setTimeout(() => el.classList.add('hidden'), 4200);
+  infoTimer = window.setTimeout(() => el.classList.add('hidden'), 3200);
 }
 // Screen-space unit picking: generous thumb radius around unit centre/banner.
 function unitAtScreen(clientX: number, clientY: number, side: Side, radiusPx: number): { u: Unit, d: number } | null {
@@ -3737,59 +4209,38 @@ function unitAtScreen(clientX: number, clientY: number, side: Side, radiusPx: nu
     const v = new THREE.Vector3(u.x, groundH(u.x,u.z) + (u.onWall ? WALL_H : 0) + 2.2, u.z).project(camera);
     if (v.z > 1) continue;
     const sx = (v.x*.5+.5)*window.innerWidth, sy = (-v.y*.5+.5)*window.innerHeight;
-    const d = Math.hypot(sx-clientX, sy-clientY) - Math.min(26, unitWidth(u)*.35);
+    const d = Math.hypot(sx-clientX, sy-clientY) - Math.min(20, unitWidth(u)*.3);
     if (d < bd) { bd = d; best = u; }
   }
   return best ? { u: best, d: bd } : null;
 }
 function handleTap(clientX: number, clientY: number) {
-  const now = performance.now();
-  const dbl = now - lastTap.t < 340 && Math.hypot(clientX-lastTap.x, clientY-lastTap.y) < 46;
-  lastTap = { t: now, x: clientX, y: clientY };
-  if (dbl) { // double-tap: focus selected, or zoom toward tap point
-    if (selected.length) {
-      const u = selected[0]; cam.x = u.x; cam.z = u.z;
-      cam.dist = clamp(cam.dist * .55, 52, 300);
-      showInfo(`Focused ${u.name}. Pinch or use + / - to zoom.`);
-    } else {
-      const gp = groundPoint(clientX, clientY);
-      if (gp) { cam.x = gp.x; cam.z = gp.z; }
-      cam.dist = cam.dist > 120 ? 78 : 190;
-    }
-    return;
-  }
+  // No double-tap: it fought tap-again-to-deselect and tap-tap orders.
+  // Focus is the ◎ button; zoom is pinch or + / -.
   const foeSide: Side = playerSide === 'a' ? 'b' : 'a';
-  const mine = unitAtScreen(clientX, clientY, playerSide, selected.length ? 58 : 78);
-  const foe = selected.length ? unitAtScreen(clientX, clientY, foeSide, 66) : null;
-  if (foe && (!mine || foe.d < mine.d - 14)) {
-    const gp = { x: foe.u.x, z: foe.u.z };
-    issueOrderAt(gp.x, gp.z);
+  const mine = unitAtScreen(clientX, clientY, playerSide, selected.length ? 54 : 70);
+  const foe = selected.length ? unitAtScreen(clientX, clientY, foeSide, 58) : null;
+  if (foe && (!mine || foe.d < mine.d - 10)) {
+    issueOrderAt(foe.u.x, foe.u.z);
     showInfo(`Attacking ${foe.u.name}: ${aliveMen(foe.u)} men, morale ${Math.round(foe.u.morale)}.`);
     return;
   }
   if (mine) {
     if (selected.length === 1 && selected[0] === mine.u) {
-      lastDeselected = { id: mine.u.id, t: now };
-      clearSelection(`${mine.u.name} deselected. Double-tap it to focus, tap again to reselect.`);
+      clearSelection(`${mine.u.name} deselected.`);
       return;
     }
     selectUnits([mine.u]);
-    if (dbl && lastDeselected.id === mine.u.id && now - lastDeselected.t < 700) {
-      cam.x = mine.u.x; cam.z = mine.u.z; cam.dist = clamp(cam.dist*.6, 52, 300);
-      showInfo(`Focused ${mine.u.name}.`);
-    } else {
-      showInfo(`${mine.u.name} selected: ${aliveMen(mine.u)}/${mine.u.initial} men, morale ${Math.round(mine.u.morale)}. Tap ground to move, tap an enemy to attack, tap it again to deselect.`);
-    }
+    showInfo(`${mine.u.name} selected: ${aliveMen(mine.u)}/${mine.u.initial} men, morale ${Math.round(mine.u.morale)}. Tap ground to move, tap an enemy to attack.`);
     return;
   }
   const gp = groundPoint(clientX, clientY);
   if (gp) {
-    if (selected.length) {
-      issueOrderAt(gp.x, gp.z);
-      addMarker(gp.x, gp.z, 0x7fb069);
-    } else showInfo('Tap one of your units (or a card below) to select it first.');
+    if (selected.length) issueOrderAt(gp.x, gp.z);
+    else showInfo('Tap one of your units (big outlined flag) or a card below to select it first.');
   }
 }
+
 function boxSelect(x1:number,y1:number,x2:number,y2:number) {
   const picked = units.filter(u => {
     if (u.side !== playerSide || u.state==='destroyed' || u.state==='escaped') return false;
@@ -3801,26 +4252,46 @@ function boxSelect(x1:number,y1:number,x2:number,y2:number) {
   else showInfo('No units in that box. Drag around your troops.');
   return picked.length;
 }
+function panCamera(dx: number, dy: number) {
+  // 1:1 finger tracking: ground follows the finger at the camera target
+  const scale = worldPerPixel(cam.dist, window.innerHeight);
+  const sin = Math.sin(cam.yaw), cos = Math.cos(cam.yaw);
+  cam.x = clamp(cam.x - (dx*cos - dy*sin)*scale, -235, 235);
+  cam.z = clamp(cam.z - (dx*sin + dy*cos)*scale, -175, 175);
+}
 function wireInput() {
   const el = renderer.domElement;
   el.addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('gesturestart', e => e.preventDefault());
   el.addEventListener('wheel', (ev) => {
     ev.preventDefault();
-    cam.dist = clamp(cam.dist * (ev.deltaY > 0 ? 1.13 : .885), 34, 300);
+    // zoom toward the cursor: keep the ground under it fixed
+    const before = groundPoint(ev.clientX, ev.clientY);
+    cam.dist = clamp(cam.dist * wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey), 20, 300);
+    applyCamera();
+    const after = groundPoint(ev.clientX, ev.clientY);
+    if (before && after) {
+      cam.x = clamp(cam.x + (before.x-after.x), -235, 235);
+      cam.z = clamp(cam.z + (before.z-after.z), -175, 175);
+    }
   }, { passive: false });
   el.addEventListener('pointerdown', (ev) => {
     audio.unlock();
     try { el.setPointerCapture(ev.pointerId); } catch { /* synthetic events */ }
-    pointers.set(ev.pointerId, { id: ev.pointerId, x: ev.clientX, y: ev.clientY,
-      button: ev.button, type: ev.pointerType, moved: false, startX: ev.clientX, startY: ev.clientY,
-      startT: performance.now() });
+    const p: PointerState = { id: ev.pointerId, x: ev.clientX, y: ev.clientY,
+      button: ev.button, type: ev.pointerType, alt: ev.altKey, shift: ev.shiftKey,
+      startX: ev.clientX, startY: ev.clientY, startT: performance.now(),
+      maxDist: 0, tainted: pointers.size > 0, panning: false };
+    pointers.set(ev.pointerId, p);
     if (pointers.size === 2) {
+      // both fingers are tainted: neither can ever become a tap, including
+      // the one that lifts last (the old pinchActive reset let it tap)
+      for (const q of pointers.values()) q.tainted = true;
       const [p1,p2] = [...pointers.values()];
       pinchDist = Math.hypot(p1.x-p2.x, p1.y-p2.y);
       pinchAngle = Math.atan2(p2.y-p1.y, p2.x-p1.x);
       pinchMid = { x: (p1.x+p2.x)/2, y: (p1.y+p2.y)/2 };
-      pinchActive = true; dragStart = null;
+      twistAcc = 0; dragStart = null; clearFormationPreview();
       $('dragBox').classList.add('hidden');
     }
     if (phase !== 'battle') return;
@@ -3831,82 +4302,128 @@ function wireInput() {
     if (ev.pointerType === 'mouse' && ev.button === 2) {
       const gp = groundPoint(ev.clientX, ev.clientY);
       if (gp) rightDragStart = { x: gp.x, z: gp.z, cx: ev.clientX, cy: ev.clientY };
+      previewCancelled = false;
     }
+    if (ev.pointerType === 'touch' && pointers.size === 1 && selected.length && !boxMode)
+      p.startGround = groundPoint(ev.clientX, ev.clientY);
   });
   el.addEventListener('pointermove', (ev) => {
     const p = pointers.get(ev.pointerId);
     if (!p) return;
-    const dx = ev.clientX-p.x, dy = ev.clientY-p.y;
-    if (Math.hypot(ev.clientX-p.startX, ev.clientY-p.startY) > 12) p.moved = true;
-    p.x = ev.clientX; p.y = ev.clientY;
+    p.maxDist = Math.max(p.maxDist, Math.hypot(ev.clientX-p.startX, ev.clientY-p.startY));
     if (pointers.size === 2 && p.type === 'touch') {
+      p.x = ev.clientX; p.y = ev.clientY;
       const [p1,p2] = [...pointers.values()];
       const d = Math.hypot(p1.x-p2.x, p1.y-p2.y);
       const mid = { x: (p1.x+p2.x)/2, y: (p1.y+p2.y)/2 };
       const ang = Math.atan2(p2.y-p1.y, p2.x-p1.x);
-      // zoom centred on fingers: keep ground under midpoint fixed
+      // Anchor the ground under the fingers' midpoint. This one correction
+      // covers zoom, twist and midpoint pan together; the old code also
+      // added a separate midpoint pan, double-moving the camera.
       const before = groundPoint(mid.x, mid.y);
-      if (pinchDist > 0 && d > 0) cam.dist = clamp(cam.dist * pinchDist / d, 34, 300);
-      cam.yaw -= (ang - pinchAngle); // two-finger rotate
+      cam.dist = clamp(cam.dist * pinchRatio(pinchDist, d), 20, 300);
+      const tw = twistDelta(twistAcc, angDiff(ang, pinchAngle));
+      twistAcc = tw.accumulated;
+      cam.yaw -= tw.apply;
       applyCamera();
       const after = groundPoint(mid.x, mid.y);
       if (before && after) {
         cam.x = clamp(cam.x + (before.x-after.x), -235, 235);
         cam.z = clamp(cam.z + (before.z-after.z), -175, 175);
       }
-      // midpoint drag pans
-      const mdx = mid.x-pinchMid.x, mdy = mid.y-pinchMid.y;
-      const scale = cam.dist/620, sin = Math.sin(cam.yaw), cos = Math.cos(cam.yaw);
-      cam.x = clamp(cam.x - (mdx*cos - mdy*sin)*scale, -235, 235);
-      cam.z = clamp(cam.z - (mdx*sin + mdy*cos)*scale, -175, 175);
       pinchDist = d; pinchAngle = ang; pinchMid = mid;
       return;
     }
-    if (phase !== 'battle') return;
-    if (dragStart && (p.button === 0 || p.type === 'touch')) {
-      const box = $('dragBox');
-      const x = Math.min(dragStart.x, ev.clientX), y = Math.min(dragStart.y, ev.clientY);
-      box.classList.remove('hidden');
-      box.style.left = x+'px'; box.style.top = y+'px';
-      box.style.width = Math.abs(ev.clientX-dragStart.x)+'px';
-      box.style.height = Math.abs(ev.clientY-dragStart.y)+'px';
+    if (phase !== 'battle') { p.x = ev.clientX; p.y = ev.clientY; return; }
+    const isBoxDrag = dragStart && ((p.type === 'mouse' && p.button === 0) ||
+      (p.type === 'touch' && boxMode));
+    if (isBoxDrag) {
+      if (p.maxDist > 9) {
+        const box = $('dragBox');
+        box.classList.remove('hidden');
+        box.style.left = Math.min(dragStart!.x, ev.clientX)+'px';
+        box.style.top = Math.min(dragStart!.y, ev.clientY)+'px';
+        box.style.width = Math.abs(ev.clientX-dragStart!.x)+'px';
+        box.style.height = Math.abs(ev.clientY-dragStart!.y)+'px';
+      }
+      p.x = ev.clientX; p.y = ev.clientY;
       return;
     }
-    // one-finger drag pan (touch), middle/alt drag (mouse)
-    if ((p.type==='mouse' && (p.button===1 || (p.button===0 && ev.altKey))) ||
-        (p.type==='touch' && p.moved && !pinchActive)) {
-      const scale = cam.dist/620;
-      const sin = Math.sin(cam.yaw), cos = Math.cos(cam.yaw);
-      cam.x = clamp(cam.x - (dx*cos - dy*sin)*scale, -235, 235);
-      cam.z = clamp(cam.z - (dx*sin + dy*cos)*scale, -175, 175);
+    if (p.type === 'mouse' && p.button === 2 && rightDragStart && selected.length) {
+      const gp = groundPoint(ev.clientX, ev.clientY);
+      if (gp && Math.hypot(ev.clientX-rightDragStart.cx, ev.clientY-rightDragStart.cy) > 14
+          && !previewCancelled) {
+        const d = dragFormation(rightDragStart, gp);
+        updateFormationPreview(d.cx, d.cz, d.facing, d.width);
+      }
+      p.x = ev.clientX; p.y = ev.clientY;
+      return;
     }
+    // mobile: long-press (450ms, finger still) then drag = formation drag.
+    // A quick drag still pans, so pan and formation never fight.
+    if (p.type === 'touch' && selected.length && !boxMode && pointers.size === 1) {
+      if (!p.forming && p.startGround && performance.now()-p.startT > 450 && p.maxDist < 16
+          && !unitAtScreen(p.startX, p.startY, playerSide, 54)) {
+        p.forming = true; p.tainted = true;
+        showInfo('Formation drag: pull to set width and facing, release to move there.');
+      }
+      if (p.forming && p.startGround) {
+        const gp = groundPoint(ev.clientX, ev.clientY);
+        if (gp) { const d = dragFormation(p.startGround, gp);
+          updateFormationPreview(d.cx, d.cz, d.facing, d.width); }
+        p.x = ev.clientX; p.y = ev.clientY;
+        return;
+      }
+    }
+    // one-finger drag pan (touch), middle/alt drag (mouse)
+    if ((p.type==='mouse' && (p.button===1 || (p.button===0 && p.alt))) ||
+        p.type==='touch') {
+      const delta = panDelta(p, ev.clientX, ev.clientY);
+      if (delta) panCamera(delta.dx, delta.dy);
+    }
+    p.x = ev.clientX; p.y = ev.clientY;
   });
-  const endPointer = (ev: PointerEvent) => {
+  const endPointer = (ev: PointerEvent, cancelled: boolean) => {
     const p = pointers.get(ev.pointerId);
     pointers.delete(ev.pointerId);
-    if (pointers.size === 0) pinchActive = false;
     $('dragBox').classList.add('hidden');
-    if (!p || phase !== 'battle') { dragStart = null; rightDragStart = null; return; }
-    const wasPinch = pinchActive || (p.type === 'touch' && pointers.size > 0);
+    // A finger left behind by a pinch re-baselines where it is: it can keep
+    // panning smoothly, but lifting it can never fire a tap/order.
+    if (pointers.size === 1) {
+      const q = [...pointers.values()][0];
+      q.startX = q.x; q.startY = q.y; q.startT = performance.now();
+      q.maxDist = 0; q.panning = true; q.tainted = true;
+    }
+    if (!p || cancelled || phase !== 'battle') { dragStart = null; rightDragStart = null; clearFormationPreview(); return; }
     if (p.type === 'touch') {
+      if (p.forming && p.startGround) {
+        const gp = groundPoint(ev.clientX, ev.clientY);
+        const wasValid = previewState?.valid;
+        clearFormationPreview();
+        if (!cancelled && gp && Math.hypot(ev.clientX-p.startX, ev.clientY-p.startY) > 26) {
+          const d = dragFormation(p.startGround, gp);
+          issueOrderAt(d.cx, d.cz, d.facing, d.width);
+          toast(`Forming ${Math.round(d.width)}m wide${wasValid === false ? ' (partly blocked ground)' : ''}.`);
+        }
+        dragStart = null; return;
+      }
       if (dragStart && boxMode) {
-        if (p.moved) boxSelect(Math.min(dragStart.x,ev.clientX), Math.min(dragStart.y,ev.clientY),
+        if (p.maxDist > 9) boxSelect(Math.min(dragStart.x,ev.clientX), Math.min(dragStart.y,ev.clientY),
           Math.max(dragStart.x,ev.clientX), Math.max(dragStart.y,ev.clientY));
         dragStart = null; return;
       }
-      // tap only: short, still, and not part of a pinch - pan/pinch never order
-      if (!wasPinch && !p.moved && performance.now()-p.startT < 850) handleTap(ev.clientX, ev.clientY);
+      if (classifyRelease(p, performance.now()) === 'tap') handleTap(ev.clientX, ev.clientY);
       dragStart = null; return;
     }
     const gp = groundPoint(ev.clientX, ev.clientY);
-    if (p.button === 0 && !ev.altKey) {
-      if (p.moved && dragStart) {
+    if (p.button === 0 && !p.alt) {
+      if (p.maxDist > 9 && dragStart) {
         boxSelect(Math.min(dragStart.x,ev.clientX), Math.min(dragStart.y,ev.clientY),
           Math.max(dragStart.x,ev.clientX), Math.max(dragStart.y,ev.clientY));
       } else if (gp) {
-        const mine = unitAtScreen(ev.clientX, ev.clientY, playerSide, 46);
+        const mine = unitAtScreen(ev.clientX, ev.clientY, playerSide, 44);
         if (mine) {
-          if (ev.shiftKey) selectUnits([...selected, mine.u]);
+          if (ev.shiftKey) selectUnits([...selected.filter(u => u !== mine.u), mine.u]);
           else if (selected.length === 1 && selected[0] === mine.u) clearSelection(`${mine.u.name} deselected.`);
           else selectUnits([mine.u]);
         } else if (!ev.shiftKey) selectUnits([]);
@@ -3914,28 +4431,29 @@ function wireInput() {
       dragStart = null;
     }
     if (p.button === 2 && gp) {
-      if (rightDragStart && Math.hypot(ev.clientX-rightDragStart.cx, ev.clientY-rightDragStart.cy) > 26) {
-        const cx = (rightDragStart.x+gp.x)/2, cz = (rightDragStart.z+gp.z)/2;
-        const width = clamp(Math.hypot(gp.x-rightDragStart.x, gp.z-rightDragStart.z), 10, 64);
-        let facing = Math.atan2(gp.x-rightDragStart.x, -(gp.z-rightDragStart.z)) + Math.PI/2;
-        const u = selected[0];
-        if (u && Math.abs(angDiff(facing, u.facing)) > Math.PI/2) facing += Math.PI;
-        issueOrderAt(cx, cz, facing, width);
-        toast(`Forming line ${Math.round(width)}m wide, facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°.`);
+      if (rightDragStart && !previewCancelled &&
+          Math.hypot(ev.clientX-rightDragStart.cx, ev.clientY-rightDragStart.cy) > 26) {
+        const d = dragFormation(rightDragStart, gp);
+        clearFormationPreview();
+        issueOrderAt(d.cx, d.cz, d.facing, d.width);
+        toast(`Forming line ${Math.round(d.width)}m wide, facing ${Math.round(((d.facing*180/Math.PI)%360+360)%360)}°.`);
+      } else if (previewCancelled) {
+        clearFormationPreview();
+        toast('Formation drag cancelled.');
       } else {
         issueOrderAt(gp.x, gp.z);
       }
       rightDragStart = null;
     }
   };
-  el.addEventListener('pointerup', endPointer);
-  el.addEventListener('pointercancel', (ev) => {
-    pointers.delete(ev.pointerId);
-    if (pointers.size === 0) pinchActive = false;
-    dragStart = null; rightDragStart = null;
+  el.addEventListener('pointerup', ev => endPointer(ev, false));
+  el.addEventListener('pointercancel', ev => endPointer(ev, true));
+  window.addEventListener('blur', () => {
+    pointers.clear(); dragStart = null; rightDragStart = null;
     $('dragBox').classList.add('hidden');
   });
 }
+
 
 // ============================================================ main loop
 let lastT = performance.now(), fpsCount = 0, fpsTime = 0, fps = 0, hudTimer = 0, frameCount = 0;
@@ -4052,6 +4570,36 @@ function getState() {
     return { name: u.name, x: (v.x*.5+.5)*window.innerWidth, y: (-v.y*.5+.5)*window.innerHeight };
   },
   selectedNames: () => selected.map(u => u.name),
+  debugInput: () => ({ pointers: pointers.size, orders: orderLog.slice(-12),
+    flagMode, boxMode, panelBuilds }),
+  setFlagMode: (m: string) => { flagMode = m as typeof flagMode; return flagMode; },
+  formationPreview: () => previewState,
+  flagContactSheet: () => {
+    const keys = Object.keys(FLAG_INFO) as FlagKey[];
+    const c = document.createElement('canvas'); c.width = 4*300; c.height = Math.ceil(keys.length/4)*190;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#20242e'; g.fillRect(0,0,c.width,c.height);
+    keys.forEach((k, i) => {
+      const x = (i%4)*300+20, y = Math.floor(i/4)*190+16;
+      g.save(); g.translate(x, y); drawFlag(g, k, 260, 150); g.restore();
+      g.fillStyle = '#f3e9d2'; g.font = '15px Georgia'; g.fillText(FLAG_INFO[k].label, x, y+170);
+    });
+    return c.toDataURL('image/png');
+  },
+  wallInfo: () => ({ segments: wallSegments.map(s2 => ({ id:s2.id, kind:s2.kind,
+      cx:Math.round(s2.cx), cz:Math.round(s2.cz), capacity:s2.capacityMen,
+      occupant: wallOccupant(s2.id)?.name ?? null })),
+    stairs: wallStairs.length,
+    gate: features.filter(f=>f.def.kind==='gate').map(f=>({x:f.def.x,z:f.def.z,w:f.def.w,d:f.def.d,destroyed:f.destroyed})) }),
+  orderToWallAt: (x: number, z: number) => { issueOrderAt(x, z); return getState(); },
+  debugRout: (i: number, side: string = 'a', shattered = false) => {
+    const u = units.filter(x => x.side===side && x.state!=='destroyed')[i];
+    if (u) { u.state = 'routing'; u.shattered = shattered; u.morale = 5; u.routSince = battleTime; }
+    return u?.name ?? null;
+  },
+  unitModes: () => units.filter(u => u.side===playerSide).map(u => ({ name:u.name,
+    meleeMode:u.meleeMode, order:u.order, target:u.target?.name ?? null,
+    x:Math.round(u.x), z:Math.round(u.z), men:aliveMen(u), morale:Math.round(u.morale) })),
   collisionStats: () => {
     let overlapPairs = 0, severe = 0, men = 0;
     const alive: Soldier[] = [];

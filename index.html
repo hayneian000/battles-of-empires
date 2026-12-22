@@ -17,7 +17,7 @@
   [data-tip]{position:relative}
   [data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#14100a;color:var(--ink);border:1px solid var(--brass2);border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.35;width:max-content;max-width:240px;white-space:normal;z-index:200;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.6)}
   /* ---------- setup ---------- */
-  #setup{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 35%,rgba(60,48,26,.55),rgba(8,6,3,.88) 75%);padding:14px;overflow:auto}
+  #setup{touch-action:pan-y;position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 35%,rgba(60,48,26,.55),rgba(8,6,3,.88) 75%);padding:14px;overflow:auto}
   .setup-card{background:var(--panel);border:1px solid var(--brass2);border-radius:14px;max-width:680px;width:100%;padding:26px 30px 22px;box-shadow:0 18px 60px rgba(0,0,0,.7);text-align:center}
   .setup-card h1{margin:0;font-size:40px;letter-spacing:2px;color:var(--brass);font-variant:small-caps}
   .setup-card .sub{color:var(--ink-dim);font-style:italic;margin:4px 0 18px;font-size:15px}
@@ -50,10 +50,12 @@
   #minimapWrap{position:fixed;top:58px;right:12px;z-index:29;background:var(--panel);border:1px solid var(--brass2);border-radius:8px;padding:4px}
   #minimap{display:block;width:176px;height:128px;border-radius:5px;cursor:pointer}
   /* unit cards */
-  #unitCards{position:fixed;left:50%;transform:translateX(-50%);bottom:8px;z-index:30;display:flex;gap:6px;max-width:98vw;overflow-x:auto;padding:4px;scrollbar-width:thin}
-  .unit-card{flex:none;width:86px;background:var(--panel);border:1px solid #57451f;border-radius:9px;padding:6px 7px 7px;color:var(--ink);text-align:left}
+  #unitCards{touch-action:pan-x;overscroll-behavior:contain;position:fixed;left:50%;transform:translateX(-50%);bottom:8px;z-index:30;display:flex;gap:6px;max-width:98vw;overflow-x:auto;padding:4px;scrollbar-width:thin}
+  .unit-card{flex:none;width:86px;box-sizing:border-box;overflow:hidden}
+  .uc-name,.uc-state{overflow-wrap:anywhere;line-height:1.25}background:var(--panel);border:1px solid #57451f;border-radius:9px;padding:6px 7px 7px;color:var(--ink);text-align:left}
   .unit-card.sel{border-color:var(--brass);box-shadow:0 0 0 1px var(--brass),0 4px 14px rgba(0,0,0,.5)}
-  .unit-card.routing{border-color:var(--bad)}
+  .unit-card.routing{border-color:var(--bad);animation:routflash .5s steps(1) infinite}
+  @keyframes routflash{0%{border-color:#fff;box-shadow:0 0 0 1px #fff}50%{border-color:var(--bad);box-shadow:none}}
   .unit-card.dead{opacity:.38}
   .uc-name{font-size:11.5px;line-height:1.15;min-height:27px;font-variant:small-caps;letter-spacing:.3px}
   .uc-men{font-size:12px;color:var(--ink-dim)}
@@ -62,7 +64,7 @@
   .bar.hp>i{background:var(--good)} .bar.mo>i{background:var(--brass)}
   .uc-state{font-size:11px;margin-top:3px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   /* selected panel */
-  #selPanel{position:fixed;left:12px;bottom:118px;z-index:30;width:262px;background:var(--panel);border:1px solid var(--brass2);border-radius:11px;padding:11px 13px}
+  #selPanel{box-sizing:border-box;max-width:calc(100vw - 24px);touch-action:pan-y;overscroll-behavior:contain;position:fixed;left:12px;bottom:118px;z-index:30;width:262px;background:var(--panel);border:1px solid var(--brass2);border-radius:11px;padding:11px 13px}
   #selClose{position:absolute;top:6px;right:6px;width:44px;height:44px;border-radius:50%;background:#2a2214;color:var(--ink);border:1px solid var(--brass2);font-size:18px;z-index:2}
   #selPanel{padding-right:56px}
   #selName{font-size:17px;color:var(--brass);font-variant:small-caps;letter-spacing:.5px}
@@ -74,7 +76,7 @@
   .obtn:disabled{opacity:.4;cursor:default}
   #banner{position:fixed;top:22%;left:50%;transform:translate(-50%,-50%);z-index:40;font-size:44px;letter-spacing:3px;font-variant:small-caps;color:var(--brass);text-shadow:0 3px 18px #000;pointer-events:none;text-align:center}
   /* overlays */
-  .overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(6,4,2,.72);padding:14px}
+  .overlay{touch-action:pan-y;position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(6,4,2,.72);padding:14px}
   .overlay .card{background:var(--panel);border:1px solid var(--brass2);border-radius:14px;max-width:620px;width:100%;max-height:92vh;overflow:auto;padding:24px 28px}
   .overlay h2{margin:0 0 10px;color:var(--brass);font-variant:small-caps;letter-spacing:1px;font-size:30px;text-align:center}
   .overlay table{width:100%;border-collapse:collapse;font-size:15px;margin:10px 0}
@@ -85,9 +87,12 @@
   .help-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px;font-size:14px;line-height:1.5;color:var(--ink-dim)}
   .help-grid b{color:var(--ink)}
   #dragBox{position:fixed;z-index:25;border:1px solid var(--brass);background:rgba(201,162,75,.14);pointer-events:none}
-  #hint{position:fixed;bottom:118px;right:12px;z-index:28;background:var(--panel);border:1px solid #57451f;border-radius:8px;padding:7px 11px;font-size:12.5px;color:var(--ink-dim);max-width:250px;line-height:1.45}
+  #formationDragLabel{position:fixed;z-index:26;left:50%;transform:translateX(-50%);bottom:calc(118px + env(safe-area-inset-bottom));background:rgba(16,20,28,.88);color:#f3e9d2;border:1px solid var(--brass);border-radius:8px;padding:6px 12px;font-size:14px;pointer-events:none;white-space:nowrap}
+  #formationDragLabel.invalid{border-color:#e4572e;color:#ffb59d}
+  #hint{position:fixed;bottom:118px;right:12px;z-index:28;background:var(--panel);border:1px solid #57451f;border-radius:8px;padding:7px 30px 7px 11px;font-size:12.5px;color:var(--ink-dim);max-width:min(250px,42vw);line-height:1.45;box-sizing:border-box}
+  #hintDismiss{position:absolute;top:2px;right:2px;width:28px;height:28px;border:none;background:none;color:var(--ink);font-size:15px;cursor:pointer}
 
-  #menu{position:fixed;inset:0;z-index:50;overflow:auto;background:radial-gradient(ellipse at 50% 20%,rgba(70,54,28,.6),rgba(8,6,3,.92) 78%);padding:22px 14px 40px}
+  #menu{touch-action:pan-y;overscroll-behavior:contain;position:fixed;inset:0;z-index:50;overflow:auto;background:radial-gradient(ellipse at 50% 20%,rgba(70,54,28,.6),rgba(8,6,3,.92) 78%);padding:22px 14px 40px}
   .menu-inner{max-width:920px;margin:0 auto;text-align:center}
   .menu-inner h1{margin:6px 0 0;font-size:52px;letter-spacing:3px;color:var(--brass);font-variant:small-caps;text-shadow:0 4px 24px #000}
   .menu-sub{color:var(--ink-dim);font-style:italic;margin:4px 0 20px;font-size:16px}
@@ -100,7 +105,7 @@
   .sc-meta{font-size:12.5px;color:var(--ink-dim);margin-top:7px;display:flex;justify-content:space-between}
   .stars{color:var(--brass);letter-spacing:2px}
   #customCard{margin-top:14px;background:var(--panel2);border:1px dashed var(--brass2);border-radius:12px;padding:16px;text-align:left}
-  #briefing{position:fixed;inset:0;z-index:55;overflow:auto;background:rgba(6,4,2,.86);padding:18px 12px 40px}
+  #briefing{touch-action:pan-y;overscroll-behavior:contain;position:fixed;inset:0;z-index:55;overflow:auto;background:rgba(6,4,2,.86);padding:18px 12px 40px}
   .brief-card{max-width:980px;margin:0 auto;background:var(--panel);border:1px solid var(--brass2);border-radius:14px;padding:24px 28px}
   .brief-card h2{margin:0;color:var(--brass);font-variant:small-caps;font-size:34px;text-align:center;letter-spacing:1px}
   .brief-dateline{text-align:center;color:var(--ink-dim);font-style:italic;margin:4px 0 14px}
@@ -109,7 +114,7 @@
   .brief-cols h3{color:var(--brass);font-variant:small-caps;margin:14px 0 5px;font-size:16px;letter-spacing:.6px}
   #deployCanvas{width:100%;border:1px solid #57451f;border-radius:10px;background:#20281a}
   .brief-note{font-size:12.5px;color:var(--ink-dim);line-height:1.45}
-  #objectiveBar{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:29;background:var(--panel);border:1px solid var(--brass2);border-radius:9px;padding:7px 16px;font-size:14px;text-align:center;max-width:min(640px,92vw);box-shadow:0 4px 14px rgba(0,0,0,.5)}
+  #objectiveBar{pointer-events:none;position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:29;background:var(--panel);border:1px solid var(--brass2);border-radius:9px;padding:7px 16px;font-size:14px;text-align:center;max-width:min(640px,92vw);box-shadow:0 4px 14px rgba(0,0,0,.5)}
   #objectiveBar b{color:var(--brass);font-variant:small-caps;letter-spacing:.5px}
   #alarmWrap{height:7px;background:#241c10;border-radius:4px;margin-top:5px;overflow:hidden}
   #alarmFill{height:100%;background:linear-gradient(#e4572e,#b03a2e);width:0%}
@@ -130,7 +135,7 @@
   /* ---------- mobile / touch ---------- */
   #infoBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(112px + env(safe-area-inset-bottom));z-index:34;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:9px;padding:9px 14px;font-size:14px;line-height:1.4;max-width:min(520px,92vw);text-align:center;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.6)}
   #touchControls{position:fixed;right:calc(10px + env(safe-area-inset-right));bottom:calc(122px + env(safe-area-inset-bottom));z-index:33;display:none;flex-direction:column;gap:8px}
-  #touchControls button{width:52px;height:52px;border-radius:50%;background:rgba(24,20,14,.9);color:var(--ink);border:1px solid var(--brass2);font-size:22px;box-shadow:0 4px 14px rgba(0,0,0,.55)}
+  #touchControls button{width:48px;height:48px;border-radius:50%;background:rgba(24,20,14,.9);color:var(--ink);border:1px solid var(--brass2);font-size:22px;box-shadow:0 4px 14px rgba(0,0,0,.55)}
   #touchControls button.on{background:var(--brass);color:#1d1608;font-weight:bold}
   @media (pointer:coarse){
     #topbar,#selPanel,#unitCards,#objectiveBar,#minimapWrap,.toast{contain:layout paint}
@@ -185,8 +190,8 @@
     #toasts{top:calc(58px + env(safe-area-inset-top))}
   }
 
-  #rotateHint{position:fixed;top:calc(252px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:35;display:flex;align-items:center;gap:10px;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:10px;padding:8px 8px 8px 14px;font-size:14px;max-width:92vw;box-shadow:0 6px 20px rgba(0,0,0,.6)}
-  #rotateHint button{width:44px;height:44px;border-radius:50%;background:#2a2214;color:var(--ink);border:1px solid var(--brass2);font-size:17px;flex:none}
+  #rotateHint{pointer-events:none;position:fixed;top:calc(252px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:35;display:flex;align-items:center;gap:10px;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:10px;padding:8px 8px 8px 14px;font-size:14px;max-width:92vw;box-shadow:0 6px 20px rgba(0,0,0,.6)}
+  #rotateHint button{pointer-events:auto;width:44px;height:44px;border-radius:50%;background:#2a2214;color:var(--ink);border:1px solid var(--brass2);font-size:17px;flex:none}
   @media (orientation:landscape) and (pointer:coarse){
     #topbar{flex-wrap:nowrap;padding-top:calc(4px + env(safe-area-inset-top))}
     #balanceWrap{flex:1 1 auto;order:0}
@@ -215,18 +220,21 @@
     #selPanel{width:230px;max-height:calc(100vh - 150px);overflow-y:auto}
   }
 
-  #advisor{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom));z-index:34;display:flex;gap:8px;align-items:center;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:10px;padding:7px 7px 7px 13px;font-size:14px;max-width:94vw}
-  #advisor button{min-height:44px;padding:6px 14px;border-radius:8px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);font-size:14px}
+  #advisor{pointer-events:none;position:fixed;left:12px;right:12px;margin:0 auto;width:fit-content;max-width:min(560px,calc(100vw - 24px));box-sizing:border-box;bottom:calc(150px + env(safe-area-inset-bottom));z-index:34;display:flex;gap:8px;align-items:center;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:10px;padding:7px 7px 7px 13px;font-size:14px}
+  #advisorText{min-width:0;overflow-wrap:anywhere}
+  #advisor button{pointer-events:auto;min-height:44px;padding:6px 14px;border-radius:8px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);font-size:14px}
   #advisorDo{background:var(--brass);color:#1c1508;font-weight:bold}
   #pauseBtns .tbtn{min-height:48px;padding:8px 16px}
 
-  .form-dd{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px}
-  .form-dd select{flex:1;min-height:44px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);border-radius:8px;font-size:14px;padding:6px;max-width:100%}
+  .form-dd{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;min-width:0;max-width:100%}
+  .form-dd>span{flex:none}
+  .form-dd select{flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box;min-height:44px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);border-radius:8px;font-size:14px;padding:6px;max-width:100%}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="dragBox" class="hidden"></div>
+<div id="formationDragLabel" class="hidden"></div>
 
 <div id="menu"><div class="menu-inner">
   <h1>Battles of Empires</h1>
@@ -282,7 +290,7 @@
       </div>
       <div style="text-align:center;margin-top:16px">
         <button id="briefStart" class="big-btn" style="font-size:21px;padding:13px 38px">To Battle</button>
-        <button id="briefBack" class="ghost-btn">Back</button>
+        <button id="briefBack" class="ghost-btn">Back to Main Menu</button>
       </div>
     </div>
   </div>
@@ -338,14 +346,14 @@
   <button class="tbtn" id="helpBtn" data-tip="Controls and how battles are won">?</button>
   <button class="tbtn" id="boxesBtn" data-tip="Show collision boxes: unit footprints and separation radii">Boxes</button>
   <button class="tbtn" id="restartBtn" data-tip="Restart this battle from deployment">Restart</button>
-  <button class="tbtn" id="menuBtn" data-tip="Abandon this battle and return to setup">Menu</button>
+  <button class="tbtn" id="menuBtn" data-tip="Exit this battle to the main menu">Exit to Main Menu</button>
   <div id="fps" data-tip="Frames per second">-- fps</div>
 </div>
 <div id="toasts"></div>
 <div id="pauseSheet" class="overlay hidden"><div class="card" style="max-width:420px">
   <h2>Paused</h2>
   <div id="pauseBtns" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center"></div>
-  <p class="hint">Resume with the pause button or Space.</p>
+  <p class="hint">Resume with the pause button, Space, or Esc. Exit to Main Menu is above.</p>
 </div></div>
 <div id="advisor" class="hidden"><span id="advisorText"></span>
   <button id="advisorDo">Do it</button><button id="advisorDismiss" aria-label="Dismiss advice">&#10005;</button></div>
@@ -353,7 +361,7 @@
 <div id="minimapWrap" class="hidden"><canvas id="minimap" width="352" height="256" data-tip="Minimap: click to jump the camera. Red/blue dots are units, white is your view"></canvas></div>
 <div id="banner" class="hidden"></div>
 <div id="selPanel" class="hidden"></div>
-<div id="hint" class="hidden">Left-click select &middot; right-click move/attack &middot; right-drag facing<br>WASD pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Tap a unit card below to select. Press ? for all controls.</div>
+<div id="hint" class="hidden"><button id="hintDismiss" aria-label="Dismiss controls hint">&#10005;</button>Left-click select &middot; right-click move/attack &middot; right-drag facing<br>WASD pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Tap a unit card below to select. Press ? for all controls.</div>
 <div id="unitCards" class="hidden"></div>
 <div id="infoBar" class="hidden"></div>
 <div id="rotateHint" class="hidden"><span>Tip: rotate your phone sideways for a wider battlefield.</span><button id="rotateDismiss" aria-label="Dismiss rotate tip">&#10005;</button></div>
@@ -378,7 +386,7 @@
     <div><b>Square</b> G: infantry square breaks cavalry charges, but is a fat target for guns</div>
     <div><b>Attack</b> tap/right-click enemy: troops advance and auto-charge at proper distance (cavalry 58m, infantry 30m) if formed and not exhausted. Spears, square and stakes stop cavalry. V = attack nearest enemy.</div>
     <div><b>Canister</b> C: artillery switches round shot / canister (devastating under 90m)</div>
-    <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom, drag to pan</div>
+    <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom/rotate, drag to pan, tap selected unit again to deselect</div>
     <div><b>Winning</b> break the enemy army: when most of it is routing or destroyed, it quits the field. Morale, flanks, and your general matter more than body count</div>
   </div>
   <div style="text-align:center"><button class="big-btn" id="helpClose">Back to Battle</button></div>
@@ -390,7 +398,7 @@
   <table id="resTable"></table>
   <div style="text-align:center">
     <button class="big-btn" id="rematchBtn">Rematch</button>
-    <button class="ghost-btn" id="newBattleBtn">New Battle</button>
+    <button class="ghost-btn" id="newBattleBtn">Exit to Main Menu</button>
   </div>
 </div></div>
 

@@ -53,3 +53,36 @@ and unit formation are MANUAL always; advisor/contextual button may suggest
 ## Verification notes
 - Headless FPS on SwiftShader under VM load not representative of laptop/phone GPU.
 - Physics tests + medieval tests in tests/. QA scripts in scripts/.
+
+## Round 3 rolling batches (Ian: publish small verified batches, dogfood)
+Definition of done + release gates adopted from TW parity audit
+(~/workspace/empire-reference/TW_PARITY.md): behavior + feedback + QA
+assertion + proof, or it stays open here. Deployment phase = Phase 1 after
+quality debt empties. Geography audit: ~/workspace/empire-reference/GEOGRAPHY_AUDIT.md.
+
+### Batch 1 (in flight Dec 21 2026)
+- Facing: all models walked/fought backwards (integration yaw +PI); fixed,
+  leg/gallop/melee phase buckets, Roman gladius thrust pose.
+- Mobile gestures: pinch taint, double-tap removed, 1:1 pan, twist deadband,
+  panel DOM stability, overlay pass-through, card scroll, wheel/trackpad.
+- Flags: faction historical flags (England three lions, France fleur-de-lis,
+  Scotland saltire, Rome SPQR, Ottoman crescent, Romania tricolour, Union
+  Jack...), own outline/pennant/ring, routing white flash 2Hz, toggle.
+- Melee mode toggle (M), dragoons default melee; fire-at-will ON default,
+  explicit label; exit to main menu + confirm + Esc; zoom min 34->20m.
+- Formation drag preview ghost + slot dots + readout + Esc cancel;
+  mobile long-press-drag.
+- Siege: wall segment graph, stairs, order onto/along/off wall, sealed gate
+  (unit sweep), defender reserve AI to threatened segment.
+- Combat stall: melee stopAt 11->4.5m centre gap closed, footprint contact.
+- HUD: dropdown contained, hint dismiss+remember+auto-hide, advisor
+  contained, cards no pts, morale 27 no longer "Ready", melee formation text.
+- Geography 1: per-battle height profiles (Plevna redoubt, Agincourt gentle
+  rises + funnel woods + labels + Maisoncelle, Hastings crest, Grunwald flat),
+  terrain apron + camera bounds, mountains only Posada/Sarmizegetusa/Vaslui.
+- QA: docs/QA_PROCESS.md, qa-double, qa-melee-flags, qa-siege-walls,
+  gesture/wall unit tests (34 pass).
+Open after batch 1: double-QA full pass results, balance table, geography
+rest ranked (Targoviste axis, Bannockburn river, Sarmizegetusa sanctuary,
+Vaslui/Calugareni/Crecy/Posada/Rovine detail), melee animation desync/contact
+ranks, deployment phase (Phase 1), waypoints/guard, replay.
