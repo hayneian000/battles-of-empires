@@ -208,11 +208,11 @@ export function wireUI() {
     localStorage.setItem('boe-hint-dismissed', '1');
     $('hint').classList.add('hidden');
   });
-  $('zoomInBtn').addEventListener('click', () => { G.cam.dist = clamp(G.cam.dist*.72, 20, 300); });
-  $('zoomOutBtn').addEventListener('click', () => { G.cam.dist = clamp(G.cam.dist*1.38, 20, 300); });
+  $('zoomInBtn').addEventListener('click', () => { G.cam.dist = clamp(G.cam.dist*.72, 20, 340); });
+  $('zoomOutBtn').addEventListener('click', () => { G.cam.dist = clamp(G.cam.dist*1.38, 20, 340); });
   $('focusBtn').addEventListener('click', () => {
     const u = G.selected[0];
-    if (u) { G.cam.x = u.x; G.cam.z = u.z; G.cam.dist = clamp(Math.min(G.cam.dist, 70), 20, 300); showInfo(`Focused ${u.name}.`); }
+    if (u) { G.cam.x = u.x; G.cam.z = u.z; G.cam.dist = clamp(Math.min(G.cam.dist, 70), 20, 340); showInfo(`Focused ${u.name}.`); }
     else showInfo('Select a unit first, then tap focus.');
   });
   $('clearSelBtn').addEventListener('click', () => clearSelection());

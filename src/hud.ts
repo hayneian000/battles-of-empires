@@ -61,6 +61,26 @@ if (typeof window !== 'undefined') {
 // post-rotate settles. Vars only write when they actually change, so
 // steady state never churns layout.
 const MODAL_IDS = ['pauseSheet', 'help', 'results', 'setup', 'briefing', 'menu'];
+
+// QA-B defect 1: portrait left stack (advisor/infoBar/toasts/hint) sat at
+// a fixed top:104px+safe-area, but the top cluster grows with the
+// objective row (2-4 wrapped lines at battle start), so infoBar/hint
+// overlapped the topbar by 262x20-31px. Publish the measured topbar
+// bottom as --stack-top; index.html portrait rules stack below it
+// (safe-area included, since the rect already sits below the notch).
+// Re-measured on every modal/viewport sync and every HUD tick (the
+// objective row hides at 25s, shrinking the cluster); writes only on
+// change so steady state never churns layout.
+export function syncLeftStackTop() {
+  if (typeof window === 'undefined') return;
+  const topbar = document.getElementById('topbar');
+  if (!topbar || topbar.classList.contains('hidden')) return;
+  const bottom = topbar.getBoundingClientRect().bottom;
+  if (!(bottom > 0)) return;
+  const root = document.documentElement.style;
+  const v = `${Math.round(bottom + 6)}px`;
+  if (root.getPropertyValue('--stack-top') !== v) root.setProperty('--stack-top', v);
+}
 export function syncModalStability() {
   if (typeof window === 'undefined') return;
   const vv = window.visualViewport;
@@ -82,6 +102,7 @@ export function syncModalStability() {
     return el && !el.classList.contains('hidden');
   });
   document.body.classList.toggle('modal-open', open);
+  syncLeftStackTop();
 }
 if (typeof window !== 'undefined') {
   const syncSoon = () => {
@@ -839,6 +860,9 @@ export function updateHUD(force = false) {
     alarmWrap.classList.remove('hidden');
     setWidth('alarmFill', G.alarm);
   } else alarmWrap.classList.add('hidden');
+  // Objective row shown/hidden above changes topbar height: keep the
+  // portrait left stack below it (QA-B defect 1).
+  syncLeftStackTop();
   // warm the exchange history for every unit, so selecting any unit
   // (enemy included) mid-fight shows a real combat read immediately
   for (const u of G.units) recentExchange(u);

@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   classifyRelease, panDelta, rightDragMode, tiltDelta, worldPerPixel,
-  twistDelta, pinchRatio, wheelZoomFactor, TAP_MAX_MS, TAP_MAX_DIST,
+  twistDelta, pinchRatio, wheelZoomFactor, fovForAspect, startCameraFrame,
+  TAP_MAX_MS, TAP_MAX_DIST,
   TILT_START_DIST, TILT_PITCH_PER_PX, TILT_YAW_PER_PX,
 } from '../src/gestures.ts';
 
@@ -102,4 +103,86 @@ test('tilt sensitivity: a 200px drag is a large but not full-range tilt', () => 
   // pitch range is 0.32..1.25 (applyCamera); 200px * 0.005 = 1.0 rad
   assert.ok(Math.abs(tiltDelta(track(), 100, 300).dPitch - 1.0) < 1e-9);
   assert.ok(Math.abs(tiltDelta(track(), 300, 100).dYaw - 1.2) < 1e-9);
+});
+
+// QA-B defect 2: mobile start framing. Deployments mirror the real
+// custom / siege / agincourt / posada spawns (src/data).
+const pts = list => list.map(([x, z]) => ({ x, z, w: 100 }));
+const CUSTOM_A = pts([[-78,92],[-26,92],[26,92],[78,92],[0,112],[-52,70],[52,70],
+  [-118,98],[118,98],[0,62],[-34,108],[34,108],[0,126]]);
+const CUSTOM_B = CUSTOM_A.map(p => ({ ...p, z: -p.z }));
+const SIEGE_A = pts([[-58,52],[58,52],[-18,66],[18,66],[-38,84],[38,84],
+  [-24,102],[24,102],[-104,72],[104,72],[0,118]]);
+const SIEGE_B = pts([[-62,-70],[62,-70],[0,-76],[-34,-88],[34,-88],[0,-96],[72,-104],[0,-112]]);
+const AGIN_A = pts([[-62,62],[-44,66],[44,66],[62,62],[-24,70],[0,70],[24,70],[0,77]]);
+const AGIN_B = pts([[-86,-42],[86,-42],[0,-68],[-62,-104],[62,-104],[0,-104],[-40,-60],[40,-60],[0,-50]]);
+
+// Independent pinhole projection (flat ground) to score a frame.
+function screenFrac(frame, list, aspect, fov) {
+  const cp = Math.cos(frame.pitch), sp = Math.sin(frame.pitch);
+  const C = [frame.x - Math.sin(frame.yaw) * cp * frame.dist, sp * frame.dist,
+             frame.z + Math.cos(frame.yaw) * cp * frame.dist];
+  let f = [frame.x - C[0], 2 - C[1], frame.z - C[2]];
+  const fl = Math.hypot(...f); f = f.map(v => v / fl);
+  let r = [-f[2], 0, f[0]]; const rl = Math.hypot(r[0], r[2]); r = [r[0] / rl, 0, r[2] / rl];
+  const u = [-r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1]];
+  const tv = Math.tan(fov * Math.PI / 360), th = tv * aspect;
+  const proj = list.map(p => {
+    const v = [p.x - C[0], 2 - C[1], p.z - C[2]];
+    const zc = v[0] * f[0] + v[1] * f[1] + v[2] * f[2];
+    return { sx: ((v[0] * r[0] + v[2] * r[2]) / zc) / th * .5 + .5,
+             sy: .5 - ((v[0] * u[0] + v[1] * u[1] + v[2] * u[2]) / zc) / tv * .5 };
+  });
+  return { proj, inFrac: proj.filter(p => p.sx >= 0 && p.sx <= 1 && p.sy >= 0 && p.sy <= 1).length / list.length };
+}
+
+test('fovForAspect: landscape/desktop keep 50, portrait widens capped', () => {
+  assert.equal(fovForAspect(874 / 402), 50);
+  assert.equal(fovForAspect(1728 / 1117), 50);
+  assert.ok(fovForAspect(402 / 874) > 64 && fovForAspect(402 / 874) <= 68);
+  assert.ok(fovForAspect(0.8) > 50 && fovForAspect(0.8) < fovForAspect(402 / 874));
+  assert.equal(fovForAspect(NaN), 50);
+});
+
+test('startCameraFrame: player line framed + enemy ahead, both orientations', () => {
+  for (const [name, mine, foe] of [['custom', CUSTOM_A, CUSTOM_B],
+                                   ['siege', SIEGE_A, SIEGE_B],
+                                   ['agincourt', AGIN_A, AGIN_B]]) {
+    for (const [orient, aspect] of [['portrait', 402 / 874], ['landscape', 874 / 402]]) {
+      const fov = fovForAspect(aspect);
+      const frame = startCameraFrame(mine, foe, aspect, fov);
+      assert.ok(frame, `${name} ${orient} frame`);
+      const m = screenFrac(frame, mine, aspect, fov);
+      const e = screenFrac(frame, foe, aspect, fov);
+      assert.ok(m.inFrac >= 0.7, `${name} ${orient} friendly in frame ${m.inFrac}`);
+      assert.ok(e.proj.some(p => p.sx >= 0 && p.sx <= 1 && p.sy >= 0 && p.sy <= 1),
+        `${name} ${orient} enemy visible ahead`);
+      // tappable: at least 3 friendly centres clear of HUD edges
+      const tappable = m.proj.filter(p => p.sx >= 0.08 && p.sx <= 0.92 &&
+        p.sy >= 0.18 && p.sy <= (orient === 'portrait' ? 0.82 : 0.72)).length;
+      assert.ok(tappable >= 3, `${name} ${orient} tappable ${tappable}`);
+      assert.ok(frame.dist >= 130 && frame.dist <= 340, `${name} ${orient} dist ${frame.dist}`);
+      // looking toward the enemy (north, -z, for these deployments)
+      assert.ok(Math.abs(frame.yaw) < 0.35, `${name} ${orient} yaw ${frame.yaw}`);
+    }
+  }
+});
+
+test('startCameraFrame: coincident centroids aim at objective (posada)', () => {
+  const mine = pts([[-58,-70],[58,-28],[-58,22],[58,66],[-56,-16],[56,34],
+    [-52,-132],[52,-132],[0,120],[-30,110],[30,110]]);
+  const foe = pts([[0,-100],[0,-60],[0,-20],[0,20],[0,60],[0,95]]);
+  const frame = startCameraFrame(mine, foe, 402 / 874, fovForAspect(402 / 874), { x: 0, z: 150 });
+  assert.ok(frame);
+  // look direction (sin yaw, -cos yaw) points north up the pass (+z)
+  assert.ok(-Math.cos(frame.yaw) > 0.8, `yaw ${frame.yaw} looks north`);
+  const m = screenFrac(frame, mine, 402 / 874, fovForAspect(402 / 874));
+  assert.ok(m.inFrac >= 0.6, `posada friendly in frame ${m.inFrac}`);
+});
+
+test('startCameraFrame: empty side is null, reversed sides flip yaw', () => {
+  assert.equal(startCameraFrame([], CUSTOM_B, 1, 50), null);
+  assert.equal(startCameraFrame(CUSTOM_A, [], 1, 50), null);
+  const frame = startCameraFrame(CUSTOM_B, CUSTOM_A, 874 / 402, 50);
+  assert.ok(Math.abs(Math.abs(frame.yaw) - Math.PI) < 0.35, `yaw ${frame.yaw} looks south`);
 });

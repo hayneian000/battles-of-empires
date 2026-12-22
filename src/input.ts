@@ -342,7 +342,7 @@ export function boxSelect(x1:number,y1:number,x2:number,y2:number) {
 
 export function panCamera(dx: number, dy: number) {
   // 1:1 finger tracking: ground follows the finger at the camera target
-  const scale = worldPerPixel(G.cam.dist, window.innerHeight);
+  const scale = worldPerPixel(G.cam.dist, window.innerHeight, camera.fov);
   const sin = Math.sin(G.cam.yaw), cos = Math.cos(G.cam.yaw);
   G.cam.x = clamp(G.cam.x - (dx*cos - dy*sin)*scale, -235, 235);
   G.cam.z = clamp(G.cam.z - (dx*sin + dy*cos)*scale, -175, 175);
@@ -356,7 +356,7 @@ export function wireInput() {
     ev.preventDefault();
     // zoom toward the cursor: keep the ground under it fixed
     const before = groundPoint(ev.clientX, ev.clientY);
-    G.cam.dist = clamp(G.cam.dist * wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey), 20, 300);
+    G.cam.dist = clamp(G.cam.dist * wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey), 20, 340);
     applyCamera();
     const after = groundPoint(ev.clientX, ev.clientY);
     if (before && after) {
@@ -419,7 +419,7 @@ export function wireInput() {
       // covers zoom, twist and midpoint pan together; the old code also
       // added a separate midpoint pan, double-moving the camera.
       const before = groundPoint(mid.x, mid.y);
-      G.cam.dist = clamp(G.cam.dist * pinchRatio(G.pinchDist, d), 20, 300);
+      G.cam.dist = clamp(G.cam.dist * pinchRatio(G.pinchDist, d), 20, 340);
       const tw = twistDelta(G.twistAcc, angDiff(ang, G.pinchAngle));
       G.twistAcc = tw.accumulated;
       G.cam.yaw -= tw.apply;

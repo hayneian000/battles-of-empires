@@ -100,3 +100,113 @@ export function wheelZoomFactor(deltaY: number, deltaMode: number, ctrlKey: bool
   const k = ctrlKey ? 0.01 : 0.0016; // ctrl+wheel is a pinch gesture: delta is already scaled
   return Math.exp(Math.max(-0.35, Math.min(0.35, px * k)));
 }
+
+/**
+ * Vertical FOV for a viewport aspect. The fixed 50deg vertical FOV gives a
+ * portrait phone (aspect ~0.46) only ~24deg horizontally, so a deployed
+ * line wider than ~120m is clipped at both edges no matter the distance
+ * (QA-B defect 2). Widen the vertical FOV as aspect narrows, capped at
+ * 68deg so portrait distortion stays tolerable; landscape/desktop keep
+ * the original 50deg framing exactly.
+ */
+export function fovForAspect(aspect: number): number {
+  if (!isFinite(aspect) || aspect >= 1.15) return 50;
+  return Math.max(50, Math.min(68, 50 * Math.pow(1.15 / Math.max(0.3, aspect), 0.62)));
+}
+
+export interface FramePoint { x: number; z: number; w?: number }
+export interface StartFrame { x: number; z: number; yaw: number; dist: number; pitch: number }
+
+/**
+ * Default battle-start camera (QA-B defect 2): frame the player's line
+ * with the enemy in the look direction, per battle deployment and
+ * viewport orientation. Pure projection search over pitch / target
+ * advance toward the enemy / distance, scoring weighted friendly units
+ * inside a HUD-safe screen rect, enemy units visible ahead, and a
+ * preference for closer, less top-down shots. Flat-ground pinhole model
+ * matching scene.applyCamera (target + yaw/pitch/dist, lookAt target).
+ *
+ * `toward` is an optional fallback aim point (objective) for deployments
+ * whose centroids nearly coincide (Posada ambush around the column).
+ */
+export function startCameraFrame(mine: FramePoint[], foe: FramePoint[],
+                                 aspect: number, fovDeg: number,
+                                 toward?: FramePoint): StartFrame | null {
+  if (!mine.length || !foe.length) return null;
+  const centroid = (pts: FramePoint[]) => {
+    let sw = 0, sx = 0, sz = 0;
+    for (const p of pts) { const w = Math.sqrt(Math.max(1, p.w ?? 1)); sw += w; sx += p.x * w; sz += p.z * w; }
+    return { x: sx / sw, z: sz / sw };
+  };
+  const pc = centroid(mine), fc = centroid(foe);
+  let dx = fc.x - pc.x, dz = fc.z - pc.z;
+  let sep = Math.hypot(dx, dz);
+  if (sep < 55 && toward) { dx = toward.x - pc.x; dz = toward.z - pc.z; sep = Math.hypot(dx, dz); }
+  if (sep < 12) {
+    // Centroids coincide (ambush around a column): look along the
+    // combined deployment's long axis, toward the enemy centroid side.
+    let sxx = 0, szz = 0, sxz = 0;
+    for (const p of [...mine, ...foe]) { const ax = p.x - pc.x, az = p.z - pc.z;
+      sxx += ax * ax; szz += az * az; sxz += ax * az; }
+    const theta = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+    dx = Math.cos(theta); dz = Math.sin(theta);
+    if (dx * (fc.x - pc.x) + dz * (fc.z - pc.z) < 0) { dx = -dx; dz = -dz; }
+    sep = 90;
+  }
+  dx /= Math.hypot(dx, dz); dz /= Math.hypot(dx, dz);
+  // applyCamera: look direction xz = (sin yaw, -cos yaw)
+  const yaw = Math.atan2(dx, -dz);
+  const portrait = aspect < 1;
+  // HUD-safe rect in screen fractions: top cluster/stack and the bottom
+  // card strip + selected panel own the rest.
+  const safe = portrait
+    ? { x0: 0.03, x1: 0.97, y0: 0.15, y1: 0.81 }
+    : { x0: 0.05, x1: 0.95, y0: 0.13, y1: 0.73 };
+  const tanV = Math.tan((fovDeg * Math.PI / 180) / 2), tanH = tanV * aspect;
+  const project = (pts: FramePoint[], tx: number, tz: number, dist: number, pitch: number) => {
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cx = tx - Math.sin(yaw) * cp * dist, cy = sp * dist, cz = tz + Math.cos(yaw) * cp * dist;
+    let fx = tx - cx, fy = 2 - cy, fz = tz - cz;
+    const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+    let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+    // camera up = right x forward (y component of the cross product set)
+    const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;
+    return pts.map(p => {
+      const vx = p.x - cx, vy = 2 - cy, vz = p.z - cz;
+      const zc = vx * fx + vy * fy + vz * fz;
+      if (zc <= 1) return { sx: 9, sy: 9, w: Math.sqrt(Math.max(1, p.w ?? 1)) };
+      return { sx: ((vx * rx + vz * rz) / zc) / tanH * 0.5 + 0.5,
+               sy: 0.5 - ((vx * ux + vy * uy + vz * uz) / zc) / tanV * 0.5,
+               w: Math.sqrt(Math.max(1, p.w ?? 1)) };
+    });
+  };
+  const fracIn = (pts: { sx: number; sy: number; w: number }[],
+                  x0: number, x1: number, y0: number, y1: number) => {
+    let sw = 0, si = 0;
+    for (const p of pts) { sw += p.w; if (p.sx >= x0 && p.sx <= x1 && p.sy >= y0 && p.sy <= y1) si += p.w; }
+    return sw ? si / sw : 0;
+  };
+  let best: StartFrame | null = null, bestScore = -Infinity;
+  for (const pitch of [0.8, 0.88, 0.96]) {
+    for (const advFrac of [0.12, 0.22, 0.32, 0.42]) {
+      const adv = Math.min(70, Math.max(10, sep * advFrac));
+      const tx = pc.x + dx * adv, tz = pc.z + dz * adv;
+      for (let dist = 130; dist <= 340; dist += 10) {
+        const mp = project(mine, tx, tz, dist, pitch);
+        const fp = project(foe, tx, tz, dist, pitch);
+        const mineSafe = fracIn(mp, safe.x0, safe.x1, safe.y0, safe.y1);
+        const mineIn = fracIn(mp, 0, 1, 0, 1);
+        const foeIn = fp.filter(p => p.sx >= 0 && p.sx <= 1 && p.sy >= 0 && p.sy <= 1).length;
+        let sw = 0, sy = 0;
+        for (const p of mp) { if (p.sy < 2) { sw += p.w; sy += p.sy * p.w; } }
+        const mineY = sw ? sy / sw : 1;
+        const score = mineSafe * 110 + mineIn * 30 + Math.min(foeIn, 5) * 5
+          - Math.abs(mineY - (portrait ? 0.6 : 0.56)) * 34
+          - Math.max(0, dist - 170) * 0.055
+          - Math.max(0, pitch - 0.88) * 26;
+        if (score > bestScore) { bestScore = score; best = { x: tx, z: tz, yaw, dist, pitch }; }
+      }
+    }
+  }
+  return best;
+}

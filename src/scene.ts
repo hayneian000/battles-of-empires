@@ -8,7 +8,8 @@ import {
   terrainMeshSegments, PARCEL_D, PARCEL_W,
 } from './art/terrain-surface';
 import { mulberry32 } from './ballistics';
-import { $, G, clamp, type FeatureRT, type Gun, type Unit } from './core';
+import { $, G, clamp, isCoarse, type FeatureRT, type Gun, type Unit } from './core';
+import { fovForAspect, startCameraFrame } from './gestures';
 import { ARTILLERY } from './data/weapons/index';
 import { drawFlag, flagKeyFor, type FlagKey } from './flags';
 import { updateRotateHint } from './hud';
@@ -65,11 +66,56 @@ scene.add(sun);
 
 scene.add(sun.target);
 
+// QA-B defect 2: mobile start framing. battle.ts sets a generic start
+// camera (centroid blend, dist <=225, portrait x1.55 capped 300) that
+// clipped the player army on portrait fortress/custom/posada/agincourt
+// and left no friendly tappable in landscape. On coarse pointers the
+// first applyCamera of each battle (new G.units array from createUnits)
+// reframes from the actual deployment + viewport aspect via the pure
+// search in gestures.ts. Desktop (fine pointer) keeps the battle.ts
+// camera untouched; observer (aiVsAi) keeps its whole-field framing and
+// is marked framed so take-control never yanks the camera. Rotating
+// within the opening seconds reframes only if the player has not moved
+// the camera since the start frame.
+let framedUnits: Unit[] | null = null;
+let framedAspect = 0;
+let framedCam: { x: number; z: number; yaw: number; dist: number; pitch: number } | null = null;
+function frameStartCamera() {
+  const mine = G.units.filter(u => u.side === G.playerSide && u.state !== 'destroyed')
+    .map(u => ({ x: u.x, z: u.z, w: u.initial }));
+  const foe = G.units.filter(u => u.side !== G.playerSide && u.state !== 'destroyed')
+    .map(u => ({ x: u.x, z: u.z, w: u.initial }));
+  const obj = G.scenario.objective;
+  const toward = obj.x !== undefined && obj.z !== undefined ? { x: obj.x, z: obj.z } : undefined;
+  const frame = startCameraFrame(mine, foe, camera.aspect, camera.fov, toward);
+  if (!frame) return;
+  G.cam.x = clamp(frame.x, -205, 205); G.cam.z = clamp(frame.z, -148, 148);
+  G.cam.yaw = frame.yaw;
+  G.cam.dist = clamp(frame.dist, 20, 340); G.cam.pitch = clamp(frame.pitch, 0.32, 1.25);
+  framedAspect = camera.aspect;
+  framedCam = { ...G.cam };
+}
+function maybeFrameStartCamera() {
+  if (G.phase !== 'battle' || !G.units.length) return;
+  if (G.units !== framedUnits) {
+    framedUnits = G.units; framedCam = null;
+    if (!G.aiVsAi && isCoarse()) frameStartCamera();
+    return;
+  }
+  if (framedCam && G.battleTime < 25 && Math.abs(camera.aspect - framedAspect) > 0.08 &&
+      Math.abs(G.cam.x - framedCam.x) < 0.01 && Math.abs(G.cam.z - framedCam.z) < 0.01 &&
+      Math.abs(G.cam.dist - framedCam.dist) < 0.01 && Math.abs(G.cam.yaw - framedCam.yaw) < 0.001 &&
+      Math.abs(G.cam.pitch - framedCam.pitch) < 0.001) {
+    frameStartCamera();
+  }
+}
+
 export function applyCamera() {
+  maybeFrameStartCamera();
   // bound the camera so the map-edge void is never in frame (Ian approved)
   G.cam.x = clamp(G.cam.x, -205, 205);
   G.cam.z = clamp(G.cam.z, -148, 148);
-  G.cam.dist = clamp(G.cam.dist, 20, 300);
+  G.cam.dist = clamp(G.cam.dist, 20, 340);
   G.cam.pitch = clamp(G.cam.pitch, 0.32, 1.25);
   const cp = Math.cos(G.cam.pitch), sp = Math.sin(G.cam.pitch);
   const tx = G.cam.x, tz = G.cam.z, ty = groundH(G.cam.x, G.cam.z);
@@ -83,7 +129,11 @@ export function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h);
   renderer.setPixelRatio(G.quality === 'high' ? Math.min(2, window.devicePixelRatio || 1) : 1);
-  camera.aspect = w / h; camera.updateProjectionMatrix();
+  camera.aspect = w / h;
+  // Portrait phones get a wider vertical FOV so the deployed line fits
+  // horizontally (gestures.fovForAspect); landscape/desktop stay 50deg.
+  camera.fov = fovForAspect(camera.aspect);
+  camera.updateProjectionMatrix();
 }
 
 window.addEventListener('resize', () => { resize(); applyCamera(); updateRotateHint(); });
