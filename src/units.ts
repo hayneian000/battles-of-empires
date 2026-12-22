@@ -1,0 +1,263 @@
+// units.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
+// scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { soldierGeometry, type Pose } from './art/art';
+import { MAT as ARTMAT } from './art/geo';
+import { KIT_BY_ID, type Kit } from './art/kits';
+import { G, clamp, traitMods, type Unit } from './core';
+import { ARTILLERY, UNITS, WEAPONS } from './data';
+import { ZERO_MAT } from './render';
+import { type Side } from './scenarios';
+import { buildBanner, buildGun } from './scene';
+import { WALL_H } from './sim';
+import { groundH, inWoods } from './terrain';
+import * as THREE from 'three';
+
+export function aliveMen(u: Unit): number { let n = 0; for (const m of u.men) if (m.alive) n++; return n; }
+
+export function isPlayer(u: Unit): boolean { return !G.aiVsAi && u.side === G.playerSide; }
+
+export function isConcealed(u: Unit): boolean {
+  // dynamic woods concealment: still, silent troops in woods are hidden
+  // beyond 55m until they move fast, shoot, or fight
+  return inWoods(u.x, u.z) && u.speedNow < 1.2 && !u.engaged &&
+    G.battleTime - u.lastFiredAt > 6 && u.state !== 'routing';
+}
+
+export function unitVisible(u: Unit): boolean {
+  if (u.side === G.playerSide || G.aiVsAi) return true;
+  if (u.hidden && !u.revealed) return false;
+  if (isConcealed(u)) {
+    const near = G.units.some(f => f.side === G.playerSide && f.state !== 'destroyed' &&
+      Math.hypot(f.x-u.x, f.z-u.z) < 55);
+    if (!near) return false;
+  }
+  return true;
+}
+
+export function visibilityRange(): number {
+  if (G.scenario.weather === 'night') return 78;
+  if (G.scenario.weather === 'fog') return 105;
+  return 900;
+}
+
+export function formationSlots(u: Unit): { x:number; z:number }[] {
+  const aliveCount = aliveMen(u);
+  const key = `${aliveCount}|${u.formation}|${u.width}`;
+  if (u.slotsCache && u.slotsKey === key) return u.slotsCache;
+  const result = computeFormationSlots(u);
+  u.slotsCache = result; u.slotsKey = key;
+  return result;
+}
+
+export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
+  const alive = u.men.filter(m => m.alive);
+  const n = Math.max(1, alive.length);
+  const slots: {x:number;z:number}[] = [];
+  const f = u.formation;
+  if (u.def.artillery) {
+    const guns = ARTILLERY[u.def.artillery].guns;
+    const per = Math.ceil(n / guns);
+    for (let i = 0; i < n; i++) {
+      const gi = Math.min(guns-1, Math.floor(i/per)), k = i - gi*per;
+      const gx = (gi - (guns-1)/2) * 9;
+      slots.push({ x: gx + (k%3-1)*1.45, z: 2.4 + Math.floor(k/3)*1.35 });
+    }
+    return slots;
+  }
+  if (f === 'square' || f === 'schiltron') {
+    const per = Math.ceil(n/4), side = Math.max(9, per*0.85);
+    for (let i = 0; i < n; i++) {
+      const s = Math.floor(i/per), k = i - s*per, t = per>1 ? k/(per-1) : .5;
+      const a = -side/2 + t*side;
+      if (s===0) slots.push({x:a,z:-side/2}); else if (s===1) slots.push({x:side/2,z:a});
+      else if (s===2) slots.push({x:-a,z:side/2}); else slots.push({x:-side/2,z:-a});
+    }
+    return slots;
+  }
+  let ranks = 3, spacing = .82, rankGap = 1.15;
+  if (f === 'column') { ranks = Math.ceil(n/6); spacing = .85; }
+  else if (f === 'loose') { ranks = 2; spacing = 2.1; rankGap = 2.4; }
+  else if (f === 'shieldwall' || f === 'testudo') { ranks = 4; spacing = .72; rankGap = .95; }
+  else if (f === 'wedge') { ranks = Math.ceil(Math.sqrt(n*1.6)); spacing = .95; }
+  else if (u.def.mounted) { ranks = 2; spacing = 1.7; rankGap = 2.6; }
+  const files = f === 'wedge' ? ranks : Math.ceil(n / ranks);
+  const widthFiles = u.width > 0 && f === 'line' ? clamp(Math.round(u.width / spacing), 6, 60) : files;
+  const useFiles = f === 'line' ? widthFiles : files;
+  for (let i = 0; i < n; i++) {
+    if (f === 'wedge') {
+      let row = 0, rem = i;
+      while (rem > row) { rem -= (row+1); row++; }
+      slots.push({ x: (rem - row/2) * spacing, z: row * rankGap });
+    } else {
+      const file = i % useFiles, rank = Math.floor(i / useFiles);
+      slots.push({ x: (file - (useFiles-1)/2) * spacing, z: rank * rankGap });
+    }
+  }
+  return slots;
+}
+
+export function slotWorld(u: Unit, s: {x:number;z:number}): {x:number;z:number} {
+  const sin = Math.sin(u.facing), cos = Math.cos(u.facing);
+  // facing 0 = north (-z); local +x = right, local +z = rear
+  return { x: u.x + s.x*cos + s.z*sin, z: u.z + s.x*sin - s.z*cos };
+}
+
+export function unitWidth(u: Unit): number {
+  const slots = formationSlots(u);
+  let mx = 4; for (const s of slots) mx = Math.max(mx, Math.abs(s.x)*2);
+  return mx;
+}
+
+export function createUnits() {
+  G.units = []; G.nextUnitId = 1;
+  G.initialMen = { a: 0, b: 0 };
+  let renderIdx = 0;
+  const diffScale = (side: Side) => {
+    if (G.aiVsAi || side === G.playerSide) return 1;
+    return G.difficulty === 'easy' ? .85 : G.difficulty === 'hard' ? 1.15 : 1;
+  };
+  for (const spawn of G.scenario.units) {
+    const def = UNITS[spawn.def];
+    if (!def) continue;
+    const scale = (spawn.scale ?? 1) * diffScale(spawn.side);
+    const count = Math.max(6, Math.round(def.men * scale));
+    const u: Unit = {
+      id: G.nextUnitId++, defKey: spawn.def, def, side: spawn.side,
+      name: spawn.name || def.name,
+      x: spawn.x, z: spawn.z, facing: spawn.facing,
+      destX: spawn.x, destZ: spawn.z, hasDest: false, destFacing: null,
+      width: 0, formation: spawn.formation || (def.artillery ? 'line' : def.formations[0]),
+      men: [], initial: count,
+      morale: (def.morale + (traitMods(spawn.side).morale || 0)) * (spawn.side !== G.playerSide && !G.aiVsAi && G.difficulty==='hard' ? 1.12 :
+                               spawn.side !== G.playerSide && !G.aiVsAi && G.difficulty==='easy' ? .9 : 1),
+      fatigue: 0, state: 'steady', reload: 2 + G.rng()*4,
+      ammo: def.missile ? Math.round(WEAPONS[def.missile].ammo * (traitMods(spawn.side).ammoMult || 1)) : def.artillery ? 40 : 0,
+      fireAtWill: true, run: false, meleeMode: spawn.def.startsWith('dragoon'), order: 'idle', target: null,
+      plan: spawn.plan || 'advance', hidden: !!spawn.hidden, revealed: !spawn.hidden,
+      tag: spawn.tag || '', recentCas: 0, casAcc: 0, aiTimer: G.rng()*1.2, chargeCd: 0,
+      lastFiredAt: -99, speedNow: 0, kills: 0, casualties: 0, artilleryMode: 'round',
+      guns: [], banner: null, ring: null, baseRing: null, moraleTimer: G.rng()*.5,
+      slotsCache: null, slotsKey: '', formationReadyAt: 0, shattered: false, stillSince: 0, routSince: 0,
+      awake: !(G.scenario.id === 'targoviste' && spawn.side === 'b' && spawn.plan !== 'screen'),
+      waypoint: null, committed: false, fireQueue: 0, volleyAt: -99, generalDead: false, engaged: false,
+      onWall: !!spawn.onWall, ladderT: 0, ladderX: 0, ladderZ: 0, climbed: 0,
+      wallSeg: null, wallPath: [], wallBlend: spawn.onWall ? 1 : 0,
+      fireDrill: 'volley', autoRetreat: true, feignUntil: 0, feignFromX: 0, feignFromZ: 0,
+      dismounted: false, bannerFallen: false, orderDelayUntil: 0,
+    };
+    for (let i = 0; i < count; i++) {
+      u.men.push({ unit: u, x: u.x, y: groundH(u.x,u.z), z: u.z, alive: true, deadT: 0,
+        phase: G.rng()*Math.PI*2, slotX: 0, slotZ: 0, flingX:0, flingY:0, flingZ:0, renderIdx: renderIdx++, slotIdx: i });
+    }
+    const slots = formationSlots(u);
+    u.men.forEach((m, i) => {
+      const s = slots[i] || {x:0,z:0}; m.slotX = s.x; m.slotZ = s.z;
+      const w = slotWorld(u, s); m.x = w.x; m.z = w.z; m.y = groundH(w.x, w.z) + (u.onWall ? WALL_H : 0);
+    });
+    G.initialMen[spawn.side] += count;
+    G.units.push(u);
+  }
+}
+
+export interface UnitMesh { im: THREE.InstancedMesh; pose: string; kit: Kit }
+
+export function kitFor(u: Unit): Kit {
+  const byId: Record<string,string> = {
+    legionary:'legionary', romanGeneral:'trajan', falxman:'falxman', dacianArcher:'dacianArcher',
+    wallachianInf:'wallachian', wallachianArcher:'wallachianArcher', knight:'knight',
+    janissary:'janissary', janissaryBow:'janissary', sipahi:'sipahi', boyarCavalry:'boyar',
+    lineInfRed:'lineRed', lineInfBlue:'lineBlue', grenadierRed:'grenadier', grenadierBlue:'grenadier',
+    hussarRed:'hussar', hussarBlue:'hussar', heavyCavRed:'cuirassier', heavyCavBlue:'cuirassier',
+    romanianInf1877:'romanian1877', ottomanInf1877:'ottoman1877',
+  };
+  const known = KIT_BY_ID[byId[u.defKey] || ''];
+  if (known && !!known.mounted === !!u.def.mounted) return known;
+  const d = u.def;
+  const hatMap: Record<string, Kit['hat']> = { helmet:'greatHelm', shako:'shako', turban:'turban',
+    cap:'cap', furcap:'furCap', tricorn:'tricorn', hood:'hood', janissary:'janissary', none:'cap' };
+  const wepMap: Record<string, Kit['weapon']> = { spear:'spear', sword:'sword', falx:'falx', bow:'bow',
+    crossbow:'crossbow', musket:'musket', rifle:'rifle', lance:'lance', axe:'axe', club:'axe', handgun:'handgun' };
+  return {
+    id: u.defKey, name: d.name, era: '', coat: d.coat, facings: d.shieldColor, legs: d.legs,
+    hat: hatMap[d.hat] || 'cap', hatColor: d.hatColor,
+    armor: d.armor > .65 ? 'plate' : d.armor > .4 ? 'mail' : d.armor > .15 ? 'coat' : 'none',
+    shield: d.shieldType, shieldColor: d.shieldColor, weapon: wepMap[d.weapon] || 'sword',
+    crossbelt: !!d.missile && (d.missile === 'musket' || d.missile === 'rifle1877'),
+    mounted: !!d.mounted, horse: d.horseColor ?? 0x6b4a2e, commander: !!d.general,
+    note: '',
+  };
+}
+
+export function poseFor(u: Unit): Pose {
+  if (u.state === 'routing') return u.def.mounted ? 'charge' : 'rout';
+  if (u.engaged) return u.def.mounted ? 'charge'
+    : (u.def.weapon === 'sword' && u.def.shieldType !== 'none') ? 'thrust' : 'melee';
+  if (u.speedNow > .4) return u.def.mounted ? (u.speedNow > 3.4 ? 'charge' : 'march') : 'march';
+  if (u.def.missile && G.battleTime - u.volleyAt < .45) return 'fire';
+  if (u.def.missile && u.reload < 1.2 && u.fireAtWill && u.ammo > 0) return 'aim';
+  if (u.def.missile && G.battleTime - u.volleyAt < 6) return 'reload';
+  return u.def.mounted ? 'seated' : 'stand';
+}
+
+export function attachUnitVisuals(group: THREE.Group) {
+  const col = new THREE.Color(), col2 = new THREE.Color();
+  G.unitMeshes.clear();
+  for (const u of G.units) {
+    const kit = kitFor(u);
+    const pose = poseFor(u);
+    const im2 = new THREE.InstancedMesh(soldierGeometry(kit, pose), ARTMAT.vc, u.men.length);
+    im2.castShadow = G.quality === 'high'; im2.frustumCulled = false;
+    im2.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const tint = new THREE.Color();
+    u.men.forEach((m, i) => { const v = .88 + G.rng()*.24; tint.setRGB(v,v,v); im2.setColorAt(i, tint); });
+    if (im2.instanceColor) im2.instanceColor.needsUpdate = true;
+    group.add(im2);
+    G.unitMeshes.set(u.id, { im: im2, pose, kit });
+  }
+  for (const k in G.parts) G.parts[k].visible = false; // Path A replaces part instancing
+  const total = G.units.reduce((s,u)=>s+u.men.length,0);
+  for (const k in G.parts) for (let i=0;i<total;i++) G.parts[k].setMatrixAt(i, ZERO_MAT);
+  const used = new Set<string>(['torso','head','legL','legR','armL','armR']);
+  for (const u of G.units) {
+    used.add('hat_'+u.def.hat); used.add('shield_'+u.def.shieldType); used.add('wep_'+u.def.weapon);
+    if (u.def.mounted) { used.add('horseBody'); used.add('horseNeck'); used.add('horseLegF'); used.add('horseLegB'); used.add('saddle'); }
+  }
+  G.usedPartKeys = [...used].filter(k => G.parts[k]);
+  for (const u of G.units) {
+    if (u.def.artillery) {
+      const art = ARTILLERY[u.def.artillery];
+      for (let i = 0; i < art.guns; i++) {
+        const gun = buildGun(u.def.artillery);
+        u.guns.push(gun); group.add(gun.group);
+      }
+    }
+    u.banner = buildBanner(u); group.add(u.banner);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.84, 1, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI/2; ring.visible = false;
+    u.ring = ring; group.add(ring);
+    // own-unit base marker: subtle faction ring under every player unit
+    const base = new THREE.Mesh(new THREE.RingGeometry(.94, 1, 48),
+      new THREE.MeshBasicMaterial({ color: u.side === G.playerSide ? 0xff6a4a : 0x4a79c4,
+        transparent: true, opacity: .4, side: THREE.DoubleSide, depthWrite: false }));
+    base.rotation.x = -Math.PI/2; base.visible = false;
+    u.baseRing = base; group.add(base);
+    // instance colors
+    for (const m of u.men) {
+      const i = m.renderIdx, v = .9 + G.rng()*.2;
+      col.set(u.def.coat).multiplyScalar(v); G.parts.torso.setColorAt(i, col);
+      G.parts.armL.setColorAt(i, col); G.parts.armR.setColorAt(i, col); G.parts.saddle.setColorAt(i, col);
+      col.set(u.def.legs).multiplyScalar(v); G.parts.legL.setColorAt(i, col); G.parts.legR.setColorAt(i, col);
+      col.setHSL(.07, .42, .5 + G.rng()*.22); G.parts.head.setColorAt(i, col);
+      col.set(u.def.hatColor).multiplyScalar(v);
+      for (const k in G.parts) if (k.startsWith('hat_')) G.parts[k].setColorAt(i, col);
+      col.set(u.def.shieldColor).multiplyScalar(.92+G.rng()*.16);
+      for (const k in G.parts) if (k.startsWith('shield_')) G.parts[k].setColorAt(i, col);
+      col.set(u.def.horseColor ?? 0x6b4a2e).multiplyScalar(.82+G.rng()*.4);
+      G.parts.horseBody.setColorAt(i, col); G.parts.horseNeck.setColorAt(i, col);
+      col2.copy(col).multiplyScalar(.8);
+      G.parts.horseLegF.setColorAt(i, col2); G.parts.horseLegB.setColorAt(i, col2);
+    }
+  }
+  for (const k in G.parts) if (G.parts[k].instanceColor) G.parts[k].instanceColor!.needsUpdate = true;
+}

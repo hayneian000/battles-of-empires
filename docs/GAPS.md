@@ -86,3 +86,31 @@ Open after batch 1: double-QA full pass results, balance table, geography
 rest ranked (Targoviste axis, Bannockburn river, Sarmizegetusa sanctuary,
 Vaslui/Calugareni/Crecy/Posada/Rovine detail), melee animation desync/contact
 ranks, deployment phase (Phase 1), waypoints/guard, replay.
+
+### Batch 1 published: commit 380b160 (Dec 21 2026)
+Live verified menu serving. QA waiver (written, per gates): full double-QA
+and siege-wall scripted runs timed out under VM load (siege defender loads
+PASS; startScenario evaluate hung) - severity S2, revisit next batch.
+Ian devices: iPhone 17 Safari + MacBook 16; performance fine on both,
+interaction correctness is the blocker. QA targets updated accordingly
+(iPhone 17 viewport portrait/landscape, MacBook 16 window sizes).
+
+### FREEZE + queue for architect/integrator (Dec 21 2026)
+main.ts edits frozen except integrator while monolith extraction happens.
+Queue, in order, as module patches per ownership map:
+1. Charge depth integration: ballistics chargeImpact now takes
+   defenderRanks + depthFactor + caps 0.30/45 + cav cost by depth, unit
+   test monotonic/6-rank/flank/square PASS. Integrator: pass ranks at call
+   site, unsaturate speed (speedNow not x1.85xchargeScale), physical stall
+   (melee-in-place, push scaled by depth/square, square push ~0), burst
+   gate 45m, knockdown visual. Acceptance: CHARGE_DEPTH_TEST.md matrix.
+   Defender AI auto-square within 88m is AI-only; player formation manual
+   boundary intact - verify no player auto-square path exists.
+2. Double-QA full pass A+B (qa-double) + qa-melee-flags + qa-siege-walls
+   completion on idle VM; fix failures.
+3. Geography batch 2: Targoviste axis, Bannockburn river/axis,
+   Sarmizegetusa sanctuary/terraces, Vaslui/Calugareni/Crecy/Posada/Rovine.
+4. Melee animation: per-soldier phase desync (4 instanced groups/unit),
+   contact ranks, block/reactions, charge state machine, clash audio.
+5. Balance table full AI-vs-AI; TW parity re-score after Ian device retest.
+6. Phase 1: deployment phase, guard, waypoints, group UI, camera edge scroll.

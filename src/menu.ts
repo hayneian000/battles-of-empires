@@ -1,0 +1,390 @@
+// menu.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
+// scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { applyWeather, customFromPoints, ensureRapier, startBattle } from './battle';
+import { $, ALL_SCENARIOS, G, ROMANIAN_IDS, clamp, doctrineText, isCoarse } from './core';
+import { UNITS } from './data';
+import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
+import { HISTORY } from './history';
+import { clearSelection, toast, tryLandscapeLock, updateRotateHint } from './hud';
+import { showInfo } from './input';
+import { POINTS, unitValue } from './medieval';
+import { SIEGE, customBattleScenario, type ScenarioDef, type Side } from './scenarios';
+import { resize } from './scene';
+import { groundH, inWoods, zoneAt } from './terrain';
+
+export function progressStars(id: string): number {
+  try { return (JSON.parse(localStorage.getItem('voivodes-progress') || '{}')[id] || 0) as number; }
+  catch { return 0; }
+}
+
+export function menuScenarios(): ScenarioDef[] {
+  if (G.menuSort === 'chrono')
+    return [...ALL_SCENARIOS].sort((a,b) => parseInt(a.year) - parseInt(b.year));
+  return ALL_SCENARIOS;
+}
+
+export function buildMenu() {
+  const list = $('scenarioList'); list.innerHTML = '';
+  let lastChapter = '';
+  const chapterOf = (sc: ScenarioDef) => ROMANIAN_IDS.includes(sc.id)
+    ? 'Romanian battles campaign' : 'Britain, France and the North';
+  for (const sc of menuScenarios()) {
+    const hist = HISTORY[sc.id];
+    const stars = progressStars(sc.id);
+    if (G.menuSort === 'chapters' && chapterOf(sc) !== lastChapter) {
+      lastChapter = chapterOf(sc);
+      const h = document.createElement('div');
+      h.className = 'sc-year'; h.style.cssText = 'grid-column:1/-1;margin-top:10px;font-size:15px';
+      h.textContent = lastChapter;
+      list.appendChild(h);
+    }
+    const card = document.createElement('button');
+    card.className = 'sc-card'; card.dataset.scenario = sc.id;
+    card.innerHTML = `<div class="sc-year">${sc.year} · ${sc.era}</div>
+      <div class="sc-title">${sc.title}</div>
+      <div class="sc-hook">${hist ? hist.hook : sc.signature}</div>
+      <div class="sc-meta"><span>${sc.commanderA} vs ${sc.commanderB}</span>
+      <span class="stars">${stars ? '★'.repeat(stars)+'☆'.repeat(3-stars) : ''}</span></div>`;
+    card.addEventListener('click', () => { G.audio.unlock(); openBriefing(sc.id); });
+    list.appendChild(card);
+  }
+}
+
+export function drawDeployment(sc: ScenarioDef) {
+  const cv = $('deployCanvas') as HTMLCanvasElement;
+  const g = cv.getContext('2d'); if (!g) return;
+  const W = cv.width, H = cv.height;
+  const mx = (x:number) => (x+235)/470*W, mz = (z:number) => (z+175)/350*H;
+  // terrain tint by sampling height/kind
+  for (let py = 0; py < H; py += 8) for (let px = 0; px < W; px += 8) {
+    const x = px/W*470-235, z = py/H*350-175;
+    const save = G.scenario; G.scenario = sc;
+    const h = groundH(x,z);
+    const marsh = zoneAt(x,z,'marsh'), woods = inWoods(x,z);
+    G.scenario = save;
+    g.fillStyle = marsh ? '#77683f' : woods ? '#3f5c36' : h > 14 ? '#8d8a80' : h > 7 ? '#7d8a55' : '#667a44';
+    g.fillRect(px, py, 8, 8);
+  }
+  if (sc.river) { g.strokeStyle = '#4a86a0'; g.lineWidth = 9; g.beginPath();
+    for (const r of sc.river) { g.moveTo(mx(r.x1),mz(r.z1)); g.lineTo(mx(r.x2),mz(r.z2)); } g.stroke(); }
+  if (sc.road) { g.strokeStyle = 'rgba(196,170,120,.9)'; g.lineWidth = 4; g.setLineDash([8,6]); g.beginPath();
+    for (const r of sc.road) { g.moveTo(mx(r.x1),mz(r.z1)); g.lineTo(mx(r.x2),mz(r.z2)); } g.stroke(); g.setLineDash([]); }
+  g.font = '13px Georgia'; 
+  for (const f of sc.features) {
+    if (f.kind==='woods') continue;
+    g.fillStyle = f.kind==='wall'||f.kind==='building'||f.kind==='tower' ? '#c9c2b2' :
+      f.kind==='tent' ? '#e3d6b4' : f.kind==='trench'||f.kind==='redoubt' ? '#8a6d42' :
+      f.kind==='bridge' ? '#a8845a' : f.kind==='campfire' ? '#ff9a3a' : 'rgba(230,220,190,.75)';
+    g.fillRect(mx(f.x-f.w/2), mz(f.z-f.d/2), Math.max(3,f.w/470*W), Math.max(3,f.d/350*H));
+    if (f.label) { g.fillStyle = '#f3e9d2'; g.fillText(f.label, mx(f.x)+6, mz(f.z)-4); }
+  }
+  const o = sc.objective;
+  if (o.x!==undefined && o.z!==undefined) {
+    g.strokeStyle = '#ffd98a'; g.lineWidth = 3;
+    g.beginPath(); g.arc(mx(o.x), mz(o.z), (o.r||24)/470*W, 0, 7); g.stroke();
+    g.fillStyle = '#ffd98a'; g.font = 'bold 20px Georgia'; g.fillText('★', mx(o.x)-8, mz(o.z)+7);
+    g.font = '13px Georgia'; g.fillText('Objective', mx(o.x)+14, mz(o.z)+4);
+  }
+  for (const s of sc.units) {
+    const def = UNITS[s.def];
+    g.save(); g.translate(mx(s.x), mz(s.z)); g.rotate(s.facing);
+    g.fillStyle = FLAG_INFO[flagKeyFor(sc.id, s.side, s.side==='a' ? sc.factionA : sc.factionB)].primary;
+    if (s.hidden) g.globalAlpha = .55;
+    const wpx = def?.mounted ? 15 : def?.artillery ? 17 : 21;
+    g.fillRect(-wpx/2, -5, wpx, 10);
+    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0,-11); g.lineTo(4,-5); g.lineTo(-4,-5); g.closePath(); g.fill();
+    g.restore();
+  }
+  g.fillStyle = '#f3e9d2'; g.font = 'bold 19px Georgia'; g.fillText('N', W-34, 28);
+  g.beginPath(); g.moveTo(W-26,34); g.lineTo(W-33,52); g.lineTo(W-19,52); g.closePath(); g.fill();
+  g.font = '14px Georgia';
+  g.save(); g.translate(14, H-34); drawFlag(g, flagKeyFor(sc.id,'a',sc.factionA), 30, 20); g.restore();
+  g.fillStyle = '#f3e9d2'; g.fillText(sc.factionA, 52, H-20);
+  g.save(); g.translate(14, H-60); drawFlag(g, flagKeyFor(sc.id,'b',sc.factionB), 30, 20); g.restore();
+  g.fillStyle = '#f3e9d2'; g.fillText(sc.factionB, 52, H-46);
+}
+
+export function openBriefing(id: string) {
+  const sc = ALL_SCENARIOS.find(s => s.id === id) || ALL_SCENARIOS[0];
+  G.briefingScenario = sc; G.briefingSide = 'a'; G.phase = 'briefing';
+  const hist = HISTORY[sc.id];
+  $('briefTitle').textContent = `${sc.title} · ${sc.year}`;
+  $('briefDateline').textContent = hist ? `${hist.dateLine} - ${hist.placeLine}` : sc.era;
+  const protagonist: Side = sc.id==='sarmizegetusa' ? 'b' : 'a';
+  void protagonist;
+  $('briefText').innerHTML = hist ? `
+    ${hist.briefing.map(p => `<p>${p}</p>`).join('')}
+    <h3>Forces</h3><p>${hist.forces}</p>
+    <h3>Ground</h3><p>${hist.geography}</p>
+    <h3>Starting situation</h3><p>${hist.deployment}</p>
+    <h3>What happened</h3><p>${hist.whatHappened}</p>
+    <h3>Why it matters</h3><p>${hist.whyItMatters}</p>
+    <h3>Honest uncertainty</h3><p>${hist.uncertainty}</p>
+    <h3>Signature mechanics</h3><p>${sc.signature}</p>
+    <h3>Doctrine</h3><p><b>${sc.factionA}:</b> ${doctrineText('a') || 'No special doctrine.'}</p>
+    <p><b>${sc.factionB}:</b> ${doctrineText('b') || 'No special doctrine.'}</p>`
+    : `<p>${sc.signature}</p>`;
+  $('briefMapNote').textContent = (hist ? hist.compression + ' ' : '') +
+    'Deployment diagram generated from the actual scenario data: red/blue blocks are units (arrow = facing), dashed line is the road, gold star is the objective. North is up.';
+  const sideSeg = $('briefSide'); sideSeg.innerHTML = '';
+  for (const side of ['a','b'] as Side[]) {
+    const b = document.createElement('button');
+    b.textContent = side==='a' ? `${sc.factionA} (${sc.commanderA})` : `${sc.factionB} (${sc.commanderB})`;
+    b.className = side === G.briefingSide ? 'on' : '';
+    b.setAttribute('data-tip', side==='a' ? sc.objective.textA : sc.objective.textB);
+    b.addEventListener('click', () => {
+      G.briefingSide = side;
+      sideSeg.querySelectorAll('button').forEach(x => x.classList.remove('on'));
+      b.classList.add('on');
+    });
+    sideSeg.appendChild(b);
+  }
+  $('menu').classList.add('hidden');
+  $('setup').classList.add('hidden');
+  $('briefing').classList.remove('hidden');
+  drawDeployment(sc);
+  $('briefing').scrollTop = 0;
+}
+
+export function segWire(id: string, cb: (v: string) => void) {
+  const el = $(id);
+  el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    el.querySelectorAll('button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    cb((b as HTMLElement).dataset.v!);
+  }));
+}
+
+export function wireUI() {
+  buildMenu();
+  const startTest = async () => {
+    G.audio.unlock(); void tryLandscapeLock(); await ensureRapier();
+    G.difficulty = 'normal';
+    startBattle(customBattleScenario(1, 0, false, 1), 'a', false);
+    toast('Test Battle: select units, right-click to move or attack. Boxes shows collision footprints.', 'good');
+  };
+  $('sortToggle').addEventListener('click', () => {
+    G.menuSort = G.menuSort === 'chapters' ? 'chrono' : 'chapters';
+    $('sortToggle').textContent = G.menuSort === 'chapters' ? 'Order: chapters' : 'Order: chronological (106-1877)';
+    buildMenu();
+  });
+  $('testBtn').addEventListener('click', startTest);
+  const startSiege = async (side: Side) => {
+    G.audio.unlock(); void tryLandscapeLock(); await ensureRapier(); G.difficulty = 'normal';
+    startBattle(SIEGE, side, false);
+    toast(side==='a' ? 'Siege Test: force the gate, ladder the walls (order infantry beyond them), or breach with ballistae.'
+                     : 'Siege Test: your archers man the parapet (55% cover, height bonus). Shift the reserve to the threatened sector.', 'good');
+  };
+  $('siegeAtkBtn').addEventListener('click', () => startSiege('a'));
+  $('siegeDefBtn').addEventListener('click', () => startSiege('b'));
+  if (new URLSearchParams(location.search).has('siege')) startSiege('a');
+  if (new URLSearchParams(location.search).has('test')) startTest();
+  $('rotateDismiss').addEventListener('click', () => { G.rotateDismissed = true; updateRotateHint(); });
+  $('hintDismiss').addEventListener('click', () => {
+    localStorage.setItem('boe-hint-dismissed', '1');
+    $('hint').classList.add('hidden');
+  });
+  $('zoomInBtn').addEventListener('click', () => { G.cam.dist = clamp(G.cam.dist*.72, 20, 300); });
+  $('zoomOutBtn').addEventListener('click', () => { G.cam.dist = clamp(G.cam.dist*1.38, 20, 300); });
+  $('focusBtn').addEventListener('click', () => {
+    const u = G.selected[0];
+    if (u) { G.cam.x = u.x; G.cam.z = u.z; G.cam.dist = clamp(Math.min(G.cam.dist, 70), 20, 300); showInfo(`Focused ${u.name}.`); }
+    else showInfo('Select a unit first, then tap focus.');
+  });
+  $('clearSelBtn').addEventListener('click', () => clearSelection());
+  $('boxBtn').addEventListener('click', () => {
+    G.boxMode = !G.boxMode;
+    $('boxBtn').classList.toggle('on', G.boxMode);
+    showInfo(G.boxMode ? 'Box select ON: drag a rectangle around your units.' : 'Box select off. Tap units to select.');
+  });
+  if (isCoarse()) {
+    // Swap only the hint text: assigning innerHTML would destroy the
+    // #hintDismiss button (and its click listener wired above), leaving
+    // the touch hint undismissible.
+    const hint = $('hint'), dismiss = $('hintDismiss');
+    for (const node of [...hint.childNodes]) if (node !== dismiss) node.remove();
+    hint.insertAdjacentHTML('beforeend', 'Tap unit = select &middot; tap ground = move &middot; tap enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; &#9673; = focus<br>&#9634; = box select several units');
+  }
+  $('boxesBtn').addEventListener('click', () => {
+    G.showBoxes = !G.showBoxes;
+    $('boxesBtn').classList.toggle('on', G.showBoxes);
+    toast(G.showBoxes ? 'Collision boxes ON: yellow = unit footprint, rings = soldier separation radius.' : 'Collision boxes off.');
+  });
+  $('restartBtn').addEventListener('click', async () => {
+    await ensureRapier(); startBattle(G.scenario, G.playerSide, G.aiVsAi);
+    toast('Battle restarted from deployment.');
+  });
+
+  const BUILDER_BUDGET = 1800;
+  const builderArmy: Record<string, number> = {};
+  const builderTypes = () => {
+    const suf = G.customOpts.side === 'blue' ? 'Blue' : 'Red';
+    return ['lineInf'+suf,'grenadier'+suf,'lightInf'+suf,'heavyCav'+suf,'hussar'+suf,'dragoon'+suf,
+      ...(suf==='Red' ? ['rifleLightRed'] : ['horseArtilleryBlue']), 'artillery'+suf];
+  };
+  const builderPoints = () => Object.entries(builderArmy)
+    .reduce((sum,[k,n]) => sum + n * unitValue(UNITS[k]), 0);
+  const builderCount = () => Object.values(builderArmy).reduce((a,b)=>a+b,0);
+  const renderBuilder = () => {
+    const rows = $('builderRows'); if (!rows) return; rows.innerHTML = '';
+    for (const k of builderTypes()) {
+      const d = UNITS[k]; if (!d) continue;
+      const row = document.createElement('div'); row.className = 'builder-row';
+      row.innerHTML = `<b>${d.name}</b><span>${unitValue(d)} pts - ${d.men} men</span>` +
+        `<button aria-label="remove">-</button><span>${builderArmy[k]||0}</span><button aria-label="add">+</button>`;
+      const btns2 = row.querySelectorAll('button');
+      btns2[0].addEventListener('click', () => { builderArmy[k] = Math.max(0,(builderArmy[k]||0)-1); renderBuilder(); });
+      btns2[1].addEventListener('click', () => {
+        const art = Object.entries(builderArmy).filter(([kk])=>UNITS[kk].artillery)
+          .reduce((a,[,n])=>a+n,0);
+        if (builderPoints() + unitValue(d) > BUILDER_BUDGET) { showInfo('Over the 1800 point budget.'); return; }
+        if (builderCount() >= POINTS.maxUnits) { showInfo('Max 16 units.'); return; }
+        if (d.artillery && art >= POINTS.artilleryCap) { showInfo('Max 3 artillery.'); return; }
+        builderArmy[k] = (builderArmy[k]||0)+1; renderBuilder();
+      });
+      rows.appendChild(row);
+    }
+    $('builderTotal').textContent = builderCount()
+      ? `Your army: ${builderCount()} units, ${builderPoints()} / ${BUILDER_BUDGET} points. Start uses this army.`
+      : 'No units picked: Start uses the preset line of battle.';
+  };
+  $('customBtn').addEventListener('click', () => { renderBuilder();
+    G.audio.unlock();
+    $('menu').classList.add('hidden'); $('setup').classList.remove('hidden');
+  });
+  $('customBackBtn').addEventListener('click', () => {
+    $('setup').classList.add('hidden'); $('menu').classList.remove('hidden');
+  });
+  $('briefBack').addEventListener('click', () => {
+    $('briefing').classList.add('hidden'); $('menu').classList.remove('hidden'); G.phase = 'menu'; buildMenu();
+  });
+  segWire('briefDiff', v => { G.difficulty = v as typeof G.difficulty; });
+  $('briefStart').addEventListener('click', async () => {
+    G.audio.unlock(); void tryLandscapeLock(); await ensureRapier();
+    startBattle(G.briefingScenario, G.briefingSide, false);
+  });
+  segWire('optDiff', v => { G.customOpts.difficulty = v; G.difficulty = v as typeof G.difficulty; updateDiffNote(); });
+  segWire('optSize', v => { G.customOpts.size = v; });
+  segWire('optTerrain', v => { G.customOpts.terrain = parseInt(v); });
+  segWire('optSide', v => { G.customOpts.side = v; for (const k in builderArmy) delete builderArmy[k]; renderBuilder(); });
+  segWire('optQuality', v => { G.quality = v as typeof G.quality; applyQuality(); });
+  updateDiffNote();
+  $('startBtn').addEventListener('click', async () => {
+    G.audio.unlock(); await ensureRapier();
+    G.difficulty = G.customOpts.difficulty as typeof G.difficulty;
+    const scale = G.customOpts.size==='small' ? .68 : G.customOpts.size==='large' ? 1.5 : 1;
+    const enemyScale = G.difficulty==='easy' ? .85 : G.difficulty==='hard' ? 1.15 : 1;
+    let sc2 = customBattleScenario(scale, G.customOpts.terrain, G.customOpts.side==='blue', enemyScale);
+    if (builderCount() > 0) sc2 = customFromPoints(sc2, builderArmy, G.customOpts.side==='blue' ? 'blue' : 'red');
+    startBattle(sc2, 'a', false);
+  });
+  const rangeBtn = document.createElement('button');
+  rangeBtn.className = 'tbtn'; rangeBtn.textContent = 'Range rings: ON';
+  rangeBtn.addEventListener('click', () => {
+    G.showRangeRings = !G.showRangeRings;
+    rangeBtn.textContent = `Range rings: ${G.showRangeRings ? 'ON' : 'OFF'}`;
+  });
+  $('pauseBtns').appendChild(rangeBtn);
+  const advBtn = document.createElement('button');
+  advBtn.className = 'tbtn'; advBtn.textContent = 'Advisor: ON';
+  advBtn.addEventListener('click', () => {
+    G.advisorOn = !G.advisorOn;
+    advBtn.textContent = `Advisor: ${G.advisorOn ? 'ON' : 'OFF'}`;
+    if (!G.advisorOn) $('advisor').classList.add('hidden');
+  });
+  $('pauseBtns').appendChild(advBtn);
+  const flagBtn = document.createElement('button');
+  flagBtn.className = 'tbtn'; flagBtn.textContent = 'Flags: OBVIOUS';
+  flagBtn.addEventListener('click', () => {
+    G.flagMode = G.flagMode === 'obvious' ? 'subtle' : G.flagMode === 'subtle' ? 'off' : 'obvious';
+    flagBtn.textContent = `Flags: ${G.flagMode.toUpperCase()}`;
+    showInfo(G.flagMode === 'obvious' ? 'Your units: big outlined flags, pennant and base ring. Enemy flags dimmer.'
+      : G.flagMode === 'subtle' ? 'Flags subtle: smaller, no base rings.' : 'Flags off.');
+  });
+  $('pauseBtns').appendChild(flagBtn);
+  for (const id of ['soundBtn','qualityBtn','helpBtn','boxesBtn','restartBtn','menuBtn','fps'])
+    $('pauseBtns').appendChild($(id));
+  $('advisorDo').addEventListener('click', () => {
+    $('advisor').classList.add('hidden'); G.advisorAction?.(); G.advisorAction = null;
+  });
+  $('advisorDismiss').addEventListener('click', () => {
+    $('advisor').classList.add('hidden'); G.advisorDismissedUntil = G.battleTime + 180;
+  });
+  $('pauseBtn').addEventListener('click', togglePause);
+  $('speedBtn').addEventListener('click', cycleSpeed);
+  $('soundBtn').addEventListener('click', () => {
+    G.audio.unlock(); G.audio.setMuted(!G.audio.muted);
+    $('soundBtn').textContent = G.audio.muted ? 'Muted' : 'Sound';
+    $('soundBtn').classList.toggle('on', G.audio.muted);
+  });
+  $('qualityBtn').addEventListener('click', () => {
+    G.quality = G.quality==='high' ? 'low' : 'high'; applyQuality();
+    toast(`Graphics: ${G.quality}. ${G.quality==='high'?'Shadows on, full resolution.':'Shadows off, lower resolution for speed.'}`);
+  });
+  $('helpBtn').addEventListener('click', () => $('help').classList.remove('hidden'));
+  $('helpClose').addEventListener('click', () => $('help').classList.add('hidden'));
+  let exitArmed = 0;
+  $('menuBtn').addEventListener('click', () => {
+    if (G.phase === 'battle' && !G.winner && performance.now() - exitArmed > 4000) {
+      exitArmed = performance.now();
+      $('menuBtn').textContent = 'Tap again to exit battle';
+      toast('Exit to main menu? Tap Exit again to confirm - battle progress is lost.', 'bad');
+      window.setTimeout(() => { $('menuBtn').textContent = 'Exit to Main Menu'; }, 4200);
+      return;
+    }
+    exitArmed = 0; $('menuBtn').textContent = 'Exit to Main Menu';
+    backToMenu();
+  });
+  $('rematchBtn').addEventListener('click', async () => {
+    $('results').classList.add('hidden'); await ensureRapier();
+    startBattle(G.scenario, G.playerSide, G.aiVsAi);
+  });
+  $('newBattleBtn').addEventListener('click', backToMenu);
+  ($('minimap') as HTMLCanvasElement).addEventListener('click', (ev) => {
+    const r = (ev.target as HTMLElement).getBoundingClientRect();
+    G.cam.x = ((ev.clientX-r.left)/r.width)*460-230;
+    G.cam.z = ((ev.clientY-r.top)/r.height)*340-170;
+  });
+}
+
+export function updateDiffNote() {
+  $('diffNote').textContent = G.customOpts.difficulty==='easy'
+    ? 'Easy: enemy fields 15% fewer men, shoots 20% worse, reacts slowly.'
+    : G.customOpts.difficulty==='hard'
+    ? 'Hard: enemy fields 15% more men, +15% accuracy and morale, reacts fast. No hidden cheats beyond that.'
+    : 'Normal: even armies, even skill. The honest fight.';
+}
+
+export function applyQuality() {
+  $('qualityBtn').textContent = G.quality==='high' ? 'High' : 'Low';
+  applyWeather(); resize();
+}
+
+export function togglePause() {
+  G.paused = !G.paused;
+  $('pauseSheet').classList.toggle('hidden', !G.paused || G.phase !== 'battle');
+  $('pauseBtn').innerHTML = G.paused ? '&#9654;' : '&#10073;&#10073;';
+  $('pauseBtn').classList.toggle('on', G.paused);
+  if (G.phase==='battle') toast(G.paused ? 'Paused. Issue orders freely.' : 'Battle resumes.');
+}
+
+export function cycleSpeed() {
+  const speeds = [.5, 1, 2, 3];
+  G.speedMul = speeds[(speeds.indexOf(G.speedMul)+1) % speeds.length];
+  $('speedBtn').textContent = `${G.speedMul}x`;
+}
+
+export function backToMenu() {
+  G.phase = 'menu'; G.winner = null; G.paused = false; G.speedMul = 1;
+  G.selected = []; G.panelStructSig = '';
+  $('pauseBtn').innerHTML = '&#10073;&#10073;'; $('pauseBtn').classList.remove('on');
+  $('speedBtn').textContent = '1x';
+  $('toasts').innerHTML = ''; $('advisor').classList.add('hidden');
+  $('rotateHint').classList.add('hidden'); $('banner').classList.add('hidden');
+  for (const id of ['topbar','minimapWrap','unitCards','objectiveBar','hint','selPanel','results','briefing','setup','touchControls','infoBar','help'])
+    $(id).classList.add('hidden');
+  $('pauseSheet').classList.add('hidden');
+  $('menu').classList.remove('hidden');
+  updateRotateHint();
+  buildMenu();
+}

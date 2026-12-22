@@ -7,6 +7,8 @@
 import './physics.test.mjs';
 import './combat.test.mjs';
 import './terrain.test.mjs';
+import './heightmap.test.mjs';
 import './medieval.test.mjs';
 import './gestures.test.mjs';
 import './walls.test.mjs';
+import './flags.test.mjs';

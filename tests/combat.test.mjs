@@ -168,3 +168,18 @@ test('morale target responds to losses, threats, routs, and the general', () => 
   assert.ok(routed >= 0 && routed < 10, `catastrophe morale ${routed} should floor near 0`);
   assert.ok(inspired <= 105, `inspired morale ${inspired} should cap at 105`);
 });
+
+test('charge depth: monotonic, 6 ranks no rout shock, flank >=1.4x', () => {
+  const base = { cavMen: 48, speed: 8, defenderMen: 64, square: false,
+    flank: false, volleyAtPointBlank: false, defenderQuality: 1 };
+  const byDepth = [2,3,4,6].map(r => chargeImpact({ ...base, defenderRanks: r }));
+  for (let i = 1; i < byDepth.length; i++) {
+    assert.ok(byDepth[i].casualties < byDepth[i-1].casualties, 'casualties fall with depth');
+    assert.ok(byDepth[i].moraleShock < byDepth[i-1].moraleShock, 'shock falls with depth');
+  }
+  assert.ok(byDepth[3].moraleShock < 25, `6-rank shock ${byDepth[3].moraleShock} must not rout steady troops`);
+  const flank = chargeImpact({ ...base, defenderRanks: 3, flank: true });
+  assert.ok(flank.casualties >= byDepth[1].casualties * 1.4, 'flank >=1.4x frontal');
+  const square = chargeImpact({ ...base, defenderRanks: 4, square: true });
+  assert.ok(square.casualties < byDepth[2].casualties * 0.25, 'square blunts impact');
+});

@@ -1,0 +1,201 @@
+// ai.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
+// scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { nearestEnemy, setFormation } from './combat';
+import { G, angDiff, clamp, type Unit } from './core';
+import { ARTILLERY, WEAPONS } from './data';
+import { toast } from './hud';
+import { generalOf, sideStrength } from './morale';
+import { haltUnit, orderAttack, orderMove } from './orders';
+import { orderToWall, wallOccupant } from './siege';
+import { segmentAt } from './walls';
+
+// ============================================================ AI
+export function aiControlled(u: Unit): boolean { return G.aiVsAi || u.side !== G.playerSide; }
+
+export function updateAI(u: Unit, dt: number) {
+  if (!aiControlled(u) || u.state==='routing' || u.state==='destroyed' || u.state==='escaped') return;
+  u.aiTimer -= dt;
+  if (u.aiTimer > 0) return;
+  const react = G.aiVsAi || u.side===G.playerSide ? 1 : G.difficulty==='hard' ? .55 : G.difficulty==='easy' ? 1.7 : 1;
+  u.aiTimer = (0.85 + G.rng()*.5) * react;
+  if (!u.awake) {
+    if (G.alarm > 22 + (u.id%5)*9) { u.awake = true; if (u.side!==G.playerSide) toast(`${u.name} wakes and forms up!`, 'bad'); }
+    else return;
+  }
+  const enemy = nearestEnemy(u, 900);
+  if (!enemy) return;
+  const dEnemy = Math.hypot(enemy.x-u.x, enemy.z-u.z);
+  const obj = G.scenario.objective;
+  // ambush: wait hidden, spring when enemy close
+  if (u.plan === 'ambush' && u.hidden && !u.revealed) {
+    if (dEnemy < 92 || G.ambushSprung) {
+      u.revealed = true; G.ambushSprung = true;
+      toast(`${u.name} springs the ambush!`, u.side===G.playerSide ? 'good' : 'bad');
+      if (u.def.missile) orderAttack(u, enemy, false, true);
+      else orderAttack(u, enemy, true, true);
+    }
+    return;
+  }
+  // artillery handled by fire control; just choose ammo
+  if (u.def.artillery) {
+    const art = ARTILLERY[u.def.artillery];
+    u.artilleryMode = art.canisterRange && dEnemy < art.canisterRange*.92 ? 'canister' : 'round';
+    if (u.plan==='assault' && obj.x!==undefined && dEnemy > art.range*.8) orderMove(u, u.x, u.z - 40*(u.side==='a'?1:-1), null, 0, true);
+    return;
+  }
+  // square vs cavalry (1700s infantry)
+  if (!u.def.mounted && u.def.formations.includes('square')) {
+    const cav = G.units.find(e => e.side!==u.side && e.def.mounted && e.state!=='routing' &&
+      e.state!=='destroyed' && Math.hypot(e.x-u.x,e.z-u.z) < 88);
+    if (cav && u.formation !== 'square') { setFormation(u,'square'); haltUnit(u); return; }
+    if (!cav && u.formation === 'square' && dEnemy > 60) setFormation(u,'line');
+  }
+  // testudo/shieldwall under missile fire while advancing (Romans / shield infantry)
+  if (u.def.formations.includes('testudo')) {
+    const archers = G.units.some(e => e.side!==u.side && e.def.missile && e.state!=='destroyed' &&
+      Math.hypot(e.x-u.x,e.z-u.z) < 175);
+    setFormation(u, archers && dEnemy > 42 ? 'testudo' : 'line');
+  }
+  const dirToEnemy = Math.sign(enemy.z - u.z) || (u.side === 'a' ? -1 : 1);
+  switch (u.plan) {
+    case 'wall': {
+      if (u.def.missile) { u.target = enemy; u.order = 'attack'; }
+      else if (dEnemy < 40) orderAttack(u, enemy, true, true);
+      // shift along the wall walk toward ladder climbers / nearest threat sector
+      const climber = G.units.find(e => e.side !== u.side && (e.ladderT > 0 || e.onWall) &&
+        e.state !== 'destroyed');
+      if (climber && Math.abs(climber.x - u.x) > 26) orderMove(u, clamp(climber.x, -105, 105), u.z, null, 0, true);
+      return;
+    }
+    case 'ladder': {
+      if (u.onWall) { orderAttack(u, enemy, true, true); return; }
+      // head for wall face below objective, ladders trigger on arrival
+      const wx = clamp(u.x, -100, 100);
+      const wall = G.features.find(f => f.def.kind==='wall' && !f.destroyed && Math.abs(f.def.z+70)<3) ||
+                   G.features.find(f => f.def.kind==='wall' && !f.destroyed);
+      const wz = wall ? wall.def.z : -70;
+      orderMove(u, wx, wz - 16, 0, 0, true); u.run = dEnemy < 120;
+      return;
+    }
+    case 'hold': case 'defend': {
+      // defender reserve mans the wall segment nearest a climber (graph AI)
+      const climber2 = G.units.find(e => e.side !== u.side && e.ladderT > 0 && e.state !== 'destroyed');
+      if (climber2 && !u.onWall && !u.def.mounted && !u.def.artillery && G.wallSegments.length) {
+        const seg2 = segmentAt(G.wallSegments, climber2.ladderX, climber2.ladderZ, 40);
+        if (seg2 && !wallOccupant(seg2.id, u)) { orderToWall(u, seg2, true); return; }
+      }
+      if (dEnemy < 46 && !u.def.missile) orderAttack(u, enemy, true, true);
+      else if (u.def.missile && dEnemy < WEAPONS[u.def.missile].range) { u.target = enemy; u.order='attack'; }
+      return;
+    }
+    case 'column': {
+      // march south down the pass road, fight if blocked close
+      if (dEnemy < 34 && enemy.revealed) { orderAttack(u, enemy, !u.def.missile, true); return; }
+      const exitDir = Math.sign((obj.z ?? -150) - u.z) || -1;
+      orderMove(u, clamp(u.x*.4,-8,8), clamp(u.z + exitDir*55, -158, 158), exitDir < 0 ? 0 : Math.PI, 0, true);
+      u.run = G.ambushSprung;
+      return;
+    }
+    case 'escape': {
+      orderMove(u, obj.x ?? 0, obj.z ?? -162, (obj.z ?? -162) < u.z ? 0 : Math.PI, 0, true); u.run = true;
+      return;
+    }
+    case 'raid': {
+      const sultan = generalOf(u.side==='a'?'b':'a');
+      if (G.alarm > 72 || G.sultanTentStruck) { orderMove(u, u.x*.6, 168, Math.PI, 0, true); u.run = true; return; }
+      if (sultan && Math.hypot(sultan.x-u.x,sultan.z-u.z) < 58) { orderAttack(u, sultan, true, true); u.run = true; return; }
+      orderMove(u, 24 + (u.id%3-1)*22, -88, 0, 0, true); u.run = G.alarm > 30;
+      return;
+    }
+    case 'decoy': {
+      if (G.battleTime < G.decoyActiveUntil + 40 && dEnemy > 95) { orderMove(u, 0, 6, Math.PI, 0, true); }
+      else { orderMove(u, 0, -96, 0, 0, true); u.run = dEnemy < 80; }
+      return;
+    }
+    case 'screen': case 'skirmish': {
+      const cavThreat = G.units.find(e => e.side!==u.side && e.def.mounted && e.state!=='routing' &&
+        Math.hypot(e.x-u.x,e.z-u.z) < 74);
+      if (cavThreat) { orderMove(u, u.x, u.z - dirToEnemy*46, null, 0, true); u.run = true; return; }
+      if (u.def.missile) {
+        const want = WEAPONS[u.def.missile].range * .72;
+        if (dEnemy > want + 14) orderAttack(u, enemy, false, true);
+        else if (dEnemy < want*.55) orderMove(u, u.x, u.z - dirToEnemy*30, null, 0, true);
+        else { haltUnit(u); u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
+      } else if (dEnemy < 60) orderAttack(u, enemy, true, true);
+      return;
+    }
+    case 'flank': {
+      if (!u.def.mounted) { orderAttack(u, enemy, !u.def.missile, true); return; }
+      // pick exposed target: artillery, light troops, routers, flank of line
+      let target: Unit | null = null, best = -1;
+      for (const e of G.units) {
+        if (e.side===u.side || e.state==='destroyed' || e.state==='escaped' || (e.hidden&&!e.revealed)) continue;
+        const d = Math.hypot(e.x-u.x,e.z-u.z);
+        let score = 220 - d;
+        if (e.def.artillery) score += 130;
+        if (e.state==='routing') score += 110;
+        if (e.formation==='loose') score += 60;
+        if (e.formation==='square') score -= 220;
+        const ang = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
+        if (ang > 1.25) score += 80;
+        if (score > best) { best = score; target = e; }
+      }
+      if (!target) return;
+      const td = Math.hypot(target.x-u.x, target.z-u.z);
+      if (td < 95 || u.committed) { u.committed = true; orderAttack(u, target, true, true); u.run = true; }
+      else {
+        const sideX = target.x + (u.x < target.x ? -95 : 95);
+        orderMove(u, sideX, target.z - dirToEnemy*10, null, 0, true); u.run = td < 170;
+      }
+      return;
+    }
+    case 'reserve': {
+      const friendsEngaged = G.units.some(f => f.side===u.side && f.engaged);
+      const myStrength = sideStrength(u.side), foeStrength = sideStrength(u.side==='a'?'b':'a');
+      const losing = myStrength.fighting < foeStrength.fighting * .82;
+      if (u.def.general) {
+        // stay behind the line, near wavering troops
+        const wavering = G.units.filter(f => f.side===u.side && f.state==='wavering')
+          .sort((p,q) => p.morale-q.morale)[0];
+        if (wavering) orderMove(u, wavering.x, wavering.z - dirToEnemy*26, null, 0, true);
+        else if (dEnemy < 55) orderMove(u, u.x, u.z - dirToEnemy*40, null, 0, true);
+        return;
+      }
+      if (friendsEngaged || losing || dEnemy < 85) { u.committed = true; orderAttack(u, enemy, !u.def.missile, true); u.run = !!u.def.mounted; }
+      return;
+    }
+    case 'counterattack': {
+      if (dEnemy < 78 || G.units.some(f => f.side===u.side && f.engaged)) {
+        orderAttack(u, enemy, true, true); u.run = true;
+      }
+      return;
+    }
+    case 'assault': {
+      if (obj.x !== undefined && obj.z !== undefined &&
+          Math.hypot(obj.x-u.x, obj.z-u.z) > (obj.r||30)*.7 && dEnemy > 52) {
+        orderMove(u, obj.x + (u.id%5-2)*16, obj.z + 14, null, 0, true); u.run = dEnemy < 130;
+      } else orderAttack(u, enemy, (!u.def.missile && !u.def.artillery) || dEnemy < 42, true);
+      return;
+    }
+    default: { // advance
+      // Vaslui deception: Ottomans first march on decoy signals
+      if (G.scenario.id==='vaslui' && u.side==='b' && G.battleTime < G.decoyActiveUntil) {
+        const decoy = G.units.find(f => f.tag==='decoy' && f.state!=='destroyed');
+        if (decoy && Math.hypot(decoy.x-u.x,decoy.z-u.z) > 70) {
+          orderMove(u, decoy.x + (u.id%5-2)*18, decoy.z - 30, null, 0, true); return;
+        }
+      }
+      if (u.def.missile && !u.def.mounted) {
+        const want = WEAPONS[u.def.missile].range * (u.def.missile==='rifle1877' ? .52 : .64);
+        if (dEnemy > want + 10) { orderAttack(u, enemy, false, true); u.run = false; }
+        else { haltUnit(u); u.facing = Math.atan2(enemy.x-u.x, -(enemy.z-u.z)); }
+      } else if (u.def.mounted) {
+        if (dEnemy < 105) { orderAttack(u, enemy, true, true); u.run = true; }
+        else orderMove(u, enemy.x + (u.x<enemy.x?-55:55), enemy.z, null, 0, true);
+      } else {
+        orderAttack(u, enemy, true, true);
+        u.run = dEnemy < 58;
+      }
+    }
+  }
+}

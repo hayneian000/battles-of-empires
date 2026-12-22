@@ -7,7 +7,9 @@
     "dev": "vite --host 127.0.0.1 --port 5178",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4178",
-    "test": "node --test tests/"
+    "test": "node --test tests/",
+    "gate:fast": "tsc --noEmit && node --test tests/",
+    "gate:full": "npm run build && npm run gate:fast"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.14.0",

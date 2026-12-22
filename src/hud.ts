@@ -1,0 +1,491 @@
+// hud.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
+// scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { nearestEnemy, releaseRocks, setFormation } from './combat';
+import { $, G, clamp, fmtTime, isCoarse, type Unit } from './core';
+import { ARTILLERY, WEAPONS } from './data';
+import { FLAG_INFO } from './flags';
+import { HISTORY } from './history';
+import { showInfo } from './input';
+import { sideStrength } from './morale';
+import { objectiveText } from './objectives';
+import { haltUnit, orderAttack, orderMove } from './orders';
+import { type Side } from './scenarios';
+import { sideFlagKey } from './scene';
+import { groundH } from './terrain';
+import { aliveMen, isPlayer, unitVisible } from './units';
+import * as THREE from 'three';
+
+export function updateRotateHint() {
+  const el = document.getElementById('rotateHint'); if (!el) return;
+  const show = G.phase === 'battle' && !G.rotateDismissed && isCoarse() &&
+    window.innerHeight > window.innerWidth;
+  el.classList.toggle('hidden', !show);
+  if (show) window.setTimeout(() => { G.rotateDismissed = true; el.classList.add('hidden'); }, 7000);
+}
+
+export async function tryLandscapeLock() {
+  // Android Chrome: fullscreen + orientation lock after a user tap.
+  // iOS Safari does not allow web pages to lock orientation: graceful no-op.
+  try {
+    if (!isCoarse()) return;
+    const el = document.documentElement as any;
+    if (el.requestFullscreen && !document.fullscreenElement) await el.requestFullscreen();
+    const so: any = (screen as any).orientation;
+    if (so?.lock) await so.lock('landscape');
+  } catch { /* unsupported: portrait layout still works */ }
+}
+
+export function advise(text: string, action: () => void) {
+  if (G.battleTime < G.advisorCooldownUntil || G.battleTime < G.advisorDismissedUntil) return;
+  if (G.phase !== 'battle' || G.aiVsAi || !G.advisorOn) return;
+  G.advisorCooldownUntil = G.battleTime + 45;
+  G.advisorAction = action;
+  $('advisorText').textContent = text;
+  $('advisor').classList.remove('hidden');
+}
+
+export function toast(msg: string, kind: ''|'bad'|'good' = '') {
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind ? ' '+kind : '');
+  el.textContent = msg;
+  $('toasts').appendChild(el);
+  while ($('toasts').children.length > 3) $('toasts').firstChild?.remove();
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .6s'; setTimeout(() => el.remove(), 650); }, 5200);
+}
+
+export function addMarker(x: number, z: number, color = 0xffd98a) {
+  if (!G.worldGroup) return;
+  const m = new THREE.Mesh(new THREE.RingGeometry(2.2, 3.1, 28),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .95, side: THREE.DoubleSide, depthWrite: false }));
+  m.rotation.x = -Math.PI/2; m.position.set(x, groundH(x,z)+.35, z);
+  G.worldGroup.add(m); G.markers.push({ mesh: m, life: 1.6 });
+}
+
+// ============================================================ UI
+export function moraleWord(u: Unit): string {
+  if (u.state==='routing') return u.shattered ? 'SHATTERED' : 'ROUTING';
+  if (u.state==='destroyed') return 'Destroyed';
+  if (u.state==='escaped') return 'Escaped';
+  if (!u.awake) return 'Asleep';
+  if (u.morale > 72) return 'Steady';
+  if (u.morale > 52) return 'Confident';
+  if (u.morale > 38) return 'Shaken';
+  return 'Wavering';
+}
+
+export function unitStateWord(u: Unit): string {
+  if ((u.order==='attack'||u.order==='melee') && u.target && !u.engaged &&
+      Math.hypot(u.target.x-u.x,u.target.z-u.z) < (u.def.mounted?58:30) &&
+      (u.run || u.order==='melee')) return 'Charging';
+  if (u.state==='routing') return u.shattered ? 'Shattered' :
+    `Broken - rally in ${Math.max(0, Math.ceil(42-(G.battleTime-u.routSince)))}s`;
+  if (u.engaged) return 'In melee';
+  if (u.hidden && !u.revealed) return 'Hidden';
+  if (!u.awake) return 'Asleep';
+  if (u.speedNow > .4) return u.run ? 'Running' : 'Marching';
+  if (u.def.artillery) return u.artilleryMode==='canister' ? 'Canister loaded' : 'Round shot loaded';
+  if (u.def.missile && u.ammo<=0) return 'Out of ammo';
+  if (u.def.missile && G.battleTime-u.volleyAt < 3) return 'Firing!';
+  if (u.def.missile && u.reload > 1 && u.ammo < WEAPONS[u.def.missile].ammo) return `Reloading ${Math.ceil(u.reload)}s`;
+  if (u.def.missile && WEAPONS[u.def.missile].smoke > 0) {
+    const foe = nearestEnemy(u, WEAPONS[u.def.missile].range * 1.2, true);
+    if (foe && Math.hypot(foe.x-u.x, foe.z-u.z) > WEAPONS[u.def.missile].range * .82)
+      return 'Holding volley';
+  }
+  if (u.state==='wavering') return 'Wavering';
+  if (!u.fireAtWill && (u.def.missile || u.def.artillery)) return 'Holding fire';
+  if (u.meleeMode && u.def.missile) return 'Melee mode';
+  return 'Ready';
+}
+
+export function buildUnitCards() {
+  const wrap = $('unitCards'); wrap.innerHTML = '';
+  let downX = 0, downY = 0, suppressClick = false;
+  wrap.onpointerdown = (ev) => { downX = ev.clientX; downY = ev.clientY; suppressClick = false; };
+  wrap.onpointermove = (ev) => {
+    if (Math.hypot(ev.clientX-downX, ev.clientY-downY) > 10) suppressClick = true;
+  };
+  wrap.onclick = (ev) => { if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); suppressClick = false; } };
+  for (const u of G.units.filter(x => x.side === G.playerSide)) {
+    const b = document.createElement('button');
+    b.className = 'unit-card'; b.dataset.unitId = String(u.id);
+    b.style.borderTop = `3px solid ${FLAG_INFO[sideFlagKey(u.side)].primary}`;
+    b.setAttribute('data-tip', `${u.name}: ${u.def.note}`);
+    b.innerHTML = `<div class="uc-name">${u.name}</div><div class="uc-men"></div>
+      <div class="bar hp"><i></i></div><div class="bar mo"><i></i></div><div class="uc-state"></div>`;
+    b.addEventListener('click', () => {
+      if (G.selected.length === 1 && G.selected[0] === u) clearSelection(`${u.name} deselected.`);
+      else { selectUnits([u]); centerOnUnit(u); }
+    });
+    wrap.appendChild(b);
+  }
+}
+
+export function clearSelection(msg = 'Selection cleared. Tap a unit or card to select.') {
+  G.selected = []; G.selSig = '';
+  updateSelPanel(); updateHUD(true);
+  const cb = document.getElementById('clearSelBtn'); if (cb) cb.classList.add('hidden');
+  showInfo(msg);
+}
+
+export function selectUnits(list: Unit[]) {
+  G.selected = list.filter(u => u.state!=='destroyed' && u.state!=='escaped');
+  const cb = document.getElementById('clearSelBtn');
+  if (cb) cb.classList.toggle('hidden', G.selected.length === 0);
+  updateSelPanel(); updateHUD(true);
+  const u = G.selected[0];
+  if (u) {
+    // only scroll the strip if the card is actually off-screen, and never
+    // smooth-scroll under the player's finger
+    const card = document.querySelector(`.unit-card[data-unit-id="${u.id}"]`) as HTMLElement | null;
+    const wrap = $('unitCards');
+    if (card) {
+      const cr = card.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+      if (cr.left < wr.left || cr.right > wr.right)
+        wrap.scrollLeft += (cr.left + cr.width/2) - (wr.left + wr.width/2);
+    }
+  }
+}
+
+export function centerOnUnit(u: Unit) { G.cam.x = u.x; G.cam.z = u.z; }
+
+export function setText(id: string, v: string) {
+  if (G.hudCache[id] === v) return; G.hudCache[id] = v; $(id).textContent = v;
+}
+
+export function setWidth(id: string, pct: number) {
+  const v = pct.toFixed(1);
+  if (G.hudCache[id] === v) return; G.hudCache[id] = v; $(id).style.width = v + '%';
+}
+
+export function updateHUD(force = false) {
+  // advisor: at most one suggestion per 45s, dismissible for 3 min
+  if (G.phase === 'battle' && !G.aiVsAi && G.battleTime > 12) {
+    const threatened = G.units.find(u => isPlayer(u) && !u.def.mounted && !u.def.artillery &&
+      u.def.formations.includes('square') && u.formation !== 'square' && u.state !== 'routing' &&
+      G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
+        Math.hypot(e.x-u.x, e.z-u.z) < 80));
+    if (threatened) advise(`Advisor: cavalry near ${threatened.name}. Form square?`,
+      () => { setFormation(threatened, 'square'); selectUnits([threatened]); });
+    else {
+      const gun = G.units.find(u => isPlayer(u) && u.def.artillery && u.artilleryMode === 'round' &&
+        !!u.def.artillery && ARTILLERY[u.def.artillery].canisterRange &&
+        G.units.some(e => e.side !== u.side && e.state !== 'routing' &&
+          Math.hypot(e.x-u.x,e.z-u.z) < (ARTILLERY[u.def.artillery!].canisterRange || 0)));
+      if (gun) advise(`Advisor: enemy inside canister range of ${gun.name}. Switch to canister?`,
+        () => { gun.artilleryMode = 'canister'; selectUnits([gun]); G.selSig=''; updateSelPanel(); });
+      const dry = G.units.find(u => isPlayer(u) && u.def.missile && u.ammo <= 0 && u.state !== 'routing');
+      if (dry) advise(`Advisor: ${dry.name} is out of ammo. Pull back to the wagons or charge?`,
+        () => selectUnits([dry]));
+    }
+  }
+  if (G.phase !== 'battle' && G.phase !== 'results') return;
+  const mine = sideStrength(G.playerSide), foe = sideStrength(G.playerSide==='a'?'b':'a');
+  const tot = Math.max(1, mine.fighting + foe.fighting);
+  setWidth('balPlayer', mine.fighting/tot*100);
+  setText('balPlayerText', `You: ${mine.fighting} fighting${mine.routing?` (${mine.routing} routing)`:''}`);
+  setText('balEnemyText', `Enemy: ${foe.fighting} fighting${foe.routing?` (${foe.routing} routing)`:''}`);
+  setText('balMid', mine.fighting > foe.fighting*1.15 ? 'You are winning' :
+    foe.fighting > mine.fighting*1.15 ? 'Enemy ahead' : 'Evenly matched');
+  setText('clock', fmtTime(G.battleTime));
+  setText('objectiveText', objectiveText());
+  const alarmWrap = $('alarmWrap');
+  if (G.scenario.id === 'targoviste') {
+    alarmWrap.classList.remove('hidden');
+    setWidth('alarmFill', G.alarm);
+  } else alarmWrap.classList.add('hidden');
+  // cards
+  const cards = $('unitCards').children;
+  const mineUnits = G.units.filter(x => x.side === G.playerSide);
+  for (let i = 0; i < cards.length && i < mineUnits.length; i++) {
+    const u = mineUnits[i], card = cards[i] as HTMLElement;
+    const alive = aliveMen(u);
+    const sig = `${alive}|${Math.round(u.morale/2)}|${u.state}|${G.selected.includes(u)?1:0}|${unitStateWord(u)}`;
+    if ((card as any)._sig === sig) continue;
+    (card as any)._sig = sig;
+    card.classList.toggle('sel', G.selected.includes(u));
+    card.classList.toggle('routing', u.state==='routing');
+    card.classList.toggle('dead', alive===0);
+    (card.querySelector('.uc-men') as HTMLElement).textContent = `${alive}/${u.initial} men`;
+    (card.querySelector('.bar.hp>i') as HTMLElement).style.width = `${alive/u.initial*100}%`;
+    (card.querySelector('.bar.mo>i') as HTMLElement).style.width = `${clamp(u.morale,0,100)}%`;
+    (card.querySelector('.uc-state') as HTMLElement).textContent = `${moraleWord(u)} · ${unitStateWord(u)}`;
+  }
+  if (force) updateSelPanel();
+  if (force || (++G.minimapTick % 3 === 0)) drawMinimap();
+}
+
+export function formationLabel(f: string): string {
+  return { line:'Line', column:'Column', loose:'Loose', square:'Square', schiltron:'Schiltron', shieldwall:'Shieldwall',
+           testudo:'Testudo', wedge:'Wedge' }[f] || f;
+}
+
+export function formationTip(u: Unit, f: string): string {
+  const tips: Record<string,string> = {
+    line: 'Line: 68% of men fire each volley, full frontage. Flank melee against you x1.35, rear x1.7',
+    column: 'Column: +12% march speed, only 40% fire. Good for roads, passes, redeploying',
+    loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed, melee power x0.75',
+    square: 'Square: cavalry charge impact ~x0.15 once formed (7s), only 34% fire, speed x0.52, dense artillery target',
+    shieldwall: 'Shieldwall: frontal missile cover + charge blunted once formed (5s), speed x0.52. Braced spears: frontal charge x0.2, melee vs cavalry x1.6',
+    testudo: 'Testudo: heavy missile cover once formed (5s), speed x0.52, weak if caught in melee from flank/rear (x1.35/x1.7)',
+    wedge: 'Wedge: charge impact x1.3, punches into a line at one point',
+    schiltron: 'Schiltron: dense pike ring, frontal charge x0.2 and melee vs cavalry x1.6 even advancing, speed x0.45, helpless under archery if static',
+  };
+  return tips[f] || f;
+}
+
+export function updateSelPanel() {
+  const panel = $('selPanel');
+  const u = G.selected[0];
+  if (!u || G.phase !== 'battle') { panel.classList.add('hidden'); G.selSig = ''; G.panelStructSig = ''; return; }
+  const alive = aliveMen(u);
+  const w = u.def.missile ? WEAPONS[u.def.missile] : null;
+  const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
+  const extra = G.selected.length > 1 ? ` +${G.selected.length-1} more selected` : '';
+  const cavNear = G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
+    Math.hypot(e.x-u.x, e.z-u.z) < 95);
+  const formHint = cavNear && u.def.formations.includes('square') && u.formation !== 'square'
+    ? ' (cavalry near - square?)' : '';
+  // Structure signature: only rebuild the DOM when the set of controls
+  // changes. Stats/labels update in place below, so a finger resting on a
+  // button or the formation dropdown is never orphaned mid-press (the old
+  // code rebuilt innerHTML whenever morale/state changed).
+  const structSig = [G.selected.map(x=>x.id).join(','), G.selExpanded?1:0,
+    u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, G.scenario.id,
+    formHint].join('|');
+  const statsHtml = G.selExpanded ? `
+      <b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> (${moraleWord(u)})<br>
+      Fatigue <b>${Math.round(u.fatigue)}</b> · Formation <b>${formationLabel(u.formation)}</b> · ${unitStateWord(u)}<br>
+      ${w ? `${w.name}: range ${w.range}m · ammo ${Math.ceil(u.ammo)} volleys · ${u.fireDrill} fire<br>` : ''}
+      ${art ? `${art.name}: range ${art.range}m · ammo ${u.ammo}<br>` : ''}
+      Morale factors: losses ${Math.round((1-alive/u.initial)*100)}% · fatigue ${Math.round(u.fatigue)}${u.engaged?' · in melee':''}${u.state==='routing'?(u.shattered?' · shattered, will not rally':' · broken, may rally if left alone ~45s'):''}<br>
+      <span style="font-style:italic">${u.def.note}</span>`
+    : `<b>${alive}/${u.initial}</b> men · Morale <b>${Math.round(u.morale)}</b> · ${unitStateWord(u)}`;
+  if (structSig === G.panelStructSig && !panel.classList.contains('hidden')) {
+    const stats = panel.querySelector('#selStats') as HTMLElement | null;
+    if (stats && stats.innerHTML !== statsHtml) stats.innerHTML = statsHtml;
+    const name = panel.querySelector('#selName') as HTMLElement | null;
+    if (name) name.textContent = u.name + extra;
+    const setBtn = (act: string, label: string, on: boolean) => {
+      const b = panel.querySelector(`button[data-act="${act}"]`) as HTMLElement | null;
+      if (b) { if (b.textContent !== label) b.textContent = label; b.classList.toggle('on', on); }
+    };
+    setBtn('run', u.run ? 'Run: ON' : 'Run', u.run);
+    if (w) setBtn('meleemode', u.meleeMode ? '\u2694 Melee' : '\u2694 Fire', u.meleeMode);
+    setBtn('fire', u.fireAtWill ? 'Fire at will: ON' : 'Hold fire', u.fireAtWill);
+    if (w) setBtn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF', u.autoRetreat);
+    if (w) setBtn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire', u.fireDrill==='platoon');
+    if (art) setBtn('ammo', u.artilleryMode==='canister' ? 'Canister' : 'Round shot',
+      u.artilleryMode==='canister');
+    const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
+    if (formSel && document.activeElement !== formSel && formSel.value !== u.formation)
+      formSel.value = u.formation;
+    return;
+  }
+  G.panelStructSig = structSig;
+  G.panelBuilds++;
+  panel.classList.remove('hidden');
+  let btns = '';
+  const btn = (id:string,label:string,tip:string,on=false,dis=false) =>
+    `<button class="obtn ${on?'on':''}" data-act="${id}" data-tip="${tip}" ${dis?'disabled':''}>${label}</button>`;
+  btns += btn('run', u.run?'Run: ON':'Run', 'Run: 70% faster, tires men, shakes formation (R)', u.run);
+  btns += btn('halt', 'Halt', 'Halt and face the nearest enemy');
+  if (w && !art) btns += btn('meleemode', u.meleeMode?'\u2694 Melee':'\u2694 Fire',
+    'Melee mode (M): attack order closes to melee and auto-charges instead of stopping to fire. Fire mode: attack advances into range and shoots. Dragoons default to melee', u.meleeMode);
+  if (w || art) btns += btn('fire', u.fireAtWill?'Fire at will: ON':'Hold fire',
+    `Fire at will is ON by default (H toggles hold fire). ${w ? `${w.name}: range ${w.range}m, reload ${w.reload}s. ` : ''}Volleys hold to effective range automatically; holding fire for point-blank can break a charge`, u.fireAtWill);
+  if (G.selExpanded && w) btns += btn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF',
+    'Skirmisher auto-retreat: loose missile troops fall back from melee threat. Toggle per unit', u.autoRetreat);
+  if (G.selExpanded && w && w.smoke > 0) btns += btn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire',
+    'Fire drill: Volley = 68% of men every ~26s. Platoon = half the shooters every ~9s, steady ripple, less shock', u.fireDrill==='platoon');
+  // no Charge button: attack order auto-charges at proper distance
+  // formation is a manual dropdown (Ian decision), never auto-changed
+  const formSelect = u.def.formations.length > 1
+    ? `<label class="form-dd"><span>Formation${formHint}</span><select id="formSelect" aria-label="Formation">` +
+      u.def.formations.map(f => {
+        const short: Record<string,string> = u.def.missile
+          ? { line:'68% fire', column:'+12% march, 40% fire',
+          loose:'95% fire, 22% missile cover', square:'anti-cavalry, 34% fire',
+          schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
+          testudo:'78% missile cover, slow', wedge:'charge x1.3' }
+          : { line:'full frontage', column:'+12% march speed',
+          loose:'22% missile cover, melee x0.75', square:'anti-cavalry ring',
+          schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
+          testudo:'78% missile cover, slow', wedge:'charge x1.3' };
+        return `<option value="${f}" ${f===u.formation?'selected':''}>${formationLabel(f)} - ${short[f] || ''}</option>`;
+      }).join('') +
+      `</select></label>`
+    : '';
+  if (art && art.canisterRange)
+    btns += btn('ammo', u.artilleryMode==='canister'?'Canister':'Round shot',
+      `Switch ammunition (C). Round shot bounces through ranks at range; canister is a giant shotgun under ${art.canisterRange}m`, u.artilleryMode==='canister');
+  if (G.scenario.id==='posada' && G.playerSide==='a' && G.features.some(f=>f.def.tag==='rocks'&&!f.destroyed))
+    btns += btn('rocks', 'Release rocks!', 'Drop rockfalls and logs into the pass now, wherever the column is');
+  if (G.scenario.id==='vaslui' && G.playerSide==='a')
+    btns += btn('decoy', 'Sound decoy trumpets', 'Trumpets and drums in the fog draw the Ottomans toward your chosen ground');
+  if ((G.scenario.id==='calugareni' || G.scenario.id==='targoviste') && G.playerSide==='a')
+    btns += btn('withdraw', G.scenario.id==='calugareni' ? 'Withdraw north' : 'Withdraw south', 'Order selected units to retire in good order toward home');
+  panel.innerHTML = `
+    <button id="selClose" data-act="deselect" aria-label="Deselect unit" data-tip="Deselect (Esc)">&#10005;</button>
+    <div id="selName">${u.name}${extra}</div>
+    <div id="selStats">${statsHtml}</div>
+    <div>${formSelect}</div><div id="orderBtns">${btns}<button class="obtn" data-act="${G.selExpanded?'collapse':'expand'}" data-tip="${G.selExpanded?'Compact panel':'More orders and details'}">${G.selExpanded?'Less':'More'}</button></div>`;
+  panel.querySelectorAll('button[data-act]').forEach(b => {
+    b.addEventListener('click', () => handleOrderButton((b as HTMLElement).dataset.act!));
+  });
+  const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
+  if (formSel) formSel.addEventListener('change', () => {
+    for (const uu of G.selected) setFormation(uu, formSel.value as any);
+    formSel.blur();
+    updateSelPanel();
+  });
+}
+
+export function handleOrderButton(act: string) {
+  if (act === 'expand') { G.selExpanded = true; G.selSig=''; updateSelPanel(); return; }
+  if (act === 'collapse') { G.selExpanded = false; G.selSig=''; updateSelPanel(); return; }
+  if (act === 'formcycle') {
+    for (const u of G.selected) {
+      const fs = u.def.formations;
+      const cavNear = G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
+        Math.hypot(e.x-u.x, e.z-u.z) < 95);
+      if (cavNear && fs.includes('square') && u.formation !== 'square') setFormation(u, 'square');
+      else setFormation(u, fs[(fs.indexOf(u.formation)+1) % fs.length]);
+    }
+    G.selSig=''; updateSelPanel(); return;
+  }
+  G.audio.unlock();
+  if (act === 'deselect') { clearSelection(); return; }
+  const list = G.selected.filter(u => isPlayer(u) || G.aiVsAi);
+  if (!list.length) { toast('Select one of your units first.', 'bad'); return; }
+  if (act === 'run') { const v = !list[0].run; list.forEach(u => u.run = v); toast(v?'Running. Watch fatigue.':'Walking pace.'); }
+  else if (act === 'halt') { list.forEach(haltUnit); toast('Halted.'); }
+  else if (act === 'fire') {
+    const v = !list[0].fireAtWill; list.forEach(u => u.fireAtWill = v);
+    toast(v ? 'Fire at will ON.' : 'Hold fire. Save it for point-blank.');
+  }
+  else if (act === 'skirmish') {
+    const v = !list[0].autoRetreat;
+    list.forEach(u => u.autoRetreat = v);
+    toast(v ? 'Skirmisher auto-retreat ON.' : 'Skirmisher auto-retreat OFF: they will stand.');
+    G.selSig=''; updateSelPanel();
+  }
+  else if (act === 'drill') {
+    const v = list[0].fireDrill === 'platoon' ? 'volley' : 'platoon';
+    list.forEach(u => u.fireDrill = v);
+    toast(v === 'platoon' ? 'Platoon fire: steady ripple, half the men every ~9s.' : 'Volley fire: full crash every ~26s.');
+  }
+  else if (act === 'meleemode') {
+    const v = !list[0].meleeMode;
+    for (const u of list) {
+      u.meleeMode = v;
+      // retarget current attack order immediately
+      if (u.target && (u.order === 'attack' || u.order === 'melee'))
+        u.order = v || !u.def.missile ? 'melee' : 'attack';
+    }
+    toast(v ? 'Melee mode: attack orders close and charge, no stopping to fire.'
+            : 'Fire mode: attack orders advance into range and shoot.');
+    updateSelPanel();
+  }
+  else if (act === 'melee') {
+    let any = false;
+    for (const u of list) { u.meleeMode = true; const e = nearestEnemy(u, 900, false); if (e && orderAttack(u, e, true)) any = true; }
+    if (any) { toast('Charge!'); G.audio.drum(); }
+  }
+  else if (act.startsWith('form:')) {
+    const f = act.slice(5);
+    let any = false;
+    for (const u of list) if (u.def.formations.includes(f)) { setFormation(u, f); any = true; }
+    toast(any ? `Forming ${formationLabel(f).toLowerCase()}. ${formationTip(list[0],f)}` :
+      `${list[0].name} cannot form ${formationLabel(f).toLowerCase()}.`, any?'':'bad');
+  }
+  else if (act === 'ammo') {
+    for (const u of list) if (u.def.artillery) u.artilleryMode = u.artilleryMode==='canister' ? 'round' : 'canister';
+    toast(list[0].artilleryMode==='canister' ? 'Canister loaded. Wait until they are close.' : 'Round shot loaded.');
+  }
+  else if (act === 'rocks') {
+    let n = 0;
+    for (const f of G.features) if (f.def.tag==='rocks' && !f.destroyed) { releaseRocks(f); n++; }
+    if (!n) toast('No rockfalls remain.', 'bad');
+  }
+  else if (act === 'decoy') {
+    G.decoyActiveUntil = G.battleTime + 95;
+    G.audio.bugle(true); G.audio.drum();
+    toast('Trumpets sound in the fog. The Ottoman advance bends toward the noise.', 'good');
+  }
+  else if (act === 'withdraw') {
+    const wz = G.scenario.id==='calugareni' ? -158 : 158;
+    for (const u of list) { orderMove(u, u.x*.6, wz, wz<0?0:Math.PI, 0, true); u.run = false; }
+    toast('Withdrawing in good order. Keep the enemy off your backs.');
+  }
+  updateSelPanel();
+}
+
+export function drawMinimap() {
+  const cv = $('minimap') as HTMLCanvasElement;
+  const g = cv.getContext('2d'); if (!g) return;
+  const W = cv.width, H = cv.height;
+  const mx = (x:number) => (x+230)/460*W, mz = (z:number) => (z+170)/340*H;
+  g.fillStyle = G.scenario.weather==='night' ? '#16202e' : '#5d7040'; g.fillRect(0,0,W,H);
+  for (const zn of G.scenario.zones) {
+    g.fillStyle = zn.kind==='marsh' ? 'rgba(110,96,58,.85)' : zn.kind==='woods' ? 'rgba(46,74,40,.9)' : 'rgba(120,116,104,.7)';
+    g.beginPath(); g.arc(mx(zn.x), mz(zn.z), zn.r/460*W, 0, 7); g.fill();
+  }
+  if (G.scenario.river) { g.strokeStyle = '#4a86a0'; g.lineWidth = 5; g.beginPath();
+    for (const r of G.scenario.river) { g.moveTo(mx(r.x1),mz(r.z1)); g.lineTo(mx(r.x2),mz(r.z2)); } g.stroke(); }
+  for (const f of G.features) {
+    if (f.destroyed) continue;
+    g.fillStyle = f.def.kind==='wall'||f.def.kind==='building' ? '#b8b0a0' :
+      f.def.kind==='tent' ? '#d8cdb0' : f.def.kind==='trench'||f.def.kind==='redoubt' ? '#7a6242' : 'rgba(0,0,0,0)';
+    if (g.fillStyle !== 'rgba(0, 0, 0, 0)') g.fillRect(mx(f.def.x-f.def.w/2), mz(f.def.z-f.def.d/2), f.def.w/460*W, Math.max(2,f.def.d/340*H));
+  }
+  const o = G.scenario.objective;
+  if (o.x!==undefined && o.z!==undefined) {
+    g.strokeStyle = '#ffd98a'; g.lineWidth = 2;
+    g.beginPath(); g.arc(mx(o.x), mz(o.z), (o.r||24)/460*W, 0, 7); g.stroke();
+  }
+  for (const u of G.units) {
+    if (u.state==='destroyed' || u.state==='escaped' || !unitVisible(u)) continue;
+    g.fillStyle = FLAG_INFO[sideFlagKey(u.side)].primary;
+    if (u.state==='routing') g.fillStyle = '#e8e2d2';
+    const s = u.side===G.playerSide ? 7 : 5;
+    g.fillRect(mx(u.x)-s/2, mz(u.z)-s/2, s, s);
+    if (u.side===G.playerSide) { g.strokeStyle = '#ffffff'; g.lineWidth = 1.4;
+      g.strokeRect(mx(u.x)-s/2, mz(u.z)-s/2, s, s); }
+    if (G.selected.includes(u)) { g.strokeStyle = '#ffd98a'; g.lineWidth = 2; g.strokeRect(mx(u.x)-6, mz(u.z)-6, 12, 12); }
+  }
+  g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5;
+  g.strokeRect(mx(G.cam.x)-26, mz(G.cam.z)-19, 52, 38);
+  g.fillStyle = '#f3e9d2'; g.font = 'bold 17px Georgia'; g.fillText('N', W-22, 22);
+  g.beginPath(); g.moveTo(W-16,26); g.lineTo(W-21,38); g.lineTo(W-11,38); g.closePath(); g.fill();
+}
+
+export function showResults(playerWon: boolean, stars: number, menFrac: number, foe: {total:number}) {
+  const mine = sideStrength(G.playerSide);
+  const hist = HISTORY[G.scenario.id];
+  const protagonist: Side = G.scenario.id==='sarmizegetusa' ? 'b' : 'a';
+  let aftermath = '';
+  if (hist) {
+    const protagonistWon = G.winner === protagonist;
+    aftermath = protagonistWon ? hist.aftermathWin : hist.aftermathLose;
+  }
+  $('resTitle').textContent = G.aiVsAi ? `${G.winner==='a'?G.scenario.factionA:G.scenario.factionB} wins` :
+    playerWon ? 'Victory' : 'Defeat';
+  $('resSub').textContent = `${G.scenario.title}, ${G.scenario.year}. ${G.winReason}`;
+  const myCas = G.initialMen[G.playerSide] - mine.total;
+  const foeCas = G.initialMen[G.playerSide==='a'?'b':'a'] - foe.total;
+  $('resTable').innerHTML = `
+    <tr><th></th><th>You (${G.playerSide==='a'?G.scenario.factionA:G.scenario.factionB})</th><th>Enemy</th></tr>
+    <tr><td>Men remaining</td><td>${mine.total} / ${G.initialMen[G.playerSide]}</td><td>${foe.total} / ${G.initialMen[G.playerSide==='a'?'b':'a']}</td></tr>
+    <tr><td>Casualties</td><td>${myCas}</td><td>${foeCas}</td></tr>
+    <tr><td>Battle time</td><td colspan="2">${fmtTime(G.battleTime)}</td></tr>
+    <tr><td>Volleys / cannon shots / charges</td><td colspan="2">${G.stats.shotsFired} men fired · ${G.stats.cannonFired} guns · ${G.stats.charges} charges</td></tr>
+    ${!G.aiVsAi && G.scenario.id!=='custom' ? `<tr><td>Rating</td><td colspan="2"><span class="stars" style="font-size:24px">${'★'.repeat(stars)}${'☆'.repeat(3-stars)}</span></td></tr>` : ''}
+    ${aftermath ? `<tr><td colspan="3" style="text-align:left;line-height:1.55"><b style="color:var(--brass)">Against history:</b> ${aftermath}</td></tr>` : ''}`;
+  setTimeout(() => $('results').classList.remove('hidden'), 1400);
+  const banner = $('banner');
+  banner.textContent = G.aiVsAi ? 'Battle decided' : playerWon ? 'Victory' : 'Defeat';
+  banner.classList.remove('hidden');
+  setTimeout(() => banner.classList.add('hidden'), 3200);
+  void menFrac;
+}

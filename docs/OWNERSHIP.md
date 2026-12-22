@@ -1,0 +1,55 @@
+# Ownership map
+
+One owner system per file. An agent task names its owned files; it edits
+only those (plus its own test file). Anything else is a contract change and
+goes through the integrator. See docs/PARALLEL_AGENTS.md for the workflow.
+
+| File | Owner system | Contents |
+|---|---|---|
+| src/main.ts | integrator | frame loop + init wiring only (~80 lines). Nobody else edits. |
+| src/core.ts | integrator (contract) | shared state `G` + `GameState`, core types (Unit/Soldier/...), utils, faction ids/traits, data merge. Adding a `G` field or changing a type = contract change. |
+| src/terrain.ts | terrain/geography | height profiles, groundH, zones (river/woods/marsh) |
+| src/scene.ts | rendering/art | renderer/camera, textures, terrain/feature/tree building, soldier meshes, guns, banners |
+| src/render.ts | rendering/art | per-frame renderMen, box overlay |
+| src/art/*.ts | rendering/art | procedural kits, equipment, smoke |
+| src/units.ts | units/formations | formation slots, createUnits, kit/pose choice, unit visuals |
+| src/orders.ts | orders | orderMove/orderAttack/halt |
+| src/combat.ts | combat | kill/cover/LOS, volleys, artillery, physics bodies, fire discipline, melee/charges, casualties |
+| src/movement.ts | movement/collision | feature collision, separation, unit movement, terrain speed |
+| src/morale.ts | morale | side strength, general, morale update |
+| src/ai.ts | AI | enemy/AI-vs-AI decisions |
+| src/objectives.ts | objectives | objective text, win/lose checks, endBattle |
+| src/siege.ts | siege | siege systems, wall orders, stair geometry |
+| src/walls.ts | siege | wall segment graph (pure, unit-tested) |
+| src/sim.ts | integrator (contract) | stepSim tick order + perf marks. Tick-order changes are contract changes. |
+| src/battle.ts | battle setup | weather, Rapier load, custom army, startBattle |
+| src/hud.ts | HUD/UI | unit cards, HUD, selected panel, minimap, results, toast/advisor, rotate hint |
+| src/menu.ts | HUD/UI | menu, briefing, deployment diagram, wireUI, pause/speed/quality |
+| src/input.ts | input/gestures | pointer/keyboard, tap/box select, formation drag preview, camera pan |
+| src/gestures.ts | input/gestures | pure gesture classification (unit-tested) |
+| src/debug.ts | QA/debug | window.__game QA API. Additive only; never rename/remove a probe without integrator OK (QA scripts depend on it). |
+| src/audio.ts | audio | synthesized WebAudio |
+| src/flags.ts | flags/factions | historical flag drawing + faction flag keys |
+| src/data.ts, src/medieval.ts | data/factions | unit/weapon defs, faction traits, points |
+| src/scenarios.ts, src/history.ts | scenarios/history | battle definitions, briefings/aftermaths |
+| src/ballistics.ts | combat (pure) | shot/charge/morale math (unit-tested) |
+| index.html | HUD/UI (shared, careful) | DOM + CSS. High conflict risk: one HUD task at a time touches it; integrator merges it first. |
+| tests/*.test.mjs | whoever owns the system | add regression tests in your system's suite |
+| scripts/qa*.mjs | QA/debug | browser QA lanes |
+| docs/GAPS.md | integrator | gap ledger; agents report, integrator records |
+
+## Contract surfaces (integrator merges first, dependents rebase)
+
+1. `G` fields and core types in src/core.ts.
+2. Exported function signatures between modules.
+3. stepSim tick order in src/sim.ts.
+4. `window.__game` probe names in src/debug.ts.
+5. DOM ids in index.html that hud/menu/input query.
+
+## Hotspots still shared
+
+- index.html (DOM+CSS in one file) - serialize HUD tasks that touch it.
+- src/core.ts `G` - every system reads it; field additions are small and
+  merge cleanly if done as their own commit first.
+- src/combat.ts / src/scene.ts are the biggest owned files (~600-670
+  lines); split further only if two agents repeatedly collide there.

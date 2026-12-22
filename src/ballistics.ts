@@ -109,18 +109,23 @@ export function volleyHits(range: number, shooters: number, quality: number, rng
 export function chargeImpact(opts: {
   cavMen: number; speed: number; defenderMen: number;
   square: boolean; flank: boolean; volleyAtPointBlank: boolean; defenderQuality: number;
+  defenderRanks?: number; // depth matters (charge-depth test Dec 21 2026)
 }): { casualties: number; moraleShock: number; cavCasualties: number } {
   const momentum = opts.cavMen * Math.max(0, opts.speed - 2.5);
-  let factor = 1;
+  const ranks = opts.defenderRanks ?? 3;
+  // 2 ranks 0.93, 3 -> 0.77, 4 -> 0.61, 6 -> 0.35: deep lines absorb charges
+  const depthFactor = Math.min(1, Math.max(0.35, 1.25 - 0.16 * ranks));
+  let factor = depthFactor;
   if (opts.square) factor *= 0.12;
   if (opts.flank && !opts.square) factor *= 1.7;
   if (opts.volleyAtPointBlank) factor *= 0.45;
   factor /= opts.defenderQuality;
-  const casualties = Math.min(opts.defenderMen * 0.45, momentum * 0.055 * factor);
-  const moraleShock = Math.min(60, (momentum / Math.max(20, opts.defenderMen)) * 9 * factor);
+  const casualties = Math.min(opts.defenderMen * 0.30, momentum * 0.055 * factor);
+  const moraleShock = Math.min(45, (momentum / Math.max(20, opts.defenderMen)) * 9 * factor);
   const cavCasualties = opts.square
     ? opts.cavMen * 0.16
-    : opts.cavMen * (opts.volleyAtPointBlank ? 0.14 : 0.05) * opts.defenderQuality;
+    : opts.cavMen * (opts.volleyAtPointBlank ? 0.14
+      : 0.05 + Math.min(0.07, Math.max(0, ranks - 2) * 0.018)) * opts.defenderQuality;
   return { casualties, moraleShock, cavCasualties };
 }
 

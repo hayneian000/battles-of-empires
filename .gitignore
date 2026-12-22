@@ -1,5 +1,7 @@
 node_modules/
+node_modules
 dist/
 *.log
 .DS_Store
-docs/qa/screenshots/probe-fail.png
+docs/qa/screenshots/
+docs/qa/videos/
