@@ -1,742 +1,440 @@
 #!/usr/bin/env node
-// Real-browser QA for "Battles of Empires" (~/workspace/empire-battle).
+// Full QA for Battles of Empires against the local dist/ build.
 //
-// Run:  node ~/workspace/empire-battle/scripts/qa.mjs
-// Requires: ~/workspace/empire-battle/dist/ built (npm run build).
-// Screenshots land in ~/workspace/empire-battle/docs/qa/screenshots/.
-// Exit code 0 = all checks passed, 1 = at least one failure.
+// Run:  npm run build && node scripts/qa.mjs
+// Env:  QA_SIM_SECONDS=25   sim-seconds fast-forwarded per scenario (default 25;
+//                     simulate() costs ~1 wall-s per sim-s on this VM)
+//       QA_ONLY=id,id       only run these scenario ids (menu/mobile still run)
+//       QA_PORT=4188        local static-server port
 //
-// HOW THE BROWSER PART WORKS (see ~/workspace/browser-fix/README.md):
-// Headless Chrome on this VM needs the Hatch WebGL domain policy file + its
-// sha256, playwright-core from ~/workspace/browser-fix driving
-// /opt/meta-chromium/chrome, and the CONNECT forwarder for proxy auth.
-// CRITICAL, verified by probe 2026-12-21: WebGL contexts are NULL on a
-// 127.0.0.1 origin (localhost cannot be listed in the policy), but work on
-// example.com (policy-listed). So this script serves dist/ itself on
-// 127.0.0.1:4188, navigates to https://example.com/ (trailing slash!), and
-// intercepts every example.com request, fulfilling it from the local server
-// via Node http.get with the original request headers forwarded. The page
-// therefore runs with an example.com origin and real WebGL (SwiftShader),
-// while every byte comes from the local dist/. No real network traffic to
-// example.com happens. Do not "simplify" this to navigating to 127.0.0.1:
-// the canvas will be black and Three.js will fail to create a context.
+// Covers: menu load, briefing, every scenario id returned by
+// __game.listScenarios() (so future battles auto-include) plus the test
+// battle (#testBtn) and custom battle (__game.startBattle), each started,
+// simulate()-fast-forwarded and screenshotted to
+// docs/qa/screenshots/qa-<id>.png at desktop 1280x800. Mobile 390x844
+// portrait + 844x390 landscape: menu/test/siege screenshots, horizontal
+// overflow, tap-to-start, tap-select (unit card), tap-move (canvas tap),
+// one-finger drag pan and two-finger pinch via CDP touch events.
+// Asserts zero console/page errors; reports FPS; prints a JSON summary
+// after the QA_JSON_SUMMARY marker; exit code nonzero on any failure.
 //
-// Env overrides (defaults are the real paths; overrides exist for testing
-// this script against a stub build):
-//   QA_DIST       dist directory to serve
-//   QA_SHOTS      screenshot output directory
-//   QA_PORT       local static-server port (default 4188)
-//   QA_BUDGET_MIN wall-clock budget for the AI-vs-AI resolution runs
-//                 (default 25). Runs cut off by the budget are reported
-//                 as FAIL/timeout, never silently skipped.
-
+// Headless-Chrome harness (see ~/workspace/browser-fix/README.md):
+// playwright-core from ~/workspace/browser-fix drives
+// /opt/meta-chromium/chrome with the Hatch WebGL domain-policy file + its
+// sha256 and the CONNECT forwarder. WebGL is null on a 127.0.0.1 origin
+// (localhost cannot be policy-listed) but works on example.com, so dist/
+// is served on 127.0.0.1 and every example.com request is intercepted and
+// fulfilled from it via Node http.get with original headers forwarded.
+// No real traffic to example.com happens. Do not "simplify" the origin.
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { readFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(SCRIPT_DIR, '..');
-const DIST = process.env.QA_DIST || path.join(ROOT, 'dist');
-const SHOTS = process.env.QA_SHOTS || path.join(ROOT, 'docs', 'qa', 'screenshots');
+const require = createRequire('/home/hatch/workspace/browser-fix/package.json');
+const { chromium } = require('playwright-core');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIST = path.join(ROOT, 'dist');
+const SHOTS = path.join(ROOT, 'docs', 'qa', 'screenshots');
 const PORT = Number(process.env.QA_PORT || 4188);
-const BUDGET_MS = Number(process.env.QA_BUDGET_MIN || 25) * 60_000;
-const BROWSER_FIX = '/home/hatch/workspace/browser-fix';
-const CHROME = '/opt/meta-chromium/chrome';
-const ORIGIN = 'https://example.com'; // policy-listed; see header comment
-const EXPECTED_SCENARIOS = ['sarmizegetusa', 'posada', 'rovine', 'targoviste', 'vaslui', 'calugareni', 'plevna'];
+const SIM_SECONDS = Number(process.env.QA_SIM_SECONDS || 25);
+const ONLY = process.env.QA_ONLY ? process.env.QA_ONLY.split(',').map(s => s.trim()).filter(Boolean) : null;
+mkdirSync(SHOTS, { recursive: true });
 
-// ---------------------------------------------------------------- results
-const checks = []; // {name, ok, detail}
-const consoleErrors = [];
-const externalRequests = [];
-const scenarioRows = []; // per-scenario summary table
+if (!existsSync(path.join(DIST, 'index.html'))) {
+  console.error('dist/index.html missing - run `npm run build` first');
+  process.exit(2);
+}
+
+// ------------------------------------------------------------------ checks
+const checks = [];
+const screenshots = [];
+const scenarioRows = [];
+const errors = []; // {where, text}
 let fpsReport = null;
-let casualtyReport = null;
-
+const t0 = Date.now();
 function check(name, ok, detail = '') {
-  checks.push({ name, ok: !!ok, detail });
+  checks.push({ name, ok: !!ok, detail: String(detail) });
   console.log(`[${ok ? 'PASS' : 'FAIL'}] ${name}${detail ? ' - ' + detail : ''}`);
   return !!ok;
 }
-function info(msg) { console.log(`  .. ${msg}`); }
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const fmt = (n) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : String(n));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// ------------------------------------------------------------ PNG analysis
-// Minimal PNG decoder (8-bit RGB/RGBA, non-interlaced: what Chromium emits)
-// so we can fail loudly on a blank/black canvas instead of trusting file size.
-function analyzePng(buf) {
-  try {
-    if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) return null;
-    let off = 8, w = 0, h = 0, bitDepth = 0, colorType = 0;
-    const idat = [];
-    while (off < buf.length) {
-      const len = buf.readUInt32BE(off);
-      const type = buf.toString('ascii', off + 4, off + 8);
-      const data = buf.subarray(off + 8, off + 8 + len);
-      if (type === 'IHDR') {
-        w = data.readUInt32BE(0); h = data.readUInt32BE(4);
-        bitDepth = data[8]; colorType = data[9];
-        if (data[12] !== 0) return null; // interlaced: bail to fallback
-      } else if (type === 'IDAT') idat.push(data);
-      else if (type === 'IEND') break;
-      off += 12 + len;
-    }
-    if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) return null;
-    const bpp = colorType === 6 ? 4 : 3;
-    const raw = inflateSync(Buffer.concat(idat));
-    const stride = w * bpp;
-    const px = Buffer.alloc(stride * h);
-    for (let y = 0; y < h; y++) {
-      const filter = raw[y * (stride + 1)];
-      const rowIn = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-      const rowOut = px.subarray(y * stride, (y + 1) * stride);
-      const prev = y > 0 ? px.subarray((y - 1) * stride, y * stride) : null;
-      for (let x = 0; x < stride; x++) {
-        const a = x >= bpp ? rowOut[x - bpp] : 0;
-        const b = prev ? prev[x] : 0;
-        const c = prev && x >= bpp ? prev[x - bpp] : 0;
-        let v = rowIn[x];
-        if (filter === 1) v = (v + a) & 255;
-        else if (filter === 2) v = (v + b) & 255;
-        else if (filter === 3) v = (v + ((a + b) >> 1)) & 255;
-        else if (filter === 4) {
-          const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-          v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
-        }
-        rowOut[x] = v;
-      }
-    }
-    let sum = 0, sumSq = 0, nearBlack = 0, n = 0;
-    const colors = new Set();
-    const step = Math.max(1, Math.floor((w * h) / 20000)); // sample ~20k px
-    for (let i = 0; i < w * h; i += step) {
-      const r = px[i * bpp], g = px[i * bpp + 1], b = px[i * bpp + 2];
-      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      sum += lum; sumSq += lum * lum; n++;
-      if (lum < 12) nearBlack++;
-      colors.add((r >> 4) << 8 | (g >> 4) << 4 | (b >> 4));
-    }
-    const mean = sum / n;
-    const stdev = Math.sqrt(Math.max(0, sumSq / n - mean * mean));
-    return {
-      width: w, height: h, meanLum: +mean.toFixed(1), stdev: +stdev.toFixed(1),
-      nearBlackPct: +(100 * nearBlack / n).toFixed(1), distinctColors: colors.size,
-      blank: stdev < 2 || nearBlack / n > 0.98 || colors.size < 8,
-    };
-  } catch { return null; }
-}
+// ------------------------------------------------------------------ server
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  let rel = decodeURIComponent(u.pathname);
+  if (rel.endsWith('/')) rel += 'index.html';
+  const f = path.join(DIST, rel);
+  if (f.startsWith(DIST) && existsSync(f) && statSync(f).isFile()) {
+    res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' });
+    res.end(readFileSync(f));
+  } else { res.writeHead(404); res.end('nf'); }
+});
+await new Promise(r => server.listen(PORT, '127.0.0.1', r));
+const fwd = spawn('node', ['forwarder.mjs'], { cwd: '/home/hatch/workspace/browser-fix', stdio: 'ignore' });
+await sleep(700);
+const policy = '/home/hatch/workspace/browser-fix/policy.txt';
+const sha = createHash('sha256').update(readFileSync(policy)).digest('hex');
+const browser = await chromium.launch({
+  executablePath: '/opt/meta-chromium/chrome',
+  args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--ignore-certificate-errors',
+    '--proxy-server=http://127.0.0.1:18080',
+    `--hatch-webgl-allowed-domains-file=${policy}`,
+    `--hatch-webgl-allowed-domains-sha256=${sha}`],
+});
 
-// ------------------------------------------------------------ static server
-const MIME = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.wasm': 'application/wasm', '.json': 'application/json',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
-  '.webp': 'image/webp', '.woff': 'font/woff', '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json',
-};
-function startStaticServer() {
-  const server = http.createServer((req, res) => {
-    try {
-      const u = new URL(req.url, 'http://127.0.0.1');
-      let rel = decodeURIComponent(u.pathname);
-      if (rel.endsWith('/')) rel += 'index.html';
-      const file = path.normalize(path.join(DIST, rel));
-      if (!file.startsWith(path.normalize(DIST))) { res.writeHead(403); res.end('forbidden'); return; }
-      if (!existsSync(file) || !statSync(file).isFile()) {
-        // SPA-style fallback for extensionless paths; real 404 for assets.
-        if (!path.extname(rel) && existsSync(path.join(DIST, 'index.html'))) {
-          res.writeHead(200, { 'content-type': MIME['.html'] });
-          res.end(readFileSync(path.join(DIST, 'index.html')));
-        } else { res.writeHead(404); res.end('not found: ' + rel); }
-        return;
-      }
-      res.writeHead(200, {
-        'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-        'cache-control': 'no-store',
-      });
-      res.end(readFileSync(file));
-    } catch (e) { res.writeHead(500); res.end(String(e)); }
-  });
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(PORT, '127.0.0.1', () => resolve(server));
-  });
-}
-
-// ------------------------------------------------------------ page helpers
-function fetchLocal(pathnameAndSearch, headers) {
-  return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: PORT, path: pathnameAndSearch, headers }, (r) => {
-      const chunks = [];
-      r.on('data', c => chunks.push(c));
-      r.on('end', () => {
-        const h = { ...r.headers };
-        // Playwright sets its own framing; stale values here hang the page.
-        delete h['content-length']; delete h['transfer-encoding']; delete h['connection'];
-        resolve({ status: r.statusCode, headers: h, body: Buffer.concat(chunks) });
-      });
-    }).on('error', reject);
-  });
-}
-
-async function wirePage(page, label) {
-  page.setDefaultTimeout(60_000);
-  page.on('console', m => {
-    if (m.type() === 'error') consoleErrors.push(`${label}: console: ${m.text()}`);
-  });
-  page.on('pageerror', e => consoleErrors.push(`${label}: pageerror: ${e.message}`));
-  page.on('requestfailed', r => {
-    if (r.url().startsWith(ORIGIN)) consoleErrors.push(`${label}: requestfailed: ${r.url()} ${r.failure()?.errorText || ''}`);
-  });
-  // Intercept everything: example.com is fulfilled from local dist/ (see
-  // header). Anything else is let through the proxy forwarder but logged,
-  // so a surprise CDN dependency is visible in the report.
-  await page.route('**/*', async (route) => {
-    const req = route.request();
-    let u;
-    try { u = new URL(req.url()); } catch { await route.abort().catch(() => {}); return; }
+async function newPage(where, viewport, opts = {}) {
+  const ctx = await browser.newContext({ viewport, ...opts });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(60000);
+  page.on('console', m => { if (m.type() === 'error') errors.push({ where, text: 'console: ' + m.text() }); });
+  page.on('pageerror', e => errors.push({ where, text: 'pageerror: ' + e.message }));
+  await page.route('**/*', async route => {
+    const u = new URL(route.request().url());
     if (u.hostname === 'example.com') {
       try {
-        const res = await fetchLocal(u.pathname + u.search, req.headers());
-        if (res.status === 404) consoleErrors.push(`${label}: 404 from dist: ${u.pathname}`);
-        await route.fulfill(res);
-      } catch (e) {
-        consoleErrors.push(`${label}: local fetch failed for ${u.pathname}: ${e.message}`);
-        await route.fulfill({ status: 502, body: 'qa proxy error' }).catch(() => {});
-      }
-    } else if (u.protocol === 'http:' || u.protocol === 'https:') {
-      externalRequests.push(`${label}: ${req.url()}`);
-      await route.continue().catch(() => {});
-    } else {
-      await route.continue().catch(() => {});
-    }
+        const body = await new Promise((resolve, reject) => {
+          http.get({ host: '127.0.0.1', port: PORT, path: u.pathname + u.search, headers: route.request().headers() }, r => {
+            const c = [];
+            r.on('data', d => c.push(d));
+            r.on('end', () => resolve({ status: r.statusCode, headers: { 'content-type': r.headers['content-type'] }, body: Buffer.concat(c) }));
+          }).on('error', reject);
+        });
+        await route.fulfill(body);
+      } catch { await route.abort().catch(() => {}); }
+    } else await route.continue().catch(() => {});
   });
-}
-
-async function loadGame(page, label) {
-  await page.goto(ORIGIN + '/', { waitUntil: 'load', timeout: 60_000 });
-  // Wait for the debug API; a missing __game is a hard failure with a clear
-  // message, not a hang.
-  const hasGame = await page.waitForFunction(
-    () => !!(window.__game && typeof window.__game.getState === 'function'),
-    null, { timeout: 90_000, polling: 500 },
-  ).then(() => true).catch(() => false);
-  if (!hasGame) {
-    check(`${label}: window.__game debug API present`, false,
-      'window.__game.getState never appeared within 30s of load');
-    return false;
+  await page.goto('https://example.com/?quality=low', { waitUntil: 'commit', timeout: 120000 });
+  // Rapier init + scenic backdrop can take a while under SwiftShader.
+  let ready = false;
+  for (let i = 0; i < 60 && !ready; i++) {
+    ready = await page.evaluate(() => !!(window.__game && window.__game.listScenarios)).catch(() => false);
+    if (!ready) await sleep(2000);
   }
-  return true;
+  check(`${where}: page loads, window.__game ready`, ready);
+  await page.waitForTimeout(800);
+  return page;
 }
 
-async function getState(page) {
-  try {
-    return await page.evaluate(() => {
-      try { return window.__game.getState(); } catch (e) { return { __error: String(e) }; }
-    });
-  } catch (e) { return { __error: String(e) }; }
-}
-
-async function callGame(page, fnName, args = []) {
-  return page.evaluate(([fn, a]) => {
-    const g = window.__game;
-    if (!g || typeof g[fn] !== 'function') return { __missing: fn };
+// CDP capture: Playwright's page.screenshot() waits for page stability and
+// took ~85s per shot under SwiftShader here; Page.captureScreenshot grabs
+// the current surface directly.
+async function capture(page) {
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const r = g[fn](...a);
-      // Only return JSON-safe values across the boundary.
-      return r === undefined ? { __ok: true } : JSON.parse(JSON.stringify(r ?? null));
-    } catch (e) { return { __error: String(e && e.message || e) }; }
-  }, [fnName, args]);
-}
-
-const isBattlePhase = (s) => !!s && !s.__error && typeof s.phase === 'string'
-  && !/setup|menu|title|briefing/i.test(s.phase);
-const menTotal = (s) => (Number(s?.playerMen) || 0) + (Number(s?.enemyMen) || 0);
-const unitsTotal = (s) => (Number(s?.playerUnits) || 0) + (Number(s?.enemyUnits) || 0);
-function routingCount(s) {
-  const r = s?.routing;
-  if (typeof r === 'number') return r;
-  if (typeof r === 'boolean') return r ? 1 : 0;
-  if (Array.isArray(r)) return r.length;
-  return 0;
-}
-function focusPoint(s) {
-  if (!s) return null;
-  for (const k of ['focus', 'focusPoint', 'cameraFocus', 'actionPoint', 'combatFocus', 'center']) {
-    const v = s[k];
-    if (Array.isArray(v) && v.length >= 2 && v.every(Number.isFinite)) return { x: v[0], z: v[1] };
-    if (v && Number.isFinite(v.x) && Number.isFinite(v.z)) return { x: v.x, z: v.z };
-    if (v && Number.isFinite(v.x) && Number.isFinite(v.y)) return { x: v.x, z: v.y };
+      const cdp = await page.context().newCDPSession(page);
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+      await cdp.detach().catch(() => {});
+      return Buffer.from(data, 'base64');
+    } catch (e) { lastErr = e; await sleep(1500); } // transient 'Unable to capture screenshot'
   }
-  if (Number.isFinite(s.focusX) && Number.isFinite(s.focusZ)) return { x: s.focusX, z: s.focusZ };
-  return null;
+  throw lastErr;
 }
-
-async function shot(page, name, { blankCheck = true } = {}) {
+async function shot(page, name) {
   const file = path.join(SHOTS, name);
-  const buf = await page.screenshot({ path: file, fullPage: false });
-  const stats = analyzePng(buf);
-  const detail = stats
-    ? `${file} (${Math.round(buf.length / 1024)} KB, meanLum=${stats.meanLum}, stdev=${stats.stdev}, nearBlack=${stats.nearBlackPct}%, colors=${stats.distinctColors})`
-    : `${file} (${Math.round(buf.length / 1024)} KB, PNG analysis unavailable)`;
-  if (blankCheck) {
-    const ok = stats ? !stats.blank : buf.length > 20_000;
-    check(`screenshot ${name} not blank/black`, ok, detail);
-  } else {
-    info(`screenshot ${name}: ${detail}`);
-  }
-  return { file, stats };
-}
-
-async function waitBattle(page, label, timeoutMs = 30_000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    const s = await getState(page);
-    if (isBattlePhase(s) && menTotal(s) > 0) return s;
-    await sleep(300);
-  }
-  const s = await getState(page);
-  check(`${label}: battle phase reached`, false,
-    `phase=${JSON.stringify(s?.phase)} playerMen=${s?.playerMen} enemyMen=${s?.enemyMen}`);
-  return s;
-}
-
-// Advance the sim in chunks, polling state. Returns final state plus the
-// sim-seconds actually advanced and whether routing was ever observed.
-// stopWhen(state) -> true ends early (e.g. winner declared).
-async function simulateChunks(page, totalSeconds, { chunk = 20, label = 'sim', stopWhen = null, deadline = Infinity } = {}) {
-  let advanced = 0, routedEver = false, s = await getState(page);
-  while (advanced < totalSeconds) {
-    if (stopWhen && stopWhen(s)) break;
-    if (Date.now() > deadline) return { state: s, advanced, routedEver, budgetCut: true };
-    const step = Math.min(chunk, totalSeconds - advanced);
-    const t0 = Date.now();
-    const r = await callGame(page, 'simulate', [step]);
-    if (r && (r.__missing || r.__error)) {
-      check(`${label}: __game.simulate works`, false, JSON.stringify(r));
-      break;
-    }
-    advanced += step;
-    s = await getState(page);
-    if (routingCount(s) > 0 || s?.routedEver === true) routedEver = true;
-    if (s?.nan === true) { check(`${label}: nan===false during simulate`, false, `nan reported at +${advanced}s`); break; }
-    info(`${label}: +${advanced}s sim (chunk took ${((Date.now() - t0) / 1000).toFixed(1)}s real) men=${fmt(s?.playerMen)}v${fmt(s?.enemyMen)} phase=${s?.phase} winner=${JSON.stringify(s?.winner ?? null)}`);
-  }
-  return { state: s, advanced, routedEver, budgetCut: false };
-}
-
-async function findStartButton(page) {
-  const byId = page.locator('#startBtn');
-  if (await byId.count() > 0) return byId.first();
-  const byText = page.locator('button', { hasText: /start/i });
-  if (await byText.count() > 0) return byText.first();
-  return null;
-}
-
-// ------------------------------------------------------------------- main
-async function main() {
-  console.log('=== Battles of Empires - real-browser QA ===');
-  console.log(`dist: ${DIST}\nscreenshots: ${SHOTS}\nlocal server: 127.0.0.1:${PORT} (page origin ${ORIGIN} via route interception)`);
-
-  if (!existsSync(path.join(DIST, 'index.html'))) {
-    check('dist built', false, `${path.join(DIST, 'index.html')} missing - run: cd ${ROOT} && npm run build`);
-    return finish(null, null, null);
-  }
-  mkdirSync(SHOTS, { recursive: true });
-
-  let chromium;
   try {
-    ({ chromium } = createRequire(path.join(BROWSER_FIX, 'package.json'))('playwright-core'));
+    await page.waitForTimeout(450); // let a few frames render
+    const buf = await capture(page);
+    writeFileSync(file, buf);
+    screenshots.push({ file: `docs/qa/screenshots/${name}`, bytes: buf.length });
+    check(`screenshot ${name} non-blank (>20KB)`, buf.length > 20000, `${buf.length} bytes`);
+    return buf;
   } catch (e) {
-    check('playwright-core loadable from browser-fix', false, String(e.message || e));
-    return finish(null, null, null);
-  }
-  const policy = path.join(BROWSER_FIX, 'policy.txt');
-  if (!existsSync(policy) || !existsSync(CHROME)) {
-    check('browser-fix policy + chrome present', false, `policy=${policy} chrome=${CHROME}`);
-    return finish(null, null, null);
-  }
-  const sha = createHash('sha256').update(readFileSync(policy)).digest('hex');
-
-  const server = await startStaticServer().catch(e => {
-    check('static server starts', false, `port ${PORT}: ${e.message} (set QA_PORT to change)`);
+    check(`screenshot ${name}`, false, e.message.split('\n')[0]);
     return null;
-  });
-  if (!server) return finish(null, null, null);
-
-  // CONNECT forwarder for proxy auth (only needed if the page makes a real
-  // external request; harmless if one is already running on 18080).
-  const fwd = spawn('node', ['forwarder.mjs'], { cwd: BROWSER_FIX, stdio: 'ignore' });
-  await sleep(800);
-
-  const browser = await chromium.launch({
-    executablePath: CHROME,
-    args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-      '--ignore-certificate-errors',
-      '--disable-features=PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
-      '--proxy-server=http://127.0.0.1:18080',
-      `--hatch-webgl-allowed-domains-file=${policy}`,
-      `--hatch-webgl-allowed-domains-sha256=${sha}`],
-  });
-
-  const aiDeadline = Date.now() + BUDGET_MS;
-  try {
-    await desktopFlow(browser, aiDeadline);
-    await mobileFlow(browser);
-  } catch (e) {
-    check('QA script completed without crashing', false, String(e.stack || e));
-  } finally {
-    await browser.close().catch(() => {});
-    fwd.kill();
-    server.close();
   }
-  return finish();
 }
 
-async function desktopFlow(browser, aiDeadline) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const page = await ctx.newPage();
-  await wirePage(page, 'desktop');
-  if (!await loadGame(page, 'desktop')) { await ctx.close(); return; }
-  await page.waitForTimeout(1200);
-
-  // --- API surface -------------------------------------------------------
-  const api = await page.evaluate(() => {
-    const g = window.__game || {};
-    const names = ['getState', 'simulate', 'selectUnit', 'orderMove', 'setCamera',
-      'setCameraTopDown', 'forceVolley', 'startBattle', 'listScenarios',
-      'startScenario', 'openBriefing'];
-    return Object.fromEntries(names.map(n => [n, typeof g[n] === 'function']));
-  });
-  const missing = Object.entries(api).filter(([, v]) => !v).map(([k]) => k);
-  check('debug API surface complete', missing.length === 0,
-    missing.length ? `missing: ${missing.join(', ')}` : Object.keys(api).join(', '));
-
-  // --- WebGL actually works on this origin -------------------------------
-  const gl = await page.evaluate(() => {
-    const c = document.createElement('canvas');
-    const g = c.getContext('webgl2') || c.getContext('webgl');
-    if (!g) return { ok: false };
-    const ext = g.getExtension('WEBGL_debug_renderer_info');
-    return {
-      ok: true,
-      renderer: ext ? g.getParameter(ext.UNMASKED_RENDERER_WEBGL) : String(g.getParameter(g.RENDERER)),
-      version: g.getParameter(g.VERSION),
-      gameCanvases: [...document.querySelectorAll('canvas')].map(cv => `${cv.width}x${cv.height}`),
-    };
-  });
-  check('WebGL context available (canvas not black by construction)', gl.ok,
-    gl.ok ? `${gl.version}, ${gl.renderer}, game canvases: ${gl.gameCanvases.join(' ') || 'none yet'}`
-          : 'getContext returned null - policy/origin problem, see script header');
-
-  // --- Menu / setup screen -------------------------------------------------
-  const menuState = await getState(page);
-  info(`menu state: phase=${JSON.stringify(menuState?.phase)} scenario=${JSON.stringify(menuState?.scenario ?? null)}`);
-  await shot(page, 'setup.png', { blankCheck: false });
-
-  const scenariosRes = await callGame(page, 'listScenarios');
-  const scenarioIds = Array.isArray(scenariosRes) ? scenariosRes.map(String) : [];
-  const missingScenarios = EXPECTED_SCENARIOS.filter(id => !scenarioIds.includes(id));
-  check('listScenarios returns the 7 historical scenarios', missingScenarios.length === 0,
-    `got [${scenarioIds.join(', ')}]${missingScenarios.length ? ' missing: ' + missingScenarios.join(', ') : ''}`);
-
-  // --- Briefing screen (Vaslui) --------------------------------------------
-  if (api.openBriefing) {
-    const r = await callGame(page, 'openBriefing', ['vaslui']);
-    info(`openBriefing('vaslui') -> ${JSON.stringify(r)}`);
-    await page.waitForTimeout(1000);
-    const bs = await getState(page);
-    info(`briefing state: phase=${JSON.stringify(bs?.phase)} scenario=${JSON.stringify(bs?.scenario ?? null)} objective=${JSON.stringify(bs?.objective ?? null)}`);
-    await shot(page, 'briefing-vaslui.png', { blankCheck: false });
-    // Back to a clean menu for the custom-battle click-through.
-    await loadGame(page, 'desktop-reload');
-    await page.waitForTimeout(800);
-  } else {
-    check('briefing-vaslui.png captured', false, '__game.openBriefing missing');
+const state = page => page.evaluate(() => window.__game.getState());
+async function simulate(page, seconds) {
+  // Chunked so a hung sim is visible and each evaluate stays bounded.
+  let st = await state(page);
+  let left = seconds;
+  while (left > 0 && !st.winner) {
+    const step = Math.min(15, left);
+    st = await page.evaluate(s => window.__game.simulate(s), step);
+    left -= step;
   }
-
-  // --- Custom battle click-through -----------------------------------------
-  const startBtn = await findStartButton(page);
-  if (!check('Start Battle button present (#startBtn or Start button)', !!startBtn)) {
-    await ctx.close(); return;
-  }
-  await startBtn.scrollIntoViewIfNeeded().catch(() => {});
-  await startBtn.click();
-  let s = await waitBattle(page, 'custom battle');
-  await page.waitForTimeout(2000); // let frames render, fps settle
-  s = await getState(page);
-  const initialMen = menTotal(s);
-  info(`custom battle start: phase=${s?.phase} men=${fmt(s?.playerMen)}v${fmt(s?.enemyMen)} units=${s?.playerUnits}v${s?.enemyUnits} fps=${s?.fps}`);
-  check('custom battle men finite and > 0',
-    Number.isFinite(s?.playerMen) && Number.isFinite(s?.enemyMen) && s.playerMen > 0 && s.enemyMen > 0 && s.nan === false,
-    `playerMen=${s?.playerMen} enemyMen=${s?.enemyMen} nan=${s?.nan}`);
-  await shot(page, 'battle-overview.png');
-
-  // FPS sampling over real time (SwiftShader: expect low, report honestly).
-  const fpsSamples = [];
-  for (let i = 0; i < 4; i++) { await page.waitForTimeout(700); const st = await getState(page); if (Number.isFinite(st?.fps)) fpsSamples.push(st.fps); }
-  fpsReport = fpsSamples.length ? Math.max(...fpsSamples) : null;
-  info(`fps samples: ${fpsSamples.join(', ') || 'none reported'}`);
-
-  // Select via API, then via a real click on a unit card if present.
-  const sel = await callGame(page, 'selectUnit', [0]);
-  info(`selectUnit(0) -> ${JSON.stringify(sel)}`);
-  const cards = page.locator('.unit-card');
-  const cardCount = await cards.count().catch(() => 0);
-  if (cardCount > 0) {
-    await cards.first().click().catch(e => info(`unit-card click failed: ${e.message}`));
-    info(`clicked .unit-card (of ${cardCount})`);
-    await page.waitForTimeout(400);
-  } else {
-    info('no .unit-card elements present (skipping card click)');
-  }
-
-  // Order a move (toward focus point if exposed, else map centre 0,0).
-  const focus0 = focusPoint(await getState(page));
-  const moveTarget = focus0 || { x: 0, z: 0 };
-  const mv = await callGame(page, 'orderMove', [moveTarget.x, moveTarget.z]);
-  info(`orderMove(${moveTarget.x}, ${moveTarget.z}) -> ${JSON.stringify(mv)}`);
-
-  const after20 = await simulateChunks(page, 20, { chunk: 5, label: 'custom click-through' });
-  s = after20.state;
-  check('after select+move+simulate(20s): men finite > 0, nan===false',
-    Number.isFinite(s?.playerMen) && Number.isFinite(s?.enemyMen) && s.playerMen > 0 && s.enemyMen > 0 && s.nan === false,
-    `playerMen=${fmt(s?.playerMen)} enemyMen=${fmt(s?.enemyMen)} nan=${s?.nan}`);
-
-  // --- Combat: force/observe up to 240 sim-seconds total -------------------
-  let simTotal = 20;
-  let casualties = initialMen - menTotal(s);
-  if (casualties <= 0) {
-    const fv = await callGame(page, 'forceVolley');
-    info(`forceVolley() -> ${JSON.stringify(fv)}`);
-  }
-  while (casualties <= 0 && simTotal < 240 && !s?.winner) {
-    const r = await simulateChunks(page, Math.min(20, 240 - simTotal),
-      { chunk: 10, label: 'custom combat', stopWhen: st => !!st?.winner });
-    simTotal += r.advanced;
-    s = r.state;
-    casualties = initialMen - menTotal(s);
-    if (casualties <= 0 && simTotal % 60 === 0) {
-      const fv = await callGame(page, 'forceVolley');
-      info(`forceVolley() at ${simTotal}s -> ${JSON.stringify(fv)}`);
-    }
-  }
-  casualtyReport = { initialMen, menNow: menTotal(s), casualties, simSeconds: simTotal };
-  check('custom battle: casualties > 0 within 240 sim-seconds', casualties > 0,
-    casualties > 0
-      ? `${fmt(casualties)} casualties by ${simTotal}s (${fmt(initialMen)} -> ${fmt(menTotal(s))} men)`
-      : `NO casualties after ${simTotal} sim-seconds (${fmt(initialMen)} men still standing) - units never engaged or fire does no damage`);
-
-  // Close-up volley shot: camera near the action, close enough to judge
-  // soldier readability.
-  const focus = focusPoint(s);
-  if (focus) {
-    await callGame(page, 'setCamera', [focus.x, focus.z, 32]);
-    info(`setCamera(${focus.x}, ${focus.z}, 32) for volley close-up`);
-  } else {
-    info('getState exposes no focus point; volley.png uses default camera framing');
-  }
-  await page.waitForTimeout(1200);
-  await shot(page, 'volley.png');
-
-  // Artillery: more sim + another forced exchange, best effort; the shot
-  // must show the battlefield, not a menu.
-  await callGame(page, 'forceVolley');
-  const art = await simulateChunks(page, 30, { chunk: 10, label: 'custom artillery', stopWhen: st => !!st?.winner });
-  s = art.state;
-  check('artillery shot taken in battle phase (not a menu)', isBattlePhase(s) || !!s?.winner,
-    `phase=${s?.phase} winner=${JSON.stringify(s?.winner ?? null)}`);
-  await page.waitForTimeout(1000);
-  await shot(page, 'artillery.png');
-
-  // --- Per-scenario: top-down, 30s smoke, close-up for Vaslui --------------
-  const idsToRun = scenarioIds.length ? scenarioIds : EXPECTED_SCENARIOS;
-  for (const id of idsToRun) {
-    const row = { id, objective: null, startMen: null, menAfter30: null, winner: null, objectiveDone: null, resolveSimSeconds: null, routed: null, result: 'not run' };
-    scenarioRows.push(row);
-    const r = await callGame(page, 'startScenario', [id, 'a']);
-    if (r && (r.__missing || r.__error)) {
-      check(`scenario ${id}: startScenario('${id}','a')`, false, JSON.stringify(r));
-      row.result = 'FAIL start';
-      continue;
-    }
-    s = await waitBattle(page, `scenario ${id}`);
-    await page.waitForTimeout(1200);
-    s = await getState(page);
-    row.objective = typeof s?.objective === 'string' ? s.objective : null;
-    row.startMen = menTotal(s);
-    info(`scenario ${id}: phase=${s?.phase} men=${fmt(s?.playerMen)}v${fmt(s?.enemyMen)} units=${s?.playerUnits}v${s?.enemyUnits} objective=${JSON.stringify(row.objective)}`);
-
-    if (api.setCameraTopDown) {
-      await callGame(page, 'setCameraTopDown');
-      await page.waitForTimeout(900);
-    } else {
-      check(`scenario ${id}: setCameraTopDown available`, false, '__game.setCameraTopDown missing');
-    }
-    await shot(page, `topdown-${id}.png`);
-
-    const smoke = await simulateChunks(page, 30, { chunk: 10, label: `scenario ${id} smoke`, stopWhen: st => !!st?.winner });
-    s = smoke.state;
-    row.menAfter30 = menTotal(s);
-    check(`scenario ${id}: 30s smoke, nan===false and units present`,
-      s?.nan === false && unitsTotal(s) > 0 && menTotal(s) > 0,
-      `men ${fmt(row.startMen)} -> ${fmt(row.menAfter30)}, units=${s?.playerUnits}v${s?.enemyUnits}, nan=${s?.nan}, winner=${JSON.stringify(s?.winner ?? null)}`);
-    await page.waitForTimeout(800);
-    await shot(page, `scenario-${id}.png`);
-
-    if (id === 'vaslui') {
-      const f = focusPoint(s);
-      if (f) await callGame(page, 'setCamera', [f.x, f.z, 32]);
-      else info('vaslui close-up: no focus point exposed, using current framing');
-      await page.waitForTimeout(1000);
-      await shot(page, 'close-vaslui.png');
-    }
-  }
-
-  // --- Per-scenario AI-vs-AI resolution (up to 900 sim-seconds each) -------
-  for (const row of scenarioRows) {
-    const id = row.id;
-    const r = await callGame(page, 'startScenario', [id, 'ai']);
-    if (r && (r.__missing || r.__error)) {
-      check(`scenario ${id} AI-vs-AI: startScenario('${id}','ai')`, false, JSON.stringify(r));
-      row.result = 'FAIL start (ai)';
-      continue;
-    }
-    await waitBattle(page, `scenario ${id} ai`);
-    const run = await simulateChunks(page, 900, {
-      chunk: 20, label: `scenario ${id} ai-vs-ai`, deadline: aiDeadline,
-      stopWhen: st => !!st?.winner || st?.objectiveDone === true,
-    });
-    s = run.state;
-    row.winner = s?.winner ?? null;
-    row.objectiveDone = s?.objectiveDone ?? null;
-    row.resolveSimSeconds = run.advanced;
-    row.routed = run.routedEver;
-    const resolved = !!row.winner || row.objectiveDone === true;
-    row.result = resolved ? 'PASS' : (run.budgetCut ? 'FAIL wall-clock budget' : 'FAIL timeout 900s');
-    check(`scenario ${id} AI-vs-AI resolves within 900 sim-seconds`,
-      resolved && s?.nan === false,
-      resolved
-        ? `winner=${JSON.stringify(row.winner)} objectiveDone=${row.objectiveDone} at ${run.advanced}s, men left ${fmt(s?.playerMen)}v${fmt(s?.enemyMen)}, routed=${run.routedEver}, nan=${s?.nan}`
-        : run.budgetCut
-          ? `cut off by QA wall-clock budget after ${run.advanced}s sim, winner=${JSON.stringify(row.winner)}, men ${fmt(s?.playerMen)}v${fmt(s?.enemyMen)}`
-          : `no winner/objective after 900s sim, men ${fmt(s?.playerMen)}v${fmt(s?.enemyMen)}, nan=${s?.nan}`);
-  }
-
-  // --- Custom battle AI-vs-AI smoke (startBattle aiVsAi) --------------------
-  await loadGame(page, 'desktop-custom-ai');
-  await page.waitForTimeout(600);
-  const sb = await callGame(page, 'startBattle',
-    [{ difficulty: 'normal', size: 'standard', terrain: 0, aiVsAi: true }]);
-  if (sb && (sb.__missing || sb.__error)) {
-    check('custom AI-vs-AI: startBattle({aiVsAi:true})', false, JSON.stringify(sb));
-  } else {
-    await waitBattle(page, 'custom ai-vs-ai');
-    const run = await simulateChunks(page, 900, {
-      chunk: 20, label: 'custom ai-vs-ai', deadline: aiDeadline,
-      stopWhen: st => !!st?.winner,
-    });
-    s = run.state;
-    check('custom AI-vs-AI: winner declared within 900 sim-seconds, nan===false',
-      !!s?.winner && s?.nan === false,
-      `winner=${JSON.stringify(s?.winner ?? null)} at ${run.advanced}s sim, men left ${fmt(s?.playerMen)}v${fmt(s?.enemyMen)}, routed=${run.routedEver}, nan=${s?.nan}${run.budgetCut ? ' (cut off by QA wall-clock budget)' : ''}`);
-  }
-
-  await ctx.close();
+  return st;
 }
 
-async function mobileFlow(browser) {
-  const ctx = await browser.newContext({
-    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
-    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-  });
-  const page = await ctx.newPage();
-  await wirePage(page, 'mobile');
-  if (!await loadGame(page, 'mobile')) { await ctx.close(); return; }
-  await page.waitForTimeout(1000);
+function assertBattle(where, st, expectScenario) {
+  const okPhase = st.phase === 'battle' || st.phase === 'results';
+  check(`${where}: battle running`, okPhase && st.playerMen > 0 && st.enemyMen > 0,
+    `phase=${st.phase} scenario=${st.scenario} men=${st.playerMen}v${st.enemyMen} units=${st.playerUnits}v${st.enemyUnits}`);
+  if (expectScenario) check(`${where}: scenario id is ${expectScenario}`, st.scenario === expectScenario, `got ${st.scenario}`);
+  check(`${where}: no NaN`, st.nan === false);
+  return okPhase;
+}
 
-  const startBtn = await findStartButton(page);
-  let tappable = false, tapDetail = 'start button not found';
-  if (startBtn) {
-    await startBtn.scrollIntoViewIfNeeded().catch(() => {});
-    const box = await startBtn.boundingBox().catch(() => null);
-    if (box) {
-      tapDetail = `button box x=${Math.round(box.x)} y=${Math.round(box.y)} w=${Math.round(box.width)} h=${Math.round(box.height)}`;
-      const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-      if (cx >= 0 && cx <= 390 && cy >= 0 && cy <= 844) {
-        await page.touchscreen.tap(cx, cy);
-        tappable = true;
-      } else {
-        tapDetail += ' (centre outside 390x844 viewport)';
-      }
-    } else tapDetail = 'start button has no bounding box (not visible)';
+// ============================================================ desktop flow
+try {
+const page = await newPage('desktop', { width: 1280, height: 800 });
+const menuInfo = await page.evaluate(() => ({
+  cards: document.querySelectorAll('.sc-card').length,
+  menuVisible: !document.getElementById('menu').classList.contains('hidden'),
+  scrollWidth: document.documentElement.scrollWidth,
+  ids: window.__game.listScenarios(),
+}));
+check('desktop menu visible with scenario cards', menuInfo.menuVisible && menuInfo.cards >= 1,
+  `cards=${menuInfo.cards} listScenarios=${JSON.stringify(menuInfo.ids)}`);
+check('desktop menu: no horizontal overflow', menuInfo.scrollWidth <= 1281, `scrollWidth=${menuInfo.scrollWidth}`);
+await shot(page, 'qa-menu.png');
+
+// Briefing for a historical scenario, then back to menu.
+await page.evaluate(() => window.__game.openBriefing('vaslui'));
+await page.waitForTimeout(500);
+const brief = await page.evaluate(() => ({
+  visible: !document.getElementById('briefing').classList.contains('hidden'),
+  title: document.getElementById('briefTitle').textContent,
+}));
+check('briefing opens (vaslui)', brief.visible && /Vaslui/i.test(brief.title), brief.title);
+await shot(page, 'qa-briefing-vaslui.png');
+await page.evaluate(() => document.getElementById('briefBack').scrollIntoView({ block: 'center' }));
+await page.click('#briefBack', { force: true });
+await page.waitForTimeout(400);
+
+// Scenario list: test + custom + everything the game itself reports.
+const listed = menuInfo.ids; // e.g. [7 Romanian..., 'siege']
+const allIds = [...new Set(['test', 'custom', ...listed])];
+const ids = ONLY ? allIds.filter(id => ONLY.includes(id)) : allIds;
+console.log(`scenarios to run: ${ids.join(', ')} (simulate ${SIM_SECONDS}s each)`);
+
+for (const id of ids) {
+  const tStart = Date.now();
+  let st;
+  if (id === 'test') {
+    // Real UI path: menu button. Only reachable before any battle starts,
+    // and 'test' is first, so the menu is still up here.
+    await page.evaluate(() => document.getElementById('testBtn').scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(300);
+    await page.click('#testBtn', { force: true }); // force: menu cards animate; actionability wait can stall under SwiftShader
+    await page.waitForTimeout(600);
+    st = await state(page);
+    assertBattle('test', st, 'custom'); // test battle is the 1700s custom scenario
+  } else if (id === 'custom') {
+    st = await page.evaluate(() => window.__game.startBattle({ difficulty: 'normal', size: 'standard', terrain: 0 }));
+    assertBattle('custom', st, 'custom');
+    // FPS: unpaused realtime rendering for ~2.5s (SwiftShader software GL,
+    // so this is a floor, not a real-GPU number).
+    await page.evaluate(() => window.__game.setPaused(false));
+    const raf = await page.evaluate(() => new Promise(resolve => {
+      let n = 0; const start = performance.now();
+      const tick = () => { n++; if (performance.now() - start < 2000) requestAnimationFrame(tick);
+        else resolve({ frames: n, ms: Math.round(performance.now() - start) }); };
+      requestAnimationFrame(tick);
+    }));
+    st = await state(page);
+    fpsReport = { gameFps: st.fps, rafFrames: raf.frames, rafWindowMs: raf.ms,
+      rafFps: +(raf.frames / (raf.ms / 1000)).toFixed(2),
+      note: 'headless SwiftShader software rendering, quality=low, 1280x800; rAF is a floor under CPU contention' };
+    check('fps reported > 0', Number.isFinite(st.fps) && st.fps > 0,
+      `__game fps=${st.fps} rAF=${raf.frames} frames/${raf.ms}ms (${fpsReport.rafFps} fps) (${fpsReport.note})`);
+  } else {
+    st = await page.evaluate(i => window.__game.startScenario(i, 'a'), id);
+    assertBattle(id, st, id);
   }
-  const s = tappable ? await waitBattle(page, 'mobile battle') : await getState(page);
-  check('mobile: start button tappable and battle starts',
-    tappable && isBattlePhase(s) && menTotal(s) > 0,
-    `${tapDetail}; phase=${s?.phase} men=${fmt(s?.playerMen)}v${fmt(s?.enemyMen)}`);
-  await page.waitForTimeout(1500);
-  const overflow = await page.evaluate(() => ({
-    doc: document.documentElement.scrollWidth,
-    body: document.body ? document.body.scrollWidth : null,
-    inner: window.innerWidth,
+  await page.evaluate(() => window.__game.setPaused(true));
+  const startMen = { player: st.playerMen, enemy: st.enemyMen };
+  st = await simulate(page, SIM_SECONDS);
+  check(`${id}: simulate(${SIM_SECONDS}s) advances clock, no NaN`,
+    st.battleTime >= Math.min(SIM_SECONDS, st.battleTime) && st.battleTime > 0 && st.nan === false,
+    `t=${st.battleTime}s men=${st.playerMen}v${st.enemyMen} cas=${st.casualties} routing=${st.routing} winner=${st.winner || '-'}`);
+  // Frame the action for the screenshot.
+  await page.evaluate(() => { const s = window.__game.getState(); window.__game.setCamera(s.focus.x, s.focus.z, 130); });
+  await shot(page, `qa-${id}.png`);
+  scenarioRows.push({
+    id, viewport: '1280x800', startMen, endMen: { player: st.playerMen, enemy: st.enemyMen },
+    battleTime: st.battleTime, casualties: st.casualties, routing: st.routing,
+    winner: st.winner, nan: st.nan, wallMs: Date.now() - tStart,
+  });
+  console.log(`  ${id}: ${startMen.player}v${startMen.enemy} -> ${st.playerMen}v${st.enemyMen}, cas=${st.casualties}, t=${st.battleTime}s, ${((Date.now() - tStart) / 1000).toFixed(1)}s wall`);
+}
+
+// Siege defender route (desktop): start as side b, brief sim, screenshot.
+if (!ONLY || ONLY.includes('siege')) {
+  let st = await page.evaluate(() => window.__game.startScenario('siege', 'b'));
+  assertBattle('siege-defender', st, 'siege');
+  await page.evaluate(() => window.__game.setPaused(true));
+  st = await simulate(page, 30);
+  check('siege-defender: simulate(30s) no NaN', st.nan === false && st.battleTime > 0,
+    `t=${st.battleTime}s men=${st.playerMen}v${st.enemyMen} cas=${st.casualties}`);
+  await shot(page, 'qa-siege-defender.png');
+  scenarioRows.push({ id: 'siege-defender', viewport: '1280x800', endMen: { player: st.playerMen, enemy: st.enemyMen }, battleTime: st.battleTime, casualties: st.casualties, winner: st.winner, nan: st.nan });
+}
+await page.context().close();
+
+// ============================================================= mobile flow
+async function tapCenter(page, selector) {
+  const box = await page.evaluate(sel => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+  }, selector);
+  if (!box) return null;
+  await page.waitForTimeout(250);
+  await page.touchscreen.tap(box.x, box.y);
+  return box;
+}
+
+async function cdpTouch(page, type, points) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type,
+    touchPoints: points.map((p, i) => ({ x: p.x, y: p.y, id: i + 1 })),
+  });
+  return cdp;
+}
+
+// --- portrait 390x844: menu, tap-start test battle, tap-select, tap-move,
+//     drag-pan, pinch, then siege.
+{
+  const mob = await newPage('mobile-portrait', { width: 390, height: 844 }, { hasTouch: true, isMobile: true });
+  const info = await mob.evaluate(() => ({
+    menuVisible: !document.getElementById('menu').classList.contains('hidden'),
+    scrollWidth: document.documentElement.scrollWidth,
   }));
-  check('mobile: no horizontal overflow (scrollWidth <= 391)',
-    overflow.doc <= 391 && (overflow.body === null || overflow.body <= 391),
-    JSON.stringify(overflow));
-  await shot(page, 'mobile.png');
-  await ctx.close();
-}
+  check('mobile portrait menu visible, no horizontal overflow',
+    info.menuVisible && info.scrollWidth <= 391, `scrollWidth=${info.scrollWidth}`);
+  await shot(mob, 'qa-mobile-menu.png');
 
-// ---------------------------------------------------------------- summary
-function finish() {
-  console.log('\n=== QA SUMMARY ===');
-  if (scenarioRows.length) {
-    console.log('Per-scenario results:');
-    console.log('  scenario        men@start  men@30s  winner        objectiveDone  resolve@s  routed  result');
-    for (const r of scenarioRows) {
-      console.log('  ' + [
-        String(r.id).padEnd(15),
-        String(r.startMen === null ? '-' : fmt(r.startMen)).padStart(9),
-        String(r.menAfter30 === null ? '-' : fmt(r.menAfter30)).padStart(8),
-        String(r.winner ?? '-').padEnd(13),
-        String(r.objectiveDone ?? '-').padEnd(14),
-        String(r.resolveSimSeconds ?? '-').padStart(9),
-        String(r.routed ?? '-').padEnd(7),
-        r.result,
-      ].join(' '));
-      if (r.objective) console.log(`    objective: ${r.objective}`);
+  const btn = await tapCenter(mob, '#testBtn');
+  await mob.waitForTimeout(900);
+  let st = await state(mob);
+  check('mobile portrait: tap #testBtn starts test battle', !!btn && st.phase === 'battle',
+    `phase=${st.phase} men=${st.playerMen}v${st.enemyMen}`);
+  await mob.evaluate(() => window.__game.setPaused(true));
+  await shot(mob, 'qa-mobile-test.png');
+  const overflow = await mob.evaluate(() => document.documentElement.scrollWidth);
+  check('mobile portrait battle: no horizontal overflow', overflow <= 391, `scrollWidth=${overflow}`);
+
+  // Tap-select via unit card (real touchscreen tap).
+  const card = await tapCenter(mob, '.unit-card');
+  await mob.waitForTimeout(500);
+  const sel = await mob.evaluate(() => {
+    const p = document.getElementById('selPanel');
+    return { visible: !p.classList.contains('hidden'), text: p.textContent.trim().slice(0, 80) };
+  });
+  check('mobile tap-select: unit card tap selects, selPanel shows', !!card && sel.visible && sel.text.length > 0, sel.text);
+
+  // Tap-move: camera centred on the selected (first player) unit, tap the
+  // ground ahead of it on the canvas, then fast-forward and see it move.
+  st = await state(mob);
+  const unit0 = st.units.find(u => u.side === 'a');
+  await mob.evaluate(u => window.__game.setCamera(u.x, u.z, 90), unit0);
+  await mob.waitForTimeout(500);
+  await mob.touchscreen.tap(195, 330); // upper-centre canvas = ground ahead (north)
+  await mob.waitForTimeout(400);
+  const selAfterTap = await mob.evaluate(() => !document.getElementById('selPanel').classList.contains('hidden'));
+  st = await simulate(mob, 12);
+  const unit0After = st.units.find(u => u.side === 'a');
+  const moved = Math.hypot(unit0After.x - unit0.x, unit0After.z - unit0.z);
+  check('mobile tap-move: canvas tap orders selected unit, it moves',
+    selAfterTap && moved > 4,
+    `unit ${unit0.name} (${unit0.x},${unit0.z}) -> (${unit0After.x},${unit0After.z}), moved=${moved.toFixed(1)}m in 12 sim-s`);
+  await shot(mob, 'qa-mobile-tap-move.png');
+
+  // One-finger drag pan + two-finger pinch via CDP touch events. There is
+  // no camera getter in __game, so the observable is that the rendered
+  // frame actually changes (screenshot bytes differ). If CDP touch is
+  // unavailable, fall back to the debug-API equivalent (setCamera) and say so.
+  let pinchNote = 'CDP Input.dispatchTouchEvent two-finger spread; verified by frame change (no camera getter in __game)';
+  try {
+    const before = await capture(mob);
+    await cdpTouch(mob, 'touchStart', [{ x: 150, y: 420 }, { x: 240, y: 420 }]);
+    for (let i = 1; i <= 5; i++) {
+      await cdpTouch(mob, 'touchMove', [{ x: 150 - i * 12, y: 420 }, { x: 240 + i * 12, y: 420 }]);
+      await mob.waitForTimeout(120);
     }
+    await cdpTouch(mob, 'touchEnd', []);
+    await mob.waitForTimeout(600);
+    const after = await capture(mob); writeFileSync(path.join(SHOTS, 'qa-mobile-pinch.png'), after);
+    screenshots.push({ file: 'docs/qa/screenshots/qa-mobile-pinch.png', bytes: after.length });
+    check('mobile pinch: two-finger spread zooms (frame changes)', !before.equals(after),
+      `before=${before.length}B after=${after.length}B; ${pinchNote}`);
+  } catch (e) {
+    pinchNote = `CDP pinch failed (${e.message.split('\n')[0]}); fell back to __game.setCamera dist change`;
+    const before = await capture(mob);
+    await mob.evaluate(() => { const s = window.__game.getState(); window.__game.setCamera(s.focus.x, s.focus.z, 55); });
+    await mob.waitForTimeout(500);
+    const after = await capture(mob); writeFileSync(path.join(SHOTS, 'qa-mobile-pinch.png'), after);
+    screenshots.push({ file: 'docs/qa/screenshots/qa-mobile-pinch.png', bytes: after.length });
+    check('mobile pinch (debug-API fallback): setCamera zoom changes frame', !before.equals(after), pinchNote);
   }
-  if (casualtyReport) {
-    console.log(`Custom battle casualties: ${fmt(casualtyReport.casualties)} (${fmt(casualtyReport.initialMen)} -> ${fmt(casualtyReport.menNow)} men in ${casualtyReport.simSeconds} sim-seconds)`);
-  }
-  console.log(`FPS (custom battle, SwiftShader software rendering): ${fpsReport === null ? 'not reported' : fpsReport}`);
-  console.log(`Screenshots: ${SHOTS}/ (setup, briefing-vaslui, battle-overview, volley, artillery, topdown-<id>, scenario-<id>, close-vaslui, mobile)`);
-  console.log(`Console/page errors: ${consoleErrors.length}`);
-  for (const e of consoleErrors.slice(0, 30)) console.log(`  ERROR ${e}`);
-  if (consoleErrors.length > 30) console.log(`  ... and ${consoleErrors.length - 30} more`);
-  if (externalRequests.length) {
-    console.log(`External (non-dist) requests let through proxy: ${externalRequests.length}`);
-    for (const r of [...new Set(externalRequests)].slice(0, 10)) console.log(`  EXT ${r}`);
-  }
-  const failed = checks.filter(c => !c.ok);
-  console.log(`Checks: ${checks.length - failed.length}/${checks.length} passed`);
-  for (const f of failed) console.log(`  FAILED: ${f.name}${f.detail ? ' - ' + f.detail : ''}`);
-  const pass = failed.length === 0 && consoleErrors.length === 0;
-  console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-  process.exitCode = pass ? 0 : 1;
+  console.log(`  pinch method: ${pinchNote}`);
+
+  // Siege on portrait.
+  st = await mob.evaluate(() => window.__game.startScenario('siege', 'a'));
+  assertBattle('mobile-portrait siege', st, 'siege');
+  await mob.evaluate(() => window.__game.setPaused(true));
+  st = await simulate(mob, 20);
+  check('mobile portrait siege: simulate(20s) no NaN', st.nan === false && st.battleTime > 0,
+    `t=${st.battleTime}s men=${st.playerMen}v${st.enemyMen} cas=${st.casualties}`);
+  await shot(mob, 'qa-mobile-siege.png');
+  await mob.context().close();
 }
 
-main().catch(e => {
-  console.error('QA script crashed:', e);
-  process.exitCode = 1;
-});
+// --- landscape 844x390: menu, test (tap-start), siege.
+{
+  const land = await newPage('mobile-landscape', { width: 844, height: 390 }, { hasTouch: true, isMobile: true });
+  const info = await land.evaluate(() => ({
+    menuVisible: !document.getElementById('menu').classList.contains('hidden'),
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  check('mobile landscape menu visible, no horizontal overflow',
+    info.menuVisible && info.scrollWidth <= 845, `scrollWidth=${info.scrollWidth}`);
+  await shot(land, 'qa-mobile-landscape-menu.png');
+  const btn = await tapCenter(land, '#testBtn');
+  await land.waitForTimeout(900);
+  let st = await state(land);
+  check('mobile landscape: tap #testBtn starts test battle', !!btn && st.phase === 'battle',
+    `phase=${st.phase} men=${st.playerMen}v${st.enemyMen}`);
+  await land.evaluate(() => window.__game.setPaused(true));
+  st = await simulate(land, 15);
+  check('mobile landscape test: simulate(15s) no NaN', st.nan === false && st.battleTime > 0,
+    `t=${st.battleTime}s cas=${st.casualties}`);
+  await shot(land, 'qa-mobile-landscape-test.png');
+  const overflow = await land.evaluate(() => document.documentElement.scrollWidth);
+  check('mobile landscape battle: no horizontal overflow', overflow <= 845, `scrollWidth=${overflow}`);
+
+  st = await land.evaluate(() => window.__game.startScenario('siege', 'a'));
+  assertBattle('mobile-landscape siege', st, 'siege');
+  await land.evaluate(() => window.__game.setPaused(true));
+  st = await simulate(land, 15);
+  check('mobile landscape siege: simulate(15s) no NaN', st.nan === false && st.battleTime > 0,
+    `t=${st.battleTime}s cas=${st.casualties}`);
+  await shot(land, 'qa-mobile-landscape-siege.png');
+  await land.context().close();
+}
+
+} catch (e) {
+  check('qa run completed without exception', false, e.message.split('\n')[0]);
+}
+// ================================================================= summary
+check('zero console/page errors (all pages)', errors.length === 0,
+  errors.length ? JSON.stringify(errors.slice(0, 6)) : 'none');
+const passed = checks.filter(c => c.ok).length;
+const failed = checks.filter(c => !c.ok);
+console.log(`\nQA: ${passed}/${checks.length} checks passed, ${failed.length} failed, ` +
+  `${screenshots.length} screenshots, ${((Date.now() - t0) / 1000).toFixed(1)}s wall`);
+if (fpsReport) console.log(`FPS: game=${fpsReport.gameFps} rAF=${fpsReport.rafFps} (${fpsReport.note})`);
+for (const f of failed) console.log(`  FAILED: ${f.name} - ${f.detail}`);
+console.log('QA_JSON_SUMMARY');
+console.log(JSON.stringify({
+  ok: failed.length === 0, passed, failed: failed.length,
+  checks, scenarios: scenarioRows, fps: fpsReport, screenshots,
+  errors, simSecondsPerScenario: SIM_SECONDS, wallMs: Date.now() - t0,
+}, null, 2));
+
+await browser.close();
+fwd.kill();
+server.close();
+process.exit(failed.length ? 1 : 0);

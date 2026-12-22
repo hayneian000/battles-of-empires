@@ -2,8 +2,9 @@
 
 **Play it: https://hayneian000.github.io/battles-of-empires/**
 
-A browser real-time battle game: seven battles of Romanian history from
-106 to 1877, each playable from either side, plus a 1700s custom battle
+A browser real-time battle game: twelve historical battles from 106 to 1877
+(seven Romanian, plus Hastings, Bannockburn, Crecy, Grunwald, Agincourt),
+each playable from either side, plus a 1700s custom battle with points army builder
 (line volleys, square against cavalry, round shot and canister). No
 campaign map, just the battle. History is the briefing; the outcome is
 yours, and the results screen compares your result with what actually
@@ -31,7 +32,13 @@ happened, including where the record is disputed.
    rifles, artillery preparation, capture and hold.
 
 Plus **Custom Battle: Line of Battle, 1700s** - Redcoats vs Bluecoats with
-difficulty, army size, and terrain options.
+difficulty, army size, terrain, and a points army builder. **Test Battle**
+and **Siege Test** lead the menu for quick iteration.
+
+Phone friendly: tap unit to select, tap ground to move, tap enemy to attack
+(auto-charge at proper distance), pinch zoom/rotate, drag pan, double-tap
+focus, box-select toggle, formation dropdown, range rings, advisor
+suggestions. Formation and artillery shot type are always manual.
 
 Every battle has a researched briefing (context, commanders, forces with
 uncertainty stated, the ground, the starting situation, what happened, why

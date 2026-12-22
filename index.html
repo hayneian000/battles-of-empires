@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <title>Battles of Empires: Romania 106-1877</title>
 <style>
   :root{--ink:#f3e9d2;--ink-dim:#cbbd9c;--panel:rgba(24,20,14,.88);--panel2:rgba(38,31,20,.92);--brass:#c9a24b;--brass2:#8a6d2f;--red:#b03a2e;--blue:#2e5aa8;--good:#7fb069;--bad:#e4572e}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0e0c08;font-family:Georgia,'Times New Roman',serif;color:var(--ink)}
-  #app{position:fixed;inset:0}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;position:fixed;inset:0;background:#0e0c08;font-family:Georgia,'Times New Roman',serif;color:var(--ink)}
+  #app{position:fixed;inset:0;touch-action:none}
+  #app canvas{touch-action:none}
   #app canvas{display:block}
   button{font-family:inherit;cursor:pointer}
   .hidden{display:none!important}
@@ -62,6 +63,8 @@
   .uc-state{font-size:11px;margin-top:3px;color:var(--ink-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   /* selected panel */
   #selPanel{position:fixed;left:12px;bottom:118px;z-index:30;width:262px;background:var(--panel);border:1px solid var(--brass2);border-radius:11px;padding:11px 13px}
+  #selClose{position:absolute;top:6px;right:6px;width:44px;height:44px;border-radius:50%;background:#2a2214;color:var(--ink);border:1px solid var(--brass2);font-size:18px;z-index:2}
+  #selPanel{padding-right:56px}
   #selName{font-size:17px;color:var(--brass);font-variant:small-caps;letter-spacing:.5px}
   #selStats{font-size:13px;line-height:1.5;color:var(--ink-dim);margin:5px 0 8px}
   #selStats b{color:var(--ink)}
@@ -123,6 +126,102 @@
     .help-grid{grid-template-columns:1fr}
     #balText{font-size:11px}
   }
+
+  /* ---------- mobile / touch ---------- */
+  #infoBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(112px + env(safe-area-inset-bottom));z-index:34;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:9px;padding:9px 14px;font-size:14px;line-height:1.4;max-width:min(520px,92vw);text-align:center;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.6)}
+  #touchControls{position:fixed;right:calc(10px + env(safe-area-inset-right));bottom:calc(122px + env(safe-area-inset-bottom));z-index:33;display:none;flex-direction:column;gap:8px}
+  #touchControls button{width:52px;height:52px;border-radius:50%;background:rgba(24,20,14,.9);color:var(--ink);border:1px solid var(--brass2);font-size:22px;box-shadow:0 4px 14px rgba(0,0,0,.55)}
+  #touchControls button.on{background:var(--brass);color:#1d1608;font-weight:bold}
+  @media (pointer:coarse){
+    #topbar,#selPanel,#unitCards,#objectiveBar,#minimapWrap,.toast{contain:layout paint}
+    .toast,.unit-card,#selPanel,#objectiveBar{box-shadow:none}
+    #balPlayer,#balEnemy{transition:none}
+    .bar>i{transition:none}
+    [data-tip]:hover::after{display:none}
+    #touchControls{display:flex}
+    button{min-height:44px}
+    .tbtn{min-width:44px;min-height:44px;padding:8px 10px}
+    .obtn{min-height:44px;padding:10px 12px;font-size:14px}
+    .seg button{min-height:44px;padding:10px 14px}
+    .big-btn,.ghost-btn{min-height:48px}
+    #unitCards{bottom:calc(6px + env(safe-area-inset-bottom));padding:4px calc(8px + env(safe-area-inset-right)) 4px calc(8px + env(safe-area-inset-left));scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+    .unit-card{width:96px;min-height:84px;scroll-snap-align:start}
+    #selPanel{bottom:calc(118px + env(safe-area-inset-bottom))}
+    #topbar{padding-top:calc(6px + env(safe-area-inset-top));padding-left:calc(10px + env(safe-area-inset-left));padding-right:calc(10px + env(safe-area-inset-right))}
+    #menu,#briefing{padding-top:calc(18px + env(safe-area-inset-top));padding-bottom:calc(34px + env(safe-area-inset-bottom));touch-action:pan-y;overscroll-behavior:contain}
+    #setup,.overlay{padding-top:calc(14px + env(safe-area-inset-top));padding-bottom:calc(14px + env(safe-area-inset-bottom));touch-action:pan-y}
+    .sc-card{min-height:44px}
+  }
+  @media (max-width:760px){
+    #topbar{flex-wrap:wrap;gap:6px}
+    #balanceWrap{flex:1 1 100%;order:-1}
+    #clock{min-width:44px}
+    #soundBtn,#qualityBtn,#restartBtn{display:none}
+    #objectiveBar{top:calc(132px + env(safe-area-inset-top));left:8px;right:8px;transform:none;max-width:none;font-size:12.5px;padding:6px 10px}
+    #minimapWrap{top:calc(196px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));padding:3px}
+    #minimap{width:96px;height:70px}
+    #toasts{top:calc(196px + env(safe-area-inset-top));left:8px;max-width:62vw}
+    .toast{font-size:13px;padding:7px 10px}
+    #selPanel{left:8px;right:74px;width:auto;max-height:38vh;overflow:auto}
+    #selStats{font-size:12.5px}
+    #scenarioList{grid-template-columns:1fr}
+    .menu-inner h1{font-size:34px}
+    #customCard .big-btn{width:100%}
+    .opt-row{flex-direction:column;align-items:stretch;gap:5px}
+    .opt-row label{width:auto}
+    .brief-card h2{font-size:27px}
+    #banner{font-size:30px;width:94vw}
+  }
+  @media (max-height:500px) and (pointer:coarse){
+    #objectiveBar{display:none}
+    #minimapWrap{top:calc(58px + env(safe-area-inset-top))}
+    #minimap{width:104px;height:66px}
+    #unitCards{bottom:calc(4px + env(safe-area-inset-bottom))}
+    .unit-card{min-height:70px;width:88px}
+    #selPanel{bottom:calc(96px + env(safe-area-inset-bottom));max-height:52vh}
+    #touchControls{bottom:calc(100px + env(safe-area-inset-bottom));flex-direction:row}
+    #touchControls button{width:48px;height:48px}
+    #infoBar{bottom:calc(96px + env(safe-area-inset-bottom))}
+    #toasts{top:calc(58px + env(safe-area-inset-top))}
+  }
+
+  #rotateHint{position:fixed;top:calc(252px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:35;display:flex;align-items:center;gap:10px;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:10px;padding:8px 8px 8px 14px;font-size:14px;max-width:92vw;box-shadow:0 6px 20px rgba(0,0,0,.6)}
+  #rotateHint button{width:44px;height:44px;border-radius:50%;background:#2a2214;color:var(--ink);border:1px solid var(--brass2);font-size:17px;flex:none}
+  @media (orientation:landscape) and (pointer:coarse){
+    #topbar{flex-wrap:nowrap;padding-top:calc(4px + env(safe-area-inset-top))}
+    #balanceWrap{flex:1 1 auto;order:0}
+    #selPanel{left:calc(8px + env(safe-area-inset-left));right:auto;width:250px}
+    #unitCards{left:calc(8px + env(safe-area-inset-left));right:calc(70px + env(safe-area-inset-right));transform:none;justify-content:flex-start}
+    #objectiveBar{top:calc(56px + env(safe-area-inset-top));left:50%;right:auto;transform:translateX(-50%);max-width:56vw}
+    #rotateHint{display:none!important}
+  }
+
+  #builderRows{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+  .builder-row{display:flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--brass2);border-radius:8px;padding:5px 8px;font-size:13px}
+  .builder-row b{flex:1}
+  .builder-row button{width:44px;height:44px;border-radius:8px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);font-size:18px}
+  @media (max-width:760px){ #builderRows{grid-template-columns:1fr} }
+
+  #selPanel{padding:8px 10px}
+  #selName{font-size:16px;margin-right:48px}
+  #selStats{font-size:13px;line-height:1.35}
+  #orderBtns{gap:5px;margin-top:6px}
+  .obtn{padding:7px 10px;font-size:13px}
+  @media (pointer:coarse){
+    #selPanel{max-width:min(340px,calc(100vw - 84px))}
+    .obtn{min-height:44px}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    #selPanel{width:230px;max-height:calc(100vh - 150px);overflow-y:auto}
+  }
+
+  #advisor{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom));z-index:34;display:flex;gap:8px;align-items:center;background:rgba(16,12,7,.94);border:1px solid var(--brass);border-radius:10px;padding:7px 7px 7px 13px;font-size:14px;max-width:94vw}
+  #advisor button{min-height:44px;padding:6px 14px;border-radius:8px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);font-size:14px}
+  #advisorDo{background:var(--brass);color:#1c1508;font-weight:bold}
+  #pauseBtns .tbtn{min-height:48px;padding:8px 16px}
+
+  .form-dd{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px}
+  .form-dd select{flex:1;min-height:44px;background:#2a2214;color:var(--ink);border:1px solid var(--brass);border-radius:8px;font-size:14px;padding:6px;max-width:100%}
 </style>
 </head>
 <body>
@@ -152,7 +251,8 @@
     </div>
   </div>
   <div class="sc-year" style="text-align:left;margin:18px 0 8px">Romanian battles campaign (work in progress, playable)</div>
-  <div id="scenarioList"></div>
+  <button id="sortToggle" class="ghost-btn" data-tip="Toggle chapter order vs all battles chronological">Order: chapters</button>
+      <div id="scenarioList"></div>
   <div id="customCard">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <div><div class="sc-year">Custom Battle &middot; c. 1750</div>
@@ -161,7 +261,7 @@
       <button class="big-btn" id="customBtn">Set Up Custom Battle</button>
     </div>
   </div>
-  <div class="brief-note" style="margin-top:16px">Real-time battles with 3D terrain, physics artillery, morale and routing. Laptop recommended; touch works. Sound starts after your first click.</div>
+  <div class="brief-note" style="margin-top:16px">Real-time battles with 3D terrain, physics artillery, morale and routing. Phone friendly: tap to select, tap ground to move, pinch to zoom. Sound starts after your first click.</div>
 </div></div>
 
 <div id="briefing" class="hidden"><div class="brief-card">
@@ -242,12 +342,28 @@
   <div id="fps" data-tip="Frames per second">-- fps</div>
 </div>
 <div id="toasts"></div>
+<div id="pauseSheet" class="overlay hidden"><div class="card" style="max-width:420px">
+  <h2>Paused</h2>
+  <div id="pauseBtns" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center"></div>
+  <p class="hint">Resume with the pause button or Space.</p>
+</div></div>
+<div id="advisor" class="hidden"><span id="advisorText"></span>
+  <button id="advisorDo">Do it</button><button id="advisorDismiss" aria-label="Dismiss advice">&#10005;</button></div>
 <div id="objectiveBar" class="hidden"><b>Objective</b> <span id="objectiveText"></span><div id="alarmWrap" class="hidden"><div id="alarmFill"></div></div></div>
 <div id="minimapWrap" class="hidden"><canvas id="minimap" width="352" height="256" data-tip="Minimap: click to jump the camera. Red/blue dots are units, white is your view"></canvas></div>
 <div id="banner" class="hidden"></div>
 <div id="selPanel" class="hidden"></div>
 <div id="hint" class="hidden">Left-click select &middot; right-click move/attack &middot; right-drag facing<br>WASD pan &middot; Q/E rotate &middot; wheel zoom &middot; Space pause<br>Tap a unit card below to select. Press ? for all controls.</div>
 <div id="unitCards" class="hidden"></div>
+<div id="infoBar" class="hidden"></div>
+<div id="rotateHint" class="hidden"><span>Tip: rotate your phone sideways for a wider battlefield.</span><button id="rotateDismiss" aria-label="Dismiss rotate tip">&#10005;</button></div>
+<div id="touchControls" class="hidden">
+  <button id="zoomInBtn" aria-label="Zoom in">+</button>
+  <button id="zoomOutBtn" aria-label="Zoom out">&minus;</button>
+  <button id="focusBtn" aria-label="Focus selected unit" data-tip="Focus selected unit">&#9673;</button>
+  <button id="clearSelBtn" class="hidden" aria-label="Clear selection" data-tip="Clear selection">&#10005;</button>
+  <button id="boxBtn" aria-label="Box select mode" data-tip="Box select: drag a rectangle to select several units">&#9634;</button>
+</div>
 
 <div id="help" class="overlay hidden"><div class="card">
   <h2>How to Command</h2>
@@ -260,7 +376,7 @@
     <div><b>Run</b> R or the Run button: faster, but tires men and shakes formation</div>
     <div><b>Hold fire</b> H: save the volley for point-blank. Fire at will is the default</div>
     <div><b>Square</b> G: infantry square breaks cavalry charges, but is a fat target for guns</div>
-    <div><b>Melee</b> V: order selected troops to charge into hand-to-hand</div>
+    <div><b>Attack</b> tap/right-click enemy: troops advance and auto-charge at proper distance (cavalry 58m, infantry 30m) if formed and not exhausted. Spears, square and stakes stop cavalry. V = attack nearest enemy.</div>
     <div><b>Canister</b> C: artillery switches round shot / canister (devastating under 90m)</div>
     <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom, drag to pan</div>
     <div><b>Winning</b> break the enemy army: when most of it is routing or destroyed, it quits the field. Morale, flanks, and your general matter more than body count</div>

@@ -11,7 +11,7 @@ export interface UnitSpawn {
 }
 export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply';
 export interface Feature { kind: FeatureKind; x: number; z: number; w: number; d: number; rot?: number; label?: string; tag?: string }
-export interface Zone { x: number; z: number; r: number; kind: 'marsh'|'woods'|'rough'|'stream' }
+export interface Zone { x: number; z: number; r: number; kind: 'marsh'|'woods'|'rough'|'stream'|'mud' }
 export interface ObjectiveDef {
   type: 'rout'|'capture'|'hold'|'escape'|'destroy'|'raid'|'survive'|'checkWithdraw'|'captureHold';
   x?: number; z?: number; r?: number; seconds?: number;
@@ -404,21 +404,22 @@ export const SIEGE: ScenarioDef = {
   zones:[{x:-170,z:40,r:46,kind:'woods'},{x:172,z:30,r:44,kind:'woods'}],
   road:[{x1:0,z1:160,x2:0,z2:-70}],
   units:[
-    ...line('legionary','a',[-58,58],52,N,'ladder'),
-    ...line('legionary','a',[-18,18],66,N,'assault'),
+    ...line('ladderTeam','a',[-58,58],52,N,'ladder'),
+    ...line('ladderTeam','a',[-18,18],66,N,'assault'),
     {def:'romanArcher',side:'a',x:-38,z:84,facing:N,plan:'screen'},
     {def:'romanArcher',side:'a',x:38,z:84,facing:N,plan:'screen'},
     {def:'ballistaCrew',side:'a',x:-24,z:102,facing:N,plan:'hold'},
     {def:'ballistaCrew',side:'a',x:24,z:102,facing:N,plan:'hold'},
     {def:'romanCavalry',side:'a',x:-104,z:72,facing:N,plan:'flank'},
     {def:'romanCavalry',side:'a',x:104,z:72,facing:N,plan:'flank'},
-    {def:'romanGeneral',side:'a',x:0,z:118,facing:N,plan:'reserve',name:'Besieger & Guard',tag:'general'},
-    {def:'dacianArcher',side:'b',x:-62,z:-70,facing:S,plan:'wall',onWall:true,name:'Wall Archers (west)'},
-    {def:'dacianArcher',side:'b',x:62,z:-70,facing:S,plan:'wall',onWall:true,name:'Wall Archers (east)'},
-    {def:'dacianArcher',side:'b',x:0,z:-76,facing:S,plan:'hold',name:'Gate Archers'},
-    ...line('dacianWarrior','b',[-34,34],-88,S,'defend'),
-    {def:'falxman',side:'b',x:0,z:-96,facing:S,plan:'counterattack',name:'Reserve (falxmen)'},
-    {def:'dacianNoble',side:'b',x:0,z:-112,facing:S,plan:'reserve',name:'Castellan & Guard',tag:'general'},
+    {def:'besiegerGeneral',side:'a',x:0,z:118,facing:N,plan:'reserve',name:'Besieger & Guard',tag:'general'},
+    {def:'wallArcher',side:'b',x:-62,z:-70,facing:S,plan:'wall',onWall:true,name:'Wall Archers (west)'},
+    {def:'wallArcher',side:'b',x:62,z:-70,facing:S,plan:'wall',onWall:true,name:'Wall Archers (east)'},
+    {def:'wallArcher',side:'b',x:0,z:-76,facing:S,plan:'hold',name:'Gate Archers'},
+    ...line('gateGuard','b',[-34,34],-88,S,'defend'),
+    {def:'gateGuard',side:'b',x:0,z:-96,facing:S,plan:'counterattack',name:'Courtyard Reserve'},
+    {def:'sallyCavalry',side:'b',x:72,z:-104,facing:S,plan:'reserve',name:'Sally Cavalry'},
+    {def:'castellan',side:'b',x:0,z:-112,facing:S,plan:'reserve',name:'Castellan & Guard',tag:'general'},
   ],
 };
 
@@ -434,9 +435,13 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
       { def:'lightInf'+suf, side, x:-52, z:z0-22*dz, facing:f, plan:'screen', formation:'loose', scale },
       { def:'lightInf'+suf, side, x:52, z:z0-22*dz, facing:f, plan:'screen', formation:'loose', scale },
       { def:'heavyCav'+suf, side, x:-118, z:z0+6*dz, facing:f, plan:'flank', scale },
-      { def:'hussar'+suf, side, x:118, z:z0+6*dz, facing:f, plan:'flank', scale },
-      { def:'artillery'+suf, side, x:-34, z:z0+16*dz, facing:f, plan:'hold', scale },
-      { def:'artillery'+suf, side, x:34, z:z0+16*dz, facing:f, plan:'hold', scale },
+      { def:'dragoon'+suf, side, x:118, z:z0+6*dz, facing:f, plan:'flank', scale },
+      ...(suf==='Red'
+        ? [{ def:'rifleLightRed', side, x:0, z:z0-30*dz, facing:f, plan:'screen' as AIPlan, formation:'loose' as const, scale },
+           { def:'artilleryRed', side, x:-34, z:z0+16*dz, facing:f, plan:'hold' as AIPlan, scale },
+           { def:'artilleryRed', side, x:34, z:z0+16*dz, facing:f, plan:'hold' as AIPlan, scale }]
+        : [{ def:'horseArtilleryBlue', side, x:-34, z:z0+10*dz, facing:f, plan:'hold' as AIPlan, scale },
+           { def:'artilleryBlue', side, x:34, z:z0+16*dz, facing:f, plan:'hold' as AIPlan, scale }]),
       { def:'general'+suf, side, x:0, z:z0+34*dz, facing:f, plan:'reserve', name:'General & Staff', tag:'general', scale },
     ];
     return list;
