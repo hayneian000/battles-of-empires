@@ -40,8 +40,11 @@ test('vaslui: deception geometry, Szekely centre, bow janissaries, ratio', () =>
   console.log(`[ro-late vaslui] men a=${men('vaslui','a').toFixed(0)} b=${men('vaslui','b').toFixed(0)} ratio=${ratio.toFixed(2)}`);
   assert.ok(ratio >= 1.28 && ratio <= 1.45, `Ottoman:Moldavian ~1.3-1.4x, got ${ratio}`);
   // Bârlad runs north-south on the east edge; Racova is the EW crossing.
-  assert.ok(v.river.some(r => Math.abs(r.x1 - r.x2) < 30 && Math.abs(r.z1 - r.z2) > 300),
-    'Bârlad north-south segment');
+  const barlad = v.river.filter(r => r.x1 > 140);
+  assert.ok(barlad.length > 1
+    && Math.max(...barlad.flatMap(r => [r.z1, r.z2]))
+      - Math.min(...barlad.flatMap(r => [r.z1, r.z2])) > 300,
+    'Bârlad north-south chain on the east edge');
   assert.match(labels('vaslui'), /Racova/); assert.match(labels('vaslui'), /Bârlad/);
   assert.match(labels('vaslui'), /conventional site/);
   assert.ok(!v.features.some(f => f.kind === 'stakes' && f.w > 60),

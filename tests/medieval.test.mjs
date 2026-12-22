@@ -274,7 +274,9 @@ test('bannockburn spec: real W-E axis, burns flank, none bisected (spec s3)', ()
   const english = sc.units.filter(u => u.side === 'b');
   assert.ok(scots.every(u => u.x < 0 && Math.abs(u.facing - Math.PI / 2) < 0.01), 'Scots west facing east');
   assert.ok(english.every(u => u.x > 0 && Math.abs(u.facing + Math.PI / 2) < 0.01), 'English east facing west');
-  assert.equal(sc.river.length, 3, 'Bannock Burn, Pelstream, Forth');
+  assert.deepEqual(sc.river.filter(r => r.name).map(r => r.name),
+    ['Bannock Burn', 'Pelstream Burn', 'River Forth'],
+    'three named watercourses (meander chains)');
   // Every English spawn between the burns (south burn z at x, north burn).
   for (const u of english) {
     const t = (u.x + 170) / 360;

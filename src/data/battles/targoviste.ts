@@ -42,8 +42,12 @@ export default defineBattle({
       {kind:'building',x:-150,z:-125,w:30,d:20,label:'Târgoviște edge'},{kind:'building',x:-112,z:-132,w:24,d:16},
     ],
     zones:[{x:-170,z:-60,r:46,kind:'woods'},{x:150,z:-110,r:42,kind:'woods'},{x:-168,z:95,r:46,kind:'woods'}],
-    river:[{x1:185,z1:160,x2:168,z2:20,width:12},{x1:168,z1:20,x2:178,z2:-120,width:12}],
-    road:[{x1:150,z1:160,x2:60,z2:60},{x1:60,z1:60,x2:-60,z2:-60},{x1:-60,z1:-60,x2:-140,z2:-120}],
+    // Lane D: Ialomita deep down the east edge (camp on its west bank).
+    river:[
+    {x1:185,z1:160,x2:176,z2:90,width:11,width2:13,depth:1.4,depth2:1.6,current:0.45,name:'Ialomita'}, {x1:176,z1:90,x2:168,z2:20,width:13,width2:12,depth:1.6,depth2:1.5,current:0.45},
+    {x1:168,z1:20,x2:174,z2:-50,width:12,width2:12,depth:1.5,depth2:1.45,current:0.45}, {x1:174,z1:-50,x2:178,z2:-120,width:12,width2:11,depth:1.45,depth2:1.35,current:0.45},  ],
+    road:[{x1:150,z1:160,x2:60,z2:60,cls:'road',width:8},{x1:60,z1:60,x2:-60,z2:-60,cls:'road',width:8},
+        {x1:-60,z1:-60,x2:-140,z2:-120,cls:'track',width:6}],
     // Balance Dec 22: raid destroyed in 126s at 232v508. Raiders scaled
     // up, camp core trimmed; camp stays far larger (266v458).
     units:[

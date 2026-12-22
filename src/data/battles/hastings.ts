@@ -37,15 +37,25 @@ export default defineBattle({
     zones: [
       // Marsh/stream at the foot of the front slope (spec s2.1), sized so
       // Norman spawns start south of the wet ground, not in it.
-      { x: 0, z: 24, r: 38, kind: 'marsh' },
-      { x: -110, z: 14, r: 34, kind: 'marsh' }, { x: 115, z: 10, r: 34, kind: 'marsh' },
-      { x: -160, z: -20, r: 40, kind: 'marsh' }, { x: 160, z: -20, r: 40, kind: 'marsh' },
+      { x: 0, z: 24, r: 38, kind: 'marsh', points: [[44,32],[19,46],[-14,53],[-37,36],[-44,16],[-19,1],[14,-4],[38,12]], wetness: .88, falloff: 11 },
+      { x: -110, z: 14, r: 34, kind: 'marsh', points: [[-86,38],[-110,44],[-136,39],[-141,14],[-134,-10],[-110,-17],[-85,-11],[-78,14]], wetness: .85, falloff: 10 },
+      { x: 115, z: 10, r: 34, kind: 'marsh', points: [[127,42],[103,37],[82,23],[86,-3],[103,-22],[127,-18],[148,-3],[144,23]], wetness: .85, falloff: 10 },
+      { x: -160, z: -20, r: 40, kind: 'marsh', points: [[-125,-1],[-150,14],[-180,17],[-195,-10],[-195,-39],[-170,-55],[-140,-57],[-124,-31]], wetness: .82, falloff: 11 },
+      { x: 160, z: -20, r: 40, kind: 'marsh', points: [[182,14],[153,14],[125,3],[124,-28],[138,-54],[168,-55],[195,-42],[197,-12]], wetness: .82, falloff: 11 },
       { x: -90, z: -118, r: 30, kind: 'rough' },
       { x: -120, z: -128, r: 52, kind: 'woods' }, { x: 128, z: -128, r: 50, kind: 'woods' },
       { x: -186, z: -40, r: 42, kind: 'woods' }, { x: 188, z: -36, r: 40, kind: 'woods' },
     ],
-    river: [{ x1: -220, z1: 34, x2: 220, z2: 22, width: 8 }], // marshy stream at the slope foot
-    road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }],
+    // Lane D: marshy stream wade-depth at the slope foot, ford where
+    // the London road crosses; causeway over the wet foot.
+    river: [
+    {x1:-220,z1:34,x2:-150,z2:28,width:7,width2:8,depth:0.75,depth2:0.85,current:0.25}, {x1:-150,z1:28,x2:-80,z2:32,width:8,width2:7.5,depth:0.85,depth2:0.8,current:0.25},
+    {x1:-80,z1:32,x2:-10,z2:28,width:7.5,width2:8,depth:0.8,depth2:0.45,current:0.25}, {x1:-10,z1:28,x2:10,z2:27,width:8,width2:8,depth:0.45,depth2:0.45,ford:true,current:0.25},
+    {x1:10,z1:27,x2:80,z2:25,width:8,width2:8,depth:0.45,depth2:0.85,current:0.25}, {x1:80,z1:25,x2:150,z2:29,width:8,width2:7.5,depth:0.85,depth2:0.8,current:0.25},
+    {x1:150,z1:29,x2:220,z2:22,width:7.5,width2:7,depth:0.8,depth2:0.75,current:0.25},  ],
+    road: [{ x1: 0, z1: 160, x2: 0, z2: 42, cls: 'road', width: 8 },
+         { x1: 0, z1: 42, x2: 0, z2: -5, cls: 'causeway', width: 8 },
+         { x1: 0, z1: -5, x2: 0, z2: -160, cls: 'road', width: 8 }], // London road
     // Balance Dec 22: Saxons won survive timer, 433 left vs 291, then
     // a no-contact stall. Wall thinned (Stamford fatigue), Norman
     // combined arms scaled up: 519v651, inside modern number ranges.

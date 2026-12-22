@@ -45,7 +45,8 @@ export default defineBattle({
       {kind:'rockpile',x:-30,z:-70,w:18,d:10,label:'Siege platform'},
     ],
     zones:[{x:-185,z:40,r:44,kind:'woods'},{x:168,z:-20,r:48,kind:'woods'},{x:-150,z:95,r:42,kind:'woods'},{x:155,z:90,r:42,kind:'woods'}],
-    road:[{x1:0,z1:160,x2:-40,z2:40},{x1:-40,z1:40,x2:-30,z2:-88},{x1:55,z1:-108,x2:110,z2:-108}],
+    road:[{x1:0,z1:160,x2:-40,z2:40,cls:'road',width:8},{x1:-40,z1:40,x2:-30,z2:-88,cls:'road',width:7},
+        {x1:55,z1:-108,x2:110,z2:-108,cls:'paved',width:7}], // paved sacred-zone road
     units:[
       ...line('legionary','a',[-66,-22,22],78,N,'assault'),
       {def:'legionary',side:'a',x:150,z:-60,facing:W,plan:'assault',name:'Eastern column (Bran route)'},

@@ -39,7 +39,7 @@ export default defineBattle({
     ],
     zones:[{x:-120,z:0,r:45,kind:'rough'},{x:130,z:10,r:40,kind:'rough'},
            {x:-40,z:-88,r:40,kind:'rough'},{x:62,z:-40,r:34,kind:'rough'}],
-    road:[{x1:170,z1:60,x2:110,z2:-128},{x1:110,z1:-128,x2:-170,z2:-128}],
+    road:[{x1:170,z1:60,x2:110,z2:-128,cls:'road',width:8},{x1:110,z1:-128,x2:-170,z2:-128,cls:'road',width:8}], // Pleven road
     // Balance Dec 22: A kept 26% and lost in 154s. Forces moved to
     // spec game scale (~750 attackers vs ~580 defenders, now 781v552)
     // and consolidation hold cut 150s -> 100s.

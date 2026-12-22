@@ -33,8 +33,14 @@ export default defineBattle({
       {kind:'fence',x:0,z:-34,w:36,d:3,label:'Abatis'},
     ],
     zones:[{x:-82,z:-90,r:64,kind:'rough'},{x:82,z:-70,r:64,kind:'rough'},{x:-82,z:40,r:60,kind:'woods'},{x:82,z:60,r:58,kind:'woods'}],
-    river:[{x1:26,z1:-160,x2:14,z2:-60,width:6},{x1:14,z1:-60,x2:30,z2:40,width:6},{x1:30,z1:40,x2:18,z2:160,width:6}],
-    road:[{x1:0,z1:-160,x2:-14,z2:-80},{x1:-14,z1:-80,x2:10,z2:-10},{x1:10,z1:-10,x2:-8,z2:70},{x1:-8,z1:70,x2:0,z2:160}],
+    // Lane D: mountain stream east of the track, ford-depth throughout
+    // (representative, not attested - see history below); defile track.
+    river:[
+    {x1:26,z1:-160,x2:20,z2:-110,width:5,width2:6,depth:0.45,depth2:0.55,current:0.45}, {x1:20,z1:-110,x2:14,z2:-60,width:6,width2:5.5,depth:0.55,depth2:0.5,current:0.45},
+    {x1:14,z1:-60,x2:22,z2:-10,width:5.5,width2:6.5,depth:0.5,depth2:0.6,current:0.45}, {x1:22,z1:-10,x2:30,z2:40,width:6.5,width2:6,depth:0.6,depth2:0.55,current:0.45},
+    {x1:30,z1:40,x2:24,z2:100,width:6,width2:5.5,depth:0.55,depth2:0.5,current:0.45}, {x1:24,z1:100,x2:18,z2:160,width:5.5,width2:6,depth:0.5,depth2:0.45,current:0.45},  ],
+    road:[{x1:0,z1:-160,x2:-14,z2:-80,cls:'track',width:6},{x1:-14,z1:-80,x2:10,z2:-10,cls:'track',width:6},
+        {x1:10,z1:-10,x2:-8,z2:70,cls:'track',width:6},{x1:-8,z1:70,x2:0,z2:160,cls:'track',width:6}],
     // Balance Dec 22: king rode out in 41s with 70% of column alive.
     // Exit block/militia scaled up, column trimmed: historical shape is
     // king out, army wrecked, over a fight - not a ride-through.

@@ -28,11 +28,17 @@ export default defineBattle({
       {kind:'tent',x:-30,z:-140,w:16,d:12,label:'Sultan\u2019s camp'},
       {kind:'supply',x:30,z:-140,w:16,d:11,tag:'supply'},
     ],
-    zones:[{x:60,z:-20,r:48,kind:'marsh'},{x:40,z:18,r:44,kind:'marsh'},{x:-30,z:0,r:50,kind:'marsh'},
+    zones:[{x:60,z:-20,r:48,kind:'marsh',points:[[108,-20],[90,10],[60,30],[29,11],[12,-20],[29,-51],[60,-70],[92,-52]],wetness:.92,falloff:12},
+         {x:40,z:18,r:44,kind:'marsh',points:[[84,18],[67,45],[40,64],[11,47],[-4,18],[12,-10],[40,-28],[69,-11]],wetness:.88,falloff:11},
+         {x:-30,z:0,r:50,kind:'marsh',points:[[20,0],[1,31],[-30,52],[-63,33],[-80,0],[-62,-32],[-30,-52],[3,-33]],wetness:.9,falloff:12},
            {x:-70,z:30,r:38,kind:'rough'},{x:10,z:-34,r:34,kind:'rough'},
            {x:-120,z:0,r:46,kind:'woods'},{x:110,z:70,r:44,kind:'woods'}],
-    river:[{x1:150,z1:-160,x2:128,z2:-40,width:11},{x1:128,z1:-40,x2:142,z2:80,width:11},{x1:142,z1:80,x2:120,z2:160,width:11}],
-    road:[{x1:-10,z1:-160,x2:-24,z2:160}],
+    // Lane D: deep river anchoring the east flank; marsh is the obstacle centre.
+    river:[
+    {x1:150,z1:-160,x2:138,z2:-100,width:10,width2:12,depth:1.3,depth2:1.5,current:0.4}, {x1:138,z1:-100,x2:128,z2:-40,width:12,width2:11,depth:1.5,depth2:1.4,current:0.4},
+    {x1:128,z1:-40,x2:136,z2:20,width:11,width2:12,depth:1.4,depth2:1.6,current:0.4}, {x1:136,z1:20,x2:142,z2:80,width:12,width2:11,depth:1.6,depth2:1.45,current:0.4},
+    {x1:142,z1:80,x2:130,z2:120,width:11,width2:10,depth:1.45,depth2:1.35,current:0.4}, {x1:130,z1:120,x2:120,z2:160,width:10,width2:11,depth:1.35,depth2:1.3,current:0.4},  ],
+    road:[{x1:-10,z1:-160,x2:-24,z2:160,cls:'road',width:7}],
     units:[
       ...line('wallachianInf','a',[-66,-22,22,66],66,N,'defend'),
       {def:'wallachianArcher',side:'a',x:-44,z:52,facing:N,plan:'screen'},

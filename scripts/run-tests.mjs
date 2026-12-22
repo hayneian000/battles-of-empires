@@ -17,7 +17,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Floor, not exact count: adding a suite needs no edit here; deleting or
 // renaming one so discovery silently loses it fails the gate. Raise the
 // floor when suites are added in a batch (integrator, at merge).
-const EXPECTED_MIN_SUITES = 23;
+const EXPECTED_MIN_SUITES = 28; // +terrain-water-roads (Lane D merge)
 
 function discover(dir) {
   const out = [];

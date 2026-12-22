@@ -40,11 +40,11 @@ export default defineBattle({
     ],
     zones: [
       { x: 0, z: -34, r: 26, kind: 'rough' },
-      { x: 165, z: 95, r: 55, kind: 'marsh' }, // Lake Lubien marsh, SE behind Lithuanians
-      { x: -140, z: 70, r: 34, kind: 'marsh' }, // marshy hollow, allied left rear
+      { x: 165, z: 95, r: 55, kind: 'marsh', points: [[204,126],[173,143],[137,143],[123,104],[126,64],[157,46],[192,48],[208,85]], wetness: .92, falloff: 13 }, // Lake Lubien marsh, SE behind Lithuanians
+      { x: -140, z: 70, r: 34, kind: 'marsh', points: [[-122,99],[-146,99],[-170,89],[-171,63],[-158,41],[-133,40],[-110,51],[-109,77]], wetness: .85, falloff: 10 }, // marshy hollow, allied left rear
       { x: -165, z: 10, r: 46, kind: 'woods' }, { x: 165, z: -115, r: 44, kind: 'woods' },
     ],
-    road: [{ x1: 138, z1: 160, x2: 150, z2: -140 }], // edge road Lodwigowo-Stebark, east
+    road: [{ x1: 138, z1: 160, x2: 150, z2: -140, cls: 'track', width: 6 }], // edge road Lodwigowo-Stebark, east
     units: [
       // Allies south, facing north: Polish banners left, Czech/Moravian
       // mercenaries centre screen, three Smolensk banners the hinge,

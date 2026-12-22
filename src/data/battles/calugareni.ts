@@ -21,9 +21,9 @@ export default defineBattle({
     signature:'River, bridge and marsh chokepoint; phased objective: check, countercharge, withdraw in order.',
     aiNotes:'Ottomans funnel over bridge then deploy; Wallachians hold bridgehead, charge, then retire.',
     features:[
-      {kind:'bridge',x:0,z:-18,w:14,d:34,label:'Bridge over the Neajlov'},
-      {kind:'bridge',x:-168,z:-20,w:13,d:32,label:'Singureni bridge'},
-      {kind:'bridge',x:-168,z:-67,w:12,d:26,label:'Bridge over the Călnistea'},
+      {kind:'bridge',x:0,z:-18,w:14,d:34,capacity:6,deckH:1.7,hp:450,label:'Bridge over the Neajlov'},
+      {kind:'bridge',x:-168,z:-20,w:13,d:32,capacity:5,deckH:1.6,hp:380,label:'Singureni bridge'},
+      {kind:'bridge',x:-168,z:-67,w:12,d:26,capacity:4,deckH:1.4,hp:320,label:'Bridge over the Călnistea'},
       {kind:'woods',x:-148,z:44,w:92,d:110},{kind:'woods',x:150,z:48,w:90,d:106},
       {kind:'woods',x:-138,z:-104,w:96,d:76},{kind:'woods',x:142,z:-100,w:92,d:78},
       {kind:'building',x:-18,z:112,w:22,d:15,label:'Călugăreni village'},{kind:'building',x:16,z:120,w:18,d:13},
@@ -34,13 +34,26 @@ export default defineBattle({
       {kind:'fence',x:-120,z:-58,w:2,d:30,label:'Câlniștea river'},
       {kind:'stakes',x:0,z:12,w:70,d:4,label:'Bridgehead stakes'},
     ],
-    zones:[{x:-70,z:-34,r:55,kind:'marsh'},{x:82,z:-18,r:62,kind:'marsh'},{x:0,z:22,r:36,kind:'marsh'},
+    zones:[{x:-70,z:-34,r:55,kind:'marsh',points:[[-19,-13],[-52,11],[-92,19],[-117,-15],[-121,-55],[-89,-80],[-48,-87],[-22,-53]],wetness:.9,falloff:12},
+         {x:82,z:-18,r:62,kind:'marsh',points:[[124,23],[75,28],[26,16],[20,-24],[40,-59],[89,-65],[138,-52],[146,-12]],wetness:.92,falloff:13},
+         {x:0,z:22,r:36,kind:'marsh',points:[[41,28],[20,43],[-9,52],[-32,37],[-41,16],[-21,0],[9,-7],[32,7]],wetness:.85,falloff:10},
            {x:132,z:-14,r:20,kind:'rough'},
            {x:-148,z:44,r:50,kind:'woods'},{x:150,z:48,r:48,kind:'woods'}],
-    river:[{x1:-220,z1:-26,x2:118,z2:-14,width:16},{x1:146,z1:-13,x2:220,z2:-10,width:16},
-           {x1:-220,z1:-86,x2:-36,z2:-20,width:9}],
-    road:[{x1:0,z1:160,x2:0,z2:-160},{x1:-168,z1:-140,x2:-168,z2:60},
-          {x1:140,z1:-120,x2:132,z2:-14},{x1:132,z1:-14,x2:110,z2:70}],
+    // Lane D: Neajlov deep - crossings are the two bridges and the
+    // eastern ford (the old segment gap at x118-146, now a ford sill);
+    // Calnistea wade-depth, guns need its bridge. Causeway to bridgehead.
+    river:[
+    {x1:-220,z1:-26,x2:-168,z2:-23,width:15,width2:16,depth:1.6,depth2:1.7,current:0.35,name:'Neajlov'}, {x1:-168,z1:-23,x2:-100,z2:-20,width:16,width2:17,depth:1.7,depth2:1.8,current:0.35},
+    {x1:-100,z1:-20,x2:-14,z2:-17,width:17,width2:16,depth:1.8,depth2:1.7,current:0.35}, {x1:-14,z1:-17,x2:14,z2:-17,width:16,width2:16,depth:1.7,depth2:1.7,current:0.35},
+    {x1:14,z1:-17,x2:70,z2:-15,width:16,width2:17,depth:1.7,depth2:1.85,current:0.35}, {x1:70,z1:-15,x2:112,z2:-14,width:17,width2:16,depth:1.85,depth2:1.6,current:0.35},
+    {x1:112,z1:-14,x2:118,z2:-14,width:16,width2:15,depth:1.6,depth2:0.5,current:0.35}, {x1:118,z1:-14,x2:146,z2:-13,width:15,width2:15,depth:0.5,depth2:0.45,ford:true,current:0.35},
+    {x1:146,z1:-13,x2:152,z2:-13,width:15,width2:15,depth:0.45,depth2:1.4,current:0.35}, {x1:152,z1:-13,x2:185,z2:-11,width:15,width2:16,depth:1.4,depth2:1.6,current:0.35},
+    {x1:185,z1:-11,x2:220,z2:-10,width:16,width2:15,depth:1.6,depth2:1.5,current:0.35},    {x1:-220,z1:-86,x2:-190,z2:-76,width:8,width2:9,depth:0.9,depth2:1.0,current:0.35,name:'Calnistea'}, {x1:-190,z1:-76,x2:-168,z2:-67,width:9,width2:9,depth:1.0,depth2:1.05,current:0.35},
+    {x1:-168,z1:-67,x2:-130,z2:-52,width:9,width2:8,depth:1.05,depth2:0.95,current:0.35}, {x1:-130,z1:-52,x2:-90,z2:-38,width:8,width2:9,depth:0.95,depth2:1.0,current:0.35},
+    {x1:-90,z1:-38,x2:-36,z2:-20,width:9,width2:10,depth:1.0,depth2:1.2,current:0.35},  ],
+    road:[{x1:0,z1:160,x2:0,z2:30,cls:'road',width:8},{x1:0,z1:30,x2:0,z2:-50,cls:'causeway',width:8},
+        {x1:0,z1:-50,x2:0,z2:-160,cls:'road',width:8},{x1:-168,z1:-140,x2:-168,z2:60,cls:'road',width:7},
+        {x1:140,z1:-120,x2:132,z2:-14,cls:'track',width:6},{x1:132,z1:-14,x2:110,z2:70,cls:'track',width:6}],
     // Balance Dec 22: A routed at 193s. Front scaled to check the
     // crossing; Kiraly reserve is a third of the army per spec (was
     // 21%) and covers the withdrawal shoulder.

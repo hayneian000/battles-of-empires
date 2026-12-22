@@ -31,13 +31,25 @@ test('bannockburn: Day-2 axis, English between burns, ford, heights', () => {
   assert.ok(english.every(u => u.x > 0 && Math.abs(u.facing + Math.PI / 2) < 0.01));
 
   // Burns flank, Forth east: south burn z falls 100->55 eastward, north
-  // burn -100->-55 (converging), Forth is the x=198 segment east of all.
-  const [south, north, forth] = s.river;
-  assert.ok(south.z1 > 0 && south.z2 > 0 && north.z1 < 0 && north.z2 < 0);
-  assert.ok((south.z2 - north.z2) < (south.z1 - north.z1), 'burns converge east');
-  assert.ok(forth.x1 > 190 && forth.x1 === forth.x2, 'Forth down the east edge');
-  const zSouth = (x) => south.z1 + (south.z2 - south.z1) * (x - south.x1) / (south.x2 - south.x1);
-  const zNorth = (x) => north.z1 + (north.z2 - north.z1) * (x - north.x1) / (north.x2 - north.x1);
+  // burn -100->-55 (converging), Forth down the east edge. Lane D:
+  // each burn is a meander chain of segments, grouped by position.
+  const southSegs = s.river.filter(r => r.z1 > 0 && r.x1 < 190);
+  const northSegs = s.river.filter(r => r.z1 < 0 && r.x1 < 190);
+  const forthSegs = s.river.filter(r => r.x1 > 190);
+  assert.ok(southSegs.length > 1 && northSegs.length > 1 && forthSegs.length > 1,
+    'burns/Forth are meander chains');
+  const chainZ = (segs) => (x) => {
+    const r = segs.find(r => x >= Math.min(r.x1, r.x2) && x <= Math.max(r.x1, r.x2))
+      || segs[segs.length - 1];
+    return r.z1 + (r.z2 - r.z1) * (x - r.x1) / ((r.x2 - r.x1) || 1);
+  };
+  const zSouth = chainZ(southSegs), zNorth = chainZ(northSegs);
+  const south = { width: 12 }, north = { width: 10 };
+  assert.ok(zSouth(-170) > 90 && zNorth(-170) < -90, 'burns flank west');
+  assert.ok((zSouth(190) - zNorth(190)) < (zSouth(-170) - zNorth(-170)),
+    'burns converge east');
+  assert.ok(forthSegs.every(r => r.x1 > 190 && r.x2 > 190),
+    'Forth down the east edge');
 
   // No English unit, camp or supply across or inside a burn: every one
   // sits between the burns with more than a burn-width of clearance,
@@ -62,9 +74,11 @@ test('bannockburn: Day-2 axis, English between burns, ford, heights', () => {
   const ford = s.features.find(f => /Ford/.test(f.label || ''));
   assert.ok(ford && ford.kind === 'bridge', 'labelled ford at the road crossing');
   const roadSeg = s.road[1]; // park-edge segment crossing the burn
+  const fordSeg = southSegs.find(r => r.ford);
+  assert.ok(fordSeg, 'authored ford span on the Bannock Burn');
   const r = [roadSeg.x2 - roadSeg.x1, roadSeg.z2 - roadSeg.z1];
-  const q = [south.x2 - south.x1, south.z2 - south.z1];
-  const t = ((south.x1 - roadSeg.x1) * q[1] - (south.z1 - roadSeg.z1) * q[0]) /
+  const q = [fordSeg.x2 - fordSeg.x1, fordSeg.z2 - fordSeg.z1];
+  const t = ((fordSeg.x1 - roadSeg.x1) * q[1] - (fordSeg.z1 - roadSeg.z1) * q[0]) /
     (r[0] * q[1] - r[1] * q[0]);
   const cross = [roadSeg.x1 + r[0] * t, roadSeg.z1 + r[1] * t];
   assert.ok(Math.hypot(ford.x - cross[0], ford.z - cross[1]) < 3,

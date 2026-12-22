@@ -156,7 +156,10 @@ test('vaslui: decoy in valley centre, Szekely centre, buglers behind Ottomans', 
   assert.ok(buglers.z > 100 && buglers.hidden, 'buglers concealed behind Ottoman front');
   assert.ok(boyars.every(u => s.zones.some(z => z.kind === 'woods' &&
     Math.hypot(u.x - z.x, u.z - z.z) < z.r)), 'hidden boyars inside the woods');
-  assert.ok(s.river.some(r => r.x1 > 140 && Math.abs(r.z2 - r.z1) > 200),
+  const barlad = s.river.filter(r => r.x1 > 140);
+  assert.ok(barlad.length > 1
+    && Math.max(...barlad.flatMap(r => [r.z1, r.z2]))
+      - Math.min(...barlad.flatMap(r => [r.z1, r.z2])) > 200,
     'Barlad runs N-S along the east edge');
   assert.ok(feat('vaslui', 'bridgehead')[0].z > 0, 'stakes at the fortified bridge');
   assert.ok(H('vaslui', 0, -104) >= H('vaslui', 0, -70) - 0.5,
@@ -170,14 +173,19 @@ test('calugareni: Kiraly reserve, Singureni bridge, east ford, Calnistea', () =>
   const kiraly = named('calugareni', 'Kiraly');
   const hasan = named('calugareni', 'Hasan')[0];
   const mehmet = named('calugareni', 'Mehmet')[0];
-  const fordClear = s.river.every(r =>
-    distToSegment(132, 14, r.x1, r.z1, r.x2, r.z2) >= r.width * 0.62);
+  // Lane D: the eastern ford is an authored ford sill in the deep
+  // Neajlov (was a gap between segments), not dry land.
+  const fordSeg = s.river.find(r => r.ford
+    && distToSegment(132, 14, r.x1, r.z1, r.x2, r.z2) < r.width * 0.62);
+  const fordClear = !!fordSeg && fordSeg.depth <= 0.6
+    && s.river.every(r => r.ford || (r.depth ?? 0) <= 1.1
+      || distToSegment(132, 14, r.x1, r.z1, r.x2, r.z2) >= r.width * 0.62);
   console.log(`[geo calugareni] kiraly=${kiraly.map(u => `(${u.x},${u.z})`).join(' ')} hasan x=${hasan.x} mehmet x=${mehmet.x} H guns=${H('calugareni', 0, -54).toFixed(2)} ottoman=${H('calugareni', 0, 52).toFixed(2)}`);
   assert.ok(kiraly.length >= 2 && kiraly.length <= 3 && kiraly.every(u => u.x < -100 && u.z < -110),
     'Kiraly reserve north-west of the village');
   assert.ok(feat('calugareni', 'Singureni bridge')[0].x < -150);
   assert.ok(hasan.x < -150 && mehmet.x > 120, 'double envelopment wings west/east');
-  assert.ok(fordClear, 'eastern ford is a real gap in the river');
+  assert.ok(fordClear, 'eastern ford is a ford sill, deep water either side');
   assert.ok(s.river.some(r => r.x1 < -200 && r.z1 > 60), 'Calnistea joins from the west');
   assert.ok(feat('calugareni', 'Hulubești')[0].z > 120, 'Ottoman camp at Hulubesti');
   const village = feat('calugareni', 'village')[0];

@@ -38,9 +38,36 @@ export interface UnitSpawn {
 
 export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply';
 
-export interface Feature { kind: FeatureKind; x: number; z: number; w: number; d: number; rot?: number; label?: string; tag?: string }
+export interface Feature {
+  kind: FeatureKind; x: number; z: number; w: number; d: number; rot?: number; label?: string; tag?: string;
+  // Lane D bridge data (spec s3.3): men abreast the deck carries,
+  // deck height above water, hit points. `ford: true` = bridge-kind
+  // feature that is really a ford sill (Bannockburn), no deck raised.
+  capacity?: number; deckH?: number; hp?: number; ford?: boolean;
+}
 
-export interface Zone { x: number; z: number; r: number; kind: 'marsh'|'woods'|'rough'|'stream'|'mud' }
+export interface Zone {
+  x: number; z: number; r: number; kind: 'marsh'|'woods'|'rough'|'stream'|'mud';
+  // Lane D marsh/mud polygon for the terrain bake (wetness gradient
+  // across `falloff` metres, peak `wetness` at the core). x/z/r stay
+  // the legacy circle zoneAt consumers read.
+  points?: [number, number][]; wetness?: number; falloff?: number;
+}
+
+// Lane D water/roads data (spec s3.3/s3.4), baked by terrain-field.ts:
+// a river is a meander chain of segments with per-vertex width/depth
+// (width/depth at x1,z1, width2/depth2 at x2,z2). Depth classes:
+// ford <=0.6m, wade 0.6-1.1m, deep >1.1m impassable except bridge/ford.
+export interface RiverSeg {
+  x1: number; z1: number; x2: number; z2: number; width: number;
+  width2?: number; depth?: number; depth2?: number;
+  ford?: boolean; current?: number; name?: string;
+}
+export type RoadClass = 'track'|'road'|'paved'|'causeway';
+export interface RoadSeg {
+  x1: number; z1: number; x2: number; z2: number;
+  cls?: RoadClass; width?: number; // corridor full width, metres
+}
 
 export interface ObjectiveDef {
   type: 'rout'|'capture'|'hold'|'escape'|'destroy'|'raid'|'survive'|'checkWithdraw'|'captureHold';
@@ -59,8 +86,8 @@ export interface ScenarioDef {
   fogDensity: number; sunAngle: number; // radians azimuth
   objective: ObjectiveDef;
   features: Feature[]; zones: Zone[];
-  river?: { x1:number; z1:number; x2:number; z2:number; width:number }[];
-  road?: { x1:number; z1:number; x2:number; z2:number }[];
+  river?: RiverSeg[];
+  road?: RoadSeg[];
   units: UnitSpawn[];
   aiNotes: string;
   signature: string; // signature mechanism, shown in briefing

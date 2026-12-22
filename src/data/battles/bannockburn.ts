@@ -43,27 +43,34 @@ export default defineBattle({
       // crossing the English used to reach the Carse. Bridge kind is the
       // engine's inRiver exemption, i.e. the one wadeable point on the
       // burn; everywhere else the burn carves and slows as a river.
-      { kind: 'bridge', x: -86, z: 90, w: 14, d: 30, rot: 0.95, label: 'Ford over the Bannock Burn' },
+      { kind: 'bridge', x: -86, z: 90, w: 14, d: 30, rot: 0.95, ford: true, capacity: 10, hp: 600, label: 'Ford over the Bannock Burn' },
       { kind: 'tent', x: 122, z: 8, w: 18, d: 13, label: 'English camp on the Carse' },
       { kind: 'tent', x: 132, z: 36, w: 15, d: 11 }, { kind: 'supply', x: 118, z: -22, w: 18, d: 12, tag: 'supply' },
     ],
     zones: [
       // Wet Carse tongue between the burns, behind the English army:
       // rout hazard, not a spawn trap for the fighting line.
-      { x: 155, z: 0, r: 50, kind: 'marsh' }, { x: 168, z: 48, r: 40, kind: 'marsh' },
-      { x: 168, z: -48, r: 40, kind: 'marsh' },
+      { x: 155, z: 0, r: 50, kind: 'marsh', points: [[194,21],[169,45],[138,53],[119,19],[116,-21],[141,-46],[172,-53],[192,-19]], wetness: .9, falloff: 12 },
+      { x: 168, z: 48, r: 40, kind: 'marsh', points: [[188,79],[165,83],[142,74],[139,44],[148,17],[171,12],[194,22],[198,52]], wetness: .88, falloff: 11 },
+      { x: 168, z: -48, r: 40, kind: 'marsh', points: [[199,-40],[184,-19],[161,-7],[143,-28],[137,-56],[152,-78],[175,-89],[193,-69]], wetness: .88, falloff: 11 },
       { x: -70, z: 114, r: 28, kind: 'rough' },
       { x: -165, z: 0, r: 58, kind: 'woods' }, { x: -150, z: -118, r: 44, kind: 'woods' },
     ],
+    // Lane D: burns wade-depth west (fords where the road crosses),
+    // deepening east into the gorge; Forth deep. The English trap is
+    // water on three sides, the Scots' road west stays open.
     river: [
-      { x1: -170, z1: 100, x2: 190, z2: 55, width: 12 },   // Bannock Burn, south flank
-      { x1: -170, z1: -100, x2: 190, z2: -55, width: 10 }, // Pelstream Burn, north flank
-      { x1: 198, z1: -160, x2: 198, z2: 160, width: 16 },  // River Forth, east edge
-    ],
+    {x1:-170,z1:100,x2:-110,z2:94,width:10,width2:11,depth:0.8,depth2:0.95,current:0.5,name:'Bannock Burn'}, {x1:-110,z1:94,x2:-96,z2:91,width:11,width2:11,depth:0.95,depth2:0.45,current:0.5},
+    {x1:-96,z1:91,x2:-76,z2:88,width:11,width2:11,depth:0.45,depth2:0.5,ford:true,current:0.5}, {x1:-76,z1:88,x2:-40,z2:84,width:11,width2:12,depth:0.5,depth2:1.15,current:0.5},
+    {x1:-40,z1:84,x2:40,z2:72,width:12,width2:12,depth:1.15,depth2:1.3,current:0.5}, {x1:40,z1:72,x2:120,z2:62,width:12,width2:11,depth:1.3,depth2:1.25,current:0.5},
+    {x1:120,z1:62,x2:190,z2:55,width:11,width2:12,depth:1.25,depth2:1.35,current:0.5},    {x1:-170,z1:-100,x2:-140,z2:-94,width:9,width2:10,depth:0.75,depth2:0.5,current:0.45,name:'Pelstream Burn'}, {x1:-140,z1:-94,x2:-120,z2:-90,width:10,width2:10,depth:0.5,depth2:0.5,ford:true,current:0.45},
+    {x1:-120,z1:-90,x2:-60,z2:-82,width:10,width2:10,depth:0.5,depth2:1.05,current:0.45}, {x1:-60,z1:-82,x2:20,z2:-70,width:10,width2:11,depth:1.05,depth2:1.2,current:0.45},
+    {x1:20,z1:-70,x2:100,z2:-62,width:11,width2:10,depth:1.2,depth2:1.15,current:0.45}, {x1:100,z1:-62,x2:190,z2:-55,width:10,width2:11,depth:1.15,depth2:1.3,current:0.45},    {x1:198,z1:-160,x2:202,z2:-80,width:15,width2:17,depth:1.9,depth2:2.1,current:0.6,name:'River Forth'}, {x1:202,z1:-80,x2:196,z2:0,width:17,width2:16,depth:2.1,depth2:2.0,current:0.6},
+    {x1:196,z1:0,x2:202,z2:80,width:16,width2:17,depth:2.0,depth2:2.1,current:0.6}, {x1:202,z1:80,x2:198,z2:160,width:17,width2:15,depth:2.1,depth2:1.9,current:0.6},  ],
     road: [
-      { x1: 170, z1: 150, x2: -40, z2: 122 },   // Falkirk-Stirling road, SE approach
-      { x1: -40, z1: 122, x2: -128, z2: 60 },   // past the park edge, through the pits
-      { x1: -128, z1: 60, x2: -130, z2: -138 }, // north to Stirling
+      { x1: 170, z1: 150, x2: -40, z2: 122, cls: 'road', width: 7 },   // Falkirk-Stirling road, SE approach
+      { x1: -40, z1: 122, x2: -128, z2: 60, cls: 'road', width: 7 },   // past the park edge, through the pits
+      { x1: -128, z1: 60, x2: -130, z2: -138, cls: 'track', width: 6 }, // north to Stirling
     ],
     units: [
       // Scots west, facing east: four schiltrons in echelon, Bruce reserve

@@ -56,12 +56,18 @@ test('marsh: least-cost routes around, direct goes straight (s6.9)', () => {
 });
 
 test('river: route crosses at the ford/bridge, not the deep reach', () => {
-  // Deep river across the map; road crossing at x=60 makes a ford,
+  // Deep river across the map; authored ford span at x=60 (Lane D:
+  // deep authored water is impassable except an authored ford/bridge -
+  // a road alone no longer makes a ford where depth is authored),
   // bridge deck at x=-70. Start south-west, target north-west: the
   // bridge is the cheap crossing, deep water elsewhere is a wall.
   const f = flat({
-    river: [{ x1: -240, z1: 0, x2: 240, z2: 0, width: 16, depth: 2 }],
-    road: [{ x1: 60, z1: -160, x2: 60, z2: 160 }],
+    river: [
+      { x1: -240, z1: 0, x2: 44, z2: 0, width: 16, depth: 2 },
+      { x1: 44, z1: 0, x2: 76, z2: 0, width: 16, depth: 0.45, ford: true },
+      { x1: 76, z1: 0, x2: 240, z2: 0, width: 16, depth: 2 },
+    ],
+    road: [{ x1: 60, z1: -160, x2: 60, z2: 160, cls: 'road', width: 8 }],
     features: [{ kind: 'bridge', x: -70, z: 0, w: 12, d: 22 }],
   });
   assert.equal(f.surfaceAt(0, 0), Surface.DeepWater);

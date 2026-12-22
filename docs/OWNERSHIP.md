@@ -27,6 +27,7 @@ conflict source.
 | src/art/*.ts | rendering/art | procedural kits, equipment, smoke |
 | src/units.ts | units/formations | formation slots, createUnits, kit/pose choice, unit visuals |
 | src/orders.ts | orders | orderMove/orderAttack/halt |
+| src/pathfind.ts | movement/collision | cost-grid A* pathfinding + least-cost orders (Terrain Lane E) |
 | src/combat.ts | combat | kill/cover/LOS, volleys, artillery, physics bodies, fire discipline, melee/charges, casualties |
 | src/movement.ts | movement/collision | feature collision, separation, unit movement, terrain speed |
 | src/morale.ts | morale | side strength, general, morale update |

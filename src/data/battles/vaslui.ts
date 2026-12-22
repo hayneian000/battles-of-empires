@@ -24,15 +24,25 @@ export default defineBattle({
       {kind:'woods',x:-150,z:30,w:90,d:130},{kind:'woods',x:152,z:26,w:88,d:126},
       {kind:'woods',x:-140,z:-110,w:90,d:70},{kind:'woods',x:144,z:-108,w:86,d:72},
       {kind:'stakes',x:0,z:-26,w:40,d:4,label:'Fortified bridgehead'},
-      {kind:'bridge',x:0,z:-45,w:13,d:30,label:'Podul Înalt over the Racova (conventional site)'},
+      {kind:'bridge',x:0,z:-45,w:13,d:30,capacity:6,deckH:1.6,hp:420,label:'Podul Înalt over the Racova (conventional site)'},
       {kind:'fence',x:154,z:60,w:2,d:44,label:'Bârlad river (flows south)'},
       {kind:'building',x:96,z:112,w:20,d:14,label:'Village'},{kind:'building',x:122,z:122,w:16,d:12},
     ],
-    zones:[{x:0,z:-16,r:80,kind:'marsh'},{x:-64,z:6,r:48,kind:'marsh'},{x:68,z:2,r:50,kind:'marsh'},
-           {x:0,z:-66,r:45,kind:'marsh'},
+    zones:[{x:0,z:-16,r:80,kind:'marsh',points:[[88,2],[38,31],[-29,44],[-75,10],[-88,-34],[-39,-64],[28,-76],[76,-42]],wetness:.92,falloff:14},
+         {x:-64,z:6,r:48,kind:'marsh',points:[[-27,37],[-60,48],[-96,45],[-108,10],[-101,-25],[-68,-37],[-32,-32],[-19,2]],wetness:.88,falloff:12},
+         {x:68,z:2,r:50,kind:'marsh',points:[[91,47],[54,44],[21,26],[24,-12],[45,-43],[82,-41],[114,-22],[113,17]],wetness:.88,falloff:12},
+         {x:0,z:-66,r:45,kind:'marsh',points:[[43,-49],[12,-36],[-25,-33],[-44,-57],[-43,-83],[-13,-97],[25,-99],[45,-76]],wetness:.9,falloff:12},
            {x:-150,z:30,r:52,kind:'woods'},{x:152,z:26,r:50,kind:'woods'}],
-    river:[{x1:-220,z1:-52,x2:220,z2:-38,width:12},{x1:165,z1:-160,x2:150,z2:160,width:12}],
-    road:[{x1:14,z1:160,x2:-8,z2:-160}],
+    // Lane D: Racova deep except the Podul Inalt bridge; Barlad deep east.
+    // Road is causeway through the marsh to the bridgehead.
+    river:[
+    {x1:-220,z1:-52,x2:-150,z2:-44,width:11,width2:13,depth:1.35,depth2:1.55,current:0.4,name:'Racova'}, {x1:-150,z1:-44,x2:-80,z2:-50,width:13,width2:12,depth:1.55,depth2:1.45,current:0.4},
+    {x1:-80,z1:-50,x2:-14,z2:-45,width:12,width2:12,depth:1.45,depth2:1.5,current:0.4}, {x1:-14,z1:-45,x2:14,z2:-45,width:12,width2:12,depth:1.5,depth2:1.5,current:0.4},
+    {x1:14,z1:-45,x2:80,z2:-40,width:12,width2:13,depth:1.5,depth2:1.6,current:0.4}, {x1:80,z1:-40,x2:150,z2:-46,width:13,width2:12,depth:1.6,depth2:1.45,current:0.4},
+    {x1:150,z1:-46,x2:220,z2:-38,width:12,width2:11,depth:1.45,depth2:1.35,current:0.4},    {x1:165,z1:-160,x2:158,z2:-80,width:11,width2:12,depth:1.4,depth2:1.55,current:0.4,name:'Barlad'}, {x1:158,z1:-80,x2:152,z2:0,width:12,width2:12,depth:1.55,depth2:1.5,current:0.4},
+    {x1:152,z1:0,x2:150,z2:80,width:12,width2:11,depth:1.5,depth2:1.4,current:0.4}, {x1:150,z1:80,x2:150,z2:160,width:11,width2:12,depth:1.4,depth2:1.45,current:0.4},  ],
+    road:[{x1:14,z1:160,x2:6,z2:40,cls:'road',width:8},{x1:6,z1:40,x2:0,z2:-45,cls:'causeway',width:8},
+        {x1:0,z1:-45,x2:-4,z2:-90,cls:'causeway',width:8},{x1:-4,z1:-90,x2:-8,z2:-160,cls:'road',width:8}],
     // Balance Dec 22: Ottomans won at 429s. Spec ratio ~1.3 kept;
     // Moldavian men moved into hidden archers/boyars/centre, Ottoman
     // men into low-quality azap mass out of janissaries/sipahis.

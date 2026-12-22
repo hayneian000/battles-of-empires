@@ -46,8 +46,11 @@ export default defineBattle({
       { x: -128, z: -30, r: 34, kind: 'woods' }, { x: 130, z: -26, r: 32, kind: 'woods' },
       { x: 0, z: 8, r: 42, kind: 'rough' }, // wet Vallee des Clercs floor
     ],
-    river: [{ x1: -185, z1: -160, x2: -165, z2: 160, width: 10 }], // River Maye, west edge
-    road: [{ x1: 70, z1: 160, x2: 15, z2: 35 }], // Abbeville road ends at the slope foot
+    // Lane D: River Maye deep, anchoring the English west flank.
+    river: [
+    {x1:-185,z1:-160,x2:-178,z2:-80,width:9,width2:11,depth:1.25,depth2:1.45,current:0.35,name:'River Maye'}, {x1:-178,z1:-80,x2:-172,z2:0,width:11,width2:10,depth:1.45,depth2:1.35,current:0.35},
+    {x1:-172,z1:0,x2:-168,z2:80,width:10,width2:11,depth:1.35,depth2:1.5,current:0.35}, {x1:-168,z1:80,x2:-165,z2:160,width:11,width2:9,depth:1.5,depth2:1.3,current:0.35},  ],
+    road: [{ x1: 70, z1: 160, x2: 15, z2: 35, cls: 'road', width: 8 }], // Abbeville road ends at the slope foot
     // Balance Dec 22: French fighting collapsed at 89s. French waves
     // scaled up, English bow wings trimmed: 664v906, an evening of
     // repeated charges with England still favourite on the slope.

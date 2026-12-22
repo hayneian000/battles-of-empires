@@ -30,7 +30,7 @@ export const SIEGE: ScenarioDef = {
     {kind:'fence',x:-50,z:34,w:64,d:2},{kind:'fence',x:58,z:22,w:52,d:2},
   ],
   zones:[{x:-170,z:40,r:46,kind:'woods'},{x:172,z:30,r:44,kind:'woods'}],
-  road:[{x1:0,z1:160,x2:0,z2:-70}],
+  road:[{x1:0,z1:160,x2:0,z2:-70,cls:'road',width:8}],
   units:[
     ...line('ladderTeam','a',[-58,58],52,N,'ladder'),
     ...line('ladderTeam','a',[-18,18],66,N,'assault'),
@@ -90,8 +90,14 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
       {kind:'wall',x:-96,z:34,w:52,d:3,label:'Stone wall'},
     ],
     zones:[{x:-158,z:-10,r:48,kind:'woods'},{x:160,z:6,r:46,kind:'woods'}],
-    river: terrain===2 ? [{x1:-220,z1:4,x2:220,z2:-8,width:11}] : undefined,
-    road:[{x1:-120,z1:150,x2:90,z2:-150}],
+    // Lane D: deep river variant, ford where the road crosses.
+    river: terrain===2 ? [
+      {x1:-220,z1:4,x2:-140,z2:0,width:10,width2:12,depth:1.3,depth2:1.5,current:0.35}, {x1:-140,z1:0,x2:-60,z2:3,width:12,width2:11,depth:1.5,depth2:1.4,current:0.35},
+      {x1:-60,z1:3,x2:-34,z2:2,width:11,width2:11,depth:1.4,depth2:1.35,current:0.35}, {x1:-34,z1:2,x2:-24,z2:1,width:11,width2:11,depth:1.35,depth2:0.5,current:0.35},
+      {x1:-24,z1:1,x2:-6,z2:0,width:11,width2:11,depth:0.5,depth2:0.45,ford:true,current:0.35}, {x1:-6,z1:0,x2:4,z2:0,width:11,width2:11,depth:0.45,depth2:1.4,current:0.35},
+      {x1:4,z1:0,x2:60,z2:-4,width:11,width2:12,depth:1.4,depth2:1.55,current:0.35}, {x1:60,z1:-4,x2:140,z2:-2,width:12,width2:11,depth:1.55,depth2:1.45,current:0.35},
+      {x1:140,z1:-2,x2:220,z2:-8,width:11,width2:10,depth:1.45,depth2:1.35,current:0.35},    ] : undefined,
+    road:[{x1:-120,z1:150,x2:90,z2:-150,cls:'road',width:8}],
     units:[...mk('a',p,sizeScale), ...mk('b',e,sizeScale*enemyScale)],
   };
 }

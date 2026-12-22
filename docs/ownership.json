@@ -96,6 +96,7 @@
                 "src/movement.ts",
                 "src/objectives.ts",
                 "src/orders.ts",
+                "src/pathfind.ts",
                 "src/siege.ts",
                 "src/terrain.ts",
                 "src/terrain-field.ts",

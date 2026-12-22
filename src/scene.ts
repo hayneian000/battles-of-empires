@@ -9,7 +9,7 @@ import { drawFlag, flagKeyFor, type FlagKey } from './flags';
 import { updateRotateHint } from './hud';
 import { type Feature, type Side } from './data/types';
 import { WALL_H } from './sim';
-import { distToSegment, groundH, inWoods, zoneAt } from './terrain';
+import { distToSegment, groundH, inWoods, terrainField, zoneAt } from './terrain';
 import * as THREE from 'three';
 
 // ============================================================ three setup
@@ -262,13 +262,20 @@ export function buildTerrain(group: THREE.Group) {
     if (inWoods(x,z)) tmp.lerp(new THREE.Color(0x5d7040), 0.5);
     if (slope > 2.6 || h > 17) tmp.lerp(cRock, clamp((slope-2.2)/4, 0, .9));
     if (winter && h > 1.5) tmp.lerp(cSnow, .45);
+    // Lane D: tint width/strength by road class; ford gravel paler
+    // than the muddy bank band either side of it.
     if (G.scenario.road) for (const r of G.scenario.road) {
+      const halfW = (r.width ?? 8) / 2;
       const d = distToSegment(x,z,r.x1,r.z1,r.x2,r.z2);
-      if (d < 4.4) tmp.lerp(cRoad, clamp(1-d/4.4,0,1)*.9);
+      if (d < halfW + .6) {
+        const strength = r.cls === 'track' ? .55 : r.cls === 'paved' ? 1 : .88;
+        tmp.lerp(r.cls === 'paved' ? cField : cRoad,
+          clamp(1-d/(halfW+.6),0,1)*strength);
+      }
     }
     if (G.scenario.river) for (const r of G.scenario.river) {
       const d = distToSegment(x,z,r.x1,r.z1,r.x2,r.z2);
-      if (d < r.width) tmp.lerp(cMud, clamp(1-d/r.width,0,1)*.8);
+      if (d < r.width) tmp.lerp(r.ford ? cRoad : cMud, clamp(1-d/r.width,0,1)*.8);
     }
     // fade tint to the apron tint over the outer 55m so fields/roads/woods
     // dissolve into the apron grass instead of ending at a hard rectangle.
@@ -287,14 +294,70 @@ export function buildTerrain(group: THREE.Group) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   group.add(mesh);
-  // water strips
-  if (G.scenario.river) for (const r of G.scenario.river) {
-    const len = Math.hypot(r.x2-r.x1, r.z2-r.z1);
-    const w = new THREE.Mesh(new THREE.PlaneGeometry(len, r.width*1.15, 40, 1), MAT.water);
-    w.rotation.x = -Math.PI/2;
-    w.rotation.z = -Math.atan2(r.z2-r.z1, r.x2-r.x1);
-    w.position.set((r.x1+r.x2)/2, -0.55, (r.z1+r.z2)/2);
-    group.add(w);
+  // Lane D water ribbon: one strip per connected reach, stations
+  // every ~8m, width from the per-vertex river width and surface
+  // height from the bake water level (follows the banks along the
+  // reach; the old fixed y=-0.55 plane clipped/floated on slopes).
+  // UV u runs downstream for a future flow texture (Lane B).
+  if (G.scenario.river) {
+    const field = terrainField();
+    const segs = G.scenario.river;
+    const used = new Array(segs.length).fill(false);
+    const nearPt = (ax:number, az:number, bx:number, bz:number) =>
+      Math.hypot(ax-bx, az-bz) < 1.5;
+    for (let start = 0; start < segs.length; start++) {
+      if (used[start]) continue;
+      const chain: { r: typeof segs[number]; flip: boolean }[] =
+        [{ r: segs[start], flip: false }];
+      used[start] = true;
+      for (let grew = true; grew;) {
+        grew = false;
+        const head = chain[0], tail = chain[chain.length-1];
+        const headPt = head.flip ? [head.r.x2, head.r.z2] : [head.r.x1, head.r.z1];
+        const tailPt = tail.flip ? [tail.r.x1, tail.r.z1] : [tail.r.x2, tail.r.z2];
+        segs.forEach((r, ri) => {
+          if (used[ri]) return;
+          if (nearPt(r.x1, r.z1, tailPt[0], tailPt[1])) { chain.push({ r, flip: false }); used[ri] = true; grew = true; }
+          else if (nearPt(r.x2, r.z2, tailPt[0], tailPt[1])) { chain.push({ r, flip: true }); used[ri] = true; grew = true; }
+          else if (nearPt(r.x2, r.z2, headPt[0], headPt[1])) { chain.unshift({ r, flip: false }); used[ri] = true; grew = true; }
+          else if (nearPt(r.x1, r.z1, headPt[0], headPt[1])) { chain.unshift({ r, flip: true }); used[ri] = true; grew = true; }
+        });
+      }
+      const posArr: number[] = [], uvArr: number[] = [], idxArr: number[] = [];
+      let cum = 0, station = 0;
+      for (const { r, flip } of chain) {
+        const ax = flip ? r.x2 : r.x1, az = flip ? r.z2 : r.z1;
+        const bx = flip ? r.x1 : r.x2, bz = flip ? r.z1 : r.z2;
+        const wa = flip ? (r.width2 ?? r.width) : r.width;
+        const wb = flip ? r.width : (r.width2 ?? r.width);
+        const len = Math.hypot(bx-ax, bz-az) || 1;
+        const ux = (bx-ax)/len, uz = (bz-az)/len;
+        const steps = Math.max(1, Math.ceil(len/8));
+        for (let k = station === 0 ? 0 : 1; k <= steps; k++) {
+          const t = k/steps;
+          const cx = ax + (bx-ax)*t, cz = az + (bz-az)*t;
+          const hw = (wa + (wb-wa)*t) * (r.ford ? .52 : .60);
+          const wl = field.waterLevelAt(cx, cz);
+          const y = Number.isNaN(wl) ? groundH(cx, cz) + .3 : wl;
+          posArr.push(cx - uz*hw, y, cz + ux*hw, cx + uz*hw, y, cz - ux*hw);
+          uvArr.push((cum + len*t)/12, 0, (cum + len*t)/12, 1);
+          if (station > 0) {
+            const a = (station-1)*2;
+            idxArr.push(a, a+2, a+1, a+1, a+2, a+3);
+          }
+          station++;
+        }
+        cum += len;
+      }
+      const wgeo = new THREE.BufferGeometry();
+      wgeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      wgeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+      wgeo.setIndex(idxArr);
+      wgeo.computeVertexNormals();
+      const water = new THREE.Mesh(wgeo, MAT.water);
+      water.receiveShadow = true;
+      group.add(water);
+    }
   }
   // Terrain apron to the horizon, built as rectangular rings expanding
   // from the terrain plane's own border (sampled at the border's vertex
@@ -574,10 +637,30 @@ export function buildFeature(f: Feature): FeatureRT {
       break;
     }
     case 'bridge': {
-      const deck = box(f.w, 1.1, f.d, MAT.wood, 0, 1.7, 0); g.add(deck);
+      // Lane D: group origin is the bake deck height at the centre
+      // (groundH), so the deck top sits at local y=0 where feet are;
+      // usable width follows authored capacity, posts reach the water.
+      // A ford feature renders as a low gravel sill, no deck/rails.
+      if (f.ford) {
+        g.add(box(f.w, .35, f.d, MAT.earth, 0, .1, 0));
+        for (const sx of [-1,1]) for (let i = 0; i < 6; i++) {
+          const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(.45+r()*.3, 0), MAT.rock);
+          stone.position.set(sx*(f.w/2-.5), .3, -f.d/2+2.5+i*(f.d-5)/5);
+          stone.rotation.set(r()*3, r()*3, r()*3); stone.castShadow = true; g.add(stone);
+        }
+        break;
+      }
+      const deckH = f.deckH ?? 1.6;
+      const deckW = f.capacity ? Math.min(f.w, f.capacity*1.15+1.2) : f.w;
+      g.add(box(deckW, 1.1, f.d, MAT.wood, 0, -.55, 0));
+      const planks = Math.floor(f.d/2.4);
+      for (let i = 0; i < planks; i++)
+        g.add(box(deckW-.5, .12, 1.7, MAT.woodDark, 0, .06, -f.d/2+1.4+i*(f.d-2.8)/Math.max(1,planks-1)));
       for (const sx of [-1,1]) {
-        g.add(box(.5, 1.2, f.d, MAT.woodDark, sx*(f.w/2-.3), 2.7, 0));
-        for (let i = 0; i < 4; i++) g.add(box(.6, 3.4, .6, MAT.woodDark, sx*(f.w/2-.6), .2, -f.d/2+3+i*(f.d-6)/3));
+        g.add(box(.45, .9, f.d, MAT.woodDark, sx*(deckW/2-.25), .65, 0));
+        for (let i = 0; i < 4; i++)
+          g.add(box(.6, deckH+2.6, .6, MAT.woodDark, sx*(deckW/2-.6),
+            -(deckH+2.6)/2+.3, -f.d/2+3+i*(f.d-6)/3));
       }
       break;
     }
@@ -596,7 +679,7 @@ export function buildFeature(f: Feature): FeatureRT {
     }
     case 'woods': break; // trees instanced separately
   }
-  return { def: f, group: g, hp: f.kind==='gate' ? 520 : f.kind==='wall' ? 900 : f.kind==='building' ? 500 : f.kind==='tent' ? 60 : 140,
+  return { def: f, group: g, hp: f.hp ?? (f.kind==='gate' ? 520 : f.kind==='wall' ? 900 : f.kind==='building' ? 500 : f.kind==='tent' ? 60 : 140),
            destroyed: false, burned: false };
 }
 

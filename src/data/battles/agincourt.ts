@@ -51,12 +51,17 @@ export default defineBattle({
       // Mud corridor centre and French approach (mud, not marsh - baked
       // in from the old core.ts scenario patch); English men-at-arms centre on
       // firmer rising ground south of the mud, archer wings at its edge.
-      { x: 0, z: -2, r: 62, kind: 'mud' }, { x: 0, z: -42, r: 50, kind: 'mud' },
-      { x: -52, z: 28, r: 38, kind: 'mud' }, { x: 52, z: 28, r: 38, kind: 'mud' },
+      { x: 0, z: -2, r: 62, kind: 'mud', points: [[47,17],[20,49],[-15,63],[-40,26],[-47,-21],[-21,-54],[15,-67],[41,-31]], wetness: .8, falloff: 13 },
+      { x: 0, z: -42, r: 50, kind: 'mud', points: [[30,-6],[-1,2],[-32,-5],[-39,-43],[-30,-78],[1,-87],[32,-78],[40,-41]], wetness: .78, falloff: 12 },
+      { x: -52, z: 28, r: 38, kind: 'mud', points: [[-19,46],[-43,60],[-71,63],[-86,38],[-85,10],[-62,-5],[-33,-7],[-18,18]], wetness: .75, falloff: 11 },
+      { x: 52, z: 28, r: 38, kind: 'mud', points: [[69,62],[42,60],[16,46],[19,17],[35,-6],[63,-5],[87,10],[86,39]], wetness: .75, falloff: 11 },
       { x: -140, z: -40, r: 52, kind: 'woods' }, { x: -132, z: 60, r: 48, kind: 'woods' },
       { x: 142, z: -40, r: 50, kind: 'woods' }, { x: 134, z: 60, r: 46, kind: 'woods' },
     ],
-    road: [{ x1: 0, z1: 160, x2: 0, z2: -160 }], // Calais road through the defile
+    // Calais road: causeway through the mud corridor, road either end.
+    road: [{ x1: 0, z1: 160, x2: 0, z2: 70, cls: 'road', width: 8 },
+         { x1: 0, z1: 70, x2: 0, z2: -70, cls: 'causeway', width: 8 },
+         { x1: 0, z1: -70, x2: 0, z2: -160, cls: 'road', width: 8 }],
     // Balance Dec 22: France won the 720s dusk count at 548v852.
     // Moved to Curry's 4:3 shape (614v791): archer-heavy English
     // scaled up, French press trimmed, longbow ammo/melee up.

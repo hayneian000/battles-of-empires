@@ -36,7 +36,10 @@ function flipNS(sc: ScenarioDef): ScenarioDef {
   const out = structuredClone(sc);
   for (const u of out.units) { u.z = -u.z; u.facing = Math.PI - u.facing; }
   for (const f of out.features) f.z = -f.z;
-  for (const z of out.zones) z.z = -z.z;
+  for (const z of out.zones) {
+    z.z = -z.z;
+    if (z.points) for (const p of z.points) p[1] = -p[1];
+  }
   if (out.river) for (const r of out.river) { r.z1 = -r.z1; r.z2 = -r.z2; }
   if (out.road) for (const r of out.road) { r.z1 = -r.z1; r.z2 = -r.z2; }
   if (out.objective.z !== undefined) out.objective.z = -out.objective.z;
