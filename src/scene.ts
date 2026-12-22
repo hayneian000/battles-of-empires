@@ -2,6 +2,11 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { flattenGroup } from './art/art';
 import { buildBallista, buildBanner as artBanner, buildCannon, buildTent } from './art/equipment';
+import {
+  apronFades, clamp01, parcelAt, parcelTint, polygonEdgeDist,
+  roadClassVisual, slopeShade, smoothstep, splatWeights,
+  terrainMeshSegments, PARCEL_D, PARCEL_W,
+} from './art/terrain-surface';
 import { mulberry32 } from './ballistics';
 import { $, G, clamp, type FeatureRT, type Gun, type Unit } from './core';
 import { ARTILLERY } from './data/weapons/index';
@@ -9,7 +14,7 @@ import { drawFlag, flagKeyFor, type FlagKey } from './flags';
 import { updateRotateHint } from './hud';
 import { type Feature, type Side } from './data/types';
 import { WALL_H } from './sim';
-import { distToSegment, groundH, inWoods, terrainField, zoneAt } from './terrain';
+import { groundH, seedFromId, terrainField } from './terrain';
 import { planTrees, type PlannedTree } from './woods';
 import * as THREE from 'three';
 
@@ -110,7 +115,83 @@ export const grassTex = canvasTexture(512, (g, s) => {
   for (let i = 0; i < 260; i++) { g.fillStyle = 'rgba(120,104,64,.35)'; g.beginPath(); g.arc(r()*s, r()*s, 3+r()*14, 0, 7); g.fill(); }
 });
 
-grassTex.repeat.set(52, 40);
+// Splat layers (Lane B): sampled in world space by the terrain
+// material shader (tile sizes in metres there), so terrain + apron
+// share one material and there is no UV seam at the border.
+export const dirtTex = canvasTexture(512, (g, s) => {
+  g.fillStyle = '#7d6440'; g.fillRect(0,0,s,s);
+  const r = mulberry32(101);
+  for (let i = 0; i < 11000; i++) {
+    const shades = ['#6e5736','#8a6f47','#937851','#5f4b2e','#a08358'];
+    g.fillStyle = shades[Math.floor(r()*shades.length)];
+    g.fillRect(r()*s, r()*s, 2+r()*8, 2+r()*5);
+  }
+  for (let i = 0; i < 420; i++) { // stones + clods
+    g.fillStyle = r() < .5 ? 'rgba(150,142,128,.8)' : 'rgba(74,58,36,.8)';
+    g.beginPath(); g.arc(r()*s, r()*s, 1.5+r()*3.5, 0, 7); g.fill();
+  }
+  for (let i = 0; i < 160; i++) { g.fillStyle = 'rgba(104,116,66,.35)';
+    g.beginPath(); g.arc(r()*s, r()*s, 3+r()*10, 0, 7); g.fill(); }
+});
+
+export const screeTex = canvasTexture(512, (g, s) => {
+  g.fillStyle = '#7d7466'; g.fillRect(0,0,s,s);
+  const r = mulberry32(202);
+  for (let i = 0; i < 2600; i++) { // angular shards
+    const v = 96 + Math.floor(r()*74);
+    g.fillStyle = `rgb(${v},${v-8},${v-24})`;
+    const x = r()*s, y = r()*s, a = r()*Math.PI*2, rad = 3+r()*9;
+    g.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const aa = a + k*2.1 + r()*.7;
+      const px = x + Math.cos(aa)*rad, py = y + Math.sin(aa)*rad*.7;
+      if (k === 0) g.moveTo(px, py); else g.lineTo(px, py);
+    }
+    g.closePath(); g.fill();
+  }
+  for (let i = 0; i < 500; i++) { g.fillStyle = 'rgba(92,102,64,.4)';
+    g.beginPath(); g.arc(r()*s, r()*s, 2+r()*7, 0, 7); g.fill(); }
+});
+
+export const ploughTex = canvasTexture(512, (g, s) => {
+  // Furrows: 8 ridges per tile, shaded crest-to-trough, clodded.
+  // Tile is 7.2m in the shader, so one furrow ~= 0.9m.
+  const r = mulberry32(303);
+  for (let x = 0; x < s; x++) {
+    const t = (x / (s/8)) % 1;
+    const shade = 0.72 + 0.5 * Math.sin(t * Math.PI); // trough dark, crest lit
+    g.fillStyle = `rgb(${Math.floor(104*shade)},${Math.floor(80*shade)},${Math.floor(50*shade)})`;
+    g.fillRect(x, 0, 1, s);
+  }
+  for (let i = 0; i < 9000; i++) {
+    const shades = ['#5d4830','#7a5f3c','#8a6c44','#4e3c26'];
+    g.fillStyle = shades[Math.floor(r()*shades.length)];
+    g.fillRect(r()*s, r()*s, 2+r()*6, 2+r()*9); // clods stretched along furrow
+  }
+  for (let i = 0; i < 220; i++) { g.fillStyle = 'rgba(110,124,70,.3)';
+    g.beginPath(); g.arc(r()*s, r()*s, 2+r()*8, 0, 7); g.fill(); }
+});
+
+export const wetTex = canvasTexture(512, (g, s) => {
+  // Marsh / mud: saturated olive-brown, reed flecks, puddle sheen.
+  g.fillStyle = '#56543a'; g.fillRect(0,0,s,s);
+  const r = mulberry32(404);
+  for (let i = 0; i < 8000; i++) {
+    const shades = ['#4c4c34','#62603e','#6b6a44','#44422e','#595636'];
+    g.fillStyle = shades[Math.floor(r()*shades.length)];
+    g.fillRect(r()*s, r()*s, 2+r()*9, 2+r()*5);
+  }
+  for (let i = 0; i < 260; i++) { // standing-water patches
+    g.fillStyle = 'rgba(96,110,104,.55)';
+    g.beginPath(); g.ellipse(r()*s, r()*s, 8+r()*26, 4+r()*10, r()*3, 0, 7); g.fill();
+  }
+  for (let i = 0; i < 2400; i++) { // reed / sedge strokes
+    g.strokeStyle = r() < .5 ? 'rgba(122,128,72,.75)' : 'rgba(88,96,54,.75)';
+    g.lineWidth = 1.4;
+    const x = r()*s, y = r()*s;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + r()*4-2, y - 5 - r()*9); g.stroke();
+  }
+});
 
 export const stoneTex = canvasTexture(256, (g, s) => {
   g.fillStyle = '#8d8578'; g.fillRect(0,0,s,s);
@@ -213,86 +294,281 @@ export function prismRoof(w:number,h:number,d:number,mat:THREE.Material): THREE.
   return m;
 }
 
+// Terrain surface (Lane B, TERRAIN_PARITY_SPEC s2.3/s3.4/s4/s5):
+// one splat material (grass/dirt/scree/plough/wet + road crown/ruts)
+// shared by the battlefield mesh and its horizon apron, sampled in
+// world space from Lane A's bake (terrainField) so what the player
+// sees is the ground the sim charges for. Slope/aspect shading and
+// contour banding apply to every battle, not Hastings only. Mesh
+// density resolves micro-relief: ~2.65m desktop / ~3.5m mobile.
+// Backdrop hills and clouds are merged to one draw call each
+// (was 26 + 64); terrain + apron + hedge scrub = 3 more.
 export function buildTerrain(group: THREE.Group) {
-  const W = 520, D = 400, SX = 150, SZ = 116;
+  const W = 520, D = 400;
+  const { sx: SX, sz: SZ } = terrainMeshSegments(G.quality);
+  const field = terrainField();
+  const seed = seedFromId(G.scenario.id);
+  // Vaslui is the winter battle (snow tint on main) though its
+  // weather string is 'fog'; keep both triggers.
+  const winter = G.scenario.weather === 'winter' || G.scenario.id === 'vaslui';
+  // Field parcels only where the ground is farmed country; a pass,
+  // fortress, marsh or camp gets no invented field system.
+  const parcelsAllowed = G.scenario.terrainKind === 'fields'
+    || G.scenario.terrainKind === 'redoubt';
+
+  // ---- authored-geometry distances the splat blends on ----
+  // Nearest road (Lane D class/width preserved): signed centreline
+  // distance + corridor half-width + class strength/paleness. A
+  // chain-terminal endpoint near a border extrapolates as a ray so
+  // the road runs through the border to the horizon (spec s4)
+  // instead of dying at its authored endpoint (usually z=+-160);
+  // interior terminals (Crecy slope foot, paved sacred way) and
+  // mid-chain segments never extrapolate - no ghost parallel roads
+  // on the apron (Posada proof shot).
+  interface RoadInfo { dist: number; halfW: number; strength: number; pale: boolean }
+  const roadSegs = G.scenario.road ?? [];
+  const extrapolates = (ex: number, ez: number, ox: number, oz: number): boolean => {
+    const shared = roadSegs.some(r =>
+      (Math.hypot(r.x1-ex, r.z1-ez) < 1.5 && (r.x1 !== ex || r.z1 !== ez || r.x2 !== ox || r.z2 !== oz))
+      || (Math.hypot(r.x2-ex, r.z2-ez) < 1.5 && (r.x2 !== ex || r.z2 !== ez || r.x1 !== ox || r.z1 !== oz)));
+    if (shared) return false;
+    const dE = W/2 - Math.abs(ex), dN = D/2 - Math.abs(ez);
+    if (Math.min(dE, dN) > 100) return false;
+    const len = Math.hypot(ex-ox, ez-oz) || 1;
+    const [nx, nz] = dE < dN ? [Math.sign(ex), 0] : [0, Math.sign(ez)];
+    return ((ex-ox)*nx + (ez-oz)*nz) / len > 0.25;
+  };
+  const roadInfo = (x: number, z: number): RoadInfo => {
+    let best: RoadInfo = { dist: Infinity, halfW: 3.5, strength: .94, pale: false };
+    for (const r of roadSegs) {
+      const dx = r.x2-r.x1, dz = r.z2-r.z1, len2 = dx*dx + dz*dz || 1;
+      const t = ((x-r.x1)*dx + (z-r.z1)*dz) / len2;
+      const tc = t > 1 && extrapolates(r.x2, r.z2, r.x1, r.z1) ? t
+        : t < 0 && extrapolates(r.x1, r.z1, r.x2, r.z2) ? t
+        : Math.min(1, Math.max(0, t));
+      const d = Math.hypot(x-(r.x1+dx*tc), z-(r.z1+dz*tc));
+      if (d < Math.abs(best.dist)) {
+        const vis = roadClassVisual(r.cls);
+        best = {
+          dist: d * (Math.sign(dx*(z-r.z1) - dz*(x-r.x1)) || 1),
+          halfW: (r.width ?? vis.defaultWidth) / 2,
+          strength: vis.strength, pale: vis.pale,
+        };
+      }
+    }
+    return best;
+  };
+  const signedRoadDist = (x: number, z: number): number => roadInfo(x, z).dist;
+  const zoneEdge = (kind: string, x: number, z: number): number => {
+    let e = -Infinity;
+    for (const zn of G.scenario.zones) if (zn.kind === kind)
+      // Lane D polygon zones: edge follows the authored polygon.
+      e = Math.max(e, zn.points ? polygonEdgeDist(zn.points, x, z)
+        : zn.r - Math.hypot(x-zn.x, z-zn.z));
+    return e;
+  };
+  // River bank edge with per-vertex width interpolated (Lane D) and
+  // ford flag of the nearest reach (gravel bank, not mud).
+  const riverInfo = (x: number, z: number): { edge: number; ford: boolean } => {
+    let edge = Infinity, ford = false;
+    for (const r of G.scenario.river ?? []) {
+      const dx = r.x2-r.x1, dz = r.z2-r.z1, len2 = dx*dx + dz*dz || 1;
+      const t = Math.min(1, Math.max(0, ((x-r.x1)*dx + (z-r.z1)*dz) / len2));
+      const w = r.width + ((r.width2 ?? r.width) - r.width) * t;
+      const depth = (r.depth ?? 0.8) + ((r.depth2 ?? r.depth ?? 0.8) - (r.depth ?? 0.8)) * t;
+      const e = Math.hypot(x-(r.x1+dx*t), z-(r.z1+dz*t)) - w*0.62;
+      if (e < edge) { edge = e; ford = !!r.ford || depth <= 0.6; }
+    }
+    return { edge, ford };
+  };
+  const riverEdge = (x: number, z: number): number => riverInfo(x, z).edge;
+  // Churned earth aprons around works/camps: dirt where armies dug,
+  // camped and parked guns, feathered past the feature footprint.
+  const CHURN: Record<string, [number, number]> = { // [margin m, strength]
+    redoubt: [11, .85], trench: [5.5, .8], stakes: [3.5, .55],
+    building: [6, .6], tent: [7, .65], supply: [7, .7],
+    campfire: [4, .7], rockpile: [4, .5], bridge: [3, .5],
+  };
+  const churnAt = (x: number, z: number): number => {
+    let c = 0;
+    for (const f of G.scenario.features) {
+      const spec = CHURN[f.kind];
+      if (!spec) continue;
+      let dx = x - f.x, dz = z - f.z;
+      if (Math.abs(dx) > f.w/2 + spec[0] + 6 || Math.abs(dz) > f.d/2 + spec[0] + 6) continue;
+      if (f.rot) {
+        const cos = Math.cos(-f.rot), sin = Math.sin(-f.rot);
+        const lx = dx*cos - dz*sin, lz = dx*sin + dz*cos;
+        dx = lx; dz = lz;
+      }
+      const edge = Math.min(f.w/2 - Math.abs(dx), f.d/2 - Math.abs(dz)) + spec[0];
+      c = Math.max(c, spec[1] * smoothstep(-5, 2, edge));
+    }
+    return c;
+  };
+
+  interface SurfVertex {
+    h: number; color: [number, number, number];
+    splat: [number, number, number, number]; // dirt, scree, plough, wet
+    misc: [number, number, number, number];  // roadW, roadDist, gloss, furrowAngle
+  }
+  const surfVertex = (x: number, z: number, distOut: number): SurfVertex => {
+    const h = groundH(x, z);
+    const slope = field.slopeAt(x, z);
+    // Bake grids clamp outside the rect: apron vertices must not
+    // inherit the border cell's surface/canopy/wetness forever
+    // (a rock/road border cell would paint the whole horizon).
+    const inB = field.inBounds(x, z);
+    const canopy = inB ? field.canopyAt(x, z) : 0;
+    const marshEdge = zoneEdge('marsh', x, z);
+    const mudEdge = zoneEdge('mud', x, z);
+    const roughEdge = zoneEdge('rough', x, z);
+    const { edge: rEdge, ford: fordBank } = riverInfo(x, z);
+    const churn = churnAt(x, z);
+    const { fade, roadFade } = apronFades(distOut);
+    // Parcel eligibility: flat, open, unchurned farmland. Saturated
+    // plough (Agincourt) keeps furrows at reduced strength under mud.
+    const parcel = parcelAt(x, z, seed);
+    let pStrength = 0;
+    if (parcelsAllowed) {
+      pStrength = (1 - smoothstep(.07, .16, slope))
+        * (1 - smoothstep(.15, .45, canopy))
+        * (1 - .45 * smoothstep(-4, 6, Math.max(marshEdge, mudEdge)))
+        * (1 - smoothstep(-4, 4, roughEdge))
+        * smoothstep(2, 9, rEdge)
+        * (1 - smoothstep(.25, .6, churn))
+        * fade;
+    }
+    const road = roadInfo(x, z);
+    const w = splatWeights({
+      surface: inB ? field.surfaceAt(x, z) : 0, slope,
+      roadDist: road.dist, roadHalfWidth: road.halfW,
+      roadStrength: road.strength, fordBank,
+      marshEdge, mudEdge, roughEdge, riverEdge: rEdge, churn,
+      parcelKind: parcel.kind, parcelStrength: pStrength,
+      parcelEdgeDist: parcel.edgeDist, fade, roadFade,
+    });
+    // Hollow wetness: concavity against a 28m cross blur.
+    const blur = (groundH(x+14, z) + groundH(x-14, z)
+      + groundH(x, z+14) + groundH(x, z-14)) / 4;
+    const hollow = clamp01((blur - h) / 1.1) * (1 - smoothstep(.15, .4, slope));
+    const shade = slopeShade({
+      slope, aspect: field.aspectAt(x, z), height: h,
+      sunAngle: G.scenario.sunAngle, wetness: inB ? field.wetnessAt(x, z) : 0.12,
+      canopy, hollow, winter,
+    });
+    const pt = parcelTint(parcel, pStrength);
+    // Large-scale mottling breaks texture tiling on every layer.
+    const patch = Math.sin(x*0.045 + Math.sin(z*0.03)*2) * Math.sin(z*0.05 + 1);
+    const mottle = 1 + patch * 0.055;
+    return {
+      h,
+      color: [shade[0]*pt[0]*mottle, shade[1]*pt[1]*mottle, shade[2]*pt[2]*mottle],
+      splat: [w.dirt, w.scree, w.plough, w.wet],
+      // Paved roads encode +32 on the signed distance; shader decodes.
+      misc: [w.road, Math.max(-8, Math.min(8, road.dist)) + (road.pale ? 32 : 0),
+        clamp01(w.gloss + hollow * .3), parcel.angle],
+    };
+  };
+
+  // ---- one splat material for terrain + apron (no seam by construction) ----
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  for (const t of [grassTex, dirtTex, screeTex, ploughTex, wetTex])
+    t.anisotropy = maxAniso;
+  const mat = new THREE.MeshStandardMaterial({
+    map: grassTex, vertexColors: true, roughness: 1,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDirt = { value: dirtTex };
+    shader.uniforms.uScree = { value: screeTex };
+    shader.uniforms.uPlough = { value: ploughTex };
+    shader.uniforms.uWet = { value: wetTex };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec4 aSplat; attribute vec4 aMisc;
+        varying vec4 vSplat; varying vec4 vMisc; varying vec2 vWorldXZ;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vSplat = aSplat; vMisc = aMisc;
+        vWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uDirt; uniform sampler2D uScree;
+        uniform sampler2D uPlough; uniform sampler2D uWet;
+        varying vec4 vSplat; varying vec4 vMisc; varying vec2 vWorldXZ;`)
+      .replace('#include <map_fragment>', `
+        vec2 wxz = vWorldXZ;
+        vec3 grassC = texture2D(map, wxz / 10.0).rgb;
+        grassC = mix(grassC,
+          texture2D(map, vec2(wxz.y, -wxz.x) / 23.0).rgb, 0.35);
+        vec3 dirtC = texture2D(uDirt, wxz / 8.0).rgb;
+        vec3 screeC = texture2D(uScree, wxz / 9.0).rgb;
+        float fca = cos(vMisc.w), fsa = sin(vMisc.w);
+        vec3 ploughC = texture2D(uPlough,
+          mat2(fca, -fsa, fsa, fca) * wxz / 7.2).rgb;
+        vec3 wetC = texture2D(uWet, wxz / 11.0).rgb;
+        float pale = step(16.0, vMisc.y);
+        float rd = abs(vMisc.y - pale * 32.0);
+        float rut = exp(-pow((rd - 0.95) / 0.30, 2.0)) * (1.0 - pale);
+        float crown = exp(-pow(rd / 0.55, 2.0));
+        vec3 roadC = mix(dirtC * vec3(1.30, 1.15, 0.90),
+            screeC * vec3(1.22, 1.16, 1.02), pale)
+          * (1.0 - 0.36 * rut + 0.10 * crown);
+        float grassW = max(0.0, 1.0 - vSplat.x - vSplat.y
+          - vSplat.z - vSplat.w - vMisc.x);
+        diffuseColor.rgb *= grassC * grassW + dirtC * vSplat.x
+          + screeC * vSplat.y + ploughC * vSplat.z
+          + wetC * vSplat.w + roadC * vMisc.x;`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.32, vMisc.z);`);
+  };
+  mat.customProgramCacheKey = () => 'terrain-splat';
+
+  const fillAttrs = (count: number) => ({
+    color: new Float32Array(count * 3),
+    splat: new Float32Array(count * 4),
+    misc: new Float32Array(count * 4),
+  });
+  const putVertex = (a: ReturnType<typeof fillAttrs>, i: number, v: SurfVertex) => {
+    a.color.set(v.color, i * 3);
+    a.splat.set(v.splat, i * 4);
+    a.misc.set(v.misc, i * 4);
+  };
+  const attachAttrs = (geo: THREE.BufferGeometry, a: ReturnType<typeof fillAttrs>) => {
+    geo.setAttribute('color', new THREE.BufferAttribute(a.color, 3));
+    geo.setAttribute('aSplat', new THREE.BufferAttribute(a.splat, 4));
+    geo.setAttribute('aMisc', new THREE.BufferAttribute(a.misc, 4));
+  };
+  // Analytic gradient normal, shared by terrain border + apron ring 0
+  // so the seam has neither a height step nor a shading step.
+  const borderNormal = (x: number, z: number): [number, number, number] => {
+    const g = field.gradientAt(x, z);
+    const inv = 1 / Math.hypot(g.gx, 1, g.gz);
+    return [-g.gx * inv, inv, -g.gz * inv];
+  };
+
+  // ---- battlefield mesh ----
   const geo = new THREE.PlaneGeometry(W, D, SX, SZ);
   geo.rotateX(-Math.PI/2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-  const cGrass = new THREE.Color(0xffffff), cMarsh = new THREE.Color(1.05,0.92,0.58),
-        cRock = new THREE.Color(0x9a968e), cSnow = new THREE.Color(0xe8ecec),
-        cRoad = new THREE.Color(1.75,1.45,0.95), cField = new THREE.Color(1.45,1.3,0.8),
-        cMud = new THREE.Color(0.95,0.78,0.52), tmp = new THREE.Color();
-  const winter = G.scenario.id === 'vaslui';
-  // tint the apron carries; terrain vertex colors fade to it at the border
-  // (winter snow included; night/fog dim both meshes through the same
-  // lighting + fog, so no per-weather apron color is needed any more)
-  const apronTint = new THREE.Color(0xffffff);
-  if (winter) apronTint.lerp(cSnow, .45);
-  // Hastings relief tint: the Senlac slope must read as a hill even at the
-  // fixed battle-camera pitch, so height/slope drive the grass color -
-  // pale dry crest, darker green front slope, wet olive foot/valley,
-  // subtle 2m contour banding on the slope face only.
-  const hastings = G.scenario.id === 'hastings';
-  const cCrestDry = new THREE.Color(1.34,1.25,0.86),
-        cSlopeDark = new THREE.Color(0.60,0.78,0.50),
-        cFootWet = new THREE.Color(0.64,0.72,0.46);
+  const attrs = fillAttrs(pos.count);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
-    const h = groundH(x, z);
-    pos.setY(i, h);
-    const slope = Math.abs(groundH(x+3,z)-h) + Math.abs(groundH(x,z+3)-h);
-    tmp.copy(cGrass);
-    // plowed field patches (never across the Senlac slope face)
-    const field = Math.sin(x*0.011+2) * Math.sin(z*0.013-1);
-    if (field > 0.62 && slope < (hastings ? 0.3 : 1.2)) tmp.lerp(cField, 0.55);
-    const patch = Math.sin(x*0.045+Math.sin(z*0.03)*2) * Math.sin(z*0.05+1);
-    if (patch > .55) tmp.lerp(new THREE.Color(1.18,1.12,.82), .35);
-    else if (patch < -.6) tmp.lerp(new THREE.Color(.82,.95,.78), .3);
-    if (hastings) {
-      tmp.lerp(cCrestDry, clamp((h - 6) / 5, 0, 1) * 0.68);
-      tmp.lerp(cSlopeDark, clamp((slope - 0.16) / 0.42, 0, 1) * 0.58);
-      if (z > -25) tmp.lerp(cFootWet, clamp((1.7 - h) / 1.9, 0, 1) * 0.62);
-      if (slope > 0.14) {
-        const band = Math.abs((((h / 2) % 1) + 1) % 1 - 0.5);
-        if (band > 0.38) tmp.multiplyScalar(0.92);
-      }
-    }
-    if (zoneAt(x,z,'mud')) tmp.lerp(cMud, .82);
-    if (zoneAt(x,z,'marsh')) tmp.lerp(cMarsh, 0.78);
-    if (inWoods(x,z)) tmp.lerp(new THREE.Color(0x5d7040), 0.5);
-    if (slope > 2.6 || h > 17) tmp.lerp(cRock, clamp((slope-2.2)/4, 0, .9));
-    if (winter && h > 1.5) tmp.lerp(cSnow, .45);
-    // Lane D: tint width/strength by road class; ford gravel paler
-    // than the muddy bank band either side of it.
-    if (G.scenario.road) for (const r of G.scenario.road) {
-      const halfW = (r.width ?? 8) / 2;
-      const d = distToSegment(x,z,r.x1,r.z1,r.x2,r.z2);
-      if (d < halfW + .6) {
-        const strength = r.cls === 'track' ? .55 : r.cls === 'paved' ? 1 : .88;
-        tmp.lerp(r.cls === 'paved' ? cField : cRoad,
-          clamp(1-d/(halfW+.6),0,1)*strength);
-      }
-    }
-    if (G.scenario.river) for (const r of G.scenario.river) {
-      const d = distToSegment(x,z,r.x1,r.z1,r.x2,r.z2);
-      if (d < r.width) tmp.lerp(r.ford ? cRoad : cMud, clamp(1-d/r.width,0,1)*.8);
-    }
-    // fade tint to the apron tint over the outer 55m so fields/roads/woods
-    // dissolve into the apron grass instead of ending at a hard rectangle.
-    // Steep ground (pass walls) keeps its rock tint: there the border is a
-    // cliff the apron sits behind, not a flat seam.
-    const dEdge = Math.min(W/2 - Math.abs(x), D/2 - Math.abs(z));
-    if (dEdge < 55) {
-      const t = clamp(dEdge/55, 0, 1);
-      tmp.lerp(apronTint, (1 - t*t*(3-2*t)) * clamp(1.6 - slope, 0, 1));
-    }
-    colors[i*3] = tmp.r; colors[i*3+1] = tmp.g; colors[i*3+2] = tmp.b;
+    const v = surfVertex(x, z, 0);
+    pos.setY(i, v.h);
+    putVertex(attrs, i, v);
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  attachAttrs(geo, attrs);
   geo.computeVertexNormals();
-  const mat = new THREE.MeshStandardMaterial({ map: grassTex, vertexColors: true, roughness: 1 });
+  const nrm = geo.attributes.normal as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    if (Math.abs(Math.abs(x) - W/2) < .01 || Math.abs(Math.abs(z) - D/2) < .01) {
+      const n = borderNormal(x, z);
+      nrm.setXYZ(i, n[0], n[1], n[2]);
+    }
+  }
   const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'terrainMesh';
   mesh.receiveShadow = true;
   group.add(mesh);
   // Lane D water ribbon: one strip per connected reach, stations
@@ -301,7 +577,6 @@ export function buildTerrain(group: THREE.Group) {
   // reach; the old fixed y=-0.55 plane clipped/floated on slopes).
   // UV u runs downstream for a future flow texture (Lane B).
   if (G.scenario.river) {
-    const field = terrainField();
     const segs = G.scenario.river;
     const used = new Array(segs.length).fill(false);
     const nearPt = (ax:number, az:number, bx:number, bz:number) =>
@@ -360,18 +635,13 @@ export function buildTerrain(group: THREE.Group) {
       group.add(water);
     }
   }
-  // Terrain apron to the horizon, built as rectangular rings expanding
-  // from the terrain plane's own border (sampled at the border's vertex
-  // spacing, starting at the exact border heights) so there is no step,
-  // shadow line, or color rectangle at the seam. Same grass texture at
-  // the same 10m world tile (repeat 52x40 over 520x400) with world-aligned
-  // UVs, same vertex tint the terrain fades to, height continuing groundH
-  // past the edge before easing to the horizon level; scene fog (set per
-  // weather in applyWeather) blends the distance for both meshes alike.
-  grassTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const apronTex = grassTex.clone();
-  apronTex.repeat.set(1, 1); apronTex.offset.set(0, 0);
-  apronTex.anisotropy = grassTex.anisotropy; apronTex.needsUpdate = true;
+
+  // ---- apron to the horizon: rectangular rings from the terrain
+  // border's own vertices/heights, same material + world sampling,
+  // surface detail fading to horizon grass while roads run on and
+  // steep scree faces continue (apronFades). Height continues the
+  // bake past the edge before easing to the horizon level; fog
+  // blends the distance for both meshes alike. ----
   const perim: { x: number; z: number }[] = [];
   for (let i = 0; i < SX; i++) perim.push({ x: -W/2 + W*i/SX, z: -D/2 });
   for (let i = 0; i < SZ; i++) perim.push({ x: W/2, z: -D/2 + D*i/SZ });
@@ -379,19 +649,20 @@ export function buildTerrain(group: THREE.Group) {
   for (let i = 0; i < SZ; i++) perim.push({ x: -W/2, z: D/2 - D*i/SZ });
   const ringD = [0, 8, 20, 45, 90, 160, 260, 420, 700, 1200];
   const NP = perim.length, NR = ringD.length;
-  const aPos = new Float32Array(NP*NR*3), aUv = new Float32Array(NP*NR*2), aCol = new Float32Array(NP*NR*3);
+  const aPos = new Float32Array(NP*NR*3), aUv = new Float32Array(NP*NR*2);
+  const aAttrs = fillAttrs(NP * NR);
   ringD.forEach((d, ri) => {
     const t0 = clamp((d - 140) / 610, 0, 1), ease = t0*t0*(3-2*t0);
-    const shade = 1 - .1 * clamp((d - 120) / 780, 0, 1); // slight distance falloff past the seam
     perim.forEach((p, pi) => {
       const x = Math.abs(p.x) > W/2 - .01 ? p.x + Math.sign(p.x)*d : p.x;
       const z = Math.abs(p.z) > D/2 - .01 ? p.z + Math.sign(p.z)*d : p.z;
-      const y = d === 0 ? groundH(x, z)
-        : clamp(groundH(x, z), -14, 70) * (1 - ease) + (-0.55) * ease;
+      const v = surfVertex(x, z, d);
+      const y = d === 0 ? v.h
+        : clamp(v.h, -14, 70) * (1 - ease) + (-0.55) * ease;
       const vi = ri*NP + pi;
       aPos.set([x, y, z], vi*3);
-      aUv.set([(x + W/2) / 10, (D/2 - z) / 10], vi*2); // matches terrain plane UVs (v flipped by rotateX)
-      aCol.set([apronTint.r*shade, apronTint.g*shade, apronTint.b*shade], vi*3);
+      aUv.set([x / 10, -z / 10], vi*2);
+      putVertex(aAttrs, vi, v);
     });
   });
   const aIdx: number[] = [];
@@ -402,37 +673,186 @@ export function buildTerrain(group: THREE.Group) {
   const apronGeo = new THREE.BufferGeometry();
   apronGeo.setAttribute('position', new THREE.BufferAttribute(aPos, 3));
   apronGeo.setAttribute('uv', new THREE.BufferAttribute(aUv, 2));
-  apronGeo.setAttribute('color', new THREE.BufferAttribute(aCol, 3));
+  attachAttrs(apronGeo, aAttrs);
   apronGeo.setIndex(aIdx);
   apronGeo.computeVertexNormals();
-  const apron = new THREE.Mesh(apronGeo,
-    new THREE.MeshStandardMaterial({ map: apronTex, vertexColors: true, roughness: 1 }));
+  const aNrm = apronGeo.attributes.normal as THREE.BufferAttribute;
+  perim.forEach((p, pi) => {
+    const n = borderNormal(p.x, p.z);
+    aNrm.setXYZ(pi, n[0], n[1], n[2]);
+  });
+  const apron = new THREE.Mesh(apronGeo, mat);
+  apron.name = 'terrainApron';
   apron.receiveShadow = true;
   group.add(apron);
-  // backdrop per battle: mountains only where they belong
+
+  // ---- hedge scrub on parcel boundaries (visual field edges;
+  // kept low - no cover claim the sim does not charge for).
+  // One InstancedMesh; gaps at roads, water, woods, works and
+  // every deployment so it never sits under a formed unit. ----
+  if (parcelsAllowed) {
+    const hr2 = mulberry32(seed ^ 0x9ed6e);
+    const spots: { x: number; z: number; horiz: boolean }[] = [];
+    const eligible = (x: number, z: number): boolean => {
+      if (Math.abs(x) > W/2 - 14 || Math.abs(z) > D/2 - 14) return false;
+      if (field.slopeAt(x, z) > .09 || field.canopyAt(x, z) > .12) return false;
+      if (Math.max(zoneEdge('marsh', x, z), zoneEdge('mud', x, z)) > -7) return false;
+      if (zoneEdge('rough', x, z) > -4 || riverEdge(x, z) < 10) return false;
+      if (Math.abs(signedRoadDist(x, z)) < 8 || churnAt(x, z) > .22) return false;
+      for (const u of G.scenario.units)
+        if ((u.x-x)**2 + (u.z-z)**2 < 17*17) return false;
+      const o = G.scenario.objective;
+      if (o.x !== undefined && o.z !== undefined
+        && (o.x-x)**2 + (o.z-z)**2 < ((o.r ?? 24) + 12) ** 2) return false;
+      return true;
+    };
+    // Horizontal boundaries (row lines), then vertical (offset per row).
+    for (let row = Math.ceil(-D/2 / PARCEL_D); row <= D/2 / PARCEL_D; row++)
+      for (let x = -W/2 + 8; x < W/2 - 8; x += 3.4)
+        if (hr2() < .74 && eligible(x, row * PARCEL_D))
+          spots.push({ x, z: row * PARCEL_D, horiz: true });
+    for (let row = Math.floor(-D/2 / PARCEL_D); row < D/2 / PARCEL_D; row++) {
+      // Same row offset parcelAt uses (hash replicated via parcelAt
+      // on the row centre: its x0 is a boundary, then step by width).
+      const zc = row * PARCEL_D + PARCEL_D / 2;
+      let bx = parcelAt(0, zc, seed).x0;
+      while (bx > -W/2) bx -= PARCEL_W;
+      for (; bx < W/2; bx += PARCEL_W)
+        for (let z = row * PARCEL_D + 4; z < (row + 1) * PARCEL_D - 3; z += 3.4)
+          if (hr2() < .74 && eligible(bx, z))
+            spots.push({ x: bx, z, horiz: false });
+    }
+    if (spots.length) {
+      const capped = spots.slice(0, 1000);
+      const scrubGeo = new THREE.IcosahedronGeometry(1, 1);
+      const scrubMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff, roughness: 1, flatShading: true,
+      });
+      const scrub = new THREE.InstancedMesh(scrubGeo, scrubMat, capped.length);
+      scrub.name = 'hedgeScrub';
+      scrub.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      const col = new THREE.Color();
+      capped.forEach((s, i) => {
+        const long = 1.6 + hr2() * 1.0, high = .36 + hr2() * .24;
+        dummy.position.set(s.x + (hr2()-.5)*.8, groundH(s.x, s.z) + high*.55,
+          s.z + (hr2()-.5)*.8);
+        dummy.rotation.set(0, (s.horiz ? 0 : Math.PI/2) + (hr2()-.5)*.35, 0);
+        dummy.scale.set(long, high, .85 + hr2() * .5);
+        dummy.updateMatrix();
+        scrub.setMatrixAt(i, dummy.matrix);
+        col.setHSL(.27 + hr2()*.05, .40, .16 + hr2()*.08, THREE.SRGBColorSpace);
+        scrub.setColorAt(i, col);
+      });
+      group.add(scrub);
+    }
+  }
+
+  // ---- backdrop: merged treeline hills + merged clouds.
+  // Mountains only where they belong; low treeline hills elsewhere.
+  // Vertex colours grade dark wooded base -> pale top (snow caps on
+  // the mountainous battles), treeline speckle texture on top. ----
   const mountainous = ['posada','sarmizegetusa','vaslui'].includes(G.scenario.id);
-  const hillMat = new THREE.MeshStandardMaterial({ color: G.scenario.weather==='night' ? 0x1c2632 : 0x6b7f5e, roughness: 1, flatShading: true });
+  const night = G.scenario.weather === 'night';
   const hr = mulberry32(4242);
+  const mergeParts = (parts: {
+    geo: THREE.BufferGeometry; matrix: THREE.Matrix4;
+    colorAt?: (y: number) => [number, number, number]; uvScale?: [number, number];
+  }[]): THREE.BufferGeometry => {
+    let total = 0;
+    const prepared = parts.map(p => {
+      const g = p.geo.index ? p.geo.toNonIndexed() : p.geo;
+      const colors = new Float32Array(g.attributes.position.count * 3);
+      if (p.colorAt) {
+        const pa = g.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < pa.count; i++)
+          colors.set(p.colorAt(pa.getY(i)), i * 3);
+      } else colors.fill(1);
+      if (p.uvScale && g.attributes.uv) {
+        const uv = g.attributes.uv as THREE.BufferAttribute;
+        for (let i = 0; i < uv.count; i++)
+          uv.setXY(i, uv.getX(i) * p.uvScale[0], uv.getY(i) * p.uvScale[1]);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      g.applyMatrix4(p.matrix);
+      total += g.attributes.position.count;
+      return g;
+    });
+    const out = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'uv', 'color'] as const) {
+      const itemSize = name === 'uv' ? 2 : 3;
+      const arr = new Float32Array(total * itemSize);
+      let off = 0;
+      for (const g of prepared) {
+        const src = (g.attributes[name] as THREE.BufferAttribute).array as Float32Array;
+        arr.set(src, off);
+        off += src.length;
+      }
+      out.setAttribute(name, new THREE.BufferAttribute(arr, itemSize));
+    }
+    return out;
+  };
+  const hillParts: Parameters<typeof mergeParts>[0] = [];
   for (let i = 0; i < 26; i++) {
     const a = (i/26) * Math.PI*2 + hr()*0.2;
     const d = 520 + hr()*220;
-    const hgt = mountainous ? 60 + hr()*110 : 14 + hr()*22; // low treeline hills elsewhere
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(150+hr()*160, hgt, 7), hillMat);
-    hill.position.set(Math.cos(a)*d, hgt/2 - 6, Math.sin(a)*d);
-    group.add(hill);
+    const hgt = mountainous ? 60 + hr()*110 : 14 + hr()*22;
+    const rad = 150 + hr()*160;
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(Math.cos(a)*d, hgt/2 - 6, Math.sin(a)*d),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, hr()*Math.PI, 0)),
+      new THREE.Vector3(1, 1, .72 + hr()*.3));
+    const base: [number, number, number] = night ? [.10, .13, .16] : [.30, .38, .26];
+    const mid: [number, number, number] = night ? [.13, .17, .21] : [.44, .52, .38];
+    const top: [number, number, number] = mountainous
+      ? (night ? [.35, .40, .46] : [.70, .74, .75])
+      : (night ? [.16, .20, .24] : [.52, .60, .44]);
+    hillParts.push({
+      geo: new THREE.ConeGeometry(rad, hgt, 9), matrix: m,
+      uvScale: [26, 3],
+      colorAt: (y) => {
+        const t = clamp01(y / hgt + .5);
+        const [lo, hi, k] = t < .55 ? [base, mid, t / .55] : [mid, top, (t - .55) / .45];
+        return [lo[0]+(hi[0]-lo[0])*k, lo[1]+(hi[1]-lo[1])*k, lo[2]+(hi[2]-lo[2])*k];
+      },
+    });
   }
-  if (G.scenario.weather !== 'night') {
-    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: .82, flatShading: true });
-    for (let i = 0; i < 16; i++) {
-      const cl = new THREE.Group();
-      for (let j = 0; j < 4; j++) {
-        const s = new THREE.Mesh(new THREE.SphereGeometry(16+hr()*22, 7, 6), cloudMat);
-        s.scale.y = 0.38; s.position.set(j*24-36+hr()*10, hr()*6, hr()*16-8);
-        cl.add(s);
-      }
-      cl.position.set((hr()-.5)*900, 150+hr()*70, (hr()-.5)*800);
-      group.add(cl);
+  const treelineTex = canvasTexture(256, (g, s) => {
+    g.fillStyle = '#c9cec0'; g.fillRect(0,0,s,s);
+    const r = mulberry32(505);
+    for (let i = 0; i < 5200; i++) {
+      g.fillStyle = r() < .7 ? 'rgba(58,74,48,.55)' : 'rgba(96,92,70,.5)';
+      g.beginPath(); g.arc(r()*s, r()*s, 1+r()*3.2, 0, 7); g.fill();
     }
+  });
+  const hills = new THREE.Mesh(mergeParts(hillParts),
+    new THREE.MeshStandardMaterial({
+      map: treelineTex, vertexColors: true, roughness: 1, flatShading: true,
+    }));
+  hills.name = 'backdropHills';
+  group.add(hills);
+  if (!night) {
+    const cloudParts: Parameters<typeof mergeParts>[0] = [];
+    for (let i = 0; i < 16; i++) {
+      const cx = (hr()-.5)*1100, cy = 285+hr()*70, cz = (hr()-.5)*950; // above max camera height: never occludes ground
+      for (let j = 0; j < 4; j++) {
+        const rad = 16+hr()*22;
+        cloudParts.push({
+          geo: new THREE.SphereGeometry(rad, 7, 6),
+          matrix: new THREE.Matrix4().compose(
+            new THREE.Vector3(cx + j*24-36+hr()*10, cy + hr()*6, cz + hr()*16-8),
+            new THREE.Quaternion(),
+            new THREE.Vector3(1, .38, 1)),
+        });
+      }
+    }
+    const clouds = new THREE.Mesh(mergeParts(cloudParts),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff, roughness: 1, transparent: true, opacity: .82,
+        flatShading: true,
+      }));
+    clouds.name = 'clouds';
+    group.add(clouds);
   }
 }
 

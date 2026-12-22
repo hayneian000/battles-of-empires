@@ -40,8 +40,12 @@ export function getState() {
     fps: G.fps, nan, alarm: Math.round(G.alarm),
     casualties: (G.initialMen.a-sideStrength('a').total) + (G.initialMen.b-sideStrength('b').total),
     focus: focusUnit ? { x: focusUnit.x, z: focusUnit.z } : { x: 0, z: 0 },
-    units: G.units.map(u => ({ name:u.name, side:u.side, men:aliveMen(u), morale:Math.round(u.morale),
-      state:u.state, x:Math.round(u.x), z:Math.round(u.z), hidden:u.hidden&&!u.revealed, onWall:u.onWall, climbed:u.climbed })),
+    units: G.units.map(u => ({ id:u.id, name:u.name, side:u.side, men:aliveMen(u), morale:Math.round(u.morale),
+      state:u.state, x:Math.round(u.x), z:Math.round(u.z), hidden:u.hidden&&!u.revealed, onWall:u.onWall, climbed:u.climbed,
+      // additive for observer QA (scripts/qa-observer-games.mjs): stuck/circling
+      // detection needs engagement + current order/destination per unit.
+      engaged:u.engaged, order:u.order, hasDest:u.hasDest,
+      destX:Math.round(u.destX), destZ:Math.round(u.destZ), shattered:u.shattered })),
   };
 }
 
@@ -49,11 +53,13 @@ export function getState() {
   version: '1.0.0',
   listScenarios: () => [...ALL_SCENARIOS.map(s => s.id), 'siege', 'custom'],
   openBriefing: (id: string) => openBriefing(id),
-  startScenario: async (id: string, side: string) => {
+  // Optional seed (observer/balance QA): forwarded to startBattle's
+  // explicit-seed parameter; omitted = stable scenario+side hash as before.
+  startScenario: async (id: string, side: string, seed?: number) => {
     await ensureRapier();
     const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1) : ALL_SCENARIOS.find(s => s.id===id) || ALL_SCENARIOS[0];
-    if (side === 'ai') startBattle(sc, 'a', true);
-    else startBattle(sc, side === 'b' ? 'b' : 'a', false);
+    if (side === 'ai') startBattle(sc, 'a', true, seed);
+    else startBattle(sc, side === 'b' ? 'b' : 'a', false, seed);
     return getState();
   },
   startBattle: async (opts: any = {}) => {
@@ -61,7 +67,7 @@ export function getState() {
     G.difficulty = opts.difficulty || 'normal';
     const scale = opts.size==='small' ? .68 : opts.size==='large' ? 1.5 : 1;
     const enemyScale = G.difficulty==='easy' ? .85 : G.difficulty==='hard' ? 1.15 : 1;
-    startBattle(customBattleScenario(scale, opts.terrain||0, false, enemyScale), 'a', !!opts.aiVsAi);
+    startBattle(customBattleScenario(scale, opts.terrain||0, false, enemyScale), 'a', !!opts.aiVsAi, opts.seed);
     return getState();
   },
   getState,
@@ -75,6 +81,37 @@ export function getState() {
     renderMen(); updateHUD(true);
     return getState();
   },
+  // Observer QA (scripts/qa-observer-games.mjs): same fixed-step sim as
+  // simulate(), but returns a getState() sample every `every` sim-seconds
+  // and renders/HUD-updates only once at the end - per-chunk rendering is
+  // the wall-clock bottleneck under VM contention. Optional early stop at
+  // the first sample with an engaged / routing unit so QA can screenshot
+  // first contact / first rout at the sample they happen. Additive only.
+  simulateSampled: (seconds: number, every = 10, opts: any = {}) => {
+    G.simming = true;
+    const samples: ReturnType<typeof getState>[] = [];
+    const steps = Math.floor(seconds / (1/20));
+    const sampleEvery = Math.max(1, Math.round(every / (1/20)));
+    for (let i = 1; i <= steps && !G.winner; i++) {
+      stepSim(1/20); sampleObserver(); // match simulate(): observer graphs/journal
+      if (i % sampleEvery === 0 || G.winner) {
+        const s = getState();
+        samples.push(s);
+        if (opts.stopOnEngaged && s.units.some(u => u.engaged)) break;
+        if (opts.stopOnRout && s.units.some(u => u.state === 'routing')) break;
+      }
+    }
+    if (!samples.length) samples.push(getState());
+    // opts.quiet: skip the end-of-block render/HUD and leave G.simming
+    // set, so the rAF loop stays suspended between QA blocks (SwiftShader
+    // frame rendering otherwise competes with the sim for CPU).
+    // snapshotPng() renders manually, so screenshots still work quiet.
+    if (!opts.quiet) { G.simming = false; renderMen(); updateHUD(true); }
+    return samples;
+  },
+  // Observer QA: suspend/resume the rAF render loop (main loop returns
+  // early while G.simming). Additive only.
+  setSimming: (on: boolean) => { G.simming = on; return G.simming; },
   setPaused: (p: boolean) => { G.paused = p; return G.paused; },
   selectUnit: (i: number) => {
     const mine = G.units.filter(u => u.side===G.playerSide && u.state!=='destroyed');
