@@ -8,6 +8,26 @@ import { type Side } from './data/types';
 import { groundH } from './terrain';
 import { aliveMen } from './units';
 
+// === PURE EXIT CORE BEGIN ===
+// Exit-zone semantics (balance2 Posada bug): an exit is a corridor of
+// half-width r around x, crossed at line z in direction dirZ. Reaching
+// the line counts with a stop-margin: movement arrival tolerance halts
+// a unit ~2m short of its ordered point, so a strict z < line check
+// left the king intact at -148 against a -150 line and army-rout
+// adjudication stole the escape. Radius-from-centre alone is NOT the
+// trigger: the Posada exit block stands inside the r=26 zone edge, and
+// entering the zone is not escaping the pass. Pure so
+// tests/ai-objective.test.mjs can exercise it exactly as run.
+export const EXIT_STOP_MARGIN_M = 2;
+export function exitReached(x: number, z: number,
+                            exit: { x?: number; z?: number; r?: number },
+                            dirZ: number): boolean {
+  if (exit.x === undefined || exit.z === undefined) return false;
+  if (Math.abs(x - exit.x) > (exit.r ?? 30)) return false;
+  return (z - exit.z) * dirZ >= -EXIT_STOP_MARGIN_M;
+}
+// === PURE EXIT CORE END ===
+
 export function objectiveText(): string {
   const gate = G.features.find(f => f.def.kind==='gate');
   const walls = G.features.filter(f => f.def.kind==='wall' && !(f.def.label||'').includes('Stone wall'));
@@ -65,11 +85,10 @@ export function checkObjectives(dt: number) {
   const o = G.scenario.objective;
   const A = sideStrength('a'), B = sideStrength('b');
   const genA = generalOf('a'), genB = generalOf('b');
-  // generic collapse
-  if (G.battleTime > 20) {
-    if (A.fighting < G.initialMen.a * .1 && B.fighting > G.initialMen.b * .18) return endBattle('b', `${G.scenario.factionA} has broken and quit the field.`);
-    if (B.fighting < G.initialMen.b * .1 && A.fighting > G.initialMen.a * .18) return endBattle('a', `${G.scenario.factionB} has broken and quit the field.`);
-  }
+  // Objective first, generic collapse after: an escape/raid/withdraw
+  // reached this tick is the win, and army-rout adjudication must not
+  // pre-empt a king at the exit (balance2 Posada: column wrecked and
+  // king out is the historical result, not a Wallachian rout win).
   switch (o.type) {
     case 'rout': {
       if (G.battleTime > 30 && A.fighting < G.initialMen.a*.28) return endBattle('b', 'Your army is routed.');
@@ -104,8 +123,9 @@ export function checkObjectives(dt: number) {
         return endBattle(G.objectivePhase===1 ? 'a' : 'b', 'Darkness ends the assault.');
       break;
     }
-    case 'escape': { // Posada: b king escapes south
-      if (genB && (genB.state==='escaped' || genB.z < -150))
+    case 'escape': { // Posada: b king escapes north through the exit zone
+      const dirZ = Math.sign(o.z ?? -150) || -1;
+      if (genB && (genB.state==='escaped' || exitReached(genB.x, genB.z, o, dirZ)))
         return endBattle('b', 'King Charles escapes the pass, as he did in 1330. The column paid for it.');
       if (genB && (genB.state==='destroyed' || genB.generalDead))
         return endBattle('a', 'The king is dead in the pass. Beyond history: Charles escaped in 1330.');
@@ -138,7 +158,9 @@ export function checkObjectives(dt: number) {
       }
       G.alarm = clamp(G.alarm + dt * (G.units.some(u => u.side==='a' && u.engaged) ? 1.25 : .07), 0, 100);
       const vlad = genA;
-      const vladOut = vlad && (vlad.state==='escaped' || vlad.z < -152);
+      const raidExit = { x: o.exitX ?? 0, z: o.exitZ ?? -152, r: o.exitR ?? 120 };
+      const vladOut = vlad && (vlad.state==='escaped' ||
+        exitReached(vlad.x, vlad.z, raidExit, Math.sign(raidExit.z) || -1));
       const raidersLeft = A.fighting;
       if (genB?.generalDead) return endBattle('a', 'Mehmed is dead in his camp. Alternate history: Vlad missed him in 1462.');
       if (vlad && (vlad.state==='destroyed' || vlad.generalDead))
@@ -169,7 +191,13 @@ export function checkObjectives(dt: number) {
         G.objectivePhase = 1; emitToast('The crossing is checked. Countercharge, then withdraw north in order.', G.playerSide==='a'?'good':'');
       }
       if (G.objectivePhase === 1 && G.battleTime > 360) G.objectivePhase = 2;
-      const withdrawn = G.units.filter(u => u.side==='a' && (u.state==='escaped' || u.z < -128))
+      // Withdrawn = across the exit line anywhere (original z<-128
+      // semantics + stop margin): the objective r=40 is the marker
+      // radius, not a corridor - Kiraly's NW reserve withdraws at
+      // x=-150/-112 and a corridor count left 204 men uncounted.
+      const withdrawn = G.units.filter(u => u.side==='a' &&
+          (u.state==='escaped' || exitReached(u.x, u.z,
+            { x: o.x ?? 0, z: o.z, r: 10000 }, Math.sign(o.z ?? -138) || -1)))
         .reduce((s,u) => s + aliveMen(u), 0);
       if (G.objectivePhase >= 1 && withdrawn > G.initialMen.a*.5 && genA && !genA.generalDead)
         return endBattle('a', 'Checked at the river, army withdrawn in order. The historical win.');
@@ -181,6 +209,11 @@ export function checkObjectives(dt: number) {
         return endBattle(withdrawn > G.initialMen.a*.35 ? 'a' : 'b', 'Nightfall on the Neajlov.');
       break;
     }
+  }
+  // generic collapse (after the objective switch, see above)
+  if (G.battleTime > 20) {
+    if (A.fighting < G.initialMen.a * .1 && B.fighting > G.initialMen.b * .18) return endBattle('b', `${G.scenario.factionA} has broken and quit the field.`);
+    if (B.fighting < G.initialMen.b * .1 && A.fighting > G.initialMen.a * .18) return endBattle('a', `${G.scenario.factionB} has broken and quit the field.`);
   }
   void genA; void genB;
 }

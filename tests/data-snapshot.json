@@ -37,7 +37,7 @@
       "zones": 4
     },
     "posada": {
-      "scenario": "c52df40c9bccb795",
+      "scenario": "3b0fa0b48a1a1021",
       "history": "7ccfcb457c744279",
       "intro": null,
       "men": {
@@ -61,12 +61,12 @@
       "zones": 7
     },
     "targoviste": {
-      "scenario": "b56ac1af52682b40",
+      "scenario": "a2da35f754ca67fa",
       "history": "c294d29fd14ff2df",
       "intro": null,
       "men": {
         "a": 349,
-        "b": 370
+        "b": 547
       },
       "spawns": 17,
       "features": 31,

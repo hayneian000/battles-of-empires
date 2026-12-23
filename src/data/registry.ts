@@ -43,6 +43,7 @@ function flipNS(sc: ScenarioDef): ScenarioDef {
   if (out.river) for (const r of out.river) { r.z1 = -r.z1; r.z2 = -r.z2; }
   if (out.road) for (const r of out.road) { r.z1 = -r.z1; r.z2 = -r.z2; }
   if (out.objective.z !== undefined) out.objective.z = -out.objective.z;
+  if (out.objective.exitZ !== undefined) out.objective.exitZ = -out.objective.exitZ;
   return out;
 }
 

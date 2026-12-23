@@ -15,7 +15,7 @@ export default defineBattle({
     factionA:'Wallachia', factionB:'Kingdom of Hungary', commanderA:'Basarab I', commanderB:'Charles I',
     bannerA:'eagle', bannerB:'cross', colorA:0x2e4a7a, colorB:0xa03028,
     terrain:0, terrainKind:'pass', weather:'overcast', fogDensity:0.0022, sunAngle:2.2,
-    objective:{ type:'escape', x:0, z:158, r:26, // authored; effective -158. King orders to objective z and stops ~2m short (arrival tolerance) while objectives.ts checks genB.z < -150 strict: at z=150 he halted at -148 and army-rout adjudication ended it A at 59-70s, king intact. 158 is inside the spec r=26 exit zone.
+    objective:{ type:'escape', x:0, z:150, r:26, // authored; effective (0,-150) r=26, the spec exit zone. Balance2 moved this to 158 as a workaround for the strict-line objective check vs arrival stop-short; engine fixed (exit-zone semantics + drive-through orders, ai-objective lane), spec value restored.
       textA:'Destroy or rout the Hungarian column in the pass. Do not let the king escape north to Transylvania.',
       textB:'Fight through the pass and get King Charles out to the north (marked), home toward Transylvania. The column is expendable; the king is not. Army wrecked but king out is the historical result.' },
     signature:'Hidden archers on the heights, rockfalls and logs as physics hazards, a hungry column strung out in a defile with both ends barricaded.',

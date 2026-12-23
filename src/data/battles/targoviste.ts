@@ -14,7 +14,7 @@ export default defineBattle({
     factionA:'Wallachia', factionB:'Ottoman Empire', commanderA:'Vlad Țepeș', commanderB:'Mehmed II',
     bannerA:'eagle', bannerB:'crescent', colorA:0x3a3a4a, colorB:0x8a1f2e,
     terrain:0, terrainKind:'camp', weather:'night', fogDensity:0.0042, sunAngle:4.0,
-    objective:{ type:'raid', x:24, z:-55, r:22,
+    objective:{ type:'raid', x:24, z:-55, r:22, exitX:0, exitZ:-152, exitR:120, // Vlad out north; ai.ts raid exit and objectives.ts check both read this (was: AI ordered south z=+168, objective checked north z<-152)
       textA:'Raid the camp: find and strike the sultan\u2019s tent (one of the grand tents), burn supplies, then get Vlad out north, back toward the hills, before the alarm overwhelms you.',
       textB:'Protect the sultan, raise the alarm, and destroy or drive off the raiders before dawn. Historically the vizirs\u2019 tents were hit and Mehmed lived; killing him is alternate history.' },
     signature:'Night, torches and campfires, stealth and an alarm meter, decoy grand tents, a raid not a set-piece battle.',
@@ -50,6 +50,9 @@ export default defineBattle({
         {x1:-60,z1:-60,x2:-140,z2:-120,cls:'track',width:6}],
     // Balance Dec 22: raid destroyed in 126s at 232v508. Raiders scaled
     // up, camp core trimmed; camp stays far larger (266v458).
+    // AI-objective lane: camp mass restored toward historical (ratio
+    // ~1.6, was 1.06) now the raid AI exits north per the objective
+    // instead of milling south through the camp to a dawn adjudication.
     units:[
       {def:'boyarCavalry',side:'a',x:-95,z:-122,facing:S,plan:'raid',scale:1.55,name:'Vlad\u2019s Horse'},
       {def:'boyarCavalry',side:'a',x:-25,z:-128,facing:S,plan:'raid',scale:1.55},
@@ -58,18 +61,18 @@ export default defineBattle({
       // Gales' second force from the other side, which failed to press.
       // Light cavalry, not foot: the raid force was essentially horsemen and
       // a formed foot element in the attack itself is unattested (spec gap).
-      {def:'lightCavalryMed',side:'a',x:0,z:138,facing:N,plan:'raid',scale:1.5,name:'Galeș\u2019 Horse (hesitant)'},
-      {def:'lightCavalryMed',side:'a',x:-52,z:140,facing:N,plan:'raid',scale:1.5,name:'Galeș support (hesitant)'},
+      {def:'lightCavalryMed',side:'a',x:0,z:138,facing:N,plan:'raid',scale:1.5,tag:'exitSouth',name:'Galeș\u2019 Horse (hesitant)'},
+      {def:'lightCavalryMed',side:'a',x:-52,z:140,facing:N,plan:'raid',scale:1.5,tag:'exitSouth',name:'Galeș support (hesitant)'},
       {def:'voivode',side:'a',x:-60,z:-138,facing:S,plan:'raid',scale:1.3,name:'Vlad Țepeș & Guard',tag:'general'},
-      {def:'janissaryBow',side:'b',x:24,z:-42,facing:N,plan:'defend',scale:0.58,name:'Sultan\u2019s Janissaries'},
-      {def:'janissaryBow',side:'b',x:-58,z:-24,facing:N,plan:'hold',scale:0.58},
-      {def:'ottomanInf',side:'b',x:-88,z:16,facing:S,plan:'hold',scale:0.76},
-      {def:'ottomanInf',side:'b',x:66,z:14,facing:S,plan:'hold',scale:0.76},
-      {def:'azap',side:'b',x:-24,z:42,facing:S,plan:'hold',scale:0.76},
-      {def:'azap',side:'b',x:44,z:48,facing:S,plan:'hold',scale:0.76},
-      {def:'sipahi',side:'b',x:-118,z:-18,facing:N,plan:'reserve',scale:0.7},
-      {def:'sipahi',side:'b',x:124,z:-12,facing:N,plan:'reserve',scale:0.7},
-      {def:'akinci',side:'b',x:0,z:74,facing:S,plan:'screen',scale:0.85,name:'Camp pickets'},
+      {def:'janissaryBow',side:'b',x:24,z:-42,facing:N,plan:'defend',scale:0.87,name:'Sultan\u2019s Janissaries'},
+      {def:'janissaryBow',side:'b',x:-58,z:-24,facing:N,plan:'hold',scale:0.87},
+      {def:'ottomanInf',side:'b',x:-88,z:16,facing:S,plan:'hold',scale:1.14},
+      {def:'ottomanInf',side:'b',x:66,z:14,facing:S,plan:'hold',scale:1.14},
+      {def:'azap',side:'b',x:-24,z:42,facing:S,plan:'hold',scale:1.14},
+      {def:'azap',side:'b',x:44,z:48,facing:S,plan:'hold',scale:1.14},
+      {def:'sipahi',side:'b',x:-118,z:-18,facing:N,plan:'reserve',scale:1.05},
+      {def:'sipahi',side:'b',x:124,z:-12,facing:N,plan:'reserve',scale:1.05},
+      {def:'akinci',side:'b',x:0,z:74,facing:S,plan:'screen',scale:1.28,name:'Camp pickets'},
       {def:'sultanGuard',side:'b',x:24,z:-68,facing:N,plan:'defend',name:'Mehmed II & Guard',tag:'general'},
     ],
   },

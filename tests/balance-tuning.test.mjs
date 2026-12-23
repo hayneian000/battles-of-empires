@@ -67,10 +67,10 @@ test('posada: exit block can wreck the column before the king is out', () => {
   // spec-pinned 0.8. Balance2 observer: at the old shape the king
   // halted intact 2m short of the escape line and army-rout
   // adjudication gave Wallachia 3/3 at 59-70s; column/king scaled up
-  // (367 men, king 1.1) plus objective z -158 gives Hungary 3/3 at
-  // 36-38s with 78-102 column casualties. Fast, but king out is the
-  // historical result; a slower wreck needs the escape-adjudication
-  // engine fix (GAPS), not more ambush men.
+  // (367 men, king 1.1) plus objective z -158 gave Hungary 3/3 at
+  // 36-38s with 78-102 column casualties. AI-objective lane: engine
+  // fixed (exit zone + drive-through + column pace), objective back
+  // to spec -150; observer numbers in docs/changelog/ai-objective-fix.md.
   const block = ALL.posada.units.filter(u => u.side === 'a' && !u.hidden)
     .reduce((sum, u) => sum + Math.round(UNITS[u.def].men * (u.scale || 1)), 0);
   assert.ok(block >= 160, `exit block ${block} men`);
@@ -81,15 +81,14 @@ test('posada: exit block can wreck the column before the king is out', () => {
 
 test('targoviste: raiders strong enough to burn and get out', () => {
   // Was 232v508 (2.19) and the raid was destroyed in 126s. Balance2
-  // observer at 315v406: Ottoman 2/3 (tent struck, raiders routed
-  // before dawn). Raiders 349v370 gives Wallachia 2/3 at dawn 660s.
-  // Honest cost: camp:raiders 1.06 is far below the historical camp
-  // mass; the raid AI exit direction (ai.ts raid orders z=+168, south
-  // through the camp, while objectives check Vlad z<-152 north) is
-  // the engine gap that forces this ratio. Restore camp mass when
-  // that is fixed.
+  // observer at 315v406: Ottoman 2/3; 349v370 (1.06) gave Wallachia
+  // 2/3 at dawn 660s, but only because raid AI exited south through
+  // the camp against a north objective check and milled to dawn.
+  // AI-objective lane fixed the exit direction; camp mass restored,
+  // ratio floor back to the pre-balance2 1.5. Observer numbers in
+  // docs/changelog/ai-objective-fix.md.
   assert.ok(men('targoviste', 'a') >= 255, `raiders ${men('targoviste', 'a')}`);
-  assert.ok(ratio('targoviste') >= 1.0 && ratio('targoviste') <= 1.85,
+  assert.ok(ratio('targoviste') >= 1.5 && ratio('targoviste') <= 1.85,
     `camp:raiders ${ratio('targoviste').toFixed(2)}`);
 });
 

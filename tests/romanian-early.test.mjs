@@ -51,11 +51,11 @@ test('posada: column order, hidden heights, cross-section, placeLine fixed', () 
   const king = s.units.find(u => u.tag === 'general' && u.side === 'b');
   assert.deepEqual([king.x, king.z], [0, 66], 'Charles rear third, effective');
   assert.ok(Math.abs(king.facing) < 0.01, 'column faces north (escape axis)');
-  // Objective z -158 (inside spec exit zone (0,-150) r=26): escape AI
-  // orders the king to objective z and stops ~2m short, while
-  // objectives.ts checks genB.z < -150 strict - at -150 he halted at
-  // -148 intact and army-rout adjudication stole the historical escape.
-  assert.deepEqual([s.objective.x, s.objective.z, s.objective.r], [0, -158, 26]);
+  // Objective is the spec exit zone (0,-150) r=26. Balance2 moved it to
+  // -158 because escape AI stopped ~2m short of a strict z<-150 check;
+  // ai-objective lane fixed the engine (exit-zone semantics +
+  // drive-through orders) and restored the spec value.
+  assert.deepEqual([s.objective.x, s.objective.z, s.objective.r], [0, -150, 26]);
   assert.ok(s.objective.textB.includes('historical result'));
   const archers = s.units.filter(u => u.def === 'wallachianArcher' && u.side === 'a');
   assert.equal(archers.length, 5);

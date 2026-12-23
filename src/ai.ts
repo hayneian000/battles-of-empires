@@ -64,6 +64,77 @@ export function pressureAction(plan: string, level: number,
 }
 // === PURE ANTI-STALL CORE END ===
 
+// === PURE OBJECTIVE CORE BEGIN ===
+// Objective-commit decision core (balance2 engine bugs). Pure so
+// tests/ai-objective.test.mjs can extract and exercise it exactly as
+// the game runs it.
+//
+// Escape/raid/withdraw movement IS the objective, so those plans are
+// exempt from anti-stall pressure above - but their orders must agree
+// with objectives.ts: drive THROUGH the exit line (arrival tolerance
+// stops a unit ~2m short of its ordered point; ordering to the line
+// itself halted the Posada king intact at -148 vs a -150 check), and
+// the raid exit vector comes from the objective's exit definition,
+// not a hardcoded opposite direction (raid AI ordered z=+168 south
+// through the camp while the objective checked Vlad out north).
+export function exitDriveThrough(
+    exit: { x?: number; z?: number; r?: number }, dirZ: number,
+    overshoot = 34): { x: number; z: number } {
+  return { x: exit.x ?? 0, z: (exit.z ?? 0) + dirZ * overshoot };
+}
+
+/** Raid exit direction from the objective exit definition. The tagged
+ *  second force (Gales at Targoviste) entered from the opposite side
+ *  and retires that way; it never crosses the camp to the main exit. */
+export function raidExitDir(
+    objective: { z?: number; exitZ?: number }, tag: string): number {
+  if (tag === 'exitSouth') return 1;
+  const exitZ = objective.exitZ ?? -152;
+  return Math.sign(exitZ - (objective.z ?? 0)) || -1;
+}
+
+/** Escape pace: the king marches with his column deep in the pass and
+ *  runs only the breakout leg. Sprinting from spawn put him out in
+ *  36-38s with the column barely engaged (balance2). */
+export const ESCAPE_RUN_WITHIN_M = 85;
+export function escapeRun(distToExit: number): boolean {
+  return distToExit <= ESCAPE_RUN_WITHIN_M;
+}
+
+/** Objective-commit escalation for battles the zero-casualty clock
+ *  cannot resolve: trickle casualties reset that clock forever.
+ *  checkWithdraw phase 2 is an order to withdraw, executed by AI;
+ *  a capture assault commits on a deadline. Hold/survive/rout shapes
+ *  are never dragged off their ground by this. */
+/** Raid withdrawal is objective-aware, not alarm-alone: alarm saturates
+ *  (melee contact +7/s, volleys +3) within ~15s of first contact, long
+ *  before raiders reach the tents, so alarm>78 ordered Vlad out at
+ *  22-23s with score 0 - a failed raid by the objective's own check
+ *  (observer aifix obs1, seeds 1-2). The south-exit bug masked this by
+ *  forcing raiders through the camp. Leave when the raid has done its
+ *  work (tent struck or score at the objectives.ts win threshold), or
+ *  on a deadline under full alarm so the force is not destroyed in the
+ *  camp chasing the last tent. */
+export const RAID_SCORE_WIN = 2.2; // matches objectives.ts raid win check
+export const RAID_DEADLINE_S = 170;
+export function raidLeaving(alarm: number, tentStruck: boolean,
+                            raidScore: number, battleTime: number): boolean {
+  if (tentStruck || raidScore >= RAID_SCORE_WIN) return true;
+  return alarm >= 95 && battleTime >= RAID_DEADLINE_S;
+}
+
+export const CAPTURE_COMMIT_S = 420;
+export function objectiveCommit(objectiveType: string, battleTime: number,
+                                objectivePhase: number): 'none' | 'withdraw' | 'assault' {
+  if (objectiveType === 'checkWithdraw' && objectivePhase >= 2) return 'withdraw';
+  // capture only, not captureHold: Plevna already resolves 3/3 on its
+  // hold timer (balance2) and a deadline assault there is unscoped
+  // cross-battle risk; Sarmizegetusa capture is the non-resolving case.
+  if (objectiveType === 'capture' && battleTime >= CAPTURE_COMMIT_S) return 'assault';
+  return 'none';
+}
+// === PURE OBJECTIVE CORE END ===
+
 // Stall tracker: module state, reset by resetAIState() from startBattle
 // (battle.ts) so no quiet-clock leaks between battles in one page.
 let lastCasualtyAt = 0;
@@ -285,9 +356,28 @@ export function updateAI(u: Unit, dt: number) {
   }
   const enemy = nearestEnemy(u, 900);
   const level = currentStallLevel();
-  if (!enemy && level === 0) return;
   const dEnemy = enemy ? Math.hypot(enemy.x-u.x, enemy.z-u.z) : Infinity;
   const obj = G.scenario.objective;
+  // Objective-commit (pure core above): withdraw phase executed, capture
+  // assault commits on deadline. Before anti-stall pressure, which would
+  // order a withdrawing army back into the enemy. Player units never
+  // reach here (aiControlled guard); generals withdraw with their army
+  // but never assault-commit.
+  const commit = objectiveCommit(obj.type, G.battleTime, G.objectivePhase);
+  if (commit === 'withdraw' && u.side === 'a') {
+    const dirZ = Math.sign(obj.z ?? -138) || -1;
+    const dest = exitDriveThrough(
+      { x: (obj.x ?? 0) + (u.id % 5 - 2) * 12, z: obj.z, r: obj.r }, dirZ);
+    orderMove(u, dest.x, dest.z, dirZ < 0 ? 0 : Math.PI, 0, true);
+    // Retire at the walk (mounted run): running foot was tried and
+    // flipped calugareni seed1 to an Ottoman 778s win (rout episodes
+    // 13->17, army caught exhausted) vs walking adjudication a-win.
+    u.run = !!u.def.mounted;
+    return;
+  }
+  if (commit === 'assault' && u.side === 'a' && !u.def.general
+      && !u.def.artillery && enemy && applyPressure(u, enemy, 2)) return;
+  if (!enemy && level === 0) return;
   // ambush: wait hidden, spring when enemy close
   if (u.plan === 'ambush' && u.hidden && !u.revealed) {
     if (enemy && (dEnemy < 92 || G.ambushSprung)) {
@@ -382,14 +472,41 @@ export function updateAI(u: Unit, dt: number) {
       return;
     }
     case 'escape': {
-      orderMove(u, obj.x ?? 0, obj.z ?? -162, (obj.z ?? -162) < u.z ? 0 : Math.PI, 0, true); u.run = true;
+      const dirZ = Math.sign((obj.z ?? -150) - u.z) || -1;
+      const dest = exitDriveThrough(obj, dirZ);
+      orderMove(u, dest.x, dest.z, dirZ < 0 ? 0 : Math.PI, 0, true);
+      u.run = escapeRun(Math.abs((obj.z ?? -150) - u.z));
       return;
     }
     case 'raid': {
       const sultan = generalOf(u.side==='a'?'b':'a');
-      if (G.alarm > 72 || G.sultanTentStruck) { orderMove(u, u.x*.6, 168, Math.PI, 0, true); u.run = true; return; }
+      const exitDir = raidExitDir(obj, u.tag);
+      const leaving = raidLeaving(G.alarm, G.sultanTentStruck, G.raidScore, G.battleTime);
+      if (exitDir > 0) {
+        // Second force (Gales): hesitant, presses only to the camp's
+        // south edge while the alarm is low, retires south the way it
+        // came. It never crosses the camp to the main force's exit.
+        if (leaving || G.alarm > 45) {
+          orderMove(u, u.x*.7, 176, Math.PI, 0, true); u.run = true;
+        } else {
+          orderMove(u, u.x, 96, 0, 0, true); u.run = false;
+        }
+        return;
+      }
+      if (leaving) {
+        // Out the way the objective checks: north, through the exit
+        // line (drive-through dest, not a stop at the line).
+        const dest = exitDriveThrough(
+          { x: clamp(u.x*.6, -70, 70), z: obj.exitZ ?? -152, r: obj.exitR },
+          exitDir);
+        orderMove(u, dest.x, dest.z, 0, 0, true); u.run = true; return;
+      }
       if (sultan && Math.hypot(sultan.x-u.x,sultan.z-u.z) < 58) { orderAttack(u, sultan, true, true); u.run = true; return; }
-      orderMove(u, 24 + (u.id%3-1)*22, -88, 0, 0, true); u.run = G.alarm > 30;
+      // Press into the camp to the grand-tent area (objective x/z), not
+      // the guard line: burning is by proximity, and stopping at -88
+      // never struck a tent before the alarm saturated.
+      orderMove(u, (obj.x ?? 24) + (u.id%3-1)*30, (obj.z ?? -55) + 8, 0, 0, true);
+      u.run = G.alarm > 30;
       return;
     }
     case 'decoy': {
