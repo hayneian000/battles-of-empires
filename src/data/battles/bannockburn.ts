@@ -44,6 +44,11 @@ export default defineBattle({
       // engine's inRiver exemption, i.e. the one wadeable point on the
       // burn; everywhere else the burn carves and slows as a river.
       { kind: 'bridge', x: -86, z: 90, w: 14, d: 30, rot: 0.95, ford: true, capacity: 10, hp: 600, label: 'Ford over the Bannock Burn' },
+      // Enclosure hedges (spec s3.4): New Park edge west (anchor for
+      // the schiltron flank, English horse checks or gaps round it)
+      // and a carse enclosure behind the English right.
+      { kind: 'hedge', x: -112, z: -16, w: 5, d: 48, label: 'Park hedge' },
+      { kind: 'hedge', x: 126, z: -52, w: 5, d: 36, label: 'Carse enclosure hedge' },
       { kind: 'tent', x: 122, z: 8, w: 18, d: 13, label: 'English camp on the Carse' },
       { kind: 'tent', x: 132, z: 36, w: 15, d: 11 }, { kind: 'supply', x: 118, z: -22, w: 18, d: 12, tag: 'supply' },
     ],

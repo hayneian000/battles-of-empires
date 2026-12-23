@@ -36,6 +36,11 @@ export default defineBattle({
       { kind: 'tent', x: -70, z: -125, w: 20, d: 14, label: 'Wagon camp' },
       { kind: 'tent', x: -35, z: -132, w: 18, d: 13 },
       { kind: 'supply', x: -52, z: -112, w: 22, d: 12, tag: 'supply' },
+      // Village field hedges midfield on both flanks (spec s3.4):
+      // flank horse (Polish west, Lithuanian/Tatar east) crosses,
+      // disorders, or uses the wide centre gap.
+      { kind: 'hedge', x: -106, z: 2, w: 44, d: 5, label: 'Field hedge' },
+      { kind: 'hedge', x: 106, z: 2, w: 44, d: 5, label: 'Field hedge' },
       { kind: 'fence', x: -52, z: -104, w: 84, d: 2, label: 'Wagon fort line' },
     ],
     zones: [

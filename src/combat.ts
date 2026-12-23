@@ -11,9 +11,10 @@ import { emitSound, emitToast } from './contracts/events';
 import { unitContactInfo } from './movement';
 import { MAT, box, treePlan } from './scene';
 import { WALL_H } from './sim';
-import { Surface, distToSegment, groundH, slopeAlong, terrainField } from './terrain';
+import { HEDGE, Surface, distToSegment, groundH, slopeAlong, terrainField } from './terrain';
 import {
-  chargeBurstAllowed, chargeGroundFactor, chargeSlopeFactor,
+  chargeBurstAllowed, chargeGroundFactor, chargeSlopeFactor, hedgeChargeBlocked,
+  hedgeCoverFor,
   exposureRead, isCrossingSurface, isImpassableSample, meleeHeightFactor,
   missileQualityHeightFactor, missileRangeFactor, sampleAt,
   surfaceMeleeFactor, type ExposureRead,
@@ -48,6 +49,7 @@ export function buildPhysics() {
     let h = 0;
     if (f.kind==='wall') h = 5.2; else if (f.kind==='building') h = 6; else if (f.kind==='tower') h = 11;
     else if (f.kind==='gate') h = 6; else if (f.kind==='tent') h = 4; else if (f.kind==='fence') h = 1.4;
+    else if (f.kind==='hedge') h = HEDGE.coverH;
     else if (f.kind==='redoubt') h = 3; else if (f.kind==='trench') h = 1.8; else if (f.kind==='supply') h = 2.4;
     if (!h) continue;
     const body = G.rapierWorld.createRigidBody(G.RAPIER.RigidBodyDesc.fixed().setTranslation(f.x, y+h/2, f.z)
@@ -111,6 +113,7 @@ export interface CoverDetail extends ExposureRead {
 const FEATURE_COVER_NAME: Record<string, string> = {
   wall: 'Wall', building: 'Building', tower: 'Tower', trench: 'Trench',
   redoubt: 'Redoubt', fence: 'Fence', stakes: 'Stakes', tent: 'Camp',
+  hedge: 'Hedge',
   supply: 'Supply wagons',
 };
 
@@ -145,6 +148,14 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
       featureCover = c;
       featureName = FEATURE_COVER_NAME[d.kind] ?? 'Works';
     }
+  }
+  // Hedge cover (spec s3.4) from the bake bank cells, directional:
+  // only when the hedge stands between shooter and a tucked target.
+  const hedgeCover = hedgeCoverFor(terrainField(),
+    target.x, target.z, fromX, fromZ);
+  if (hedgeCover > featureCover) {
+    featureCover = hedgeCover;
+    featureName = FEATURE_COVER_NAME.hedge;
   }
   // frontal shield formations multiply exposure (spec s3.5)
   const toShooter = Math.atan2(fromX-target.x, -(fromZ-target.z));
@@ -803,6 +814,15 @@ export function updateMeleeAndCharges(dt: number) {
       const aiCav = G.aiVsAi || cav.side !== G.playerSide;
       if (aiCav && isSquareLike(def) && def.morale >= 38 && frontGap < 12 &&
           cav.speedNow > 2.6) cav.speedNow = 2.6;
+      // Hedge (spec s3.4): cavalry cannot charge through an intact
+      // hedge - defender tucked behind the bank, or the charge
+      // itself still in it. AI cavalry checks like it does at a
+      // square; player-ordered cavalry charges and gets no impact
+      // (chargeScale below).
+      const hedgeBlock = hedgeChargeBlocked(terrainField(),
+        cav.x, cav.z, def.x, def.z);
+      if (aiCav && hedgeBlock && frontGap < 12 && cav.speedNow > 2.6)
+        cav.speedNow = 2.6;
       if (cav.speedNow <= 3.1 || cav.chargeCd > 0) continue;
       if (frontGap > 5.5) continue;
       cav.chargeCd = 16; G.stats.charges++;
@@ -841,6 +861,7 @@ export function updateMeleeAndCharges(dt: number) {
       // Braced spears blunt via chargeImpact factors, not by zeroing
       // speed (that made defender casualties exactly 0).
       if (onStakes) chargeScale *= .1;
+      if (hedgeBlock) chargeScale *= .1; // checked at the hedge: no impact
       const defRanks = ranksOf(def);
       const squareLike = isSquareLike(def);
       const track = chargeTracks.get(cav);
@@ -862,6 +883,8 @@ export function updateMeleeAndCharges(dt: number) {
       if (bracedSpears) cavCas += Math.round(aliveMen(cav)*.06); // + base anti-cav rate = ~11% impact
       if (onStakes) cavCas += Math.round(aliveMen(cav)*.22);
       if (bracedSpears || onStakes) emitToast(`${cav.name} breaks on ${onStakes?'the stakes':'braced spears'}: ${cavCas} horsemen down!`,
+        cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+      else if (hedgeBlock) emitToast(`${cav.name} checks at the hedge before ${def.name}`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
       const burst = chargeBurstThrough({
         defenderRanks: defRanks, squareLike, flank, bracedSpears,

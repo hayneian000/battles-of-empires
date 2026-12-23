@@ -144,6 +144,28 @@ export function bridgeCostFactor(capacity?: number): number {
   return 1.5;
 }
 
+/** Hedge (spec s3.4): linear feature authored as a thin rect
+ *  (kind 'hedge', ~5m bank so the 4m path grid cannot step over it).
+ *  coverHeight 1.8m (spec band 1.2-1.8) blocks eye-level flat-fire
+ *  LOS; directional cover 0.4 and concealment 0.5 behind it are
+ *  charged by combat/exposureRead and the conceal stamp below;
+ *  crossing speed x0.45 foot (spec) + disorder (movement), cavalry
+ *  x0.3 and no charge through an intact hedge (combat), guns/wagons
+ *  x0.2 - spec is silent past foot/cavalry-charge, these are the
+ *  smallest consistent extensions (gap/gate is the intended route,
+ *  moveCost makes the pather prefer it). Indestructible: spec calls
+ *  the fence destructible, not the hedge. */
+export const HEDGE = {
+  coverH: 1.8, cover: 0.4, conceal: 0.5,
+  speed: { foot: 0.45, mounted: 0.3, artillery: 0.2, wheeled: 0.2 },
+  // Path-cost charge on top of the speed inverse: crossing disorder
+  // must be re-dressed (~4s at the marching reform rate, ~6 cost-
+  // metres over a 5m bank = x1.6 on the foot crossing cost). Without
+  // it a thin hedge is always cheaper than any detour to a gap and
+  // the pather never prefers the gate the spec intends.
+  costFactor: 1.6,
+} as const;
+
 export interface TerrainBakeInput {
   /** Scenario id; seeds micro-relief (same battle = same ground). */
   id?: string;
@@ -194,6 +216,8 @@ export interface TerrainSample {
   flowHeading: number | null;
   /** Lane D: road class under the point, null off-road. */
   roadClass: RoadClass | null;
+  /** 1 inside an authored hedge bank (spec s3.4), else 0. */
+  hedge: number;
 }
 
 export interface LosOptions {
@@ -277,7 +301,7 @@ const clamp01 = (v: number) => clamp(v, 0, 1);
 /** coverHeight (m) by feature kind; mirrors combat.ts physics heights. */
 const FEATURE_COVER_H: Record<string, number> = {
   wall: 5.2, building: 6, tower: 11, gate: 6, tent: 4, fence: 1.4,
-  stakes: 1.2, trench: 1.8, redoubt: 3, supply: 2.4, rockpile: 1.5,
+  stakes: 1.2, trench: 1.8, hedge: HEDGE.coverH, redoubt: 3, supply: 2.4, rockpile: 1.5,
   bridge: 0.6, campfire: 0.4,
 };
 /** Features no class may enter (gate stays passable: it is the way in). */
@@ -349,6 +373,8 @@ export class TerrainField {
   readonly current: Float32Array;
   readonly flowHeading: Float32Array;
   readonly roadClassId: Uint8Array;
+  /** Hedge bank cells (spec s3.4), 1 = inside an authored hedge. */
+  readonly hedge: Uint8Array;
   private readonly macro: (x: number, z: number) => number;
   private readonly microScale: number;
 
@@ -359,7 +385,7 @@ export class TerrainField {
     moveCost: Record<MoveClass, Float32Array>;
     waterDepth: Float32Array; waterLevel: Float32Array;
     current: Float32Array; flowHeading: Float32Array;
-    roadClassId: Uint8Array;
+    roadClassId: Uint8Array; hedge: Uint8Array;
   }) {
     this.id = input.id ?? 'custom';
     this.seed = input.seed ?? seedFromId(this.id);
@@ -377,6 +403,7 @@ export class TerrainField {
     this.waterDepth = grids.waterDepth; this.waterLevel = grids.waterLevel;
     this.current = grids.current; this.flowHeading = grids.flowHeading;
     this.roadClassId = grids.roadClassId;
+    this.hedge = grids.hedge;
     this.macro = input.heightAt;
     this.microScale = input.microScale ?? 1;
   }
@@ -452,6 +479,11 @@ export class TerrainField {
   roadClassAt(x: number, z: number): RoadClass | null {
     return ROAD_CLASS_BY_ID[this.roadClassId[this.indexAt(x, z)]] ?? null;
   }
+  /** 1 inside an authored hedge bank, else 0 (spec s3.4). Nearest
+   *  cell, not bilinear: crossing is a step, not a gradient. */
+  hedgeAt(x: number, z: number): number {
+    return this.hedge[this.indexAt(x, z)];
+  }
   /** True where the bake says this class cannot enter (deep water,
    *  wade for guns/wagons, blocking features). Lane E pathfinding
    *  treats these cells as walls; ford/bridge cells are the gates. */
@@ -484,6 +516,7 @@ export class TerrainField {
       flowHeading: Number.isNaN(this.flowHeading[this.indexAt(x, z)])
         ? null : this.flowHeading[this.indexAt(x, z)],
       roadClass: this.roadClassAt(x, z),
+      hedge: this.hedgeAt(x, z),
     };
   }
 
@@ -816,6 +849,8 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   const suppress = new Float32Array(n); // 1 = no micro-relief here
   const blocking = new Uint8Array(n);
   const crossing = new Float32Array(n); // fence/stakes/trench cost factor
+  const hedge = new Uint8Array(n); // hedge bank cells (spec s3.4)
+  const hedgeConceal = new Float32Array(n); // 0.5 halo behind/inside hedge
   // Lane D per-cell bake state.
   // One backing allocation for all Lane D grids + scratch (bake perf).
   const laneD = new Float32Array(n * 13);
@@ -854,6 +889,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       const i = iz * nx + ix;
       macro[i] = input.heightAt(x, z);
       let surf: SurfaceId = winter ? Surface.Snow : Surface.Grass;
+      let hedgeCell = 0, hedgeCon = 0;
       let can = 0, wcon = 0, cover = 0, supp = 0, block = 0, cross = 1;
       let wetF = 0, wetPk = 0;
 
@@ -1036,6 +1072,18 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
           }
           continue;
         }
+        if (f.kind === 'hedge') {
+          // Concealment halo: a unit tucked within 4m of the bank
+          // reads concealed 0.5 (spec s3.4 "behind hedge"). The grid
+          // has no facing, so the halo is symmetric - cover (the
+          // directional half) is charged directionally in combat.
+          if (edge >= -4) hedgeCon = Math.max(hedgeCon, HEDGE.conceal);
+          if (edge < 0) continue;
+          hedgeCell = 1;
+          cover = Math.max(cover, HEDGE.coverH);
+          supp = 1; // no micro-relief inside the bank
+          continue;
+        }
         if (edge < 0) continue;
         const ch = FEATURE_COVER_H[f.kind];
         if (ch !== undefined) cover = Math.max(cover, ch);
@@ -1048,6 +1096,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       coverHeight[i] = cover;
       suppress[i] = supp; blocking[i] = block; crossing[i] = cross;
       wetFactor[i] = wetF; wetPeak[i] = wetPk;
+      hedge[i] = hedgeCell; hedgeConceal[i] = hedgeCon;
     }
   }
 
@@ -1146,7 +1195,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       wetness[i] = clamp01(wet + rainWet);
       // Lane C woods concealment (species/undergrowth, 4m ramp) vs
       // Lane D marsh reeds graded by wetness - whichever hides more.
-      conceal[i] = clamp01(Math.max(woodsConceal[i],
+      conceal[i] = clamp01(Math.max(woodsConceal[i], hedgeConceal[i],
         surf === Surface.Marsh ? 0.3 * Math.max(wetFactor[i], 0.35) : 0));
       // Scalar steepness penalty; directional grade is slopeAlong's job
       // (Lane E/F add it per heading - a scalar cannot encode uphill).
@@ -1181,6 +1230,15 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         mcM[i] = base[1] * k * bankK * haloK / (1 - 0.55 * can);
         mcA[i] = base[2] * k * (can > 0.4 ? 1 / 0.45 : 1 / (1 - 0.5 * can));
         mcW[i] = base[3] * k * (can > 0.4 ? 1 / 0.4 : 1 / (1 - 0.5 * can));
+        // Hedge crossing cost per class (spec s3.4): inverse of the
+        // crossing speed, so the pather prefers a gap/gate and AI
+        // routeBadness bends around an intact hedge.
+        if (hedge[i]) {
+          mcF[i] *= HEDGE.costFactor / HEDGE.speed.foot;
+          mcM[i] *= HEDGE.costFactor / HEDGE.speed.mounted;
+          mcA[i] *= HEDGE.costFactor / HEDGE.speed.artillery;
+          mcW[i] *= HEDGE.costFactor / HEDGE.speed.wheeled;
+        }
       }
     }
   }
@@ -1188,6 +1246,6 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   return new TerrainField(input, performance.now() - t0, {
     height, slope, aspect, surface, wetness, canopy, coverHeight,
     conceal, moveCost, waterDepth, waterLevel, current, flowHeading,
-    roadClassId,
+    roadClassId, hedge,
   });
 }

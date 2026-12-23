@@ -39,6 +39,11 @@ export default defineBattle({
       { kind: 'woods', x: 152, z: -95, w: 106, d: 90, label: 'Woods of Tramecourt' },
       { kind: 'woods', x: 142, z: -10, w: 106, d: 90 },
       { kind: 'woods', x: 130, z: 75, w: 106, d: 90 },
+      // Wood-edge hedges (spec s3.4): cover for the archer wings at
+      // the funnel edges and a check on French horse riding round
+      // through the wood edge. The mud, not the hedge, is the centre.
+      { kind: 'hedge', x: -90, z: 2, w: 5, d: 56, label: 'Wood-edge hedge' },
+      { kind: 'hedge', x: 90, z: 2, w: 5, d: 56, label: 'Wood-edge hedge' },
       { kind: 'building', x: -122, z: -140, w: 24, d: 15, label: 'Azincourt' },
       { kind: 'building', x: 124, z: -136, w: 24, d: 15, label: 'Tramecourt' },
       { kind: 'building', x: 0, z: 145, w: 26, d: 15, label: 'Maisoncelle' },

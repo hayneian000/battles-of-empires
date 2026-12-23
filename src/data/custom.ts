@@ -87,6 +87,10 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
       {kind:'woods',x:-158,z:-10,w:80,d:110},{kind:'woods',x:160,z:6,w:78,d:104,woods:{species:'orchard'}}, // farm orchard by the buildings (Lane C)
       {kind:'building',x:88,z:-34,w:24,d:16,label:'Farm'},{kind:'building',x:112,z:-20,w:17,d:12},
       {kind:'fence',x:-44,z:6,w:70,d:2},{kind:'fence',x:38,z:-8,w:60,d:2},
+      // Field hedges on the flanks (spec s3.4): light infantry cover,
+      // cavalry must gap or disorder crossing.
+      {kind:'hedge',x:-90,z:-26,w:44,d:5,label:'Field hedge'},
+      {kind:'hedge',x:90,z:24,w:44,d:5,label:'Field hedge'},
       {kind:'wall',x:-96,z:34,w:52,d:3,label:'Stone wall'},
     ],
     zones:[{x:-158,z:-10,r:48,kind:'woods'},{x:160,z:6,r:46,kind:'woods',woods:{species:'orchard'}}],

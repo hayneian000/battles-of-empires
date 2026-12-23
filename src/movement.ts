@@ -9,7 +9,8 @@ import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';
 import { WALL_H } from './sim';
 import { Surface, groundH, slopeAlong, terrainField } from './terrain';
 import {
-  chooseRoutX, isCrossingSurface, isImpassableSample, sampleAt,
+  chooseRoutX, hedgeDisorder, hedgeSpeedFactor, isCrossingSurface,
+  isImpassableSample, sampleAt,
   sideSlopeSpeedFactor, slopeRecoveryFactor, slopeSpeedFactor,
   surfaceSpeedFactor, terrainFatigueFactor, type MoveClass,
 } from './terrain-combat';
@@ -59,6 +60,12 @@ export function terrainSpeedFactor(u: Unit, x: number, z: number): number {
     if (ft.destroyed || (ft.def.kind!=='fence' && ft.def.kind!=='stakes')) continue;
     if (Math.abs(x-ft.def.x) < ft.def.w/2 && Math.abs(z-ft.def.z) < ft.def.d/2+2.5) { f *= .5; break; }
   }
+  // Hedge crossing (spec s3.4): bake bank cells, centre or front
+  // rank in the hedge charges the class factor (foot x0.45, cavalry
+  // x0.3, guns x0.2). Indestructible, so no destroyed check.
+  if (field.hedgeAt(x, z) > 0
+      || field.hedgeAt(x + fwdX * 3, z + fwdZ * 3) > 0)
+    f *= hedgeSpeedFactor(cls);
   // Continuous grade (spec s3.1): sampled at the front rank, not the
   // old >30%-only centre rule. Bridge decks are engineered flat.
   const centreSurface = field.surfaceAt(x, z);
@@ -1033,6 +1040,11 @@ function disorderTarget(u: Unit): number {
       t = Math.max(t, u.def.mounted ? .5 : .35);
     if (ground.canopy > 0.3)
       t = Math.max(t, u.def.mounted ? .45 : .28);
+    // Hedge crossing disorder (spec s3.4): pushing through the bank
+    // breaks dressing, cavalry worse; recovery is the slow reform
+    // rate, so a unit that crossed arrives disordered.
+    if (ground.hedge > 0)
+      t = Math.max(t, hedgeDisorder(!!u.def.mounted));
     const side = Math.abs(slopeAlong(u.x, u.z, u.facing + Math.PI / 2));
     if (side > 0.12) t = Math.max(t, .22);
     if (u.def.mounted && u.speedNow > 2.6

@@ -14,7 +14,7 @@ import { rectDepth, resolveWoods } from './woods';
 // re-exported here so existing imports from './terrain' keep working.
 export { HEIGHT_PROFILES, distToSegment, profileHeight };
 export {
-  Surface, SURFACE_NAMES, MOVE_CLASSES, IMPASSABLE, MICRO_MAX,
+  Surface, SURFACE_NAMES, MOVE_CLASSES, IMPASSABLE, MICRO_MAX, HEDGE,
   bakeTerrainField, microRelief, seedFromId,
   type SurfaceId, type MoveClass, type TerrainField, type TerrainSample,
   type TerrainBakeInput, type BakeZone, type BakeRiverSeg, type BakeRoadSeg,

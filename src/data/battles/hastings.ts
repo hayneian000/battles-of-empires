@@ -32,6 +32,11 @@ export default defineBattle({
       { kind: 'rockpile', x: -90, z: -118, w: 22, d: 14, label: 'Malfosse (site disputed)' },
       { kind: 'tent', x: -40, z: 128, w: 16, d: 12, label: 'Telham baggage' }, { kind: 'tent', x: 40, z: 128, w: 16, d: 12 },
       { kind: 'supply', x: 0, z: 142, w: 20, d: 12, tag: 'supply' },
+      // Field hedges on the front-slope flanks below the shieldwall
+      // ends (spec s3.4): flank anchors Norman horse must cross,
+      // disorder in, or funnel inside of. Centre gap is the road.
+      { kind: 'hedge', x: -128, z: -38, w: 45, d: 5, label: 'Field hedge' },
+      { kind: 'hedge', x: 128, z: -38, w: 45, d: 5, label: 'Field hedge' },
       { kind: 'building', x: 118, z: 118, w: 20, d: 14, label: 'Telham Hill' },
     ],
     zones: [

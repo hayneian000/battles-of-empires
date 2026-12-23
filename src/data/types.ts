@@ -36,7 +36,10 @@ export interface UnitSpawn {
   name?: string; plan?: AIPlan; formation?: string; hidden?: boolean; tag?: string; scale?: number; onWall?: boolean;
 }
 
-export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply';
+export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply'|'hedge';
+// 'hedge' (spec s3.4): linear hedgerow bank, authored as a thin rect
+// (long side = length, short side ~5m); gaps between segments are
+// the gates cavalry/guns must use. Numbers: HEDGE in terrain-field.ts.
 
 // Lane C woods authoring (spec s3.2). The spec type lives here with the
 // other authoring types so data/ imports nothing; src/woods.ts (sim)

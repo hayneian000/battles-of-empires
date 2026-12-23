@@ -39,6 +39,7 @@ export interface CostField {
   slopeAlong(x: number, z: number, heading: number): number;
   surfaceAt?(x: number, z: number): number;
   canopyAt?(x: number, z: number): number;
+  hedgeAt?(x: number, z: number): number;
   heightAt?(x: number, z: number): number;
 }
 
@@ -149,6 +150,7 @@ export interface SegmentCost {
   clearanceBlocked: boolean;
   surfaceMetres: Map<number, number>;
   canopyMetres: number;
+  hedgeMetres: number;
 }
 
 /** Sampled cost of a straight segment, footprint-wide: centre plus
@@ -164,7 +166,8 @@ export function segmentCost(
   const surfaceMetres = new Map<number, number>();
   if (length < 1e-6)
     return { cost: 0, length: 0, avg: 1, maxSample: 1, blocked: false,
-             clearanceBlocked: false, surfaceMetres, canopyMetres: 0 };
+             clearanceBlocked: false, surfaceMetres, canopyMetres: 0,
+             hedgeMetres: 0 };
   const ux = dx / length, uz = dz / length;
   const px = -uz, pz = ux; // perpendicular
   // Cost flanks sit inside the formation edge (0.7r); the edge itself
@@ -175,7 +178,7 @@ export function segmentCost(
   const heading = Math.atan2(dx, -dz);
   const n = Math.max(1, Math.ceil(length / step));
   const segLen = length / n;
-  let cost = 0, maxSample = 0, blocked = false, clearanceBlocked = false, canopyMetres = 0;
+  let cost = 0, maxSample = 0, blocked = false, clearanceBlocked = false, canopyMetres = 0, hedgeMetres = 0;
   let prevH = field.heightAt ? field.heightAt(ax, az) : 0;
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
@@ -219,11 +222,14 @@ export function segmentCost(
     }
     if (!light && field.canopyAt && field.canopyAt(x, z) > 0.4)
       canopyMetres += segLen;
+    if (field.hedgeAt && field.hedgeAt(x, z) > 0)
+      hedgeMetres += segLen;
   }
   return {
     cost: blocked ? Infinity : cost,
     length, avg: blocked ? Infinity : cost / length,
     maxSample, blocked, clearanceBlocked, surfaceMetres, canopyMetres,
+    hedgeMetres,
   };
 }
 
@@ -479,12 +485,13 @@ function stringPull(
 ): PathPoint[] {
   if (raw.length <= 2) return raw.slice(1);
   // Cumulative sampled cost along the raw polyline, for accept tests.
-  const cum = [0];
+  const cum = [0], cumHedge = [0];
   for (let i = 1; i < raw.length; i++) {
     const s = segmentCost(field, raw[i - 1].x, raw[i - 1].z,
       raw[i].x, raw[i].z, cls, clearance, extraCostAt, 4, true);
     cum.push(cum[i - 1] + (isFinite(s.cost) ? s.cost
       : Math.hypot(raw[i].x - raw[i - 1].x, raw[i].z - raw[i - 1].z) * 3));
+    cumHedge.push(cumHedge[i - 1] + s.hedgeMetres);
   }
   const out: PathPoint[] = [];
   let anchor = 0;
@@ -498,7 +505,11 @@ function stringPull(
       const s = segmentCost(field, raw[anchor].x, raw[anchor].z,
         raw[j].x, raw[j].z, cls, clearance, extraCostAt,
         Math.max(4, probeLen / 40), true);
+      // Hedge guard (spec s3.4/s3.6): the 8% cost tolerance must not
+      // shortcut a gap route back through the hedge bank - crossing
+      // disorder/charge-block is not captured by cost-metres alone.
       if (!s.blocked && !s.clearanceBlocked
+          && s.hedgeMetres <= (cumHedge[j] - cumHedge[anchor]) + 2
           && s.cost <= (cum[j] - cum[anchor]) * 1.08 + 3)
         best = j;
       else if (j > best + 6) break; // well past the bend; stop probing
@@ -512,7 +523,8 @@ function stringPull(
 // --------------------------------------------------------------- reason
 
 function routeReason(
-  agg: { surfaceMetres: Map<number, number>; canopyMetres: number },
+  agg: { surfaceMetres: Map<number, number>; canopyMetres: number;
+         hedgeMetres: number },
   length: number, directLength: number, narrowed: boolean,
   cost = 0, directCost = 0,
 ): string {
@@ -525,6 +537,8 @@ function routeReason(
   if (m(SURF.ShallowWater) + m(SURF.Ford) > 6)
     parts.push('river crossing - slow, disordered');
   if (agg.canopyMetres > 18) parts.push('through woods - slow, disordered');
+  if (agg.hedgeMetres > 2)
+    parts.push('through hedge - slow, disordered, no charge');
   if (!parts.length && length > 0
       && (m(SURF.Road) + m(SURF.Track) + m(SURF.BridgeDeck)) > length * 0.5)
     parts.push('via road');
@@ -542,7 +556,8 @@ function buildResult(
   extraCostAt: ((x: number, z: number) => number) | undefined,
 ): PathResult {
   const segments: PathSegmentPreview[] = [];
-  const agg = { surfaceMetres: new Map<number, number>(), canopyMetres: 0 };
+  const agg = { surfaceMetres: new Map<number, number>(), canopyMetres: 0,
+    hedgeMetres: 0 };
   let length = 0, cost = 0, prev = { x: sx, z: sz };
   for (const p of points) {
     const s = segmentCost(field, prev.x, prev.z, p.x, p.z,
@@ -555,6 +570,7 @@ function buildResult(
     for (const [surf, metres] of s.surfaceMetres)
       agg.surfaceMetres.set(surf, (agg.surfaceMetres.get(surf) ?? 0) + metres);
     agg.canopyMetres += s.canopyMetres;
+    agg.hedgeMetres += s.hedgeMetres;
     prev = p;
   }
   const reason = base.reason ?? routeReason(

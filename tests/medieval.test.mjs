@@ -35,7 +35,7 @@ const AI_PLANS = new Set(['advance', 'hold', 'defend', 'ambush', 'column',
   'counterattack', 'screen', 'decoy', 'ladder', 'wall']);
 const FEATURE_KINDS = new Set(['wall', 'fence', 'woods', 'building', 'tent',
   'trench', 'redoubt', 'gate', 'bridge', 'campfire', 'rockpile', 'tower',
-  'stakes', 'supply']);
+  'stakes', 'supply', 'hedge']); // hedge: spec s3.4 hedgerow bank
 const HATS = new Set(['helmet', 'shako', 'turban', 'cap', 'furcap',
   'tricorn', 'hood', 'janissary', 'none']);
 const SHIELDS = new Set(['scutum', 'round', 'kite', 'pavise', 'none']);

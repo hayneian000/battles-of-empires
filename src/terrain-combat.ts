@@ -10,7 +10,7 @@
 // No core.G / three / DOM: field is a structural interface that
 // TerrainField satisfies and tests pass synthetic bakes.
 import {
-  ROAD_CLASS, Surface, WATER_SPEED, waterClass,
+  HEDGE, ROAD_CLASS, Surface, WATER_SPEED, waterClass,
   type ExposureDetail, type MoveClass, type RoadClass, type SurfaceId,
 } from './terrain-field.ts';
 import { woodsMissileBlock, woodsSpeedFactor } from './woods.ts';
@@ -29,6 +29,7 @@ export interface CombatField {
   wetnessAt(x: number, z: number): number;
   waterDepthAt(x: number, z: number): number;
   roadClassAt(x: number, z: number): RoadClass | null;
+  hedgeAt(x: number, z: number): number;
   moveCostAt(x: number, z: number, cls: MoveClass): number;
   canopyDepth(tx: number, tz: number, fx: number, fz: number): number;
   exposureDetail(tx: number, tz: number, fx: number, fz: number,
@@ -107,6 +108,8 @@ export interface SurfaceSample {
   canopy: number;
   waterDepth: number;
   roadClass: RoadClass | null;
+  /** 1 inside an authored hedge bank (spec s3.4), else 0. */
+  hedge: number;
 }
 export function sampleAt(field: CombatField, x: number, z: number):
     SurfaceSample {
@@ -114,6 +117,7 @@ export function sampleAt(field: CombatField, x: number, z: number):
     surface: field.surfaceAt(x, z), wetness: field.wetnessAt(x, z),
     canopy: field.canopyAt(x, z), waterDepth: field.waterDepthAt(x, z),
     roadClass: field.roadClassAt(x, z),
+    hedge: field.hedgeAt(x, z),
   };
 }
 export function isCrossingSurface(surface: SurfaceId): boolean {
@@ -131,6 +135,58 @@ export function isImpassableSample(s: SurfaceSample, cls: MoveClass):
     return cls === 'artillery' || cls === 'wheeled';
   return false;
 }
+/** Hedge crossing speed factor (spec s3.4): foot x0.45, cavalry
+ *  x0.3, guns/wagons x0.2 (HEDGE table in terrain-field). Movement
+ *  charges this at the unit centre/front rank, marchTime per
+ *  segment - one table, both consumers. */
+export function hedgeSpeedFactor(cls: MoveClass): number {
+  return HEDGE.speed[cls];
+}
+/** Cavalry cannot charge through an intact hedge (spec s3.4): true
+ *  when a hedge bank lies on the charge segment within 12m of the
+ *  defender (defender tucked behind it) or under the cavalry itself.
+ *  A hedge further out is crossed at x0.3 first and the charge can
+ *  re-form beyond it - that is the gap/gate rule, not a wall. */
+export function hedgeChargeBlocked(field: CombatField,
+    cavX: number, cavZ: number, defX: number, defZ: number): boolean {
+  if (field.hedgeAt(cavX, cavZ) > 0) return true;
+  const dist = Math.hypot(defX - cavX, defZ - cavZ);
+  if (dist < 1e-6) return false;
+  for (let d = Math.max(0, dist - 12); d < dist; d += 1) {
+    const t = d / dist;
+    if (field.hedgeAt(cavX + (defX - cavX) * t,
+                      cavZ + (defZ - cavZ) * t) > 0) return true;
+  }
+  return false;
+}
+
+/** Hedge crossing disorder target (spec s3.4 "+ disorder"):
+ *  pushing through the bank breaks dressing, cavalry worse than
+ *  foot, both worse than marsh. Movement's disorderTarget reads
+ *  this; recovery is its slow reform rate, so a unit that crossed
+ *  arrives disordered and must re-dress. */
+export function hedgeDisorder(mounted: boolean): number {
+  return mounted ? 0.55 : 0.45;
+}
+/** Directional hedge cover (spec s3.4: cover 0.4 directional):
+ *  HEDGE.cover when a hedge bank lies on the shot line within 14m
+ *  of the target (target tucked behind it), else 0. Same-side fire
+ *  and a target far behind the hedge get no feature cover - the
+ *  exposure ray-march still credits the bank's coverHeight.
+ *  Combat feeds this into exposureRead as the works floor, so the
+ *  HUD names "Hedge" from the same number casualties use. */
+export function hedgeCoverFor(field: CombatField,
+    tx: number, tz: number, fx: number, fz: number): number {
+  const dist = Math.hypot(tx - fx, tz - fz);
+  if (dist < 1e-6) return 0;
+  for (let d = Math.max(0, dist - 14); d < dist - 1; d += 1) {
+    const t = d / dist;
+    if (field.hedgeAt(fx + (tx - fx) * t,
+                      fz + (tz - fz) * t) > 0) return HEDGE.cover;
+  }
+  return 0;
+}
+
 /** Sim speed factor from the bake surface (spec s3.3/s3.4): road
  *  classes and water classes read the Lane D tables directly, marsh/
  *  mud grade with wetness (rim faster than core, as the bake cost
@@ -426,6 +482,7 @@ export function groundLabel(s: SurfaceSample, slopeFront: number,
       && s.roadClass)
     return s.roadClass === 'causeway' ? 'Causeway'
       : `${s.roadClass[0].toUpperCase()}${s.roadClass.slice(1)}`;
+  if (s.hedge > 0) return 'Hedge';
   if (s.canopy > 0.62) return 'Deep wood';
   if (s.canopy >= 0.18) return conceal >= 0.28 ? 'Wood edge' : 'Woods';
   if (s.surface === Surface.Plough) return 'Plough';
@@ -674,6 +731,7 @@ export function marchTime(field: CombatField, ax: number, az: number,
     const s = sampleAt(field, x, z);
     if (isImpassableSample(s, cls)) return Infinity;
     const f = surfaceSpeedFactor(s, cls)
+      * (s.hedge > 0 ? hedgeSpeedFactor(cls) : 1)
       * slopeSpeedFactor(field.slopeAlong(x, z, heading),
         cls === 'mounted')
       * sideSlopeSpeedFactor(field.slopeAlong(x, z, heading + Math.PI / 2));

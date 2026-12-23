@@ -39,6 +39,11 @@ export default defineBattle({
       // Fortified wagon park ringed behind the position, horses inside.
       { kind: 'supply', x: 8, z: -128, w: 24, d: 13, tag: 'supply', label: 'Wagon park' },
       { kind: 'fence', x: 8, z: -143, w: 76, d: 2 }, { kind: 'fence', x: 8, z: -113, w: 76, d: 2 },
+      // Hedges on the lower-slope flanks (spec s3.4): French flank
+      // horse crosses and disorders or funnels through the wide
+      // centre gap into the pits' killing ground.
+      { kind: 'hedge', x: -100, z: 26, w: 56, d: 5, label: 'Field hedge' },
+      { kind: 'hedge', x: 100, z: 26, w: 56, d: 5, label: 'Field hedge' },
       { kind: 'fence', x: -30, z: -128, w: 2, d: 30 }, { kind: 'fence', x: 46, z: -128, w: 2, d: 30 },
     ],
     zones: [

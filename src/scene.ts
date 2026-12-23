@@ -779,6 +779,13 @@ export function buildTerrain(group: THREE.Group) {
       if (Math.abs(signedRoadDist(x, z)) < 8 || churnAt(x, z) > .22) return false;
       for (const u of G.scenario.units)
         if ((u.x-x)**2 + (u.z-z)**2 < 17*17) return false;
+      // Authored hedges render as tall 3D rows (buildFeature) and
+      // carry gameplay; low parcel scrub must not double up on them
+      // or imply the same cover where the sim charges none.
+      for (const f of G.scenario.features)
+        if (f.kind === 'hedge'
+            && Math.abs(x-f.x) < f.w/2 + 6 && Math.abs(z-f.z) < f.d/2 + 6)
+          return false;
       const o = G.scenario.objective;
       if (o.x !== undefined && o.z !== undefined
         && (o.x-x)**2 + (o.z-z)**2 < ((o.r ?? 24) + 12) ** 2) return false;
@@ -1283,6 +1290,64 @@ export function buildFeature(f: Feature): FeatureRT {
         const rail = box(3.3, .22, .16, MAT.wood, px+1.6, 1.15, 0); rail.rotation.z = (r()-.5)*.07; g.add(rail);
         const rail2 = box(3.3, .22, .16, MAT.wood, px+1.6, .6, 0); g.add(rail2);
       }
+      break;
+    }
+    case 'hedge': {
+      // Hedgerow bank (spec s3.4): chunky instanced blobs along the
+      // long axis, each seated on its own ground so the row follows
+      // the slope, top ~1.8m = the bake coverHeight the sim charges
+      // for. Distinct from low parcel scrub: this one is cover.
+      const horiz = f.w >= f.d;
+      const len = horiz ? f.w : f.d;
+      const thick = horiz ? f.d : f.w;
+      const n = Math.max(2, Math.round(len / 2.1));
+      const blobGeo = new THREE.IcosahedronGeometry(1, 1);
+      const blobMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff, roughness: 1, flatShading: true,
+      });
+      const blobs = new THREE.InstancedMesh(blobGeo, blobMat, n * 2);
+      blobs.name = 'hedgeRow';
+      blobs.castShadow = true; blobs.receiveShadow = true;
+      const bankGeo = new THREE.BoxGeometry(1, 1, 1);
+      const banks = new THREE.InstancedMesh(bankGeo, MAT.earth, n);
+      banks.name = 'hedgeBank';
+      banks.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      const col = new THREE.Color();
+      const rot = f.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+      const cy = groundH(f.x, f.z);
+      let bi = 0;
+      for (let i = 0; i < n; i++) {
+        const t = -len/2 + (i + .5) * (len / n);
+        const lx = horiz ? t : 0, lz = horiz ? 0 : t;
+        const gy = groundH(f.x + lx*cos + lz*sin,
+                           f.z - lx*sin + lz*cos) - cy;
+        // Earth bank segment under the row.
+        dummy.position.set(lx, gy + .18, lz);
+        dummy.rotation.set(0, horiz ? 0 : Math.PI/2, 0);
+        dummy.scale.set(len/n + .3, .55, Math.min(thick, 3.4));
+        dummy.updateMatrix();
+        banks.setMatrixAt(i, dummy.matrix);
+        // Two overlapping blobs per segment: main crown + offset
+        // shoulder, jittered so the row reads grown, not machined.
+        for (let k = 0; k < 2; k++) {
+          const off = (k ? .55 : -.35) + (r()-.5)*.5;
+          const side = (r()-.5) * 1.1;
+          const px = horiz ? lx + off : lx + side;
+          const pz = horiz ? lz + side : lz + off;
+          const high = k ? .55 + r()*.18 : .78 + r()*.18;
+          dummy.position.set(px, gy + .35 + high*.72, pz);
+          dummy.rotation.set(0, r()*Math.PI, 0);
+          dummy.scale.set(1.35 + r()*.55, high, 1.05 + r()*.4);
+          dummy.updateMatrix();
+          blobs.setMatrixAt(bi, dummy.matrix);
+          col.setHSL(.26 + r()*.06, .42, .15 + r()*.09,
+            THREE.SRGBColorSpace);
+          blobs.setColorAt(bi, col);
+          bi++;
+        }
+      }
+      g.add(banks, blobs);
       break;
     }
     case 'stakes': {

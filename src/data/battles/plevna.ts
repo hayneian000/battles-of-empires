@@ -35,6 +35,11 @@ export default defineBattle({
       {kind:'stakes',x:-40,z:-48,w:100,d:5,label:'Abatis and stakes'},
       {kind:'stakes',x:62,z:-14,w:80,d:5,label:'Abatis and stakes'},
       {kind:'building',x:96,z:-132,w:26,d:17,label:'Grivița village'},{kind:'building',x:126,z:-142,w:20,d:14},
+      // Field/garden hedges (spec s3.4, authored attacker-south,
+      // flipNS mirrors): west field boundary and Grivitsa garden
+      // hedge south of the village, gap at the Pleven road.
+      {kind:'hedge',x:-146,z:-6,w:44,d:5,label:'Field hedge'},
+      {kind:'hedge',x:84,z:-116,w:40,d:5,label:'Village garden hedge'},
       {kind:'fence',x:-170,z:-128,w:36,d:2,label:'Road to Pleven (9 km)'},
     ],
     zones:[{x:-120,z:0,r:45,kind:'rough'},{x:130,z:10,r:40,kind:'rough'},

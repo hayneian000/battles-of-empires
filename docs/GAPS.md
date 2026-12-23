@@ -130,14 +130,19 @@ timing, smoke bank density, musket crack layering by distance.
 Core implemented this iteration: Lane A bake/API first alone, then B surface,
 C woods, D water/roads, E pathfinding parallel, F combat/AI, G QA A/B.
 Lane G sign-off: docs/qa/terrain-signoff.md. A-F PASS headless (B/E/F with
-named cosmetics/perf/balance notes); A/B s6 green except 6.8 hedge and
-6.12 ruled-out weather; 18/18 observer games resolved, no NaN/errors.
+named cosmetics/perf/balance notes); A/B s6 green except 6.12 ruled-out weather
+(6.8 hedge closed by agent/hedge-gameplay, pending merge); 18/18 observer games resolved, no NaN/errors.
 **No parity claim until Ian's iPhone 17 / 16-inch MacBook device retest**
 (spec s7) - bake/order hitch and frame cost are unmeasured on device.
 Still open after sign-off:
-- Hedge gameplay (spec s3.4/s6.8): parcel hedge scrub is visual only; no
-  hedge cover/crossing disorder/cavalry block. Unimplemented core, NOT
-  stretch-ruled-out - needs a lane or an explicit Ian ruling.
+- Hedge gameplay (spec s3.4/s6.8): IMPLEMENTED on agent/hedge-gameplay
+  (authored hedge banks in the 6 parcel battles + custom: cover 0.4
+  directional named in HUD, concealment 0.5, crossing x0.45 foot +
+  disorder, cavalry charge blocked at intact hedge, gap-preferring
+  pather, 3D hedge rows; A/B tests/hedge-gameplay.test.mjs). Remaining:
+  parcel scrub away from authored hedges is still visual-only ellipses,
+  concealment halo symmetric, observer frequencies not re-run with
+  hedges, device retest still gates any parity claim.
 - Perf: A* synchronous on order issue (worst cross-map ~220ms VM CPU at
   low load), no 2ms/frame queue (spec s5); bake at/over 150ms budget on
   VM CPU for several battles; grids 3.2MB vs ~1MB estimate.
