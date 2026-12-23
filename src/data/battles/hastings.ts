@@ -64,33 +64,39 @@ export default defineBattle({
     // Balance Dec 22: Saxons won survive timer, 433 left vs 291, then
     // a no-contact stall. Wall thinned (Stamford fatigue), Norman
     // combined arms scaled up: 519v651, inside modern number ranges.
+    // Balance2: post-terrain Saxon 3/3. Norman layers +0.1 scale, Saxon
+    // archers hold behind the wall (spec: never a forward screen), fyrd
+    // wings counterattack (pursuit thins wall, spec seq). Finisher iter:
+    // Norman archers hold and shoot (bow range 165 > 110m to crest;
+    // advance walked them into melee, seed1 Saxon 331s, William dead on
+    // counterattack) and William reserve (spec: rides the line).
     units: [
       // English on the crest z=-72, facing south: fyrd wings (Gyrth west,
       // Leofwine east), housecarls centre closed around the standards,
       // Harold in the line, few archers behind the wall.
-      { def: 'fyrd', side: 'a', x: -94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (Gyrth, west)' },
+      { def: 'fyrd', side: 'a', x: -94, z: -72, facing: S, plan: 'counterattack', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (Gyrth, west)' }, // wing pursues downhill: wall thins (spec seq)
       { def: 'fyrd', side: 'a', x: -62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (west)' },
       { def: 'fyrd', side: 'a', x: 62, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (east)' },
-      { def: 'fyrd', side: 'a', x: 94, z: -72, facing: S, plan: 'defend', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (Leofwine, east)' },
+      { def: 'fyrd', side: 'a', x: 94, z: -72, facing: S, plan: 'counterattack', formation: 'shieldwall', scale: 0.9, name: 'Fyrd (Leofwine, east)' },
       ...line('housecarl', 'a', [-32, 0, 32], -72, S, 'defend', { formation: 'shieldwall', scale: 0.95 }),
-      { def: 'saxonArcher', side: 'a', x: -16, z: -80, facing: S, plan: 'screen' },
-      { def: 'saxonArcher', side: 'a', x: 16, z: -80, facing: S, plan: 'screen' },
+      { def: 'saxonArcher', side: 'a', x: -16, z: -80, facing: S, plan: 'hold', scale: 0.7 },
+      { def: 'saxonArcher', side: 'a', x: 16, z: -80, facing: S, plan: 'hold', scale: 0.7 },
       { def: 'harold', side: 'a', x: 0, z: -75, facing: S, plan: 'defend', name: 'Harold & Housecarl Guard', tag: 'general' },
       // Normans south, facing north: three named divisions (Bretons west
       // under Alan Rufus, Normans centre, French/Flemish east under
       // Eustace), each layered archers, spear infantry, knights.
-      { def: 'normanArcher', side: 'b', x: -80, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'Breton Archers' },
-      { def: 'normanArcher', side: 'b', x: -16, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'Norman Archers' },
-      { def: 'normanArcher', side: 'b', x: 16, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'Norman Crossbowmen' },
-      { def: 'normanArcher', side: 'b', x: 80, z: 38, facing: N, plan: 'screen', scale: 1.15, name: 'French Archers' },
-      { def: 'normanInfantry', side: 'b', x: -80, z: 58, facing: N, plan: 'advance', scale: 1.15, name: 'Breton Infantry (Alan Rufus)' },
-      { def: 'normanInfantry', side: 'b', x: 0, z: 58, facing: N, plan: 'advance', scale: 1.15, name: 'Norman Infantry' },
-      { def: 'normanInfantry', side: 'b', x: 80, z: 58, facing: N, plan: 'advance', scale: 1.15, name: 'French & Flemish Infantry (Eustace)' },
-      { def: 'normanKnight', side: 'b', x: -98, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'Breton Knights' },
-      { def: 'normanKnight', side: 'b', x: -62, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'Breton Knights' },
-      ...line('normanKnight', 'b', [-18, 18], 84, N, 'flank', { scale: 1.1 }),
-      { def: 'normanKnight', side: 'b', x: 62, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'French Knights' },
-      { def: 'normanKnight', side: 'b', x: 98, z: 84, facing: N, plan: 'flank', scale: 1.1, name: 'French Knights' },
+      { def: 'normanArcher', side: 'b', x: -80, z: 38, facing: N, plan: 'hold', scale: 1.25, name: 'Breton Archers' },
+      { def: 'normanArcher', side: 'b', x: -16, z: 38, facing: N, plan: 'hold', scale: 1.25, name: 'Norman Archers' },
+      { def: 'normanArcher', side: 'b', x: 16, z: 38, facing: N, plan: 'hold', scale: 1.25, name: 'Norman Crossbowmen' },
+      { def: 'normanArcher', side: 'b', x: 80, z: 38, facing: N, plan: 'hold', scale: 1.25, name: 'French Archers' },
+      { def: 'normanInfantry', side: 'b', x: -80, z: 58, facing: N, plan: 'advance', scale: 1.25, name: 'Breton Infantry (Alan Rufus)' },
+      { def: 'normanInfantry', side: 'b', x: 0, z: 58, facing: N, plan: 'advance', scale: 1.25, name: 'Norman Infantry' },
+      { def: 'normanInfantry', side: 'b', x: 80, z: 58, facing: N, plan: 'advance', scale: 1.25, name: 'French & Flemish Infantry (Eustace)' },
+      { def: 'normanKnight', side: 'b', x: -98, z: 84, facing: N, plan: 'flank', scale: 1.2, name: 'Breton Knights' },
+      { def: 'normanKnight', side: 'b', x: -62, z: 84, facing: N, plan: 'flank', scale: 1.2, name: 'Breton Knights' },
+      ...line('normanKnight', 'b', [-18, 18], 84, N, 'flank', { scale: 1.2 }),
+      { def: 'normanKnight', side: 'b', x: 62, z: 84, facing: N, plan: 'flank', scale: 1.2, name: 'French Knights' },
+      { def: 'normanKnight', side: 'b', x: 98, z: 84, facing: N, plan: 'flank', scale: 1.2, name: 'French Knights' },
       { def: 'william', side: 'b', x: 0, z: 108, facing: N, plan: 'reserve', name: 'William & Household Knights', tag: 'general' },
     ],
   },

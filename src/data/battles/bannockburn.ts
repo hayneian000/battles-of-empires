@@ -81,16 +81,16 @@ export default defineBattle({
       // Scots west, facing east: four schiltrons in echelon, Bruce reserve
       // second line, Keith south-west held for the archers, few archers
       // beside the schiltrons, never a screen.
-      { def: 'schiltronSpearman', side: 'a', x: -45, z: -50, facing: E, plan: 'advance', formation: 'schiltron', name: 'Moray\u2019s Schiltron (St Ninians side)' },
-      { def: 'schiltronSpearman', side: 'a', x: -55, z: -15, facing: E, plan: 'advance', formation: 'schiltron', name: 'Edward Bruce\u2019s Schiltron' },
-      { def: 'schiltronSpearman', side: 'a', x: -55, z: 25, facing: E, plan: 'advance', formation: 'schiltron', name: 'Douglas & Stewart\u2019s Schiltron' },
-      { def: 'schiltronSpearman', side: 'a', x: -95, z: 0, facing: E, plan: 'reserve', formation: 'schiltron', name: 'Bruce\u2019s Schiltron (reserve)' },
-      { def: 'scotsArcher', side: 'a', x: -75, z: -35, facing: E, plan: 'screen' },
-      { def: 'scotsArcher', side: 'a', x: -75, z: 35, facing: E, plan: 'screen' },
+      { def: 'schiltronSpearman', side: 'a', x: -45, z: -50, facing: E, plan: 'advance', formation: 'schiltron', scale: 1.12, name: 'Moray\u2019s Schiltron (St Ninians side)' },
+      { def: 'schiltronSpearman', side: 'a', x: -55, z: -15, facing: E, plan: 'advance', formation: 'schiltron', scale: 1.12, name: 'Edward Bruce\u2019s Schiltron' },
+      { def: 'schiltronSpearman', side: 'a', x: -55, z: 25, facing: E, plan: 'advance', formation: 'schiltron', scale: 1.12, name: 'Douglas & Stewart\u2019s Schiltron' },
+      { def: 'schiltronSpearman', side: 'a', x: -95, z: 0, facing: E, plan: 'reserve', formation: 'schiltron', scale: 1.05, name: 'Bruce\u2019s Schiltron (reserve)' },
+      { def: 'scotsArcher', side: 'a', x: -75, z: -35, facing: E, plan: 'hold' },
+      { def: 'scotsArcher', side: 'a', x: -75, z: 35, facing: E, plan: 'hold' },
       // Keith south-west, north of the burn and clear of its carve
       // (spec coord z=80 sat inside the burn's width at this x), with an
       // uncrossed ride east along the south flank to the Welsh archers.
-      { def: 'scotsLightHorse', side: 'a', x: -85, z: 70, facing: E, plan: 'flank', name: 'Keith\u2019s Light Horse' },
+      { def: 'scotsLightHorse', side: 'a', x: -85, z: 70, facing: E, plan: 'flank', scale: 1.3, name: 'Keith\u2019s Light Horse' },
       { def: 'bruce', side: 'a', x: -98, z: -16, facing: E, plan: 'reserve', name: 'Robert the Bruce & Guard', tag: 'general' },
       // English east, facing west, all on the same side of both burns:
       // heavy cavalry forward, Welsh archers offset on the south flank
@@ -98,13 +98,13 @@ export default defineBattle({
       // and the camp on the carse tongue behind that.
       // Knight flank units at z=+/-46 (spec frontage -45..45): at +/-52
       // their formations reached into both burns' carves.
-      ...[-46, -23, 0, 23, 46].map(z => ({ def: 'englishKnight1314', side: 'b' as Side, x: 35, z, facing: W, plan: 'assault' as AIPlan })),
-      { def: 'englishArcher1314', side: 'b', x: 56, z: 26, facing: W, plan: 'screen', name: 'Welsh Archers' },
-      { def: 'englishArcher1314', side: 'b', x: 64, z: 44, facing: W, plan: 'screen', name: 'Welsh Archers' },
+      ...[[28, -46], [38, -23], [30, 0], [40, 23], [28, 46]].map(([x, z]) => ({ def: 'englishKnight1314', side: 'b' as Side, x, z, facing: W, plan: 'assault' as AIPlan })), // staggered: piecemeal charges (spec)
+      { def: 'englishArcher1314', side: 'b', x: 56, z: 26, facing: W, plan: 'screen', formation: 'loose', name: 'Welsh Archers' },
+      { def: 'englishArcher1314', side: 'b', x: 64, z: 44, facing: W, plan: 'screen', formation: 'loose', name: 'Welsh Archers' },
       // Southernmost Welsh unit clear of the Bannock Burn carve (was
       // (56,64), inside the burn's width, spawning in depressed ground).
-      { def: 'englishArcher1314', side: 'b', x: 58, z: 52, facing: W, plan: 'screen', name: 'Welsh Archers' },
-      ...[-40, -13, 13, 40].map(z => ({ def: 'englishInfantry1314', side: 'b' as Side, x: 80, z, facing: W, plan: 'advance' as AIPlan })),
+      { def: 'englishArcher1314', side: 'b', x: 58, z: 52, facing: W, plan: 'screen', formation: 'loose', name: 'Welsh Archers' },
+      ...[-40, -13, 13, 40].map(z => ({ def: 'englishInfantry1314', side: 'b' as Side, x: 80, z, facing: W, plan: 'advance' as AIPlan })), // foot compressed behind cavalry (spec); defend made a 550-720s grind in balance2 iter1
       { def: 'englishInfantry1314', side: 'b', x: 92, z: -27, facing: W, plan: 'reserve' },
       { def: 'englishInfantry1314', side: 'b', x: 92, z: 27, facing: W, plan: 'reserve' },
       { def: 'edwardII', side: 'b', x: 100, z: 0, facing: W, plan: 'reserve', name: 'Edward II & Household', tag: 'general' },

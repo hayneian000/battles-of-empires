@@ -55,13 +55,13 @@ export default defineBattle({
       // mercenaries centre screen, three Smolensk banners the hinge,
       // Lithuanian light horse and Tatar horse archers right on open
       // ground (not in the woods), second/third lines behind.
-      ...line('polishKnight', 'a', [-102, -78, -54, -30], 62, N, 'advance'),
-      { def: 'polishKnight', side: 'a', x: -66, z: 62, facing: N, plan: 'advance', name: 'Great Banner of Kraków' },
+      ...line('polishKnight', 'a', [-102, -78, -54, -30], 62, N, 'advance', { scale: 1.12 }),
+      { def: 'polishKnight', side: 'a', x: -66, z: 62, facing: N, plan: 'advance', scale: 1.12, name: 'Great Banner of Kraków' },
       ...line('czechMercenary', 'a', [-6, 14], 44, N, 'screen'),
-      ...line('smolenskBanner', 'a', [34, 50, 66], 58, N, 'defend'),
-      ...line('lithuanianHorse', 'a', [92, 122], 52, N, 'flank'),
+      ...line('smolenskBanner', 'a', [34, 50, 66], 58, N, 'advance'), // hinge stands, then joins (spec seq 3)
+      ...line('lithuanianHorse', 'a', [92, 122], 52, N, 'flank', { scale: 1.15 }),
       ...line('tatarAuxiliary', 'a', [110, 128], 30, N, 'skirmish'),
-      ...line('polishKnight', 'a', [-52, -8, 36], 90, N, 'reserve'),
+      ...line('polishKnight', 'a', [-52, -8, 36], 90, N, 'reserve', { scale: 1.1 }),
       { def: 'lithuanianHorse', side: 'a', x: 112, z: 84, facing: N, plan: 'reserve' },
       { def: 'vytautas', side: 'a', x: 105, z: 72, facing: N, plan: 'flank', name: 'Vytautas & Retinue' },
       { def: 'jagiello', side: 'a', x: -20, z: 116, facing: N, plan: 'reserve', name: 'Jagiełło & Royal Guard', tag: 'general' },
@@ -70,8 +70,8 @@ export default defineBattle({
       // Lithuanians, foot behind, damp-powder bombards, Ulrich with the
       // sixteen-banner reserve behind the line, off the wagon fence.
       ...line('crossbowman', 'b', [-60, -20, 20, 60], -44, S, 'screen'),
-      ...line('teutonicBrother', 'b', [-90, -58, -26, 6, 38, 70], -56, S, 'defend'),
-      { def: 'teutonicBrother', side: 'b', x: 92, z: -66, facing: S, plan: 'defend', name: 'Wallenrode\u2019s Banners' },
+      ...line('teutonicBrother', 'b', [-90, -58, -26, 6, 38, 70], -56, S, 'defend', { scale: 0.86 }),
+      { def: 'teutonicBrother', side: 'b', x: 92, z: -66, facing: S, plan: 'defend', scale: 0.86, name: 'Wallenrode\u2019s Banners' },
       ...line('teutonicInfantry', 'b', [-48, 0, 48], -76, S, 'defend'),
       ...line('bombardCrewWest', 'b', [-20, 20], -88, S, 'hold'),
       ...line('teutonicBrother', 'b', [-36, 36], -92, S, 'reserve'),

@@ -58,36 +58,36 @@ export default defineBattle({
     // crossing; Kiraly reserve is a third of the army per spec (was
     // 21%) and covers the withdrawal shoulder.
     units:[
-      ...line('wallachianInf','a',[-52,-18,18,52],38,N,'defend',{scale:1.0}),
-      {def:'wallachianArcher',side:'a',x:-36,z:24,facing:N,plan:'screen',scale:1.1},
-      {def:'handgunner',side:'a',x:36,z:24,facing:N,plan:'screen',scale:1.1},
+      ...line('wallachianInf','a',[-52,-18,18,52],38,N,'defend',{scale:1.12}),
+      {def:'wallachianArcher',side:'a',x:-36,z:24,facing:N,plan:'hold',scale:1.1},
+      {def:'handgunner',side:'a',x:36,z:24,facing:N,plan:'hold',scale:1.1},
       {def:'cannonCrewMed',side:'a',x:0,z:54,facing:N,plan:'hold',name:'Wallachian guns'},
-      {def:'boyarCavalry',side:'a',x:-92,z:56,facing:N,plan:'flank',scale:1.0},
-      {def:'boyarCavalry',side:'a',x:92,z:56,facing:N,plan:'flank',scale:1.0},
+      {def:'boyarCavalry',side:'a',x:-92,z:56,facing:N,plan:'flank',scale:1.15},
+      {def:'boyarCavalry',side:'a',x:92,z:56,facing:N,plan:'flank',scale:1.15},
       {def:'lightCavalryMed',side:'a',x:0,z:74,facing:N,plan:'reserve',scale:1.1},
-      {def:'voivode',side:'a',x:0,z:88,facing:N,plan:'counterattack',name:'Mihai Viteazul & Guard',tag:'general'},
+      {def:'voivode',side:'a',x:0,z:88,facing:N,plan:'reserve',name:'Mihai Viteazul & Guard',tag:'general'},
       // Kiraly's Szekely reserve NW, guarding the Singureni direction
       // (final (-150,-120)/(-112,-132) facing SW; authored facing -pi/4).
-      {def:'szekelyInf',side:'a',x:-150,z:124,facing:-Math.PI/4,plan:'reserve',scale:1.5,name:'Kiraly — Singureni guard'},
-      {def:'szekelyInf',side:'a',x:-128,z:130,facing:-Math.PI/4,plan:'reserve',scale:1.5,name:'Kiraly — Székely reserve'},
-      {def:'lightCavalryMed',side:'a',x:-112,z:134,facing:-Math.PI/4,plan:'reserve',scale:1.3,name:'Kiraly — Székely horse'},
+      {def:'szekelyInf',side:'a',x:-150,z:124,facing:-Math.PI/4,plan:'hold',scale:1.5,name:'Kiraly — Singureni guard'},
+      {def:'szekelyInf',side:'a',x:-128,z:130,facing:-Math.PI/4,plan:'hold',scale:1.5,name:'Kiraly — Székely reserve'},
+      {def:'lightCavalryMed',side:'a',x:-112,z:134,facing:-Math.PI/4,plan:'hold',scale:1.3,name:'Kiraly — Székely horse'},
       // Cocea's fresh cavalry (final (150,-90)): phase-3 counterattack
       // reserve aimed at the Ottoman rear/camp at Hulubesti.
       {def:'boyarCavalry',side:'a',x:150,z:90,facing:N,plan:'counterattack',scale:1.0,name:"Cocea's fresh cavalry"},
-      {def:'azap',side:'b',x:0,z:-52,facing:S,plan:'advance',formation:'column',scale:0.95},
-      {def:'janissary',side:'b',x:-16,z:-74,facing:S,plan:'advance',formation:'column',scale:0.85},
-      {def:'janissary',side:'b',x:16,z:-74,facing:S,plan:'advance',formation:'column',scale:0.85},
-      {def:'sekban',side:'b',x:-52,z:-88,facing:S,plan:'advance',scale:0.95,name:'Sekban arquebusiers'},
+      {def:'azap',side:'b',x:0,z:-52,facing:S,plan:'advance',formation:'column',scale:0.88},
+      {def:'janissary',side:'b',x:-16,z:-74,facing:S,plan:'advance',formation:'column',scale:0.8},
+      {def:'janissary',side:'b',x:16,z:-74,facing:S,plan:'advance',formation:'column',scale:0.8},
+      {def:'sekban',side:'b',x:-52,z:-88,facing:S,plan:'advance',scale:0.88,name:'Sekban arquebusiers'},
       {def:'ottomanInf',side:'b',x:52,z:-88,facing:S,plan:'advance',scale:0.95},
       {def:'ottomanArcher',side:'b',x:-84,z:-70,facing:S,plan:'screen'},
       {def:'ottomanArcher',side:'b',x:84,z:-70,facing:S,plan:'screen'},
       // Asymmetric wings: Hasan west = infantry+cavalry column down the
       // Singureni road; Mehmet east = cavalry-heavy through the ford.
-      {def:'sipahi',side:'b',x:-168,z:-80,facing:S,plan:'flank',scale:0.9,name:'Hasan Pasha\u2019s wing (Singureni)'},
+      {def:'sipahi',side:'b',x:-168,z:-80,facing:S,plan:'flank',scale:0.82,name:'Hasan Pasha\u2019s wing (Singureni)'},
       {def:'sekban',side:'b',x:-168,z:-104,facing:S,plan:'flank',scale:0.8,name:'Hasan\u2019s infantry column'},
       {def:'azapSpear',side:'b',x:-148,z:-96,facing:S,plan:'flank',scale:0.8,name:'Hasan\u2019s azaps'},
-      {def:'sipahi',side:'b',x:140,z:-78,facing:S,plan:'flank',scale:0.9,name:'Mehmet Satırcı\u2019s wing (east ford)'},
-      {def:'akinci',side:'b',x:160,z:-64,facing:S,plan:'flank',scale:0.9,name:'Mehmet\u2019s light horse'},
+      {def:'sipahi',side:'b',x:140,z:-78,facing:S,plan:'flank',scale:0.82,name:'Mehmet Satırcı\u2019s wing (east ford)'},
+      {def:'akinci',side:'b',x:160,z:-64,facing:S,plan:'flank',scale:0.82,name:'Mehmet\u2019s light horse'},
       {def:'akinci',side:'b',x:0,z:-104,facing:S,plan:'skirmish',scale:0.9},
       {def:'bombardCrew',side:'b',x:-30,z:-118,facing:S,plan:'hold',tag:'guns'},
       {def:'bombardCrew',side:'b',x:30,z:-118,facing:S,plan:'hold',tag:'guns'},

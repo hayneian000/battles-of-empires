@@ -37,95 +37,95 @@
       "zones": 4
     },
     "posada": {
-      "scenario": "55eb218062610dda",
+      "scenario": "c52df40c9bccb795",
       "history": "7ccfcb457c744279",
       "intro": null,
       "men": {
-        "a": 604,
-        "b": 338
+        "a": 543,
+        "b": 367
       },
       "spawns": 20,
       "features": 11,
       "zones": 4
     },
     "rovine": {
-      "scenario": "6ad9b1c83a2ce14a",
+      "scenario": "93306c6c16b04400",
       "history": "32aec414d893f670",
       "intro": null,
       "men": {
-        "a": 532,
-        "b": 681
+        "a": 576,
+        "b": 573
       },
       "spawns": 25,
       "features": 9,
       "zones": 7
     },
     "targoviste": {
-      "scenario": "2d6b9a6d204197b8",
+      "scenario": "b56ac1af52682b40",
       "history": "c294d29fd14ff2df",
       "intro": null,
       "men": {
-        "a": 266,
-        "b": 458
+        "a": 349,
+        "b": 370
       },
       "spawns": 17,
       "features": 31,
       "zones": 3
     },
     "vaslui": {
-      "scenario": "0b3fee62ba071c77",
+      "scenario": "53c40689c06fd45a",
       "history": "e2fa20c8575a994b",
       "intro": null,
       "men": {
-        "a": 644,
-        "b": 832
+        "a": 670,
+        "b": 900
       },
       "spawns": 32,
       "features": 9,
       "zones": 6
     },
     "calugareni": {
-      "scenario": "8a4df8963e970837",
+      "scenario": "cf23cc7447ee2b3f",
       "history": "a095f344884099fe",
       "intro": null,
       "men": {
-        "a": 732,
-        "b": 657
+        "a": 770,
+        "b": 634
       },
       "spawns": 31,
       "features": 16,
       "zones": 6
     },
     "plevna": {
-      "scenario": "0958214a508f1ea2",
+      "scenario": "a98927724eea03cc",
       "history": "5f102bd9e6cbc912",
       "intro": null,
       "men": {
-        "a": 781,
-        "b": 552
+        "a": 797,
+        "b": 503
       },
       "spawns": 26,
       "features": 15,
       "zones": 4
     },
     "hastings": {
-      "scenario": "c72fc682e08b9dfc",
+      "scenario": "ebc611af068c3af2",
       "history": "7cdbdeda3b171df2",
       "intro": "4ad55b3930bf6b98",
       "men": {
-        "a": 519,
-        "b": 651
+        "a": 497,
+        "b": 709
       },
       "spawns": 24,
       "features": 11,
       "zones": 10
     },
     "bannockburn": {
-      "scenario": "c45ff354ec02f44d",
+      "scenario": "587d90b14737dae3",
       "history": "bea964b713ff10ef",
       "intro": null,
       "men": {
-        "a": 446,
+        "a": 489,
         "b": 680
       },
       "spawns": 23,
@@ -133,24 +133,24 @@
       "zones": 6
     },
     "crecy": {
-      "scenario": "038950e93d714b87",
+      "scenario": "c7b930378c15c31b",
       "history": "c2b123e884ccb672",
       "intro": null,
       "men": {
-        "a": 664,
-        "b": 906
+        "a": 694,
+        "b": 886
       },
       "spawns": 35,
       "features": 15,
       "zones": 5
     },
     "grunwald": {
-      "scenario": "065ff338c75c0a48",
+      "scenario": "156d4584722f6a93",
       "history": "249157d2c4aa40fc",
       "intro": null,
       "men": {
-        "a": 762,
-        "b": 712
+        "a": 804,
+        "b": 677
       },
       "spawns": 39,
       "features": 12,
@@ -171,7 +171,7 @@
   },
   "siege": "7731a49113accd79",
   "custom": "5e82f0846536a983",
-  "units": "a8a14bee337680a6",
+  "units": "6e62b4f503e99d01",
   "unitKeys": [
     "legionary",
     "auxilia",
@@ -293,7 +293,7 @@
   ],
   "weapons": "191fd96915e13aed",
   "artillery": "3bc5aa16dd583f87",
-  "factionTraits": "6ebbe775e980eaf7",
+  "factionTraits": "271654b8f7f1f51b",
   "factionIds": {
     "sarmizegetusa": {
       "a": "rome",
@@ -323,14 +323,6 @@
       "a": "romania1877",
       "b": "ottoman1877"
     },
-    "custom": {
-      "a": "redcoats",
-      "b": "bluecoats"
-    },
-    "siege": {
-      "a": "besieger",
-      "b": "garrison"
-    },
     "hastings": {
       "a": "angloSaxon",
       "b": "normandy"
@@ -350,6 +342,14 @@
     "agincourt": {
       "a": "england",
       "b": "france"
+    },
+    "custom": {
+      "a": "redcoats",
+      "b": "bluecoats"
+    },
+    "siege": {
+      "a": "besieger",
+      "b": "garrison"
     }
   },
   "historyKeys": [

@@ -11,7 +11,7 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
     formations: ['shieldwall', 'line', 'column'], coat: 0x7a2e2e, legs: 0x5d4630, hat: 'helmet', hatColor: 0xb8b0a0,
     shieldType: 'kite', shieldColor: 0x8a2e2e, weapon: 'axe', // two-handed Danish axe; 'axe' is the closest visual
     note: 'Harold\u2019s professional household troops, the hard core of the shieldwall. Danish axes that could take a horse\u2019s head off, and an oath that kept them dying around the standards.' }),
-  fyrd: u({ name: 'Fyrd Spearmen', men: 76, morale: 63, quality: .85, armor: .2, shield: .55, melee: .9, charge: .55,
+  fyrd: u({ name: 'Fyrd Spearmen', men: 76, morale: 60, quality: .85, armor: .2, shield: .55, melee: .9, charge: .55,
     formations: ['shieldwall', 'line', 'column'], coat: 0x6b6b4a, legs: 0xd8d2c0, hat: 'cap', hatColor: 0x6b5a3a,
     shieldType: 'round', shieldColor: 0x7a6a3a, weapon: 'spear',
     note: 'Southern fyrd levies and thegns\u2019 men, many already tired from Stamford Bridge and the march south. Brave behind the wall; the danger is chasing a beaten enemy downhill.' }),
@@ -20,14 +20,14 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
     note: 'Few and light: archery was never the English arm in 1066. Useful harassment, no answer to Norman combined arms.' }),
 
   // ---- Hastings 1066: Norman ----
-  normanKnight: u({ name: 'Norman Knights', men: 34, morale: 86, quality: 1.25, armor: .6, shield: .65, melee: 1.45, charge: 1.7,
+  normanKnight: u({ name: 'Norman Knights', men: 34, morale: 88, quality: 1.25, armor: .6, shield: .65, melee: 1.45, charge: 1.7,
     mounted: true, speed: 5.0, formations: ['line', 'column', 'wedge'], coat: 0xb8bcc2, legs: 0x8a8f96, hat: 'helmet', hatColor: 0xc8ccd2,
     shieldType: 'kite', shieldColor: 0x2e4a8a, weapon: 'lance', horseColor: 0x5d4630,
     note: 'Mail hauberk, kite shield, nasal helm, couched lance. Deadly on the flat, blunted by a steep slope and a formed shieldwall; their real weapon at Hastings was the feigned retreat.' }),
-  normanArcher: u({ name: 'Norman Archers', men: 44, morale: 68, quality: 1.05, armor: .15, melee: .55, missile: 'bow', speed: 1.7,
+  normanArcher: u({ name: 'Norman Archers', men: 44, morale: 71, quality: 1.05, armor: .15, melee: .55, missile: 'bow', speed: 1.7,
     formations: ['line', 'loose'], coat: 0x4a5d8a, legs: 0x6b543a, hat: 'cap', hatColor: 0x3a3a44, weapon: 'bow',
     note: 'Archers and crossbowmen shooting uphill into overlapping shields: mostly wasted arrows until William ordered high-angle plunging fire late in the day.' }),
-  normanInfantry: u({ name: 'Norman Infantry', men: 60, morale: 74, quality: 1.05, armor: .4, shield: .55, melee: 1.05,
+  normanInfantry: u({ name: 'Norman Infantry', men: 60, morale: 78, quality: 1.05, armor: .4, shield: .55, melee: 1.05,
     formations: ['line', 'column', 'shieldwall'], coat: 0x5d6b8a, legs: 0x6b543a, hat: 'helmet', hatColor: 0xa89c88,
     shieldType: 'kite', shieldColor: 0x4a5d8a, weapon: 'spear',
     note: 'Breton, Norman and French foot in three divisions. Repulsed frontally at Hastings, they pinned the wall while cavalry worked on its discipline.' }),
@@ -54,7 +54,7 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
   englishArcher1314: u({ name: 'Welsh Archers', men: 44, morale: 68, quality: 1.1, armor: .12, melee: .55, missile: 'bow', speed: 1.7,
     formations: ['line', 'loose'], coat: 0x8a5a2e, legs: 0xd8d2c0, hat: 'cap', hatColor: 0x5d4630, weapon: 'bow',
     note: 'Up to two thousand Welsh bowmen in Edward\u2019s host, the arm that had destroyed schiltrons at Falkirk. Deployed late and unguarded at Bannockburn, they were ridden down.' }),
-  englishInfantry1314: u({ name: 'English Foot', men: 60, morale: 70, quality: .95, armor: .35, shield: .5, melee: 1.0,
+  englishInfantry1314: u({ name: 'English Foot', men: 60, morale: 67, quality: .95, armor: .35, shield: .5, melee: 1.0,
     formations: ['line', 'column', 'shieldwall'], coat: 0x9e4a3a, legs: 0x6b543a, hat: 'helmet', hatColor: 0xa89c88,
     shieldType: 'kite', shieldColor: 0x8a3a2e, weapon: 'spear',
     note: 'Shire levies and men-at-arms on foot, sleepless after a night in formation on wet ground. On Day 2 their own cavalry was pushed back into them and the front compressed between the burns.' }),
@@ -78,7 +78,7 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
     note: 'Welsh spearmen behind each English battle at Crecy, second rank to the dismounted men-at-arms and a guard for the longbow wings.' }),
 
   // ---- Crecy / Agincourt: French ----
-  genoeseCrossbowman: u({ name: 'Genoese Crossbowmen', men: 44, morale: 68, quality: 1.15, armor: .3, shield: .45, melee: .6, missile: 'arbalest', speed: 1.55,
+  genoeseCrossbowman: u({ name: 'Genoese Crossbowmen', men: 44, morale: 64, quality: 1.15, armor: .3, shield: .15, melee: .6, missile: 'arbalest', speed: 1.55,
     formations: ['line', 'loose'], coat: 0x2e6b5d, legs: 0x4a4a52, hat: 'helmet', hatColor: 0xa8a8b0,
     shieldType: 'pavise', shieldColor: 0x2e6b5d, weapon: 'crossbow',
     note: 'Professional Italian companies, the best crossbowmen in Europe, sent in at Crecy after a long march with their pavises still in the baggage. Outranged, outshot, then ridden over by their own knights.' }),
@@ -99,7 +99,7 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
     note: 'Early gunpowder pieces: small bombards and multi-barrel ribauldequins. At Crecy their effect was noise and frightened horses, not slaughter; at Agincourt the French guns stuck in the mud.' }),
 
   // ---- Grunwald 1410: Teutonic Order ----
-  teutonicBrother: u({ name: 'Brother-Knights', men: 34, morale: 90, quality: 1.3, armor: .9, shield: .65, melee: 1.6, charge: 1.9,
+  teutonicBrother: u({ name: 'Brother-Knights', men: 34, morale: 88, quality: 1.3, armor: .9, shield: .65, melee: 1.52, charge: 1.9,
     mounted: true, speed: 4.9, formations: ['line', 'column', 'wedge'], coat: 0xe8e4da, legs: 0x9aa0a8, hat: 'helmet', hatColor: 0xc8ccd2,
     shieldType: 'kite', shieldColor: 0xe8e4da, weapon: 'lance', horseColor: 0x2e2418,
     note: 'White mantle, black cross. Only a few hundred brother-knights rode at Grunwald, the officer core of a much larger host; over two hundred of them died there, the Grand Master among them.' }),
@@ -109,11 +109,11 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
     note: 'Service knights, Prussian levies and town contingents who made up most of the Order\u2019s army. Both armies at Grunwald were multi-ethnic coalitions, not nations in uniform.' }),
 
   // ---- Grunwald 1410: Poland-Lithuania ----
-  polishKnight: u({ name: 'Polish Knight Banners', men: 36, morale: 86, quality: 1.25, armor: .8, shield: .6, melee: 1.5, charge: 1.8,
+  polishKnight: u({ name: 'Polish Knight Banners', men: 36, morale: 90, quality: 1.25, armor: .85, shield: .6, melee: 1.55, charge: 1.8,
     mounted: true, speed: 5.0, formations: ['line', 'column', 'wedge'], coat: 0xa52a22, legs: 0x9aa0a8, hat: 'helmet', hatColor: 0xc8ccd2,
     shieldType: 'kite', shieldColor: 0xe8e4da, weapon: 'lance', horseColor: 0x5d4630,
     note: 'Banner-based heavy cavalry under the white eagle, the great banner of Krakow at their head. It fell in the melee and was recovered; the centre fight was theirs to win.' }),
-  lithuanianHorse: u({ name: 'Lithuanian Light Horse', men: 36, morale: 76, quality: 1.1, armor: .3, shield: .35, melee: 1.1, charge: 1.3, missile: 'compositeBow',
+  lithuanianHorse: u({ name: 'Lithuanian Light Horse', men: 36, morale: 83, quality: 1.1, armor: .3, shield: .35, melee: 1.1, charge: 1.3, missile: 'compositeBow',
     mounted: true, speed: 5.5, formations: ['line', 'column', 'loose', 'wedge'], coat: 0x7a2e3a, legs: 0xd8d2c0, hat: 'furcap', hatColor: 0x3a2e20,
     shieldType: 'round', shieldColor: 0x7a2e3a, weapon: 'lance', horseColor: 0x7a5a3a,
     note: 'Vytautas\u2019s light cavalry of the right wing. Whether their withdrawal at Grunwald was a steppe-style feint or a real rout is still argued; either way, they came back.' }),
@@ -125,7 +125,7 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
     formations: ['line', 'loose', 'column'], coat: 0x5d4a6b, legs: 0x4a4a52, hat: 'helmet', hatColor: 0xa8a8b0,
     shieldType: 'pavise', shieldColor: 0x5d4a6b, weapon: 'crossbow',
     note: 'Bohemian and Moravian professionals in Polish pay, crossbow and pavise. Jan Zizka may have been among them; it is possible, not proven.' }),
-  smolenskBanner: u({ name: 'Smolensk Banners', men: 60, morale: 84, quality: 1.1, armor: .45, shield: .55, melee: 1.2,
+  smolenskBanner: u({ name: 'Smolensk Banners', men: 60, morale: 87, quality: 1.1, armor: .45, shield: .55, melee: 1.2,
     formations: ['line', 'column', 'shieldwall'], coat: 0x6b3a2e, legs: 0xd8d2c0, hat: 'helmet', hatColor: 0xa89c88,
     shieldType: 'round', shieldColor: 0x6b3a2e, weapon: 'spear',
     note: 'Three Ruthenian banners from Smolensk under Lengvenis. When the Lithuanian wing went, they stood and covered the Polish flank. The hinge of Grunwald.' }),

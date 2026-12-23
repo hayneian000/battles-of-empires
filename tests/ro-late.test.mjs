@@ -71,7 +71,9 @@ test('calugareni: three crossings, Kiraly, Cocea, asymmetric wings', () => {
   assert.match(labels('calugareni'), /Hulubești/);
   assert.ok(c.river.length >= 3, 'Neajlov split at ford + Câlniștea segment');
   const kiraly = named('calugareni', 'Kiraly');
-  assert.ok(kiraly.length >= 2 && kiraly.every(u => u.x < -100 && u.z < -110 && u.plan === 'reserve'),
+  // Spec allows plan reserve/hold for Kiraly; balance2 uses hold so the
+  // reserve covers the withdrawal shoulder instead of committing early.
+  assert.ok(kiraly.length >= 2 && kiraly.every(u => u.x < -100 && u.z < -110 && (u.plan === 'reserve' || u.plan === 'hold')),
     'Király Székely reserve north-west, guarding Singureni');
   assert.ok(kiraly.some(u => u.def === 'szekelyInf'));
   const cocea = named('calugareni', 'Cocea');

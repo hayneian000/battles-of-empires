@@ -63,16 +63,16 @@ export default defineBattle({
       // English north, facing south. Prince of Wales battle west/right
       // and forward with its own longbow herse wings; Arundel battle
       // east/left slightly back; Welsh spearmen behind each battle.
-      ...line('longbowman', 'a', [-92, -80], -40, S, 'screen', { scale: 0.92 }),
-      { def: 'longbowman', side: 'a', x: -24, z: -40, facing: S, plan: 'screen', scale: 0.92 },
+      ...line('longbowman', 'a', [-92, -80], -40, S, 'hold', { scale: 1.02 }),
+      { def: 'longbowman', side: 'a', x: -24, z: -40, facing: S, plan: 'hold', scale: 1.02 },
       ...line('englishManAtArms1346', 'a', [-62, -46], -38, S, 'defend'),
       // Welsh spearmen BEHIND the Prince's men-at-arms (z=-38), second
       // rank guarding the longbow wings; z=-26 put them in front of the
       // battle, down-slope of the pits line's own side.
       { def: 'welshSpearman', side: 'a', x: -40, z: -46, facing: S, plan: 'defend', name: 'Welsh Spearmen' },
       { def: 'blackPrince', side: 'a', x: -55, z: -50, facing: S, plan: 'defend', name: 'Edward, Prince of Wales' },
-      { def: 'longbowman', side: 'a', x: 12, z: -48, facing: S, plan: 'screen', scale: 0.92 },
-      ...line('longbowman', 'a', [80, 92], -48, S, 'screen', { scale: 0.92 }),
+      { def: 'longbowman', side: 'a', x: 12, z: -48, facing: S, plan: 'hold', scale: 1.02 },
+      ...line('longbowman', 'a', [80, 92], -48, S, 'hold', { scale: 1.02 }),
       ...line('englishManAtArms1346', 'a', [34, 50], -52, S, 'defend'),
       { def: 'welshSpearman', side: 'a', x: 42, z: -62, facing: S, plan: 'defend', name: 'Welsh Spearmen' }, // behind Arundel's men (z=-52)
       // Early English guns in front, noise effect, presence disputed.
@@ -83,8 +83,8 @@ export default defineBattle({
       // without pavises, Alencon mounted battle, second wave behind,
       // communal foot trailing, Philip in the rearguard.
       ...line('genoeseCrossbowman', 'b', [-48, -16, 16, 48], 44, N, 'screen', { scale: 1.15 }),
-      ...line('frenchKnight1346', 'b', [-75, -45, -15, 15, 45, 75], 76, N, 'assault', { scale: 1.1 }),
-      ...line('frenchKnight1346', 'b', [-45, -15, 15, 45], 98, N, 'assault', { scale: 1.15 }),
+      ...line('frenchKnight1346', 'b', [-75, -45, -15, 15, 45, 75], 76, N, 'assault', { scale: 1.05 }),
+      ...line('frenchKnight1346', 'b', [-45, -15, 15, 45], 98, N, 'reserve', { scale: 1.08 }), // second wave arrives piecemeal (spec)
       ...line('frenchInfantry', 'b', [-54, -18, 18, 54], 118, N, 'column', { formation: 'column', scale: 1.1 }),
       { def: 'philipVI', side: 'b', x: 24, z: 132, facing: N, plan: 'reserve', name: 'Philip VI & Royal Household', tag: 'general' },
     ],

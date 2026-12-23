@@ -146,10 +146,20 @@ Still open after sign-off:
 - Perf: A* synchronous on order issue (worst cross-map ~220ms VM CPU at
   low load), no 2ms/frame queue (spec s5); bake at/over 150ms budget on
   VM CPU for several battles; grids 3.2MB vs ~1MB estimate.
-- Balance inversions for the balance lane (no retune in Lane G): Crecy
-  France 3/3, Bannockburn England 2/3, Hastings Saxon 3/3; Plevna/Vaslui
-  long tails (840/720s) with milling; missile/screen circling (Crecy 45
-  episodes one seed).
+- Balance (balance2 finisher, observer seeds 1-3 with hedges, detail
+  docs/changelog/balance2.md): Lane G inversions closed - Hastings
+  Norman 2/3, Vaslui Moldavian 2/3 at spec ratio 1.34, Bannockburn
+  Scots 3/3, Crecy England 3/3, Plevna Romanian 3/3, Agincourt
+  England 2/3; remaining six historical majority (Posada king out
+  3/3, Grunwald 3/3, Rovine/Targoviste/Calugareni/Sarmizegetusa 2/3).
+  Still open: Calugareni 780s adjudication all seeds, Sarmizegetusa
+  seed3 unresolved at 900 cap, timer/adjudication seeds at
+  Hastings/Crecy/Vaslui, Targoviste dawn wins with 140-290s stalls.
+  Engine bugs found, not masked: Posada escape strict z<-150 vs
+  arrival stop at -148 (data objective -158 workaround); Targoviste
+  raid AI exits south z=+168 while objective checks Vlad north
+  z<-152 (camp:raiders ratio 1.06 is the data cost). n=3 seed
+  outcomes are chaos-sensitive; larger n owed when VM allows.
 - Artillery dense-wood/marsh reload penalty instead of unlimber refusal.
 - Visual cosmetics: marsh disc edges, hedge scrub ellipses, tree tips
   through roofs (no building-footprint exclusion), straight river banks,

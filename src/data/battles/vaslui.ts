@@ -47,34 +47,34 @@ export default defineBattle({
     // Moldavian men moved into hidden archers/boyars/centre, Ottoman
     // men into low-quality azap mass out of janissaries/sipahis.
     units:[
-      ...line('moldavianInf','a',[-58,-20,20,58],70,N,'defend',{scale:0.8}),
+      ...line('moldavianInf','a',[-58,-20,20,58],70,N,'counterattack',{scale:0.85}), // general attack from all sides (spec seq 5)
       // Valley-centre screen (final (0,-8)/(0,-14)): gives ground slowly,
       // drawing the Ottoman mass into the marsh and onto the bridge.
       {def:'szekelyInf',side:'a',x:-24,z:8,facing:N,plan:'screen',scale:1.0,name:'Székely centre (slow retreat)'},
       {def:'moldavianInf',side:'a',x:24,z:14,facing:N,plan:'screen',scale:0.9,name:'Székely & professional centre'},
       // Archers hidden INSIDE the northern woods: fire from three
       // directions (centre handgunners + both wooded flanks) into the crossing.
-      {def:'moldavianArcher',side:'a',x:-128,z:34,facing:N,plan:'screen',scale:1.1,hidden:true,name:'Hidden archers (west woods)'},
-      {def:'moldavianArcher',side:'a',x:128,z:30,facing:N,plan:'screen',scale:1.1,hidden:true,name:'Hidden archers (east woods)'},
-      {def:'handgunner',side:'a',x:0,z:50,facing:N,plan:'screen',scale:1.1},
+      {def:'moldavianArcher',side:'a',x:-128,z:34,facing:N,plan:'screen',scale:1.15,hidden:true,name:'Hidden archers (west woods)'},
+      {def:'moldavianArcher',side:'a',x:128,z:30,facing:N,plan:'screen',scale:1.15,hidden:true,name:'Hidden archers (east woods)'},
+      {def:'handgunner',side:'a',x:0,z:50,facing:N,plan:'hold',scale:1.15},
       {def:'cannonCrewMed',side:'a',x:-26,z:76,facing:N,plan:'hold'},
       {def:'cannonCrewMed',side:'a',x:26,z:76,facing:N,plan:'hold'},
-      {def:'boyarCavalry',side:'a',x:-138,z:34,facing:N,plan:'flank',hidden:true,scale:1.2},
-      {def:'boyarCavalry',side:'a',x:140,z:30,facing:N,plan:'flank',hidden:true,scale:1.2},
+      {def:'boyarCavalry',side:'a',x:-138,z:34,facing:N,plan:'flank',hidden:true,scale:1.3},
+      {def:'boyarCavalry',side:'a',x:140,z:30,facing:N,plan:'flank',hidden:true,scale:1.3},
       // Decoy musicians in the valley centre (final (0,12)), in the marsh.
       {def:'lightCavalryMed',side:'a',x:0,z:-12,facing:N,plan:'decoy',scale:0.6,name:'Decoy trumpeters',tag:'decoy'},
       // Second deception: buglers behind the Ottoman front (final (±70,118)).
       {def:'lightCavalryMed',side:'a',x:-70,z:-118,facing:S,plan:'flank',hidden:true,scale:0.4,name:'Hidden buglers'},
       {def:'lightCavalryMed',side:'a',x:70,z:-118,facing:S,plan:'flank',hidden:true,scale:0.4,name:'Hidden buglers'},
-      {def:'voivode',side:'a',x:0,z:104,facing:N,plan:'reserve',name:'Ștefan cel Mare & Guard',tag:'general'},
-      ...line('azap','b',[-78,-40,0,40,78],-78,S,'advance',{scale:1.38}),
-      {def:'ottomanArcher',side:'b',x:-56,z:-96,facing:S,plan:'screen'},
-      {def:'ottomanArcher',side:'b',x:56,z:-96,facing:S,plan:'screen'},
-      ...line('janissaryBow','b',[-28,28],-108,S,'advance',{scale:0.85}),
-      {def:'sipahi',side:'b',x:-118,z:-88,facing:S,plan:'flank',scale:0.85},
-      {def:'sipahi',side:'b',x:118,z:-88,facing:S,plan:'flank',scale:0.85},
-      {def:'akinci',side:'b',x:-96,z:-60,facing:S,plan:'skirmish',scale:0.9},
-      {def:'akinci',side:'b',x:96,z:-60,facing:S,plan:'skirmish',scale:0.9},
+      {def:'voivode',side:'a',x:0,z:104,facing:N,plan:'counterattack',name:'Ștefan cel Mare & Guard',tag:'general'},
+      ...line('azap','b',[-100,-50,0,50,100],-78,S,'advance',{scale:1.7,formation:'column'}), // spec ratio 1.3-1.4 restored (balance2 1.15 gave 1.05); bridge jam noted iter1 is engine steering, see GAPS
+      {def:'ottomanArcher',side:'b',x:-56,z:-96,facing:S,plan:'advance'},
+      {def:'ottomanArcher',side:'b',x:56,z:-96,facing:S,plan:'advance'},
+      ...line('janissaryBow','b',[-28,28],-108,S,'advance',{scale:0.7}),
+      {def:'sipahi',side:'b',x:-118,z:-88,facing:S,plan:'flank',scale:0.7},
+      {def:'sipahi',side:'b',x:118,z:-88,facing:S,plan:'flank',scale:0.7},
+      {def:'akinci',side:'b',x:-96,z:-60,facing:S,plan:'flank',scale:0.7},
+      {def:'akinci',side:'b',x:96,z:-60,facing:S,plan:'flank',scale:0.7},
       {def:'bombardCrew',side:'b',x:0,z:-124,facing:S,plan:'hold'},
       {def:'sultanGuard',side:'b',x:0,z:-136,facing:S,plan:'reserve',name:'Suleiman Pasha & Guard',tag:'general'},
     ],

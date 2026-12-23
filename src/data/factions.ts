@@ -15,34 +15,34 @@ export const FACTION_TRAITS: Record<string, FactionTraits> = {
   ] },
   wallachia: { name: 'Wallachia', traits: [
     { label: 'Terrain craft', detail: 'Woods/marsh movement penalty halved; hidden units reveal 20% closer. Counter: open ground, Ottoman mass.', mods: { terrainMult: .5, revealMult: .8 } },
-    { label: 'Boyar strike', detail: 'Boyar charge +10% from flank or rear.', mods: { chargeMult: 1.1 } },
+    { label: 'Boyar strike', detail: 'Boyar charge +10% from flank or rear; rout threshold -8 (raiders and ambushers stay in the fight).', mods: { chargeMult: 1.1, routThreshold: -8 } },
   ] },
   hungary: { name: 'Kingdom of Hungary', traits: [
     { label: 'Knightly shock', detail: 'Knight charge +10% on open, flat ground. Counter: pass, marsh, stakes, spears.', mods: { chargeMult: 1.1 } },
-    { label: 'Royal host', detail: 'Morale +5 near the king.', mods: { morale: 5 } },
+    { label: 'Royal host', detail: 'Morale +10, rout threshold -15 near the king (the column holds together long enough for Charles to get out; army rout must not adjudicate before the escape).', mods: { morale: 10, routThreshold: -15 } },
   ] },
   ottoman: { name: 'Ottoman Empire', traits: [
     { label: 'Layered patience', detail: 'Azap rout does not shock janissaries or sipahis behind them. Counter: flank the layers, kill the anvil, night raid.', mods: { routThreshold: -5 } },
     { label: 'Combined arms', detail: 'Missile quality +8% when the target is engaged by friendly melee.', mods: { missileQuality: 1.08 } },
   ] },
   moldavia: { name: 'Moldavia', traits: [
-    { label: 'Stephen\u2019s guns', detail: 'Artillery quality +10%; archers +1 ammo volley (ammoMult is the wired approximation).', mods: { artilleryQuality: 1.1, ammoMult: 1.05 } },
-    { label: 'Hidden reserve', detail: 'Cavalry hidden in woods or fog reveals closer. Counter: force an early reveal.', mods: { revealMult: .8 } },
+    { label: 'Stephen\u2019s guns', detail: 'Artillery quality +10%; deep quivers, ammo x1.3 (wired approximation of Stephen\u2019s missile preparation).', mods: { artilleryQuality: 1.1, ammoMult: 1.3 } },
+    { label: 'Hidden reserve', detail: 'Cavalry hidden in woods or fog reveals closer; home-ground morale +3. Counter: force an early reveal.', mods: { revealMult: .8, morale: 3 } },
   ] },
   romania1877: { name: 'Romania (with Russia)', traits: [
-    { label: 'Assault spirit', detail: 'Morale +6 advancing toward the objective. Counter: earthworks, counterattack timing.', mods: { morale: 6 } },
+    { label: 'Assault spirit', detail: 'Morale +8 advancing toward the objective. Counter: earthworks, counterattack timing.', mods: { morale: 8 } },
     { label: 'Vanatori screen', detail: 'Loose-order cover +8%.', mods: { coverMult: 1.08 } },
   ] },
   ottoman1877: { name: 'Ottoman Empire (1877)', traits: [
-    { label: 'Earthwork defense', detail: 'Cover in trench/redoubt +8%. Counter: artillery preparation, flank the redoubt.', mods: { coverMult: 1.08 } },
+    { label: 'Earthwork defense', detail: 'Cover in trench/redoubt +2% (works themselves carry the cover). Counter: artillery preparation, flank the redoubt.', mods: { coverMult: 1.02 } },
     { label: 'Osman reserve', detail: 'Reserve units morale +6 when counterattacking.', mods: { morale: 6 } },
   ] },
   angloSaxon: { name: 'Anglo-Saxon England', traits: [
-    { label: 'Shieldwall heart', detail: 'Shieldwall morale +8, frontal melee +10%. Counter: feigned retreat, archers, flank.', mods: { morale: 8, meleeMult: 1.1 } },
-    { label: 'Housecarl oath', detail: 'Housecarls do not rout while Harold lives (routThreshold is the wired approximation).', mods: { routThreshold: -20 } },
+    { label: 'Shieldwall heart', detail: 'Shieldwall morale +5, frontal melee +10%. Counter: feigned retreat, archers, flank.', mods: { morale: 5, meleeMult: 1.1 } },
+    { label: 'Housecarl oath', detail: 'Housecarls do not rout while Harold lives (routThreshold is the wired approximation).', mods: { routThreshold: -8 } },
   ] },
   normandy: { name: 'Normandy', traits: [
-    { label: 'Combined arms drill', detail: 'Archers +8% quality; cavalry rally 20% faster after a charge. Counter: a wall that will not chase.', mods: { missileQuality: 1.08, routThreshold: -4 } },
+    { label: 'Combined arms drill', detail: 'Archers +8% quality and deep quivers (ammo x1.6); morale +4, rally faster after a charge. Counter: a wall that will not chase.', mods: { missileQuality: 1.08, routThreshold: -4, ammoMult: 1.6, morale: 4 } },
     { label: 'Feigned retreat', detail: 'Feigned retreat order unlocked; rally chance +15% (routThreshold approximation until the order exists).', mods: { routThreshold: -6 } },
   ] },
   scotland: { name: 'Scotland', traits: [
@@ -71,7 +71,7 @@ export const FACTION_TRAITS: Record<string, FactionTraits> = {
   ] },
   teutonicOrder: { name: 'Teutonic Order', traits: [
     { label: 'Brother-knight armour', detail: 'Melee defence +10% frontally (meleeMult approximation). Counter: numbers, flank, Grand Master\u2019s death.', mods: { meleeMult: 1.1 } },
-    { label: 'Prepared ground', detail: 'Pits and bombards placed before battle; morale +6 defending the position.', mods: { morale: 6 } },
+    { label: 'Prepared ground', detail: 'Pits and bombards placed before battle; morale +3 defending the position (heat/damp powder).', mods: { morale: 3 } },
   ] },
   redcoats: { name: 'Redcoats (1700s)', traits: [
     { label: 'Volley discipline', detail: 'Reload -8%; square forms faster (formationMult approximation).', mods: { reloadMult: .92, formationMult: .8 } },
