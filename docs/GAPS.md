@@ -156,20 +156,26 @@ Still open after sign-off:
   MacBook retest gates any parity/perf claim), grid memory 3.2MB vs
   ~1MB estimate, preview held still stays provisional until the next
   pointermove.
-- Balance (balance2 finisher, observer seeds 1-3 with hedges, detail
-  docs/changelog/balance2.md): Lane G inversions closed - Hastings
-  Norman 2/3, Vaslui Moldavian 2/3 at spec ratio 1.34, Bannockburn
-  Scots 3/3, Crecy England 3/3, Plevna Romanian 3/3, Agincourt
-  England 2/3; remaining six historical majority (Posada king out
-  3/3, Grunwald 3/3, Rovine/Targoviste/Calugareni/Sarmizegetusa 2/3).
-  Still open: Calugareni 780s adjudication all seeds, Sarmizegetusa
-  seed3 unresolved at 900 cap, timer/adjudication seeds at
-  Hastings/Crecy/Vaslui, Targoviste dawn wins with 140-290s stalls.
-  Engine bugs found, not masked: Posada escape strict z<-150 vs
-  arrival stop at -148 (data objective -158 workaround); Targoviste
-  raid AI exits south z=+168 while objective checks Vlad north
-  z<-152 (camp:raiders ratio 1.06 is the data cost). n=3 seed
-  outcomes are chaos-sensitive; larger n owed when VM allows.
+- Balance (observer recheck 2026-12-23 on the combined balance2 +
+  perf + ai-objective-fix stack, main b792890, seeds 1-3 all 12 +
+  seeds 4-6 on the flipped four, detail
+  docs/qa/observer-recheck.md): historical majority 8/12 (balance2
+  alone was 12/12). Ai-fix gains hold: Posada king out 3/3
+  (47-54s), Targoviste 3/3 tent-struck 33-40s, Calugareni 3/3
+  decisive (no 780 adjudication), Sarmizegetusa 3/3 decisive (no
+  900-cap unresolved, 884s grind gone); Crecy 3/3 decisive, Rovine
+  3/3 survive-timer, Bannockburn 3/3, Agincourt England 2/3. Perf
+  path timing (provisional-leg marching at 3000 expansions/tick)
+  flipped the assault-side historical winners: Plevna Romanian 1/3
+  (2/6 at n=6, three 840s-deadline Ottoman wins), Hastings Norman
+  1/3 (2/6, Saxon 600s timer wins with 100-130s stalls), Vaslui
+  Moldavian 1/3 and Grunwald Poland-Lithuania 1/3 (both 3/6 coin
+  flips at n=6). No tuning applied in the recheck lane: four flips
+  from one systemic timing change is not per-battle data work;
+  lever is engine/perf-side (path budget / provisional-leg / AI
+  queue priority) and needs a coordinator/Ian decision plus a
+  full-table re-run. 36/36 resolved, zero NaN/errors; determinism
+  re-run identical. Larger n still owed for the coin flips.
 - Artillery dense-wood/marsh reload penalty instead of unlimber refusal.
 - Visual cosmetics: marsh disc edges, hedge scrub ellipses, tree tips
   through roofs (no building-footprint exclusion), straight river banks,
