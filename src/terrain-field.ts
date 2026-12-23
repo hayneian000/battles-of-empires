@@ -345,6 +345,19 @@ const SURFACE_WET: Record<number, number> = {
   [Surface.Mud]: 0.7, [Surface.Marsh]: 0.85, [Surface.Ford]: 0.9,
   [Surface.ShallowWater]: 1, [Surface.DeepWater]: 1, [Surface.Sand]: 0.35,
 };
+/** Flat cost/wet tables for the bake final pass (perf lane: no
+ *  record lookups or per-cell array alloc; values copied verbatim). */
+const SURFACE_COST_FLAT = new Float64Array(15 * 4);
+for (let surf = 0; surf < 15; surf++)
+  for (let c = 0; c < 4; c++)
+    SURFACE_COST_FLAT[surf * 4 + c] = SURFACE_COST[surf][c];
+const ROAD_COST_FLAT = new Float64Array(5 * 4);
+for (const cls of ['track', 'road', 'paved', 'causeway'] as RoadClass[])
+  for (let c = 0; c < 4; c++)
+    ROAD_COST_FLAT[ROAD_CLASS_ID[cls] * 4 + c] = ROAD_COST[cls][c];
+const SURFACE_WET_FLAT = new Float64Array(15).fill(0.12);
+for (let surf = 0; surf < 15; surf++)
+  if (SURFACE_WET[surf] !== undefined) SURFACE_WET_FLAT[surf] = SURFACE_WET[surf];
 
 export class TerrainField {
   readonly id: string;
@@ -652,29 +665,6 @@ function woodsBake(spec?: BakeWoodsSpec): { peak: number; conceal: number } {
 
 // ----------------------------------------------------------------- bake
 
-function inFeature(f: BakeFeature, x: number, z: number): number {
-  // Signed edge distance inside the (rotated) rect: >0 inside, metres
-  // from the nearest edge; <0 outside by that margin.
-  const [lx, lz] = featureLocal(f, x, z);
-  return Math.min(f.w / 2 - Math.abs(lx), f.d / 2 - Math.abs(lz));
-}
-function featureLocal(f: BakeFeature, x: number, z: number): [number, number] {
-  let dx = x - f.x, dz = z - f.z;
-  if (f.rot) {
-    const c = Math.cos(-f.rot), s = Math.sin(-f.rot);
-    const lx = dx * c - dz * s, lz = dx * s + dz * c;
-    dx = lx; dz = lz;
-  }
-  return [dx, dz];
-}
-/** Projection of a point on a segment: [dist, t, cx, cz]. */
-function projSegment(px: number, pz: number,
-  x1: number, z1: number, x2: number, z2: number): [number, number, number, number] {
-  const dx = x2 - x1, dz = z2 - z1, L2 = dx * dx + dz * dz || 1;
-  const t = clamp01(((px - x1) * dx + (pz - z1) * dz) / L2);
-  const cx = x1 + dx * t, cz = z1 + dz * t;
-  return [Math.hypot(px - cx, pz - cz), t, cx, cz];
-}
 const sstep = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t);
 };
@@ -682,12 +672,53 @@ const sstep = (a: number, b: number, x: number) => {
 function polygonSignedDist(points: [number, number][], x: number, z: number): number {
   let inside = false, minD = Infinity;
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const [xi, zi] = points[i], [xj, zj] = points[j];
-    minD = Math.min(minD, projSegment(x, z, xj, zj, xi, zi)[0]);
+    const xi = points[i][0], zi = points[i][1];
+    const xj = points[j][0], zj = points[j][1];
+    // projSegment distance inlined (perf lane: no per-edge array
+    // alloc in the bake inner loop; arithmetic identical).
+    const dx = xi - xj, dz = zi - zj, L2 = dx * dx + dz * dz || 1;
+    const t = clamp01(((x - xj) * dx + (z - zj) * dz) / L2);
+    const d = Math.hypot(x - (xj + dx * t), z - (zj + dz * t));
+    if (d < minD) minD = d;
     if ((zi > z) !== (zj > z)
         && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
   }
   return inside ? minD : -minD;
+}
+
+/** Pooled bake scratch (perf lane): buffers that never escape into
+ *  the returned TerrainField are reused across bakes instead of
+ *  allocating ~2MB of typed arrays per battle load (GC was ~8% of
+ *  bake CPU). One set per grid size; an in-use guard keeps a
+ *  reentrant bake (heightAt callback) on fresh buffers. Scratch is
+ *  zeroed or fully overwritten per cell before any read, so reuse
+ *  cannot change baked values (hash-verified). */
+interface BakeScratch {
+  macro: Float32Array; woodsConceal: Float32Array;
+  suppress: Float32Array; crossing: Float32Array;
+  hedgeConceal: Float32Array; blocking: Uint8Array;
+  laneD: Float32Array; // 9 scratch grids (wet/road/carve/deck state)
+}
+const scratchPool = new Map<number, BakeScratch>();
+const scratchInUse = new Set<number>();
+function acquireScratch(n: number): BakeScratch {
+  if (!scratchInUse.has(n)) {
+    scratchInUse.add(n);
+    const pooled = scratchPool.get(n);
+    if (pooled) {
+      pooled.laneD.fill(0);
+      return pooled;
+    }
+  }
+  return {
+    macro: new Float32Array(n), woodsConceal: new Float32Array(n),
+    suppress: new Float32Array(n), crossing: new Float32Array(n),
+    hedgeConceal: new Float32Array(n), blocking: new Uint8Array(n),
+    laneD: new Float32Array(n * 9),
+  };
+}
+function releaseScratch(n: number, scratch: BakeScratch) {
+  if (scratchInUse.delete(n)) scratchPool.set(n, scratch);
 }
 
 export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
@@ -841,49 +872,68 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   // Feature bounding circles for a cheap per-cell reject.
   const featR = features.map(f => Math.hypot(f.w, f.d) / 2 + 8);
   const n = nx * nz;
-  const macro = new Float32Array(n);
+  const scratch = acquireScratch(n);
+  const macro = scratch.macro;
   const surface = new Uint8Array(n);
   const canopy = new Float32Array(n);
-  const woodsConceal = new Float32Array(n);
+  const woodsConceal = scratch.woodsConceal;
   const coverHeight = new Float32Array(n);
-  const suppress = new Float32Array(n); // 1 = no micro-relief here
-  const blocking = new Uint8Array(n);
-  const crossing = new Float32Array(n); // fence/stakes/trench cost factor
+  const suppress = scratch.suppress; // 1 = no micro-relief here
+  const blocking = scratch.blocking;
+  const crossing = scratch.crossing; // fence/stakes/trench cost factor
   const hedge = new Uint8Array(n); // hedge bank cells (spec s3.4)
-  const hedgeConceal = new Float32Array(n); // 0.5 halo behind/inside hedge
-  // Lane D per-cell bake state.
-  // One backing allocation for all Lane D grids + scratch (bake perf).
-  const laneD = new Float32Array(n * 13);
+  const hedgeConceal = scratch.hedgeConceal; // 0.5 halo behind/inside hedge
+  // Lane D returned grids share one fresh backing allocation; the
+  // 9 scratch grids live in the pooled buffer (zeroed on acquire).
+  const laneD = new Float32Array(n * 4);
   const laneDView = (k: number) => laneD.subarray(k * n, (k + 1) * n);
   const waterDepth = laneDView(0);
   const waterLevel = laneDView(1).fill(NaN);
   const current = laneDView(2);
   const flowHeading = laneDView(3).fill(NaN);
   const roadClassId = new Uint8Array(n);
-  const wetFactor = laneDView(4);  // marsh/mud gradient 0..1
-  const wetPeak = laneDView(5);
-  const roadBlend = laneDView(6);  // corridor benching factor
-  const roadTarget = laneDView(7); // centreline macro height
-  const carveFactor = laneDView(8);
-  const bedTarget = laneDView(9);
-  const bridgeDelta = laneDView(10); // bridgeCostFactor - 1
-  const deckFactor = laneDView(11); // bridge deck raise blend
-  const deckTarget = laneDView(12);
+  const scratchView = (k: number) =>
+    scratch.laneD.subarray(k * n, (k + 1) * n);
+  const wetFactor = scratchView(0);  // marsh/mud gradient 0..1
+  const wetPeak = scratchView(1);
+  const roadBlend = scratchView(2);  // corridor benching factor
+  const roadTarget = scratchView(3); // centreline macro height
+  const carveFactor = scratchView(4);
+  const bedTarget = scratchView(5);
+  const bridgeDelta = scratchView(6); // bridgeCostFactor - 1
+  const deckFactor = scratchView(7); // bridge deck raise blend
+  const deckTarget = scratchView(8);
 
   // Row-active lists: only segments/zones/features whose z-range
   // covers this row are tested per cell (bake perf, spec s5).
   const zoneReach = zones.map(zn => (zn.kind === 'marsh' || zn.kind === 'mud')
     ? zn.r * 1.3 + (zn.falloff ?? 10) : zn.r);
+  // Perf lane: woods species numbers resolved once per zone/feature,
+  // not per cell (woodsBake allocated an object per woods cell);
+  // feature rotation trig + cover/blocking/crossing precomputed.
+  // Values identical, only hoisted out of the cell loop.
+  const zoneWoods = zones.map(zn =>
+    zn.kind === 'woods' ? woodsBake(zn.woods) : null);
+  const featWoods = features.map(f =>
+    f.kind === 'woods' ? woodsBake(f.woods) : null);
+  const featCos = features.map(f => f.rot ? Math.cos(-f.rot) : 1);
+  const featSin = features.map(f => f.rot ? Math.sin(-f.rot) : 0);
+  const featCover = features.map(f => FEATURE_COVER_H[f.kind]);
+  const featBlock = features.map(f => BLOCKING_FEATURES.has(f.kind));
+  const allZoneIdx = zones.map((_, zi) => zi);
+  const allRoadIdx = road.map((_, ri) => ri);
+  const allRiverIdx = river.map((_, ri) => ri);
+  const allFeatIdx = features.map((_, fi) => fi);
   for (let iz = 0; iz < nz; iz++) {
     const z = b.minZ + iz * cell;
     const activeZones = zones.length
-      ? zones.filter((zn, zi) => Math.abs(z - zn.z) <= zoneReach[zi]) : zones;
-    const activeRoad = road.length ? road.map((r, ri) => ri)
-      .filter(ri => z >= roadPrep[ri].minZ && z <= roadPrep[ri].maxZ) : [];
-    const activeRiver = river.length ? river.map((r, ri) => ri)
-      .filter(ri => z >= riverPrep[ri].minZ && z <= riverPrep[ri].maxZ) : [];
-    const activeFeat = features.length ? features.map((f, fi) => fi)
-      .filter(fi => Math.abs(z - features[fi].z) <= featR[fi]) : [];
+      ? allZoneIdx.filter(zi => Math.abs(z - zones[zi].z) <= zoneReach[zi]) : allZoneIdx;
+    const activeRoad = road.length
+      ? allRoadIdx.filter(ri => z >= roadPrep[ri].minZ && z <= roadPrep[ri].maxZ) : allRoadIdx;
+    const activeRiver = river.length
+      ? allRiverIdx.filter(ri => z >= riverPrep[ri].minZ && z <= riverPrep[ri].maxZ) : allRiverIdx;
+    const activeFeat = features.length
+      ? allFeatIdx.filter(fi => Math.abs(z - features[fi].z) <= featR[fi]) : allFeatIdx;
     for (let ix = 0; ix < nx; ix++) {
       const x = b.minX + ix * cell;
       const i = iz * nx + ix;
@@ -893,7 +943,8 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       let can = 0, wcon = 0, cover = 0, supp = 0, block = 0, cross = 1;
       let wetF = 0, wetPk = 0;
 
-      for (const zn of activeZones) {
+      for (const zi of activeZones) {
+        const zn = zones[zi];
         if (zn.kind === 'marsh' || zn.kind === 'mud') {
           // Lane D: polygon (or legacy circle) with a wetness
           // gradient - core saturated, rim merely damp, halo outside
@@ -928,7 +979,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
           // concealment over 4m - step in and you are hidden before
           // you are protected; the edge keeps LOS out (losClear).
           // (marsh/mud zones are handled by the Lane D branch above.)
-          const wb = woodsBake(zn.woods);
+          const wb = zoneWoods[zi]!;
           const depth = zn.r - d;
           can = Math.max(can, clamp01(depth / 8) * wb.peak);
           wcon = Math.max(wcon, clamp01(depth / 4) * wb.conceal);
@@ -942,7 +993,12 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         const bb = roadPrep[ri];
         if (x < bb.minX || x > bb.maxX || z < bb.minZ || z > bb.maxZ) continue;
         const r = road[ri];
-        const [d, , cx, cz] = projSegment(x, z, r.x1, r.z1, r.x2, r.z2);
+        // projSegment inlined (no array alloc; arithmetic identical)
+        const sdx = r.x2 - r.x1, sdz = r.z2 - r.z1;
+        const sL2 = sdx * sdx + sdz * sdz || 1;
+        const st = clamp01(((x - r.x1) * sdx + (z - r.z1) * sdz) / sL2);
+        const cx = r.x1 + sdx * st, cz = r.z1 + sdz * st;
+        const d = Math.hypot(x - cx, z - cz);
         if (d < roadDist) { roadDist = d; roadIdx = ri; roadCx = cx; roadCz = cz; }
       }
       const rp = roadIdx >= 0 ? roadPrep[roadIdx] : null;
@@ -961,7 +1017,10 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         const bb = riverPrep[ri];
         if (x < bb.minX || x > bb.maxX || z < bb.minZ || z > bb.maxZ) continue;
         const r = river[ri];
-        const [d, t] = projSegment(x, z, r.x1, r.z1, r.x2, r.z2);
+        const sdx = r.x2 - r.x1, sdz = r.z2 - r.z1;
+        const sL2 = sdx * sdx + sdz * sdz || 1;
+        const t = clamp01(((x - r.x1) * sdx + (z - r.z1) * sdz) / sL2);
+        const d = Math.hypot(x - (r.x1 + sdx * t), z - (r.z1 + sdz * t));
         const w = r.width + ((r.width2 ?? r.width) - r.width) * t;
         const influence = w * 0.62 - d;
         if (influence > rivInfluence) {
@@ -1037,10 +1096,18 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         const f = features[fi];
         const fdx = x - f.x, fdz = z - f.z, fr = featR[fi];
         if (fdx * fdx + fdz * fdz > fr * fr) continue;
-        const edge = inFeature(f, x, z);
+        // featureLocal/inFeature inlined with precomputed trig
+        // (no array alloc per feature-cell; arithmetic identical).
+        let lx = fdx, lz = fdz;
+        if (f.rot) {
+          const c = featCos[fi], sn = featSin[fi];
+          lx = fdx * c - fdz * sn;
+          lz = fdx * sn + fdz * c;
+        }
+        const edge = Math.min(f.w / 2 - Math.abs(lx), f.d / 2 - Math.abs(lz));
         if (f.kind === 'woods') {
           if (edge > -8) {
-            const wb = woodsBake(f.woods);
+            const wb = featWoods[fi]!;
             can = Math.max(can, clamp01(edge / 8) * wb.peak);
             wcon = Math.max(wcon, clamp01(edge / 4) * wb.conceal);
           }
@@ -1049,7 +1116,6 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
         if (f.kind === 'bridge') {
           // Deck/ford rect, feathered a little past the authored
           // rect so the ramp meets the banks without a cliff cell.
-          const [lx, lz] = featureLocal(f, x, z);
           const u = Math.abs(lx) / (f.w / 2), v = Math.abs(lz) / (f.d / 2);
           if (u < 1.35 && v < 1.15) {
             supp = 1;
@@ -1067,7 +1133,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
             }
           }
           if (edge >= 0) {
-            const ch = FEATURE_COVER_H[f.kind];
+            const ch = featCover[fi];
             if (ch !== undefined) cover = Math.max(cover, ch);
           }
           continue;
@@ -1085,9 +1151,9 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
           continue;
         }
         if (edge < 0) continue;
-        const ch = FEATURE_COVER_H[f.kind];
+        const ch = featCover[fi];
         if (ch !== undefined) cover = Math.max(cover, ch);
-        if (BLOCKING_FEATURES.has(f.kind)) block = 1;
+        if (featBlock[fi]) block = 1;
         if (f.kind === 'fence' || f.kind === 'stakes') cross = Math.max(cross, 2);
         if (f.kind === 'trench' || f.kind === 'redoubt') { cross = Math.max(cross, 1.6); supp = 1; }
         if (f.kind === 'building' || f.kind === 'wall' || f.kind === 'tower') supp = 1;
@@ -1104,6 +1170,9 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   // gorge walls / redoubt faces keep their authored read. Noise lattices
   // are precomputed once (hash per lattice point, not per cell); values
   // are identical to the analytic microRelief().
+  // Perf lane: lattice data + per-column/row smoothstep factors
+  // precomputed once; per cell only gathers + the same interpolation
+  // arithmetic as valueNoise (identical values).
   const lattice = (wavelength: number, sd: number) => {
     const ix0 = Math.floor(b.minX / wavelength), ix1 = Math.floor(b.maxX / wavelength) + 1;
     const iz0 = Math.floor(b.minZ / wavelength), iz1 = Math.floor(b.maxZ / wavelength) + 1;
@@ -1111,30 +1180,43 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
     for (let iz = iz0; iz <= iz1; iz++)
       for (let ix = ix0; ix <= ix1; ix++)
         g[(iz - iz0) * w + (ix - ix0)] = hash2(ix, iz, sd);
-    return (x: number, z: number) => {
-      const gx = x / wavelength, gz = z / wavelength;
-      const ix = Math.floor(gx), iz = Math.floor(gz);
-      const fx = gx - ix, fz = gz - iz;
-      const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
-      const i = (iz - iz0) * w + (ix - ix0);
-      const a = g[i], bb = g[i + 1], c = g[i + w], d = g[i + w + 1];
-      return a + (bb - a) * sx + (c - a) * sz + (a - bb - c + d) * sx * sz;
-    };
+    const colI = new Int32Array(nx), colS = new Float64Array(nx);
+    for (let ix = 0; ix < nx; ix++) {
+      const gx = (b.minX + ix * cell) / wavelength;
+      const li = Math.floor(gx), fx = gx - li;
+      colI[ix] = li - ix0;
+      colS[ix] = fx * fx * (3 - 2 * fx);
+    }
+    const rowI = new Int32Array(nz), rowS = new Float64Array(nz);
+    for (let iz = 0; iz < nz; iz++) {
+      const gz = (b.minZ + iz * cell) / wavelength;
+      const li = Math.floor(gz), fz = gz - li;
+      rowI[iz] = li - iz0;
+      rowS[iz] = fz * fz * (3 - 2 * fz);
+    }
+    return { g, w, colI, colS, rowI, rowS };
   };
-  const noise18 = lattice(18, seed), noise6 = lattice(6, seed ^ 0x9e3779b9);
+  const lat18 = lattice(18, seed), lat6 = lattice(6, seed ^ 0x9e3779b9);
+  const noiseAt = (lat: typeof lat18, ix: number, iz: number): number => {
+    const i = lat.rowI[iz] * lat.w + lat.colI[ix];
+    const a = lat.g[i], bb = lat.g[i + 1];
+    const c = lat.g[i + lat.w], d = lat.g[i + lat.w + 1];
+    const sx = lat.colS[ix], sz = lat.rowS[iz];
+    return a + (bb - a) * sx + (c - a) * sz + (a - bb - c + d) * sx * sz;
+  };
   const height = new Float32Array(n);
   for (let iz = 0; iz < nz; iz++) {
-    const z = b.minZ + iz * cell;
+    const rowOff = iz * nx;
+    const rowUp = Math.min(iz + 1, nz - 1) * nx;
+    const rowDn = Math.max(iz - 1, 0) * nx;
     for (let ix = 0; ix < nx; ix++) {
-      const x = b.minX + ix * cell;
-      const i = iz * nx + ix;
-      const gx = (macro[iz * nx + Math.min(ix + 1, nx - 1)]
-                - macro[iz * nx + Math.max(ix - 1, 0)]) / (2 * cell);
-      const gz = (macro[Math.min(iz + 1, nz - 1) * nx + ix]
-                - macro[Math.max(iz - 1, 0) * nx + ix]) / (2 * cell);
+      const i = rowOff + ix;
+      const gx = (macro[rowOff + Math.min(ix + 1, nx - 1)]
+                - macro[rowOff + Math.max(ix - 1, 0)]) / (2 * cell);
+      const gz = (macro[rowUp + ix] - macro[rowDn + ix]) / (2 * cell);
       const steep = clamp(1 - Math.hypot(gx, gz) * 1.2, 0.35, 1);
       let h = macro[i] + microScale * (1 - suppress[i]) * steep
-        * (0.25 * noise18(x, z) + 0.08 * noise6(x, z));
+        * (0.25 * noiseAt(lat18, ix, iz) + 0.08 * noiseAt(lat6, ix, iz));
       // Lane D road benching: lateral cut/fill toward the centreline
       // height, capped at +-1.5m (spec s2.2) so a track cannot slice
       // a gorge wall flat; longitudinal grade is the author's. A
@@ -1142,8 +1224,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       if (roadBlend[i] > 0 && surface[i] !== Surface.DeepWater
           && surface[i] !== Surface.ShallowWater) {
         let target = clamp(roadTarget[i], macro[i] - 1.5, macro[i] + 1.5);
-        const cls = ROAD_CLASS_BY_ID[roadClassId[i]];
-        if (cls === 'causeway' && wetFactor[i] > 0.25)
+        if (roadClassId[i] === ROAD_CLASS_ID.causeway && wetFactor[i] > 0.25)
           target = Math.max(target, macro[i] + 0.45 * wetFactor[i]);
         h = h + (target - h) * roadBlend[i];
       }
@@ -1167,12 +1248,14 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   const mcF = moveCost.foot, mcM = moveCost.mounted;
   const mcA = moveCost.artillery, mcW = moveCost.wheeled;
   for (let iz = 0; iz < nz; iz++) {
+    const rowOff = iz * nx;
+    const rowUp = Math.min(iz + 1, nz - 1) * nx;
+    const rowDn = Math.max(iz - 1, 0) * nx;
     for (let ix = 0; ix < nx; ix++) {
-      const i = iz * nx + ix;
-      const gx = (height[iz * nx + Math.min(ix + 1, nx - 1)]
-                - height[iz * nx + Math.max(ix - 1, 0)]) / (2 * cell);
-      const gz = (height[Math.min(iz + 1, nz - 1) * nx + ix]
-                - height[Math.max(iz - 1, 0) * nx + ix]) / (2 * cell);
+      const i = rowOff + ix;
+      const gx = (height[rowOff + Math.min(ix + 1, nx - 1)]
+                - height[rowOff + Math.max(ix - 1, 0)]) / (2 * cell);
+      const gz = (height[rowUp + ix] - height[rowDn + ix]) / (2 * cell);
       const sl = Math.hypot(gx, gz);
       slope[i] = sl;
       aspect[i] = Math.atan2(-gx, gz); // descent heading, 0=north
@@ -1185,12 +1268,12 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       const surf = surface[i];
       // Wetness: surface base, marsh/mud gradient peak, rain seed.
       // Road/bridge decks shed water; a causeway stays damp at edges.
-      let wet = SURFACE_WET[surf] ?? 0.12;
+      let wet = SURFACE_WET_FLAT[surf];
       if (wetFactor[i] > 0 && surf !== Surface.Road && surf !== Surface.Track
           && surf !== Surface.BridgeDeck)
         wet = Math.max(wet, wetPeak[i] * wetFactor[i] + 0.08);
       if (surf === Surface.Road || surf === Surface.Track)
-        wet = ROAD_CLASS_BY_ID[roadClassId[i]] === 'causeway' ? 0.3 : 0.15;
+        wet = roadClassId[i] === ROAD_CLASS_ID.causeway ? 0.3 : 0.15;
       if (surf === Surface.BridgeDeck) wet = 0.1;
       wetness[i] = clamp01(wet + rainWet);
       // Lane C woods concealment (species/undergrowth, 4m ramp) vs
@@ -1205,14 +1288,18 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       if (surf === Surface.BridgeDeck) slopeCost = Math.min(slopeCost, 1.1);
       if (surf === Surface.Ford) slopeCost = Math.min(slopeCost, 1.15);
       const can = canopy[i];
-      const roadCls = ROAD_CLASS_BY_ID[roadClassId[i]];
-      let base = (surf === Surface.Road || surf === Surface.Track) && roadCls
-        ? ROAD_COST[roadCls] : SURFACE_COST[surf];
+      const rcId = roadClassId[i];
+      const baseOff = (surf === Surface.Road || surf === Surface.Track) && rcId > 0
+        ? rcId * 4 : -1;
+      let b0 = baseOff >= 0 ? ROAD_COST_FLAT[baseOff] : SURFACE_COST_FLAT[surf * 4];
+      let b1 = baseOff >= 0 ? ROAD_COST_FLAT[baseOff + 1] : SURFACE_COST_FLAT[surf * 4 + 1];
+      let b2 = baseOff >= 0 ? ROAD_COST_FLAT[baseOff + 2] : SURFACE_COST_FLAT[surf * 4 + 2];
+      let b3 = baseOff >= 0 ? ROAD_COST_FLAT[baseOff + 3] : SURFACE_COST_FLAT[surf * 4 + 3];
       // Marsh/mud gradient: rim cheaper than core (spec s3.3).
       if (surf === Surface.Marsh || surf === Surface.Mud) {
         const g = 0.35 + 0.65 * wetFactor[i];
-        base = [1 + (base[0] - 1) * g, 1 + (base[1] - 1) * g,
-                1 + (base[2] - 1) * g, 1 + (base[3] - 1) * g];
+        b0 = 1 + (b0 - 1) * g; b1 = 1 + (b1 - 1) * g;
+        b2 = 1 + (b2 - 1) * g; b3 = 1 + (b3 - 1) * g;
       }
       const k = slopeCost * crossing[i]
         * (surf === Surface.BridgeDeck || surf === Surface.Ford
@@ -1226,10 +1313,10 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       if (blocking[i]) {
         mcF[i] = mcM[i] = mcA[i] = mcW[i] = IMPASSABLE;
       } else {
-        mcF[i] = base[0] * k * bankK * haloK / (1 - 0.35 * can);
-        mcM[i] = base[1] * k * bankK * haloK / (1 - 0.55 * can);
-        mcA[i] = base[2] * k * (can > 0.4 ? 1 / 0.45 : 1 / (1 - 0.5 * can));
-        mcW[i] = base[3] * k * (can > 0.4 ? 1 / 0.4 : 1 / (1 - 0.5 * can));
+        mcF[i] = b0 * k * bankK * haloK / (1 - 0.35 * can);
+        mcM[i] = b1 * k * bankK * haloK / (1 - 0.55 * can);
+        mcA[i] = b2 * k * (can > 0.4 ? 1 / 0.45 : 1 / (1 - 0.5 * can));
+        mcW[i] = b3 * k * (can > 0.4 ? 1 / 0.4 : 1 / (1 - 0.5 * can));
         // Hedge crossing cost per class (spec s3.4): inverse of the
         // crossing speed, so the pather prefers a gap/gate and AI
         // routeBadness bends around an intact hedge.
@@ -1243,6 +1330,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
     }
   }
 
+  releaseScratch(n, scratch);
   return new TerrainField(input, performance.now() - t0, {
     height, slope, aspect, surface, wetness, canopy, coverHeight,
     conceal, moveCost, waterDepth, waterLevel, current, flowHeading,

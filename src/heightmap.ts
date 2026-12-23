@@ -114,9 +114,13 @@ export function distToSegment(px: number, pz: number, x1: number, z1: number, x2
 // (+ optional ridge escarpment / opposing rise).
 export function profileHeight(x: number, z: number, profile: HeightProfile): number {
   let h = profile.slopeZ * z + 0.35 * Math.sin(x * 0.045 - z * 0.03);
-  for (const [hx, hz, hh, hr] of profile.hills) {
-    const dx = x - hx, dz = z - hz;
-    h += hh * Math.exp(-(dx*dx + dz*dz) / (2 * hr * hr));
+  // Index loop, no iterator/destructure: this runs per bake cell
+  // (52k/battle, perf lane). Arithmetic unchanged.
+  const hills = profile.hills;
+  for (let i = 0; i < hills.length; i++) {
+    const hill = hills[i];
+    const dx = x - hill[0], dz = z - hill[1];
+    h += hill[2] * Math.exp(-(dx*dx + dz*dz) / (2 * hill[3] * hill[3]));
   }
   const r = profile.ridge;
   if (r) {
@@ -163,13 +167,24 @@ export function shapedHeight(
   } else if (kind === 'marsh' || kind === 'valley' || kind === 'river') {
     h *= 0.62;
     for (const zn of zones) if (zn.kind === 'marsh') {
-      const d = Math.hypot(x - zn.x, z - zn.z);
+      // Axis reject: |dx| >= r implies d >= r (identical result,
+      // skips the hypot for most cells - perf lane bake).
+      const dx = x - zn.x, dz = z - zn.z;
+      if (dx >= zn.r || dx <= -zn.r || dz >= zn.r || dz <= -zn.r) continue;
+      const d = Math.hypot(dx, dz);
       if (d < zn.r) h = lerp(h, -0.7, (1 - d / zn.r) * 0.75);
     }
   } else if (kind === 'camp') {
     h = h * 0.3 + smoothstep(-110, -160, z) * 2.5;
   }
   if (river) for (const r of river) {
+    // Bbox reject: outside the segment bbox expanded by width, the
+    // distance to every segment point exceeds width, so the carve
+    // cannot apply (identical result; this loop was ~10% of bake).
+    if (x < Math.min(r.x1, r.x2) - r.width
+        || x > Math.max(r.x1, r.x2) + r.width
+        || z < Math.min(r.z1, r.z2) - r.width
+        || z > Math.max(r.z1, r.z2) + r.width) continue;
     const d = distToSegment(x, z, r.x1, r.z1, r.x2, r.z2);
     if (d < r.width) h = lerp(h, -1.5, (1 - d / r.width) * 0.85);
   }
@@ -198,4 +213,66 @@ export function macroHeight(
     h += 4.2 * Math.exp(-(d * d) / (2 * 46 * 46));
   }
   return h;
+}
+
+/** Prepared macro-height closure for the bake: captures profile/kind/
+ *  zones/river/fallback and precomputed river bboxes once, instead of
+ *  an opts object + HEIGHT_PROFILES lookup + bbox Math.min/max per
+ *  cell (52k calls/battle). Arithmetic is macroHeight's exactly -
+ *  same operations in the same order - so baked grids are identical. */
+export function prepareMacroHeight(opts: {
+  id: string; kind: string;
+  zones?: ShapeZone[]; river?: ShapeRiver[];
+  fallback?: (x: number, z: number) => number;
+}): (x: number, z: number) => number {
+  const prof = HEIGHT_PROFILES[opts.id];
+  const kind = opts.kind;
+  const zones = opts.zones ?? [];
+  const fallback = opts.fallback;
+  const river = opts.river;
+  // Flat river data with expanded bboxes for the carve reject.
+  const segs = river?.map(r => ({
+    x1: r.x1, z1: r.z1, x2: r.x2, z2: r.z2, width: r.width,
+    minX: Math.min(r.x1, r.x2) - r.width,
+    maxX: Math.max(r.x1, r.x2) + r.width,
+    minZ: Math.min(r.z1, r.z2) - r.width,
+    maxZ: Math.max(r.z1, r.z2) + r.width,
+  }));
+  const redoubtBump = kind === 'redoubt' && !prof;
+  return (x: number, z: number): number => {
+    let h = prof ? profileHeight(x, z, prof) : (fallback?.(x, z) ?? 0);
+    // shapedHeight inlined with precomputed river bboxes.
+    if (kind === 'pass') {
+      const side = Math.max(0, Math.abs(x) - 16);
+      const wall = Math.pow(side / 34, 2) * 14;
+      h = h * 0.25 + 38 * Math.tanh(wall / 38)
+        + Math.sin(z * 0.05 + Math.abs(x) * 0.04) * Math.min(3, side * 0.05);
+    } else if (kind === 'fortress') {
+      const t1 = smoothstep(-40, -70, z);
+      const t2 = smoothstep(-70, -95, z);
+      const t = Math.max(t1, t2);
+      h = h * (1 - t * 0.55) + t1 * 6 + t2 * 7;
+      h += smoothstep(120, 210, Math.abs(x)) * 9;
+    } else if (kind === 'marsh' || kind === 'valley' || kind === 'river') {
+      h *= 0.62;
+      for (const zn of zones) if (zn.kind === 'marsh') {
+        const dx = x - zn.x, dz = z - zn.z;
+        if (dx >= zn.r || dx <= -zn.r || dz >= zn.r || dz <= -zn.r) continue;
+        const d = Math.hypot(dx, dz);
+        if (d < zn.r) h = lerp(h, -0.7, (1 - d / zn.r) * 0.75);
+      }
+    } else if (kind === 'camp') {
+      h = h * 0.3 + smoothstep(-110, -160, z) * 2.5;
+    }
+    if (segs) for (const r of segs) {
+      if (x < r.minX || x > r.maxX || z < r.minZ || z > r.maxZ) continue;
+      const d = distToSegment(x, z, r.x1, r.z1, r.x2, r.z2);
+      if (d < r.width) h = lerp(h, -1.5, (1 - d / r.width) * 0.85);
+    }
+    if (redoubtBump) {
+      const d = Math.hypot(x, z - 86);
+      h += 4.2 * Math.exp(-(d * d) / (2 * 46 * 46));
+    }
+    return h;
+  };
 }

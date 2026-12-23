@@ -12,12 +12,20 @@
 // MacBook 16 retest, not here. This script flags regressions and
 // order-of-magnitude device risk (bake >1s, A* spikes).
 //
+// Perf lane update: bake uses the prepared macro closure exactly as
+// terrain.ts analyticGroundH does in game; A* column also reports
+// sim ticks to resolve the worst route through the path queue at
+// PATH_BUDGET_PER_TICK expansions/tick (the frame cost is the budget,
+// ~2-3.4ms VM CPU, not the synchronous total).
+//
 // Run: node scripts/qa-terrain-perf.mjs
 import { bakeTerrainField } from '../src/terrain-field.ts';
-import { macroHeight } from '../src/heightmap.ts';
+import { prepareMacroHeight } from '../src/heightmap.ts';
 import { terrainHeight } from '../src/ballistics.ts';
 import { resolveWoods } from '../src/woods.ts';
-import { findPath } from '../src/pathfind.ts';
+import {
+  createPathJob, findPath, PATH_BUDGET_PER_TICK, prebuildPathGrids,
+} from '../src/pathfind.ts';
 import { ALL_SCENARIOS } from '../tests/data-helper.mjs';
 import { SIEGE, customBattleScenario } from '../src/data/custom.ts';
 
@@ -31,7 +39,7 @@ function bakeScenario(sc) {
     ? { ...f, woods: { species: resolveWoods(undefined, sc.id).species } } : f);
   return bakeTerrainField({
     id: sc.id,
-    heightAt: (x, z) => macroHeight(x, z, {
+    heightAt: prepareMacroHeight({
       id: sc.id, kind: sc.terrainKind, zones: sc.zones, river: sc.river,
       fallback: (fx, fz) => terrainHeight(fx, fz, sc.terrain),
     }),
@@ -41,20 +49,25 @@ function bakeScenario(sc) {
 }
 
 console.log(`loadavg at start: ${(await import('node:os')).loadavg().map(v => v.toFixed(1)).join(' ')}`);
-console.log('battle            bakeMs(min/med)  astarWorstMs  expansions  gridKB');
+console.log('battle            bakeMs(min/med)  astarWorstMs  expansions  queueTicks  gridKB');
 let worstBake = 0, worstAstar = 0;
 for (const sc of [...ALL_SCENARIOS, SIEGE, customBattleScenario(1, 2, false, 1)]) {
   const times = [];
   let field = null;
   for (let i = 0; i < 3; i++) { field = bakeScenario(sc); times.push(field.bakeMs); }
   times.sort((a, b) => a - b);
-  let astarMs = 0, expansions = 0;
+  prebuildPathGrids(field); // as battle load does; grid build not in A* time
+  let astarMs = 0, expansions = 0, queueTicks = 0;
   for (const [ax, az, bx, bz] of ROUTES) {
     for (const [cls, width] of [['foot', 40], ['mounted', 24]]) {
       const t0 = performance.now();
       const r = findPath(field, ax, az, bx, bz, { cls, width });
       const ms = performance.now() - t0;
       if (ms > astarMs) { astarMs = ms; expansions = r.expansions; }
+      const job = createPathJob(field, ax, az, bx, bz, { cls, width });
+      let ticks = 0;
+      while (!job.done && ticks < 1000) { job.step(PATH_BUDGET_PER_TICK); ticks++; }
+      if (ticks > queueTicks) queueTicks = ticks;
     }
   }
   // 11 Float32 grids + 4 moveCost grids + 2 Uint8 grids (terrain-field.ts)
@@ -63,6 +76,7 @@ for (const sc of [...ALL_SCENARIOS, SIEGE, customBattleScenario(1, 2, false, 1)]
   worstAstar = Math.max(worstAstar, astarMs);
   console.log(
     `${sc.id.padEnd(18)}${times[0].toFixed(0).padStart(6)}/${times[1].toFixed(0).padEnd(6)}` +
-    `${astarMs.toFixed(1).padStart(12)}${String(expansions).padStart(12)}${String(gridKB).padStart(8)}`);
+    `${astarMs.toFixed(1).padStart(12)}${String(expansions).padStart(12)}` +
+    `${String(queueTicks).padStart(12)}${String(gridKB).padStart(8)}`);
 }
 console.log(`worst bake (min-of-3) ${worstBake.toFixed(0)}ms; worst A* ${worstAstar.toFixed(1)}ms (headless VM, CPU only)`);

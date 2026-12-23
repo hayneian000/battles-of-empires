@@ -13,12 +13,30 @@
 // correction - so an arrived unit never orbits its destination.
 // Unreachable destinations explain themselves and order to the nearest
 // reachable point instead (no circling at a wall/deep-water edge).
+//
+// Perf lane (spec s5 queue): orders no longer search synchronously.
+// createPathJob returns a provisional straight leg immediately (unit
+// marches it, preview shows it cost-tinted); the routed result
+// resolves through a PathQueue pumped once per sim tick via the
+// pendingOrders hook with a fixed expansion budget per tick
+// (PATH_BUDGET_PER_TICK, ~3.3-5.1ms VM CPU). Budget is expansions per
+// sim tick, never wall-clock, so resolution timing is a deterministic
+// function of sim state (observer same-seed determinism holds at any
+// frame rate / VM load). An order issued inside a tick may spend that
+// tick's remaining pool immediately, so short searches still land
+// before the movement phase exactly as the synchronous search did;
+// player orders outrank AI repaths/threat-stamp routes, stale jobs
+// are cancelled on new order/attack/halt/routing/death. The drag
+// preview steps its own job in bounded slices per pointermove and
+// never touches the sim budget pool, so previewing cannot change
+// sim outcomes.
 import { G, clamp, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import {
-  findPath, idleAnchorCorrection, waypointArrival,
-  type MoveClass, type PathPoint, type PathResult,
+  createPathJob, idleAnchorCorrection, PathQueue, PATH_BUDGET_PER_TICK,
+  prebuildPathGrids, waypointArrival,
+  type MoveClass, type PathJob, type PathPoint, type PathResult,
 } from './pathfind';
 import { terrainField } from './terrain';
 import {
@@ -53,10 +71,65 @@ interface PathState {
   repaths: number;
   lastX: number; lastZ: number; lastProgressAt: number;
   computedAt: number;
+  /** True while the routed result is still in the path queue; the
+   *  unit marches the provisional straight leg meanwhile. */
+  pending: boolean;
 }
 
 const pathStates = new WeakMap<Unit, PathState>();
 let nextGen = 1;
+
+// ---------------------------------------------------------- path queue
+interface QueuedOrder {
+  unit: Unit;
+  gen: number;
+  quiet: boolean;
+}
+const pathQueue = new PathQueue<QueuedOrder>();
+let simTick = 0;
+let pumpScheduled = false;
+/** Per-tick expansion pool, keyed by battleTime: every order issued
+ *  during one stepSim (AI phase) plus the end-of-tick pump share one
+ *  PATH_BUDGET_PER_TICK pool. Player orders between frames draw on
+ *  the last tick's remaining pool for their immediate slice; the
+ *  queued remainder resolves on following ticks. While paused the
+ *  pool does not refill (battleTime frozen), so queued routes resolve
+ *  on unpause - pause duration cannot change sim outcomes. */
+let poolTime = -1;
+let poolSpent = 0;
+function poolRemaining(): number {
+  if (G.battleTime !== poolTime) { poolTime = G.battleTime; poolSpent = 0; }
+  return Math.max(0, PATH_BUDGET_PER_TICK - poolSpent);
+}
+function ensurePumpScheduled() {
+  if (pumpScheduled || !pathQueue.size) return;
+  pumpScheduled = true;
+  G.pendingOrders.push({ at: G.battleTime, run: pumpPaths });
+}
+function pumpPaths() {
+  pumpScheduled = false;
+  simTick++;
+  const { spent } = pathQueue.pump(poolRemaining(), simTick);
+  poolSpent += spent;
+  ensurePumpScheduled();
+}
+/** Battle setup: drop any queued searches from the previous battle.
+ *  Called by battle.ts startBattle. */
+export function resetPathQueue() {
+  pathQueue.clear();
+  pumpScheduled = false;
+  poolTime = -1;
+  poolSpent = 0;
+  previewJob?.job.cancel();
+  previewJob = null;
+}
+/** Battle setup: prebuild the per-class cost grids so no order pays
+ *  grid construction inside a frame. Called by battle.ts. */
+export function prebuildBattlePathGrids() {
+  prebuildPathGrids(terrainField());
+}
+/** QA/debug probe: queued searches waiting on the budget. */
+export function pendingPathCount(): number { return pathQueue.size; }
 
 /** Current/last path for a unit (input preview line, QA probes). */
 export function lastPathFor(u: Unit):
@@ -75,6 +148,9 @@ function clearPath(u: Unit) {
   if (st) st.gen = -1; // stale follower ticks no-op
   pathStates.delete(u);
   u.waypoint = null;
+  // Stale queued search for this unit (new order/attack/halt/routing
+  // supersedes it): cancel so it never spends budget or lands late.
+  pathQueue.cancelWhere(e => e.payload.unit === u);
 }
 
 /** Friendly-unit soft stamp (spec s3.6 dynamic stamp): routes bend
@@ -130,18 +206,45 @@ function orderStamp(u: Unit): (x: number, z: number) => number {
   return (x, z) => friendly(x, z) * threatCostAt(threats, x, z, strength);
 }
 
+/** Drag-preview search state: one job at a time, stepped in bounded
+ *  slices on each previewMoveOrder call (pointermove-driven). It
+ *  deliberately does NOT draw on the sim tick budget pool or the
+ *  path queue: previewing is UI work and must not delay queued
+ *  orders or change sim outcomes. While unresolved the provisional
+ *  straight leg is returned (flagged provisional); input re-queries
+ *  on the next pointermove and picks up the routed result. */
+let previewJob: {
+  unit: Unit; x: number; z: number; width: number; direct: boolean;
+  sx: number; sz: number; job: PathJob;
+} | null = null;
+const PREVIEW_SLICE_UNITS = 1500;
+
 /** Order-preview data for a hypothetical move (input lane): same
- *  search, class, width and stamp as the order itself. No state change. */
+ *  search, class, width and stamp as the order itself. No sim state
+ *  change; returns the provisional leg until the search resolves. */
 export function previewMoveOrder(
   u: Unit, x: number, z: number, width = 0, opts: MoveOrderOptions = {},
 ): PathResult {
-  return findPath(terrainField(), u.x, u.z,
-    clamp(x, -225, 225), clamp(z, -165, 165), {
-      cls: moveClassForUnit(u),
-      width: width > 0 ? width : unitWidth(u),
-      direct: !!opts.direct,
-      extraCostAt: orderStamp(u),
-    });
+  const destX = clamp(x, -225, 225), destZ = clamp(z, -165, 165);
+  const effWidth = width > 0 ? width : unitWidth(u);
+  const direct = !!opts.direct;
+  if (!previewJob || previewJob.unit !== u
+      || previewJob.x !== destX || previewJob.z !== destZ
+      || previewJob.width !== effWidth || previewJob.direct !== direct
+      || Math.hypot(previewJob.sx - u.x, previewJob.sz - u.z) > 5) {
+    previewJob?.job.cancel();
+    previewJob = {
+      unit: u, x: destX, z: destZ, width: effWidth, direct,
+      sx: u.x, sz: u.z,
+      job: createPathJob(terrainField(), u.x, u.z, destX, destZ, {
+        cls: moveClassForUnit(u), width: effWidth, direct,
+        extraCostAt: orderStamp(u),
+      }),
+    };
+  }
+  const job = previewJob.job;
+  if (!job.done) job.step(PREVIEW_SLICE_UNITS);
+  return job.done ? job.result! : job.provisional;
 }
 
 function scheduleFollower(u: Unit, gen: number, delay = 0.25) {
@@ -166,12 +269,79 @@ function lockIdleAnchor(u: Unit, st: PathState) {
   scheduleFollower(u, st.gen, 2);
 }
 
+/** Land a resolved routed result on a marching unit: swap the
+ *  provisional leg for the real waypoints (or lock the anchor when
+ *  already there / nowhere nearer), toast the explanation for player
+ *  orders. The existing follower chain picks the new points up; no
+ *  second chain is scheduled here. */
+function applyRoutedResult(u: Unit, st: PathState, result: PathResult,
+                           quiet: boolean) {
+  st.pending = false;
+  st.result = result;
+  st.points = result.points;
+  st.idx = 0;
+  st.final = result.destination;
+  st.anchor = null;
+  st.computedAt = G.battleTime;
+  st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
+  u.order = 'move'; u.target = null;
+  if (!result.points.length) {
+    lockIdleAnchor(u, st);
+  } else {
+    u.destX = result.points[0].x; u.destZ = result.points[0].z;
+    u.hasDest = true;
+    u.waypoint = result.destination;
+  }
+  if (!quiet && isPlayer(u) && result.reason
+      && (result.status === 'unreachable' || result.narrowed
+        || result.cost / Math.max(1, result.length) >= 1.6)) {
+    emitToast(`${u.name}: ${result.reason}.`,
+      result.status === 'unreachable' ? 'bad' : '');
+  }
+}
+
+/** Spend this tick's remaining pool on the job immediately (short
+ *  searches land before the movement phase, as the synchronous
+ *  search did); queue the remainder at player/AI priority. */
+function submitJob(u: Unit, st: PathState, job: PathJob, quiet: boolean) {
+  const used = job.step(poolRemaining());
+  poolSpent += used;
+  if (job.done) {
+    applyRoutedResult(u, st, job.result!, quiet);
+    return;
+  }
+  const priority = isPlayer(u) && !G.aiVsAi ? 0 : 2;
+  pathQueue.enqueue(job, priority, { unit: u, gen: st.gen, quiet },
+    (payload, result) => {
+      const cur = pathStates.get(payload.unit);
+      if (!cur || cur.gen !== payload.gen) return; // superseded
+      if (payload.unit.state === 'routing'
+          || payload.unit.state === 'destroyed'
+          || payload.unit.state === 'escaped'
+          || payload.unit.onWall || payload.unit.wallPath.length) {
+        clearPath(payload.unit);
+        return;
+      }
+      applyRoutedResult(payload.unit, cur, result, payload.quiet);
+    }, simTick);
+  ensurePumpScheduled();
+}
+
 function followPath(u: Unit, gen: number) {
   const st = pathStates.get(u);
   if (!st || st.gen !== gen) return;
   if (u.state === 'routing' || u.state === 'destroyed'
       || u.state === 'escaped' || u.onWall || u.wallPath.length) {
     clearPath(u);
+    return;
+  }
+  if (st.pending) {
+    // Marching (or waiting at) the provisional leg while the routed
+    // result resolves: no waypoint advance, no blockage repath, no
+    // anchor lock until it lands. Keep the chain alive and the
+    // blockage clock reset so it starts at resolution.
+    st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
+    scheduleFollower(u, gen);
     return;
   }
   if (st.anchor) {
@@ -229,18 +399,25 @@ function followPath(u: Unit, gen: number) {
     if (st.repaths >= 2) { lockIdleAnchor(u, st); return; }
     st.repaths++;
     st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
-    const result = findPath(terrainField(), u.x, u.z,
+    // Repath through the queue like any order (AI priority unless a
+    // player unit): provisional straight leg meanwhile, routed
+    // result lands via applyRoutedResult.
+    const job = createPathJob(terrainField(), u.x, u.z,
       st.final.x, st.final.z, {
         cls: st.cls, width: st.width, direct: st.direct,
         extraCostAt: orderStamp(u),
       });
-    st.result = result;
-    st.points = result.points;
+    const initial = job.done ? job.result! : job.provisional;
+    st.result = initial;
+    st.points = initial.points;
     st.idx = 0;
-    st.final = result.destination;
-    if (!result.points.length) { lockIdleAnchor(u, st); return; }
-    u.destX = result.points[0].x; u.destZ = result.points[0].z;
+    st.final = initial.destination;
+    st.pending = !job.done;
+    if (!initial.points.length) { lockIdleAnchor(u, st); return; }
+    u.destX = initial.points[0].x; u.destZ = initial.points[0].z;
+    u.hasDest = true; u.order = 'move';
     u.waypoint = st.final;
+    if (!job.done) submitJob(u, st, job, true);
   }
   scheduleFollower(u, gen);
 }
@@ -263,12 +440,23 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
   const effWidth = width > 0 ? width : unitWidth(u);
   const cls = moveClassForUnit(u);
   const direct = !!opts.direct;
+  const prev = pathStates.get(u);
+  // Same order re-issued while its search is still queued (AI orders
+  // ~1/s per unit): keep the job and provisional leg instead of
+  // cancelling and restarting the search every second.
+  if (prev && prev.pending && prev.direct === direct && prev.cls === cls
+      && Math.abs(prev.width - effWidth) < 4
+      && Math.hypot(prev.final.x - destX, prev.final.z - destZ) < 6) {
+    prev.facing = facing;
+    return true;
+  }
   // Reuse: AI re-issues near-identical move orders ~1/s per unit. Same
   // destination neighbourhood, same class/width/mode, still marching:
   // keep the route (spec s5 perf budget) instead of re-searching.
-  const prev = pathStates.get(u);
-  let result: PathResult;
-  if (prev && !prev.anchor && prev.direct === direct && prev.cls === cls
+  let result: PathResult | null = null;
+  let job: PathJob | null = null;
+  if (prev && !prev.pending && !prev.anchor && prev.direct === direct
+      && prev.cls === cls
       && Math.abs(prev.width - effWidth) < 4
       && G.battleTime - prev.computedAt < 3
       && Math.hypot(prev.final.x - destX, prev.final.z - destZ) < 6
@@ -279,35 +467,41 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
     result = { ...prev.result, points: remaining,
                destination: { x: destX, z: destZ } };
   } else {
-    result = findPath(terrainField(), u.x, u.z, destX, destZ, {
+    job = createPathJob(terrainField(), u.x, u.z, destX, destZ, {
       cls, width: effWidth, direct, extraCostAt: orderStamp(u),
     });
   }
   clearPath(u);
+  const initial = result ?? (job!.done ? job!.result! : job!.provisional);
   const st: PathState = {
-    gen: nextGen++, result, points: result.points, idx: 0,
-    final: result.destination, facing, width: effWidth, direct, cls,
+    gen: nextGen++, result: initial, points: initial.points, idx: 0,
+    final: initial.destination, facing, width: effWidth, direct, cls,
     anchor: null, anchorCorrections: 0, repaths: 0,
     lastX: u.x, lastZ: u.z, lastProgressAt: G.battleTime,
     computedAt: G.battleTime,
+    pending: !!job && !job.done,
   };
   pathStates.set(u, st);
   u.order = 'move'; u.target = null; // meleeMode stance persists
-  if (!result.points.length) {
+  if (!initial.points.length) {
     // Already there, or unreachable with nowhere nearer to offer:
     // stop here, anchor locked, explanation toasted below.
     lockIdleAnchor(u, st);
   } else {
-    u.destX = result.points[0].x; u.destZ = result.points[0].z;
+    u.destX = initial.points[0].x; u.destZ = initial.points[0].z;
     u.hasDest = true;
-    u.waypoint = result.destination;
+    u.waypoint = initial.destination;
     scheduleFollower(u, st.gen);
   }
-  if (!quiet && isPlayer(u) && result.reason
-      && (result.status === 'unreachable' || result.narrowed
-        || result.cost / Math.max(1, result.length) >= 1.6)) {
-    emitToast(`${u.name}: ${result.reason}.`,
-      result.status === 'unreachable' ? 'bad' : '');
+  if (job && !job.done) {
+    // Immediate slice of this tick's pool, remainder queued; the
+    // routed result (and its toast) lands via applyRoutedResult.
+    submitJob(u, st, job, quiet);
+  } else if (!quiet && isPlayer(u) && initial.reason
+      && (initial.status === 'unreachable' || initial.narrowed
+        || initial.cost / Math.max(1, initial.length) >= 1.6)) {
+    emitToast(`${u.name}: ${initial.reason}.`,
+      initial.status === 'unreachable' ? 'bad' : '');
   }
   return true;
 }
@@ -348,6 +542,6 @@ export function haltUnit(u: Unit) {
     width: unitWidth(u), direct: false, cls: moveClassForUnit(u),
     anchor: { x: u.x, z: u.z }, anchorCorrections: 1, repaths: 0,
     lastX: u.x, lastZ: u.z, lastProgressAt: G.battleTime,
-    computedAt: G.battleTime,
+    computedAt: G.battleTime, pending: false,
   });
 }

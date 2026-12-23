@@ -143,9 +143,19 @@ Still open after sign-off:
   parcel scrub away from authored hedges is still visual-only ellipses,
   concealment halo symmetric, observer frequencies not re-run with
   hedges, device retest still gates any parity claim.
-- Perf: A* synchronous on order issue (worst cross-map ~220ms VM CPU at
-  low load), no 2ms/frame queue (spec s5); bake at/over 150ms budget on
-  VM CPU for several battles; grids 3.2MB vs ~1MB estimate.
+- Perf: A* queue + bake cut landed on agent/perf-astar-bake (detail
+  docs/changelog/perf-astar-bake.md): orders march a provisional leg
+  while the search resolves at 3000 expansions/sim tick (~3.3-5.1ms
+  VM CPU, deterministic in sim-time, player priority over AI);
+  worst authored route resolves in ~13 ticks, typical cross-map 2-3.
+  2000/tick flipped observer seed 1 Agincourt+Hastings vs balance2;
+  3000 restored both directions (times still chaos-shifted).
+  Bake worst 222 -> 63ms CPU-min interleaved A/B, all 14 scenarios
+  <=63ms (under the 150ms budget on VM CPU); grids bit-identical,
+  path results bit-identical. Still open: device numbers (iPhone 17 /
+  MacBook retest gates any parity/perf claim), grid memory 3.2MB vs
+  ~1MB estimate, preview held still stays provisional until the next
+  pointermove.
 - Balance (balance2 finisher, observer seeds 1-3 with hedges, detail
   docs/changelog/balance2.md): Lane G inversions closed - Hastings
   Norman 2/3, Vaslui Moldavian 2/3 at spec ratio 1.34, Bannockburn

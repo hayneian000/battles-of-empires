@@ -28,6 +28,18 @@
 //   caller orders to that point and stops.
 // - Direct mode: straight line regardless of cost (player control),
 //   still costed and explained for the preview.
+//
+// Perf lane (spec s5 queue): the search is a resumable PathJob.
+// createPathJob returns an immediate provisional straight-line result
+// (or the final result for the already/direct/clean-shortcut fast
+// paths); job.step(budgetUnits) advances the A* ladder + string pull
+// by at most ~budgetUnits node expansions. orders.ts pumps jobs from
+// a PathQueue with a fixed expansion budget per SIM TICK (never
+// wall-clock), so path resolution timing is a deterministic function
+// of sim state - observer same-seed determinism holds regardless of
+// frame rate or VM load. findPath() is the synchronous wrapper (run
+// job to completion) and returns bit-identical results to the
+// pre-queue search (hash-verified over all battles/routes).
 
 export type MoveClass = 'foot' | 'mounted' | 'artillery' | 'wheeled';
 
@@ -41,6 +53,14 @@ export interface CostField {
   canopyAt?(x: number, z: number): number;
   hedgeAt?(x: number, z: number): number;
   heightAt?(x: number, z: number): number;
+  /** Optional bake grids (TerrainField): when the path cell is an
+   *  integer multiple of the bake cell, grid build samples these
+   *  directly instead of per-node moveCostAt/heightAt calls. Values
+   *  are identical (path nodes sit on bake lattice points). */
+  readonly cell?: number;
+  readonly nx?: number; readonly nz?: number;
+  readonly moveCost?: Record<MoveClass, Float32Array>;
+  readonly height?: Float32Array;
 }
 
 // Surface ids, mirror of terrain-field.ts Surface (keep in sync).
@@ -94,6 +114,9 @@ export interface PathResult {
   segments: PathSegmentPreview[];
   /** A* node expansions (perf accounting, spec s5 budget). */
   expansions: number;
+  /** True while this is the straight-line placeholder for a queued
+   *  search; the resolved result replaces it within a few sim ticks. */
+  provisional?: boolean;
 }
 
 export interface PathOptions {
@@ -114,6 +137,9 @@ export interface PathOptions {
 
 const clamp = (v: number, a: number, b: number) =>
   Math.min(b, Math.max(a, v));
+/** Shared empty surface tally for light/no-surface segmentCost calls.
+ *  Callers only read it (buildResult iterates entries). */
+const EMPTY_SURFACES: Map<number, number> = new Map();
 
 /** Clearance radius for a formation width. Capped: a 64m drag line is
  *  ~49m of men, but a 24m hard radius would seal every gate/bridge on
@@ -163,11 +189,11 @@ export function segmentCost(
 ): SegmentCost {
   const dx = bx - ax, dz = bz - az;
   const length = Math.hypot(dx, dz);
-  const surfaceMetres = new Map<number, number>();
+  let surfaceMetres: Map<number, number> | null = null;
   if (length < 1e-6)
     return { cost: 0, length: 0, avg: 1, maxSample: 1, blocked: false,
-             clearanceBlocked: false, surfaceMetres, canopyMetres: 0,
-             hedgeMetres: 0 };
+             clearanceBlocked: false, surfaceMetres: EMPTY_SURFACES,
+             canopyMetres: 0, hedgeMetres: 0 };
   const ux = dx / length, uz = dz / length;
   const px = -uz, pz = ux; // perpendicular
   // Cost flanks sit inside the formation edge (0.7r); the edge itself
@@ -218,6 +244,7 @@ export function segmentCost(
     if (sample > maxSample) maxSample = sample;
     if (!light && field.surfaceAt) {
       const s = field.surfaceAt(x, z);
+      if (!surfaceMetres) surfaceMetres = new Map();
       surfaceMetres.set(s, (surfaceMetres.get(s) ?? 0) + segLen);
     }
     if (!light && field.canopyAt && field.canopyAt(x, z) > 0.4)
@@ -228,7 +255,8 @@ export function segmentCost(
   return {
     cost: blocked ? Infinity : cost,
     length, avg: blocked ? Infinity : cost / length,
-    maxSample, blocked, clearanceBlocked, surfaceMetres, canopyMetres,
+    maxSample, blocked, clearanceBlocked,
+    surfaceMetres: surfaceMetres ?? EMPTY_SURFACES, canopyMetres,
     hedgeMetres,
   };
 }
@@ -247,65 +275,108 @@ interface GridCache {
 }
 const gridCaches = new WeakMap<CostField, Map<string, GridCache>>();
 
-function gridFor(field: CostField, cls: MoveClass, cell: number): GridCache {
+function gridFor(field: CostField, cls: MoveClass, cell: number):
+    { grid: GridCache; built: boolean } {
   let byKey = gridCaches.get(field);
   if (!byKey) { byKey = new Map(); gridCaches.set(field, byKey); }
   const key = `${cls}|${cell}`;
   const hit = byKey.get(key);
-  if (hit) return hit;
+  if (hit) return { grid: hit, built: false };
   const nx = Math.floor((field.maxX - field.minX) / cell) + 1;
   const nz = Math.floor((field.maxZ - field.minZ) / cell) + 1;
   const impassable = new Uint8Array(nx * nz);
   const baseCost = new Float32Array(nx * nz);
   const height = field.heightAt ? new Float32Array(nx * nz) : null;
   const distImp = new Float32Array(nx * nz).fill(Infinity);
-  // Multi-source chamfer distance transform from impassable nodes.
-  const heap: number[] = []; // node indices, keyed by distImp
-  const push = (i: number) => {
-    heap.push(i);
-    let c = heap.length - 1;
-    while (c > 0) {
-      const p = (c - 1) >> 1;
-      if (distImp[heap[p]] <= distImp[heap[c]]) break;
-      [heap[p], heap[c]] = [heap[c], heap[p]]; c = p;
-    }
-  };
-  for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
-    const x = field.minX + ix * cell, z = field.minZ + iz * cell;
-    const i = iz * nx + ix;
-    baseCost[i] = field.moveCostAt(x, z, cls);
-    if (height) height[i] = field.heightAt!(x, z);
-    if (!isFinite(baseCost[i])) {
-      impassable[i] = 1; distImp[i] = 0; push(i);
-    }
-  }
-  while (heap.length) {
-    const top = heap[0], last = heap.pop()!;
-    if (heap.length) {
-      heap[0] = last;
-      let c = 0;
-      for (;;) {
-        const l = c * 2 + 1, r = l + 1;
-        let m = c;
-        if (l < heap.length && distImp[heap[l]] < distImp[heap[m]]) m = l;
-        if (r < heap.length && distImp[heap[r]] < distImp[heap[m]]) m = r;
-        if (m === c) break;
-        [heap[m], heap[c]] = [heap[c], heap[m]]; c = m;
+  // Fast path: path nodes on the bake lattice (cell multiple) sample
+  // the bake grids directly - identical values to moveCostAt (nearest
+  // index is exact) and to heightAt bilinear at lattice points,
+  // except the east/south edge where bilinear extrapolates a+(b-a);
+  // those edge nodes still go through heightAt for bit-identity.
+  const ratio = field.cell && field.moveCost && field.nx && field.nz
+    ? cell / field.cell : 0;
+  const lattice = Number.isInteger(ratio) && ratio >= 1
+    && (nx - 1) * ratio < field.nx! && (nz - 1) * ratio < field.nz!;
+  if (lattice) {
+    const mc = field.moveCost![cls], fnx = field.nx!;
+    const fh = height && field.height ? field.height : null;
+    for (let iz = 0; iz < nz; iz++) {
+      const rowBake = iz * ratio * fnx, row = iz * nx;
+      for (let ix = 0; ix < nx; ix++) {
+        const i = row + ix;
+        baseCost[i] = mc[rowBake + ix * ratio];
+        if (height) {
+          height[i] = fh && ix < nx - 1 && iz < nz - 1
+            ? fh[rowBake + ix * ratio]
+            : field.heightAt!(field.minX + ix * cell, field.minZ + iz * cell);
+        }
+        if (!isFinite(baseCost[i])) { impassable[i] = 1; distImp[i] = 0; }
       }
     }
-    const ix = top % nx, iz = (top / nx) | 0, d0 = distImp[top];
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      if (!dx && !dz) continue;
-      const jx = ix + dx, jz = iz + dz;
-      if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
-      const j = jz * nx + jx;
-      const nd = d0 + cell * (dx && dz ? Math.SQRT2 : 1);
-      if (nd < distImp[j] - 1e-6) { distImp[j] = nd; push(j); }
+  } else {
+    for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+      const x = field.minX + ix * cell, z = field.minZ + iz * cell;
+      const i = iz * nx + ix;
+      baseCost[i] = field.moveCostAt(x, z, cls);
+      if (height) height[i] = field.heightAt!(x, z);
+      if (!isFinite(baseCost[i])) { impassable[i] = 1; distImp[i] = 0; }
+    }
+  }
+  // Chamfer distance transform from impassable nodes: two-pass DP
+  // (forward/backward) is exact for weights 1 / sqrt(2) (Borgefors:
+  // a <= b <= 2a) and bit-identical to the multi-source Dijkstra it
+  // replaces - same recurrence dist = min(dist[neighbour] + w*cell),
+  // same additions along the optimal path. The Dijkstra heap version
+  // cost 8-60ms on first order per class (duplicate pushes); this is
+  // O(nx*nz) with no allocation. Hash-verified: findPath results over
+  // all 14 scenarios x 64 routes unchanged.
+  const diag = cell * Math.SQRT2;
+  for (let iz = 0; iz < nz; iz++) {
+    const row = iz * nx;
+    for (let ix = 0; ix < nx; ix++) {
+      const i = row + ix;
+      let d = distImp[i];
+      if (d === 0) continue;
+      if (ix > 0) d = Math.min(d, distImp[i - 1] + cell);
+      if (iz > 0) {
+        d = Math.min(d, distImp[i - nx] + cell);
+        if (ix > 0) d = Math.min(d, distImp[i - nx - 1] + diag);
+        if (ix < nx - 1) d = Math.min(d, distImp[i - nx + 1] + diag);
+      }
+      distImp[i] = d;
+    }
+  }
+  for (let iz = nz - 1; iz >= 0; iz--) {
+    const row = iz * nx;
+    for (let ix = nx - 1; ix >= 0; ix--) {
+      const i = row + ix;
+      let d = distImp[i];
+      if (d === 0) continue;
+      if (ix < nx - 1) d = Math.min(d, distImp[i + 1] + cell);
+      if (iz < nz - 1) {
+        d = Math.min(d, distImp[i + nx] + cell);
+        if (ix < nx - 1) d = Math.min(d, distImp[i + nx + 1] + diag);
+        if (ix > 0) d = Math.min(d, distImp[i + nx - 1] + diag);
+      }
+      distImp[i] = d;
     }
   }
   const grid = { nx, nz, cell, distImp, impassable, baseCost, height };
   byKey.set(key, grid);
-  return grid;
+  return { grid, built: true };
+}
+
+/** Build the per-class cost grids up front (battle load) so the first
+ *  order of each class never pays grid construction inside a frame.
+ *  Returns how many grids were newly built. */
+export function prebuildPathGrids(
+  field: CostField,
+  classes: readonly MoveClass[] = ['foot', 'mounted', 'artillery'],
+  cell = 4,
+): number {
+  let built = 0;
+  for (const cls of classes) if (gridFor(field, cls, cell).built) built++;
+  return built;
 }
 
 // ------------------------------------------------------------------ A*
@@ -319,91 +390,116 @@ interface SearchResult {
   bestDist: number;
 }
 
-function search(
-  field: CostField, grid: GridCache, cls: MoveClass, clearance: number,
-  sx: number, sz: number, tx: number, tz: number,
-  extraCostAt: ((x: number, z: number) => number) | undefined,
-  maxExpansions: number,
-): SearchResult {
-  const { nx, nz, cell } = grid;
-  const nodeX = (i: number) => field.minX + (i % nx) * cell;
-  const nodeZ = (i: number) => field.minZ + ((i / nx) | 0) * cell;
-  const snap = (x: number, z: number) => {
-    const ix = clamp(Math.round((x - field.minX) / cell), 0, nx - 1);
-    const iz = clamp(Math.round((z - field.minZ) / cell), 0, nz - 1);
-    return iz * nx + ix;
+/** Scratch buffers for one in-flight search, pooled by grid size.
+ *  A queued job holds its set across sim ticks; the pool caps at 4
+ *  sets per size so priority preemption cannot grow memory. Buffers
+ *  are fully reinitialised on acquire, so reuse cannot leak state
+ *  between searches (determinism). */
+interface SearchBuffers {
+  g: Float32Array; came: Int32Array; closed: Uint8Array;
+  stamp: Float32Array; heapF: number[]; heapN: number[];
+}
+const bufferPool = new Map<number, SearchBuffers[]>();
+function acquireBuffers(n: number): SearchBuffers {
+  const pooled = bufferPool.get(n)?.pop();
+  if (pooled) return pooled;
+  return {
+    g: new Float32Array(n), came: new Int32Array(n),
+    closed: new Uint8Array(n), stamp: new Float32Array(n),
+    heapF: [], heapN: [],
   };
-  const start = snap(sx, sz), goal = snap(tx, tz);
-  // A node is enterable when its centre is passable and impassable
-  // ground is outside the clearance radius. Endpoint exemption: a unit
-  // deployed beside a wall, or ordered to ground beside one, is not
-  // sealed in/out by its own clearance (base impassable still bars).
-  const exemptR = clearance + cell;
-  const passable = (i: number): boolean => {
-    if (grid.impassable[i]) return i === start;
-    if (grid.distImp[i] >= clearance + cell / 2) return true;
-    const x = nodeX(i), z = nodeZ(i);
-    if (Math.abs(x - sx) > exemptR && Math.abs(x - tx) > exemptR) return false;
-    if (Math.abs(z - sz) > exemptR && Math.abs(z - tz) > exemptR) return false;
-    return Math.hypot(x - sx, z - sz) <= exemptR
-        || Math.hypot(x - tx, z - tz) <= exemptR;
-  };
-  // Footprint node cost from the cached grid (centre + flank nodes
-  // perpendicular to travel); only the dynamic stamp is sampled live,
-  // cached per node. No field calls in the A* inner loop.
-  const stamp = extraCostAt ? new Float32Array(nx * nz).fill(NaN) : null;
-  const flankCells = clearance > 3
-    ? Math.max(1, Math.round(Math.min(clearance * 0.7, 14) / cell)) : 0;
-  const costAt = (i: number, dx: number, dz: number): number => {
-    let base = grid.baseCost[i];
-    if (!isFinite(base)) return base;
-    if (stamp) {
-      let e = stamp[i];
-      if (Number.isNaN(e)) {
-        e = extraCostAt!(nodeX(i), nodeZ(i));
-        stamp[i] = e;
-      }
-      if (!isFinite(e)) return Infinity;
-      base *= clamp(e, 0.5, 4);
-    }
-    if (!flankCells) return base;
-    const ix = i % nx, iz = (i / nx) | 0;
-    const k = dx && dz ? Math.max(1, Math.round(flankCells / Math.SQRT2))
-                       : flankCells;
-    const ox = -dz * k, oz = dx * k;
-    const flankCost = (jx: number, jz: number): number => {
-      if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) return base;
-      const c = grid.baseCost[jz * nx + jx];
-      return isFinite(c) ? c : Math.max(base, 2.5);
-    };
-    return base * 0.5 + flankCost(ix + ox, iz + oz) * 0.25
-                      + flankCost(ix - ox, iz - oz) * 0.25;
-  };
+}
+function releaseBuffers(n: number, buf: SearchBuffers) {
+  buf.heapF.length = 0; buf.heapN.length = 0;
+  let list = bufferPool.get(n);
+  if (!list) { list = []; bufferPool.set(n, list); }
+  if (list.length < 4) list.push(buf);
+}
 
-  const g = new Float32Array(nx * nz).fill(Infinity);
-  const came = new Int32Array(nx * nz).fill(-1);
-  const closed = new Uint8Array(nx * nz);
-  const gx = nodeX(goal), gz = nodeZ(goal);
-  // Weighted A* (epsilon 1.3 on an admissible 0.7/m bound): route cost
-  // stays within a few % of optimal, expansions drop sharply - the
-  // spec s5 budget is a 2ms/frame queue, orders are synchronous here.
-  const heur = (i: number) =>
-    Math.hypot(nodeX(i) - gx, nodeZ(i) - gz) * 0.91;
-  // Binary heap of [f, node], tie-break node index (deterministic).
-  const heapF: number[] = [], heapN: number[] = [];
-  const heapPush = (f: number, i: number) => {
+/** One resumable A* search (one clearance-ladder rung). step(budget)
+ *  expands at most `budget` nodes and returns expansions consumed;
+ *  the expansion order, tie-breaks and arithmetic are exactly the
+ *  pre-queue synchronous search, so chunking cannot change the
+ *  result (pinned by tests/perf-path-queue). */
+class SearchState {
+  expansions = 0;
+  done = false;
+  result: SearchResult | null = null;
+  private buf: SearchBuffers;
+  private found = false;
+  private bestNode: number;
+  private bestScore = Infinity;
+  private bestDist = Infinity;
+  private field: CostField;
+  private grid: GridCache;
+  private clearance: number;
+  private sx: number; private sz: number;
+  private tx: number; private tz: number;
+  private extraCostAt: ((x: number, z: number) => number) | undefined;
+  private maxExpansions: number;
+  private readonly start: number;
+  private readonly goal: number;
+  private readonly gx: number;
+  private readonly gz: number;
+  private readonly flankCells: number;
+  private readonly exemptR: number;
+
+  constructor(
+    field: CostField, grid: GridCache, clearance: number,
+    sx: number, sz: number, tx: number, tz: number,
+    extraCostAt: ((x: number, z: number) => number) | undefined,
+    maxExpansions: number,
+  ) {
+    this.field = field; this.grid = grid; this.clearance = clearance;
+    this.sx = sx; this.sz = sz; this.tx = tx; this.tz = tz;
+    this.extraCostAt = extraCostAt; this.maxExpansions = maxExpansions;
+    const { nx, nz, cell } = grid;
+    const snap = (x: number, z: number) => {
+      const ix = clamp(Math.round((x - field.minX) / cell), 0, nx - 1);
+      const iz = clamp(Math.round((z - field.minZ) / cell), 0, nz - 1);
+      return iz * nx + ix;
+    };
+    this.start = snap(sx, sz);
+    this.goal = snap(tx, tz);
+    this.gx = field.minX + (this.goal % nx) * cell;
+    this.gz = field.minZ + ((this.goal / nx) | 0) * cell;
+    this.exemptR = clearance + cell;
+    this.flankCells = clearance > 3
+      ? Math.max(1, Math.round(Math.min(clearance * 0.7, 14) / cell)) : 0;
+    this.bestNode = this.start;
+    this.buf = acquireBuffers(nx * nz);
+    this.buf.g.fill(Infinity);
+    this.buf.came.fill(-1);
+    this.buf.closed.fill(0);
+    if (extraCostAt) this.buf.stamp.fill(NaN);
+    this.buf.g[this.start] = 0;
+    this.heapPush(this.heur(this.start % nx, (this.start / nx) | 0), this.start);
+  }
+
+  private heur(ix: number, iz: number): number {
+    // Weighted A* (epsilon 1.3 on an admissible 0.7/m bound): route
+    // cost stays within a few % of optimal, expansions drop sharply.
+    const { cell } = this.grid;
+    return Math.hypot(this.field.minX + ix * cell - this.gx,
+      this.field.minZ + iz * cell - this.gz) * 0.91;
+  }
+
+  private heapPush(f: number, i: number) {
+    const { heapF, heapN } = this.buf;
     heapF.push(f); heapN.push(i);
     let c = heapF.length - 1;
     while (c > 0) {
       const p = (c - 1) >> 1;
       if (heapF[p] < heapF[c]
           || (heapF[p] === heapF[c] && heapN[p] <= heapN[c])) break;
-      [heapF[p], heapF[c]] = [heapF[c], heapF[p]];
-      [heapN[p], heapN[c]] = [heapN[c], heapN[p]];
+      const tf = heapF[p]; heapF[p] = heapF[c]; heapF[c] = tf;
+      const tn = heapN[p]; heapN[p] = heapN[c]; heapN[c] = tn;
       c = p;
     }
-  };
-  const heapPop = (): number => {
+  }
+
+  private heapPop(): number {
+    const { heapF, heapN } = this.buf;
     const top = heapN[0];
     const lf = heapF.pop()!, ln = heapN.pop()!;
     if (heapF.length) {
@@ -417,107 +513,233 @@ function search(
         if (r < heapF.length && (heapF[r] < heapF[m]
             || (heapF[r] === heapF[m] && heapN[r] < heapN[m]))) m = r;
         if (m === c) break;
-        [heapF[m], heapF[c]] = [heapF[c], heapF[m]];
-        [heapN[m], heapN[c]] = [heapN[c], heapN[m]];
+        const tf = heapF[m]; heapF[m] = heapF[c]; heapF[c] = tf;
+        const tn = heapN[m]; heapN[m] = heapN[c]; heapN[c] = tn;
         c = m;
       }
     }
     return top;
-  };
+  }
 
-  g[start] = 0;
-  heapPush(heur(start), start);
-  let expansions = 0, found = false;
-  let bestNode = start, bestScore = Infinity, bestDist = Infinity;
-  while (heapF.length && expansions < maxExpansions) {
-    const cur = heapPop();
-    if (closed[cur]) continue;
-    closed[cur] = 1;
-    expansions++;
-    const cx = nodeX(cur), cz = nodeZ(cur);
-    const dTarget = Math.hypot(cx - tx, cz - tz);
-    const score = dTarget + 0.12 * g[cur];
-    if (score < bestScore) { bestScore = score; bestNode = cur; bestDist = dTarget; }
-    if (cur === goal) { found = true; break; }
-    const cix = cur % nx, ciz = (cur / nx) | 0;
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      if (!dx && !dz) continue;
-      const jx = cix + dx, jz = ciz + dz;
-      if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
-      const j = jz * nx + jx;
-      if (closed[j] || !passable(j)) continue;
-      // No corner cutting: a diagonal may not slip between two
-      // impassable orthogonal neighbours.
-      if (dx && dz && grid.impassable[ciz * nx + jx]
-          && grid.impassable[jz * nx + cix]) continue;
-      const stepLen = cell * (dx && dz ? Math.SQRT2 : 1);
-      const ca = costAt(cur, dx, dz), cb = costAt(j, dx, dz);
-      if (!isFinite(ca) || !isFinite(cb)) continue;
-      let grade: number;
-      if (grid.height) {
-        grade = (grid.height[j] - grid.height[cur]) / stepLen;
-      } else {
-        grade = field.slopeAlong((cx + nodeX(j)) / 2, (cz + nodeZ(j)) / 2,
-          Math.atan2(dx, -dz));
+  /** A node is enterable when its centre is passable and impassable
+   *  ground is outside the clearance radius. Endpoint exemption: a
+   *  unit deployed beside a wall, or ordered to ground beside one,
+   *  is not sealed in/out by its own clearance (base impassable
+   *  still bars). */
+  private passable(i: number, ix: number, iz: number): boolean {
+    const { grid, field, clearance, sx, sz, tx, tz, exemptR } = this;
+    if (grid.impassable[i]) return i === this.start;
+    if (grid.distImp[i] >= clearance + grid.cell / 2) return true;
+    const x = field.minX + ix * grid.cell, z = field.minZ + iz * grid.cell;
+    if (Math.abs(x - sx) > exemptR && Math.abs(x - tx) > exemptR) return false;
+    if (Math.abs(z - sz) > exemptR && Math.abs(z - tz) > exemptR) return false;
+    return Math.hypot(x - sx, z - sz) <= exemptR
+        || Math.hypot(x - tx, z - tz) <= exemptR;
+  }
+
+  /** Footprint node cost from the cached grid (centre + flank nodes
+   *  perpendicular to travel); only the dynamic stamp is sampled
+   *  live, cached per node. No field calls in the A* inner loop. */
+  private costAt(i: number, ix: number, iz: number,
+                 dx: number, dz: number): number {
+    const { grid, field } = this;
+    let base = grid.baseCost[i];
+    if (!isFinite(base)) return base;
+    if (this.extraCostAt) {
+      let e = this.buf.stamp[i];
+      if (Number.isNaN(e)) {
+        e = this.extraCostAt(field.minX + ix * grid.cell,
+          field.minZ + iz * grid.cell);
+        this.buf.stamp[i] = e;
       }
-      const ng = g[cur] + stepLen * (ca + cb) / 2 * gradeCostFactor(grade);
-      if (ng < g[j] - 1e-9) {
-        g[j] = ng; came[j] = cur;
-        heapPush(ng + heur(j), j);
+      if (!isFinite(e)) return Infinity;
+      base *= clamp(e, 0.5, 4);
+    }
+    if (!this.flankCells) return base;
+    const { nx, nz } = grid;
+    const k = dx && dz
+      ? Math.max(1, Math.round(this.flankCells / Math.SQRT2))
+      : this.flankCells;
+    const ox = -dz * k, oz = dx * k;
+    const flankCost = (jx: number, jz: number): number => {
+      if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) return base;
+      const c = grid.baseCost[jz * nx + jx];
+      return isFinite(c) ? c : Math.max(base, 2.5);
+    };
+    return base * 0.5 + flankCost(ix + ox, iz + oz) * 0.25
+                      + flankCost(ix - ox, iz - oz) * 0.25;
+  }
+
+  /** Expand up to `budget` nodes; returns expansions consumed. */
+  step(budget: number): number {
+    if (this.done) return 0;
+    const { field, grid } = this;
+    const { nx, nz, cell } = grid;
+    const { g, came, closed, heapF } = this.buf;
+    let used = 0;
+    while (heapF.length && this.expansions < this.maxExpansions
+        && used < budget) {
+      const cur = this.heapPop();
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      this.expansions++;
+      used++;
+      const cix = cur % nx, ciz = (cur / nx) | 0;
+      const cx = field.minX + cix * cell, cz = field.minZ + ciz * cell;
+      const dTarget = Math.hypot(cx - this.tx, cz - this.tz);
+      const score = dTarget + 0.12 * g[cur];
+      if (score < this.bestScore) {
+        this.bestScore = score; this.bestNode = cur; this.bestDist = dTarget;
+      }
+      if (cur === this.goal) { this.found = true; break; }
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dz) continue;
+        const jx = cix + dx, jz = ciz + dz;
+        if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
+        const j = jz * nx + jx;
+        if (closed[j] || !this.passable(j, jx, jz)) continue;
+        // No corner cutting: a diagonal may not slip between two
+        // impassable orthogonal neighbours.
+        if (dx && dz && grid.impassable[ciz * nx + jx]
+            && grid.impassable[jz * nx + cix]) continue;
+        const stepLen = cell * (dx && dz ? Math.SQRT2 : 1);
+        const ca = this.costAt(cur, cix, ciz, dx, dz);
+        const cb = this.costAt(j, jx, jz, dx, dz);
+        if (!isFinite(ca) || !isFinite(cb)) continue;
+        let grade: number;
+        if (grid.height) {
+          grade = (grid.height[j] - grid.height[cur]) / stepLen;
+        } else {
+          grade = field.slopeAlong(
+            (cx + (field.minX + jx * cell)) / 2,
+            (cz + (field.minZ + jz * cell)) / 2, Math.atan2(dx, -dz));
+        }
+        const ng = g[cur] + stepLen * (ca + cb) / 2 * gradeCostFactor(grade);
+        if (ng < g[j] - 1e-9) {
+          g[j] = ng; came[j] = cur;
+          this.heapPush(ng + this.heur(jx, jz), j);
+        }
       }
     }
+    if (this.found || !heapF.length
+        || this.expansions >= this.maxExpansions) this.finish();
+    return used;
   }
-  const nodes: number[] = [];
-  if (found) {
-    let cur = goal;
-    while (cur !== -1) { nodes.push(cur); cur = came[cur]; }
-    nodes.reverse();
+
+  private finish() {
+    const nodes: number[] = [];
+    if (this.found) {
+      let cur = this.goal;
+      while (cur !== -1) { nodes.push(cur); cur = this.buf.came[cur]; }
+      nodes.reverse();
+    }
+    this.result = {
+      found: this.found, nodes,
+      cost: this.found ? this.buf.g[this.goal] : Infinity,
+      expansions: this.expansions,
+      bestNode: this.bestNode, bestDist: this.bestDist,
+    };
+    this.done = true;
+    this.dispose();
   }
-  return { found, nodes, cost: found ? g[goal] : Infinity,
-           expansions, bestNode, bestDist };
+
+  /** Release scratch buffers (completion or cancellation). */
+  dispose() {
+    if (this.buf) {
+      releaseBuffers(this.grid.nx * this.grid.nz, this.buf);
+      this.buf = null as unknown as SearchBuffers;
+    }
+  }
 }
 
 // ---------------------------------------------------------- string pull
 
-function stringPull(
-  field: CostField, raw: PathPoint[], cls: MoveClass, clearance: number,
-  extraCostAt: ((x: number, z: number) => number) | undefined,
-): PathPoint[] {
-  if (raw.length <= 2) return raw.slice(1);
-  // Cumulative sampled cost along the raw polyline, for accept tests.
-  const cum = [0], cumHedge = [0];
-  for (let i = 1; i < raw.length; i++) {
-    const s = segmentCost(field, raw[i - 1].x, raw[i - 1].z,
-      raw[i].x, raw[i].z, cls, clearance, extraCostAt, 4, true);
-    cum.push(cum[i - 1] + (isFinite(s.cost) ? s.cost
-      : Math.hypot(raw[i].x - raw[i - 1].x, raw[i].z - raw[i - 1].z) * 3));
-    cumHedge.push(cumHedge[i - 1] + s.hedgeMetres);
-  }
-  const out: PathPoint[] = [];
-  let anchor = 0;
-  while (anchor < raw.length - 1) {
-    let best = anchor + 1;
-    // Greedy furthest acceptable; cap probes per anchor (perf s5).
-    let probes = 0;
-    for (let j = anchor + 2; j < raw.length && probes < 28; j++, probes++) {
-      const probeLen = Math.hypot(raw[j].x - raw[anchor].x,
-        raw[j].z - raw[anchor].z);
-      const s = segmentCost(field, raw[anchor].x, raw[anchor].z,
-        raw[j].x, raw[j].z, cls, clearance, extraCostAt,
-        Math.max(4, probeLen / 40), true);
-      // Hedge guard (spec s3.4/s3.6): the 8% cost tolerance must not
-      // shortcut a gap route back through the hedge bank - crossing
-      // disorder/charge-block is not captured by cost-metres alone.
-      if (!s.blocked && !s.clearanceBlocked
-          && s.hedgeMetres <= (cumHedge[j] - cumHedge[anchor]) + 2
-          && s.cost <= (cum[j] - cum[anchor]) * 1.08 + 3)
-        best = j;
-      else if (j > best + 6) break; // well past the bend; stop probing
+/** Resumable cost-aware string pulling: a pulled segment must not
+ *  cost materially more than the grid subpath it replaces, so
+ *  pulling never undoes the routing. step(budget) runs probes,
+ *  charging PULL_PROBE_UNITS per segmentCost probe (a probe samples
+ *  <=40 points at ~1/4 the per-sample cost of an A* expansion on the
+ *  VM; the charge keeps pull inside the same per-tick budget). */
+export const PULL_PROBE_UNITS = 10;
+
+class StringPullState {
+  done = false;
+  points: PathPoint[] = [];
+  private cum: number[] = [0];
+  private cumHedge: number[] = [0];
+  private anchor = 0;
+  private best = 1;
+  private probes = 0;
+  private j = 2;
+  private out: PathPoint[] = [];
+  private field: CostField;
+  private raw: PathPoint[];
+  private cls: MoveClass;
+  private clearance: number;
+  private extraCostAt: ((x: number, z: number) => number) | undefined;
+
+  constructor(
+    field: CostField, raw: PathPoint[], cls: MoveClass, clearance: number,
+    extraCostAt: ((x: number, z: number) => number) | undefined,
+  ) {
+    this.field = field; this.raw = raw; this.cls = cls;
+    this.clearance = clearance; this.extraCostAt = extraCostAt;
+    if (raw.length <= 2) {
+      this.points = raw.slice(1);
+      this.done = true;
+      return;
     }
-    out.push(raw[best]);
-    anchor = best;
+    // Cumulative sampled cost along the raw polyline, for accept tests.
+    for (let i = 1; i < raw.length; i++) {
+      const s = segmentCost(field, raw[i - 1].x, raw[i - 1].z,
+        raw[i].x, raw[i].z, cls, clearance, extraCostAt, 4, true);
+      this.cum.push(this.cum[i - 1] + (isFinite(s.cost) ? s.cost
+        : Math.hypot(raw[i].x - raw[i - 1].x, raw[i].z - raw[i - 1].z) * 3));
+      this.cumHedge.push(this.cumHedge[i - 1] + s.hedgeMetres);
+    }
   }
-  return out;
+
+  /** Run probes within `budget` units; returns units consumed. */
+  step(budget: number): number {
+    if (this.done) return 0;
+    const { field, raw, cls, clearance, extraCostAt } = this;
+    let used = 0;
+    while (this.anchor < raw.length - 1) {
+      // Greedy furthest acceptable; cap probes per anchor (perf s5).
+      let anchorDone = false;
+      while (this.j < raw.length && this.probes < 28) {
+        if (used + PULL_PROBE_UNITS > budget && used > 0) return used;
+        const j = this.j;
+        const probeLen = Math.hypot(raw[j].x - raw[this.anchor].x,
+          raw[j].z - raw[this.anchor].z);
+        const s = segmentCost(field, raw[this.anchor].x, raw[this.anchor].z,
+          raw[j].x, raw[j].z, cls, clearance, extraCostAt,
+          Math.max(4, probeLen / 40), true);
+        used += PULL_PROBE_UNITS;
+        this.j++; this.probes++;
+        // Hedge guard (spec s3.4/s3.6): the 8% cost tolerance must not
+        // shortcut a gap route back through the hedge bank - crossing
+        // disorder/charge-block is not captured by cost-metres alone.
+        if (!s.blocked && !s.clearanceBlocked
+            && s.hedgeMetres <= (this.cumHedge[j] - this.cumHedge[this.anchor]) + 2
+            && s.cost <= (this.cum[j] - this.cum[this.anchor]) * 1.08 + 3)
+          this.best = j;
+        else if (j > this.best + 6) { anchorDone = true; break; }
+      }
+      if (!anchorDone && this.j < raw.length && this.probes >= 28)
+        anchorDone = true;
+      if (!anchorDone && this.j >= raw.length) anchorDone = true;
+      if (!anchorDone) return used; // budget exhausted mid-anchor
+      this.out.push(raw[this.best]);
+      this.anchor = this.best;
+      this.best = this.anchor + 1;
+      this.j = this.anchor + 2;
+      this.probes = 0;
+    }
+    this.points = this.out;
+    this.done = true;
+    return used;
+  }
 }
 
 // --------------------------------------------------------------- reason
@@ -582,147 +804,424 @@ function buildResult(
 
 // ----------------------------------------------------------------- main
 
+/** Expansion budget per sim tick for the path queue (orders.ts).
+ *  Measured headless VM: 1.1-1.7us per expansion warm (min-of-15,
+ *  cross-map routes, Dec 23 2026), so 3000 expansions ~= 3.3-5.1ms
+ *  of VM CPU per tick. Spec s5 asks ~2ms/frame on device; the VM is
+ *  slower per core than Ian's iPhone 17 / MacBook 16, so device cost
+ *  should land nearer spec (device numbers still owed; estimate, not
+ *  a device claim). 2000/tick was tried first: observer seed 1
+ *  flipped Agincourt and Hastings vs balance2 - provisional-leg
+ *  marching lasted long enough to matter - so the budget sits at
+ *  3000, where both directions restored (chaos-level time shifts
+ *  remain; see docs/changelog/perf-astar-bake.md). A typical
+ *  cross-map search (5-9k expansions) resolves in 2-3 ticks; the
+ *  worst unreachable ladder (~39k) in ~13 ticks, marching on the
+ *  provisional straight leg meanwhile. Budget is in expansions per
+ *  sim tick, never wall-clock: resolution tick is a deterministic
+ *  function of sim state. */
+export const PATH_BUDGET_PER_TICK = 3000;
+
+/** A resumable least-cost path request. `provisional` is available
+ *  immediately (straight leg to the destination, cost-tinted, flagged
+ *  provisional) so the unit starts moving sensibly and the preview
+ *  shows today; fast paths (already there / direct / clean straight
+ *  shortcut) complete synchronously with done=true. Otherwise
+ *  step(budgetUnits) advances the clearance-ladder A* + string pull
+ *  by at most ~budgetUnits expansions per call until `result` lands.
+ *  Chunking never changes the result: expansion order and arithmetic
+ *  are the synchronous search's, pinned by tests. */
+export interface PathJob {
+  readonly done: boolean;
+  readonly cancelled: boolean;
+  /** Expansions consumed so far (perf accounting). */
+  readonly expansions: number;
+  readonly provisional: PathResult;
+  readonly result: PathResult | null;
+  /** Advance by up to `budgetUnits` expansions; returns units used. */
+  step(budgetUnits: number): number;
+  /** Abandon the search and release scratch buffers. */
+  cancel(): void;
+}
+
+class PathJobImpl implements PathJob {
+  done = false;
+  cancelled = false;
+  expansions = 0;
+  provisional: PathResult;
+  result: PathResult | null = null;
+
+  private cls: MoveClass;
+  private cell: number;
+  private clearance: number;
+  private requested: PathPoint;
+  private directLength: number;
+  private common: {
+    requested: PathPoint; directLength: number; directCost: number;
+    clearance: number; narrowed: boolean; expansions: number;
+  };
+  private grid: GridCache | null = null;
+  private gridBuildUnits = 0;
+  private ladder: number[] = [];
+  private ladderIdx = 0;
+  private search: SearchState | null = null;
+  /** Ladder state machine: searching rung ladderIdx, or the narrower
+   *  comparison search after a gross-detour full-clearance hit. */
+  private searchPurpose: 'ladder' | 'narrower' = 'ladder';
+  private fullRes: SearchResult | null = null;
+  private lastRes: SearchResult | null = null;
+  private chosen: { res: SearchResult; clearance: number } | null = null;
+  private pull: StringPullState | null = null;
+  private usedClearance = 0;
+  private field: CostField;
+  private sx: number;
+  private sz: number;
+  private opts: PathOptions;
+
+  constructor(
+    field: CostField, sx: number, sz: number,
+    tx: number, tz: number, opts: PathOptions,
+  ) {
+    this.field = field; this.sx = sx; this.sz = sz; this.opts = opts;
+    this.cls = opts.cls ?? 'foot';
+    this.cell = opts.cell ?? 4;
+    this.clearance = opts.clearance ?? clearanceForWidth(opts.width ?? 12);
+    this.requested = {
+      x: clamp(tx, field.minX, field.maxX),
+      z: clamp(tz, field.minZ, field.maxZ),
+    };
+    this.directLength = Math.hypot(this.requested.x - sx, this.requested.z - sz);
+    const directSeg = segmentCost(field, sx, sz,
+      this.requested.x, this.requested.z,
+      this.cls, this.clearance, opts.extraCostAt);
+    this.common = {
+      requested: this.requested, directLength: this.directLength,
+      directCost: directSeg.cost, clearance: this.clearance,
+      narrowed: false, expansions: 0,
+    };
+    if (this.directLength < 2.2) {
+      this.result = buildResult(field, sx, sz, [], {
+        ...this.common, status: 'already', destination: { x: sx, z: sz },
+        reason: '',
+      }, this.cls, this.clearance, opts.extraCostAt);
+      this.provisional = this.result;
+      this.done = true;
+      return;
+    }
+    if (opts.direct) {
+      const reason = directSeg.blocked
+        ? 'direct - crosses impassable ground, may stall'
+        : directSeg.clearanceBlocked
+          ? 'direct - lane narrower than formation, will column, disordered'
+          : undefined;
+      this.result = buildResult(field, sx, sz, [this.requested], {
+        ...this.common, status: 'direct', destination: this.requested, reason,
+      }, this.cls, this.clearance, opts.extraCostAt);
+      this.provisional = this.result;
+      this.done = true;
+      return;
+    }
+    // Least-cost shortcut: a clean straight line needs no search. This
+    // is also the AI-order fast path (orders re-issued ~1/s per unit).
+    if (!directSeg.blocked && !directSeg.clearanceBlocked
+        && directSeg.avg <= 1.12
+        && directSeg.maxSample <= 1.75) {
+      this.result = buildResult(field, sx, sz, [this.requested], {
+        ...this.common, status: 'ok', destination: this.requested,
+      }, this.cls, this.clearance, opts.extraCostAt);
+      this.provisional = this.result;
+      this.done = true;
+      return;
+    }
+    // Provisional: straight leg, cost-tinted like the preview, flagged
+    // so callers know the routed result is still coming. The unit
+    // marches this leg for the few ticks the search needs.
+    this.provisional = {
+      ...buildResult(field, sx, sz, [this.requested], {
+        ...this.common, status: 'ok', destination: this.requested,
+        reason: 'routing',
+      }, this.cls, this.clearance, opts.extraCostAt),
+      provisional: true,
+    };
+    this.ladder = [this.clearance];
+    for (const r of [6, 2.5])
+      if (r < this.ladder[this.ladder.length - 1] - 0.5) this.ladder.push(r);
+  }
+
+  step(budgetUnits: number): number {
+    if (this.done || this.cancelled) return 0;
+    let budget = Math.max(0, Math.floor(budgetUnits));
+    let used = 0;
+    // Grid build (first search of this class on this field) is charged
+    // against the budget so a cold grid cannot silently blow the tick;
+    // battle load prebuilds the grids, so this is a fallback path.
+    if (!this.grid) {
+      const { grid, built } = gridFor(this.field, this.cls, this.cell);
+      this.grid = grid;
+      if (built) this.gridBuildUnits = Math.ceil(grid.nx * grid.nz / 8);
+    }
+    if (this.gridBuildUnits > 0) {
+      const charge = Math.min(budget, this.gridBuildUnits);
+      this.gridBuildUnits -= charge;
+      budget -= charge; used += charge;
+      if (budget <= 0) return used;
+    }
+    while (budget > 0 && !this.done) {
+      if (this.pull) {
+        const u = this.pull.step(budget);
+        budget -= u; used += u;
+        if (this.pull.done) this.finishRouted(this.pull.points);
+        else if (u === 0) break;
+        continue;
+      }
+      if (!this.search) {
+        if (this.chosen || this.ladderIdx >= this.ladder.length) {
+          this.beginFinish();
+          continue;
+        }
+        const r = this.searchPurpose === 'narrower'
+          ? this.ladder[1] : this.ladder[this.ladderIdx];
+        this.search = new SearchState(this.field, this.grid, r,
+          this.sx, this.sz, this.requested.x, this.requested.z,
+          this.opts.extraCostAt, this.opts.maxExpansions ?? 24000);
+      }
+      const before = this.search.expansions;
+      const u = this.search.step(budget);
+      this.expansions += this.search.expansions - before;
+      budget -= u; used += u;
+      if (this.search.done) {
+        const res = this.search.result!;
+        this.search = null;
+        this.onSearchDone(res);
+      } else if (u === 0) break;
+    }
+    return used;
+  }
+
+  cancel() {
+    this.cancelled = true;
+    this.search?.dispose();
+    this.search = null;
+    this.pull = null;
+  }
+
+  /** Clearance-ladder decisions, exactly the synchronous findPath's:
+   *  full clearance unless unreachable or a gross detour a column
+   *  route beats by a wide margin; narrowing steps flagged. */
+  private onSearchDone(res: SearchResult) {
+    if (this.searchPurpose === 'narrower') {
+      const full = this.fullRes!;
+      // Column only when the formed detour is gross (>2.2x the column
+      // route, or >1.9x the direct distance - marching to the map edge
+      // to avoid a bridge): a modest flank march keeps the line dressed.
+      if (res.found && (res.cost * 2.2 < full.cost
+          || full.cost > this.directLength * 1.9)) {
+        this.chosen = { res, clearance: this.ladder[1] };
+      } else {
+        this.chosen = { res: full, clearance: this.ladder[0] };
+      }
+      return;
+    }
+    this.lastRes = res;
+    const li = this.ladderIdx;
+    if (!res.found) { this.ladderIdx++; return; }
+    if (li === 0) {
+      // Full clearance found. Accept unless it is a gross detour that
+      // a narrower (column) route beats by a wide margin.
+      if (res.cost <= Math.max(this.directLength * 1.45,
+            this.directLength + 60)
+          || this.ladder.length === 1) {
+        this.chosen = { res, clearance: this.ladder[0] };
+      } else {
+        this.fullRes = res;
+        this.searchPurpose = 'narrower';
+      }
+      return;
+    }
+    this.chosen = { res, clearance: this.ladder[li] };
+  }
+
+  private beginFinish() {
+    const { field, sx, sz } = this;
+    if (!this.chosen) {
+      // Unreachable: offer the nearest reachable point from the widest
+      // (narrowest-clearance) search, explain why. Destination is a
+      // grid node centre the unit can actually stand on.
+      const res = this.lastRes!;
+      const grid = this.grid!;
+      const dest = {
+        x: field.minX + (res.bestNode % grid.nx) * this.cell,
+        z: field.minZ + ((res.bestNode / grid.nx) | 0) * this.cell,
+      };
+      const targetCost = field.moveCostAt(
+        this.requested.x, this.requested.z, this.cls);
+      const surf = field.surfaceAt
+        ? field.surfaceAt(this.requested.x, this.requested.z) : -1;
+      const why = !isFinite(targetCost)
+        ? (surf === SURF.DeepWater
+          ? 'No route - deep water is impassable'
+          : `No route - that ground is blocked (${SURFACE_NAMES[surf] ?? 'impassable'})`)
+        : 'No route - destination is cut off';
+      const points = Math.hypot(dest.x - sx, dest.z - sz) < 2.2 ? [] : [dest];
+      const lastClearance = this.ladder[this.ladder.length - 1];
+      this.result = buildResult(field, sx, sz, points, {
+        ...this.common, status: 'unreachable', destination: dest,
+        clearance: lastClearance, expansions: this.expansions,
+        reason: `${why}; nearest reachable ground marked`,
+      }, this.cls, lastClearance, this.opts.extraCostAt);
+      this.done = true;
+      return;
+    }
+    const { res, clearance: usedClearance } = this.chosen;
+    this.usedClearance = usedClearance;
+    const grid = this.grid!;
+    const raw: PathPoint[] = [{ x: sx, z: sz }];
+    for (const node of res.nodes) {
+      const p = {
+        x: field.minX + (node % grid.nx) * this.cell,
+        z: field.minZ + ((node / grid.nx) | 0) * this.cell,
+      };
+      const last = raw[raw.length - 1];
+      if (Math.hypot(p.x - last.x, p.z - last.z) > 1) raw.push(p);
+    }
+    const lastRaw = raw[raw.length - 1];
+    if (Math.hypot(this.requested.x - lastRaw.x,
+          this.requested.z - lastRaw.z) > 1)
+      raw.push(this.requested);
+    else raw[raw.length - 1] = this.requested;
+    this.pull = new StringPullState(field, raw, this.cls,
+      usedClearance, this.opts.extraCostAt);
+    if (this.pull.done) this.finishRouted(this.pull.points);
+  }
+
+  private finishRouted(points: PathPoint[]) {
+    this.result = buildResult(this.field, this.sx, this.sz, points, {
+      ...this.common, status: 'ok', destination: this.requested,
+      clearance: this.usedClearance,
+      narrowed: this.usedClearance < this.clearance - 0.5,
+      expansions: this.expansions,
+    }, this.cls, this.usedClearance, this.opts.extraCostAt);
+    this.pull = null;
+    this.done = true;
+  }
+}
+
+export function createPathJob(
+  field: CostField, sx: number, sz: number, tx: number, tz: number,
+  opts: PathOptions = {},
+): PathJob {
+  return new PathJobImpl(field, sx, sz, tx, tz, opts);
+}
+
+/** Synchronous least-cost path: run the job to completion. Kept for
+ *  tests, QA probes and any caller that truly needs the answer now;
+ *  game orders go through the queue (orders.ts). */
 export function findPath(
   field: CostField, sx: number, sz: number, tx: number, tz: number,
   opts: PathOptions = {},
 ): PathResult {
-  const cls = opts.cls ?? 'foot';
-  const cell = opts.cell ?? 4;
-  const clearance = opts.clearance ?? clearanceForWidth(opts.width ?? 12);
-  const requested = {
-    x: clamp(tx, field.minX, field.maxX),
-    z: clamp(tz, field.minZ, field.maxZ),
-  };
-  const directLength = Math.hypot(requested.x - sx, requested.z - sz);
-  const directSeg = segmentCost(field, sx, sz, requested.x, requested.z,
-    cls, clearance, opts.extraCostAt);
-  const common = {
-    requested, directLength, directCost: directSeg.cost,
-    clearance, narrowed: false, expansions: 0,
-  };
-  if (directLength < 2.2) {
-    return buildResult(field, sx, sz, [], {
-      ...common, status: 'already', destination: { x: sx, z: sz },
-      reason: '',
-    }, cls, clearance, opts.extraCostAt);
-  }
-  if (opts.direct) {
-    const reason = directSeg.blocked
-      ? 'direct - crosses impassable ground, may stall'
-      : directSeg.clearanceBlocked
-        ? 'direct - lane narrower than formation, will column, disordered'
-        : undefined;
-    return buildResult(field, sx, sz, [requested], {
-      ...common, status: 'direct', destination: requested, reason,
-    }, cls, clearance, opts.extraCostAt);
-  }
-  // Least-cost shortcut: a clean straight line needs no search. This is
-  // also the AI-order fast path (orders re-issued ~1/s per unit).
-  if (!directSeg.blocked && !directSeg.clearanceBlocked
-      && directSeg.avg <= 1.12
-      && directSeg.maxSample <= 1.75) {
-    return buildResult(field, sx, sz, [requested], {
-      ...common, status: 'ok', destination: requested,
-    }, cls, clearance, opts.extraCostAt);
-  }
-
-  const grid = gridFor(field, cls, cell);
-  const maxExp = opts.maxExpansions ?? 24000;
-  // Clearance ladder: full, then narrowing steps (column through).
-  const ladder = [clearance];
-  for (const r of [6, 2.5])
-    if (r < ladder[ladder.length - 1] - 0.5) ladder.push(r);
-
-  let expansions = 0;
-  let chosen: { res: SearchResult; clearance: number } | null = null;
-  let lastRes: SearchResult | null = null;
-  for (let li = 0; li < ladder.length; li++) {
-    const r = ladder[li];
-    const res = search(field, grid, cls, r, sx, sz,
-      requested.x, requested.z, opts.extraCostAt, maxExp);
-    expansions += res.expansions;
-    lastRes = res;
-    if (!res.found) continue;
-    if (li === 0) {
-      // Full clearance found. Accept unless it is a gross detour that
-      // a narrower (column) route beats by a wide margin.
-      if (res.cost <= Math.max(directLength * 1.45, directLength + 60)
-          || ladder.length === 1) {
-        chosen = { res, clearance: r };
-        break;
-      }
-      const narrower = search(field, grid, cls, ladder[1], sx, sz,
-        requested.x, requested.z, opts.extraCostAt, maxExp);
-      expansions += narrower.expansions;
-      // Column only when the formed detour is gross (>2.2x the column
-      // route, or >1.9x the direct distance - marching to the map edge
-      // to avoid a bridge): a modest flank march keeps the line dressed.
-      if (narrower.found && (narrower.cost * 2.2 < res.cost
-          || res.cost > directLength * 1.9)) {
-        chosen = { res: narrower, clearance: ladder[1] };
-      } else {
-        chosen = { res, clearance: r };
-      }
-      break;
-    }
-    chosen = { res, clearance: r };
-    break;
-  }
-
-  if (!chosen) {
-    // Unreachable: offer the nearest reachable point from the widest
-    // (narrowest-clearance) search, explain why. Destination is a grid
-    // node centre the unit can actually stand on.
-    const res = lastRes!;
-    const dest = {
-      x: field.minX + (res.bestNode % grid.nx) * cell,
-      z: field.minZ + ((res.bestNode / grid.nx) | 0) * cell,
-    };
-    const targetCost = field.moveCostAt(requested.x, requested.z, cls);
-    const surf = field.surfaceAt
-      ? field.surfaceAt(requested.x, requested.z) : -1;
-    const why = !isFinite(targetCost)
-      ? (surf === SURF.DeepWater
-        ? 'No route - deep water is impassable'
-        : `No route - that ground is blocked (${SURFACE_NAMES[surf] ?? 'impassable'})`)
-      : 'No route - destination is cut off';
-    const points = Math.hypot(dest.x - sx, dest.z - sz) < 2.2 ? [] : [dest];
-    return buildResult(field, sx, sz, points, {
-      ...common, status: 'unreachable', destination: dest,
-      clearance: ladder[ladder.length - 1], expansions,
-      reason: `${why}; nearest reachable ground marked`,
-    }, cls, ladder[ladder.length - 1], opts.extraCostAt);
-  }
-
-  const { res, clearance: usedClearance } = chosen;
-  const raw: PathPoint[] = [{ x: sx, z: sz }];
-  for (const node of res.nodes) {
-    const p = {
-      x: field.minX + (node % grid.nx) * cell,
-      z: field.minZ + ((node / grid.nx) | 0) * cell,
-    };
-    const last = raw[raw.length - 1];
-    if (Math.hypot(p.x - last.x, p.z - last.z) > 1) raw.push(p);
-  }
-  const lastRaw = raw[raw.length - 1];
-  if (Math.hypot(requested.x - lastRaw.x, requested.z - lastRaw.z) > 1)
-    raw.push(requested);
-  else raw[raw.length - 1] = requested;
-  const points = stringPull(field, raw, cls, usedClearance, opts.extraCostAt);
-  return buildResult(field, sx, sz, points, {
-    ...common, status: 'ok', destination: requested,
-    clearance: usedClearance, narrowed: usedClearance < clearance - 0.5,
-    expansions,
-  }, cls, usedClearance, opts.extraCostAt);
+  const job = createPathJob(field, sx, sz, tx, tz, opts);
+  while (!job.done) job.step(Infinity);
+  return job.result!;
 }
 
-/** Order-preview data for a hypothetical move (input lane): same search
- *  as findPath; named for the preview call site. */
+/** Order-preview data for a hypothetical move (input lane): same
+ *  search as findPath; named for the preview call site. */
 export function previewPath(
   field: CostField, sx: number, sz: number, tx: number, tz: number,
   opts: PathOptions = {},
 ): PathResult {
   return findPath(field, sx, sz, tx, tz, opts);
+}
+
+// ------------------------------------------------------------ path queue
+
+export interface QueuedPath<T> {
+  job: PathJob;
+  /** Lower runs first: 0 player order, 1 preview, 2 AI/repath. */
+  priority: number;
+  payload: T;
+  onDone: (payload: T, result: PathResult) => void;
+  seq: number;
+  enqueuedTick: number;
+}
+
+/** Deterministic time-sliced path queue. pump(budgetUnits, tick)
+ *  spends at most ~budgetUnits expansions, highest priority first
+ *  (FIFO within a priority), with aging so a low-priority job is
+ *  promoted one level per 120 ticks waited and cannot starve under
+ *  a stream of player orders. Selection depends only on (priority,
+ *  seq, tick) - all sim-time quantities - never on wall clock, so
+ *  completion ticks are reproducible run to run. */
+export class PathQueue<T> {
+  private entries: QueuedPath<T>[] = [];
+  private nextSeq = 1;
+
+  get size(): number { return this.entries.length; }
+
+  enqueue(job: PathJob, priority: number, payload: T,
+          onDone: (payload: T, result: PathResult) => void,
+          tick: number): QueuedPath<T> {
+    const entry: QueuedPath<T> = {
+      job, priority, payload, onDone,
+      seq: this.nextSeq++, enqueuedTick: tick,
+    };
+    this.entries.push(entry);
+    return entry;
+  }
+
+  /** Cancel and drop every entry matching `pred`; returns count. */
+  cancelWhere(pred: (entry: QueuedPath<T>) => boolean): number {
+    let dropped = 0;
+    this.entries = this.entries.filter(e => {
+      if (!pred(e)) return true;
+      e.job.cancel();
+      dropped++;
+      return false;
+    });
+    return dropped;
+  }
+
+  clear() {
+    for (const e of this.entries) e.job.cancel();
+    this.entries = [];
+  }
+
+  private effectivePriority(e: QueuedPath<T>, tick: number): number {
+    const aged = Math.floor(Math.max(0, tick - e.enqueuedTick) / 120);
+    return Math.max(0, e.priority - aged);
+  }
+
+  /** Spend up to `budgetUnits` expansions at sim tick `tick`.
+   *  Returns units consumed and jobs completed this pump. */
+  pump(budgetUnits: number, tick: number):
+      { spent: number; completed: number } {
+    let budget = Math.max(0, Math.floor(budgetUnits));
+    let spent = 0, completed = 0;
+    while (budget > 0 && this.entries.length) {
+      let bestIdx = 0;
+      let bestPri = this.effectivePriority(this.entries[0], tick);
+      for (let i = 1; i < this.entries.length; i++) {
+        const pri = this.effectivePriority(this.entries[i], tick);
+        if (pri < bestPri
+            || (pri === bestPri && this.entries[i].seq < this.entries[bestIdx].seq)) {
+          bestIdx = i; bestPri = pri;
+        }
+      }
+      const entry = this.entries[bestIdx];
+      const used = entry.job.step(budget);
+      spent += used;
+      budget -= used;
+      if (entry.job.done) {
+        this.entries.splice(bestIdx, 1);
+        completed++;
+        entry.onDone(entry.payload, entry.job.result!);
+      } else if (used === 0) {
+        break; // defensive: a job that cannot progress must not spin
+      }
+    }
+    return { spent, completed };
+  }
 }
 
 // ------------------------------------------------- anchor / arrival

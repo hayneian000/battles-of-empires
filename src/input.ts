@@ -186,7 +186,11 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
   G.previewGroup.add(holder);
   // Route preview (lead unit to drag centre; offsets for the rest).
   const lead = list[0];
-  if (!previewRouteCache || previewRouteCache.unitId !== lead.id
+  // Provisional route (search still resolving in bounded slices):
+  // re-query each pointermove so the routed line replaces the
+  // straight leg as soon as it lands (perf lane queue).
+  if (!previewRouteCache || previewRouteCache.result.provisional
+      || previewRouteCache.unitId !== lead.id
       || previewRouteCache.direct !== direct
       || Math.hypot(previewRouteCache.cx - cx, previewRouteCache.cz - cz) > 5
       || Math.hypot(previewRouteCache.sx - lead.x, previewRouteCache.sz - lead.z) > 5

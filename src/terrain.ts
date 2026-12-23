@@ -2,7 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { terrainHeight } from './ballistics';
 import { G, clamp, dist2 } from './core';
-import { HEIGHT_PROFILES, distToSegment, macroHeight, profileHeight } from './heightmap';
+import { HEIGHT_PROFILES, distToSegment, prepareMacroHeight, profileHeight } from './heightmap';
 import {
   bakeTerrainField, type ExposureOptions, type LosOptions,
   type MoveClass, type TerrainField, type TerrainSample,
@@ -26,13 +26,21 @@ export {
 export function smoothstep(a: number, b: number, x: number) { const t = clamp((x-a)/(b-a), 0, 1); return t*t*(3-2*t); }
 
 /** Analytic macro height: exactly the pre-bake groundH. Authoring source
- *  for the TerrainField bake and the transect-test target. */
+ *  for the TerrainField bake and the transect-test target. Prepared
+ *  closure cached per scenario (perf lane: the bake calls this 52k+
+ *  times; arithmetic identical to macroHeight). */
+const macroCache = new WeakMap<object, (x: number, z: number) => number>();
 export function analyticGroundH(x: number, z: number): number {
   const sc = G.scenario;
-  return macroHeight(x, z, {
-    id: sc.id, kind: sc.terrainKind, zones: sc.zones, river: sc.river,
-    fallback: (fx, fz) => terrainHeight(fx, fz, sc.terrain),
-  });
+  let fn = macroCache.get(sc);
+  if (!fn) {
+    fn = prepareMacroHeight({
+      id: sc.id, kind: sc.terrainKind, zones: sc.zones, river: sc.river,
+      fallback: (fx, fz) => terrainHeight(fx, fz, sc.terrain),
+    });
+    macroCache.set(sc, fn);
+  }
+  return fn(x, z);
 }
 
 // TerrainField bake (Lane A keystone): one bake per scenario object,

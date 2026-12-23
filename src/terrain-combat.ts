@@ -665,9 +665,14 @@ export function threatCostAt(threats: readonly ThreatSource[],
   if (strength <= 0 || !threats.length) return 1;
   let add = 0;
   for (const t of threats) {
-    const d = Math.hypot(x - t.x, z - t.z);
     const r = Math.max(20, t.range * 0.75);
-    if (d > r * 2.2) continue;
+    // Axis reject before hypot/exp: |dx| > r*2.2 implies d > r*2.2,
+    // so the sum is bit-identical; this runs per A* node/sample for
+    // AI threat-stamp routes (perf lane).
+    const dx = x - t.x, dz = z - t.z, reach = r * 2.2;
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach) continue;
+    const d = Math.hypot(dx, dz);
+    if (d > reach) continue;
     add += t.power * Math.exp(-(d / r) * (d / r));
   }
   return Math.min(2.4, 1 + strength * add);

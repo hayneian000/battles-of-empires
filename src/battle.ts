@@ -15,6 +15,7 @@ import { type ScenarioDef, type Side, type UnitSpawn } from './data/types';
 import { applyCamera, buildFeature, buildSoldierMeshes, buildTerrain, buildTrees, hemi, renderer, resize, scene, sun } from './scene';
 import { buildStairGeometry } from './siege';
 import { attachUnitVisuals, createUnits } from './units';
+import { prebuildBattlePathGrids, resetPathQueue } from './orders';
 import { buildWallSegments, segmentAt } from './walls';
 import * as THREE from 'three';
 
@@ -171,6 +172,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   G.decoyActiveUntil = sc.id === 'vaslui' ? 95 : 0;
   G.particles = []; G.scheduledHits = []; G.gunQueue = []; G.physBodies = []; G.markers = [];
   G.pendingOrders = []; G.orderLog = []; G.sepAcc = 0; G.simming = false;
+  resetPathQueue(); // queued path searches from the previous battle die here
   G.selected = []; G.groups = {}; G.selSig = ''; G.selExpanded = false;
   G.stats = { shotsFired: 0, cannonFired: 0, charges: 0 };
   G.units = []; G.features = []; G.wallSegments = []; G.wallStairs = [];
@@ -194,6 +196,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   G.worldGroup = new THREE.Group(); scene.add(G.worldGroup);
   applyWeather();
   buildTerrain(G.worldGroup);
+  prebuildBattlePathGrids(); // cost grids at load, not on first order (perf s5)
   G.smokeBank = new SmokeBank(2400); G.worldGroup.add(G.smokeBank.points);
   G.features = sc.features.map(f => { const rt = buildFeature(f); G.worldGroup!.add(rt.group); return rt; });
   const wallModel = buildWallSegments(sc.features, sc.objective.z ?? -100);
