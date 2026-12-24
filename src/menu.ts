@@ -10,8 +10,15 @@ import { clearSelection, observerActive, renderObserverPanels, syncModalStabilit
 import { showInfo } from './input';
 import { POINTS, unitValue } from './data/points';
 import { SIEGE, customBattleScenario } from './data/custom';
+import {
+  ARENA_DEFAULTS, ARENA_TERRAINS, arenaDefSummary, arenaMap,
+  arenaOptsFromParams, arenaParams, arenaScenario, normalizeArenaOpts,
+  type ArenaOpts,
+} from './data/arena';
+import { serializeMap, validateMap, type MapDef } from './data/map-format';
 import type { ScenarioDef, Side } from './data/types';
 import { resize } from './scene';
+import { clearDeployment } from './deployment';
 import { groundH, inWoods, zoneAt } from './terrain';
 
 export function progressStars(id: string): number {
@@ -169,11 +176,13 @@ export function segWire(id: string, cb: (v: string) => void) {
 
 export function wireUI() {
   buildMenu();
+  wireArena();
   const startTest = async () => {
     G.audio.unlock(); void tryLandscapeLock(); await ensureRapier();
     G.difficulty = 'normal';
-    startBattle(customBattleScenario(1, 0, false, 1), 'a', false);
-    toast('Test Battle: select units, right-click to move or attack. Pause > Boxes shows collision footprints.', 'good');
+    startBattle(customBattleScenario(1, 0, false, 1), 'a', false, undefined,
+      { deploy: true, onExit: backToMenu });
+    toast('Test Battle: deploy first - drag units in the gold zone, dig earthworks with line infantry, then Start Battle.', 'good');
   };
   // Observer entry: fresh random seed per watch (shown in toast /
   // pause / results); rematch same-seed reproduces it exactly,
@@ -195,9 +204,9 @@ export function wireUI() {
   $('testBtn').addEventListener('click', startTest);
   const startSiege = async (side: Side) => {
     G.audio.unlock(); void tryLandscapeLock(); await ensureRapier(); G.difficulty = 'normal';
-    startBattle(SIEGE, side, false);
-    toast(side==='a' ? 'Siege Test: force the gate, ladder the walls (order infantry beyond them), or breach with ballistae.'
-                     : 'Siege Test: your archers man the parapet (55% cover, height bonus). Shift the reserve to the threatened sector.', 'good');
+    startBattle(SIEGE, side, false, undefined, { deploy: true, onExit: backToMenu });
+    toast(side==='a' ? 'Siege Test: deploy, then force the gate, ladder the walls (order infantry beyond them), or breach with ballistae.'
+                     : 'Siege Test: deploy the reserve, then man the parapet (55% cover, height bonus). Wall archers stay on the wall.', 'good');
   };
   $('siegeAtkBtn').addEventListener('click', () => startSiege('a'));
   $('siegeDefBtn').addEventListener('click', () => startSiege('b'));
@@ -227,7 +236,7 @@ export function wireUI() {
     // the touch hint undismissible.
     const hint = $('hint'), dismiss = $('hintDismiss');
     for (const node of [...hint.childNodes]) if (node !== dismiss) node.remove();
-    hint.insertAdjacentHTML('beforeend', 'Tap unit = select &middot; ground = move &middot; enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; &#9634; = box select<br>Run is default; walk, melee/fire, formation in panel; exit in pause');
+    hint.insertAdjacentHTML('beforeend', 'Tap unit = select &middot; ground = move &middot; enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; &#9634; = box select<br>Run is default; walk, melee mode (ranged troops), formation in panel; exit in pause');
   }
   $('boxesBtn').addEventListener('click', () => {
     G.showBoxes = !G.showBoxes;
@@ -236,9 +245,10 @@ export function wireUI() {
   });
   $('restartBtn').addEventListener('click', async () => {
     await ensureRapier();
-    startBattle(G.scenario, G.playerSide, G.aiVsAi, getBattleSeed());
+    startBattle(G.scenario, G.playerSide, G.aiVsAi, getBattleSeed(),
+      G.aiVsAi ? {} : { deploy: true, onExit: backToMenu });
     toast(G.aiVsAi ? `Restarted watching from deployment (same seed ${getBattleSeed()}).`
-                   : 'Battle restarted from deployment.');
+                   : 'Back to deployment: rearrange, dig, then Start Battle.');
   });
   // Observer pause/results controls: take either side, rematch seeds.
   const rematchWatch = async (seed: number) => {
@@ -271,7 +281,7 @@ export function wireUI() {
     for (const k of builderTypes()) {
       const d = UNITS[k]; if (!d) continue;
       const row = document.createElement('div'); row.className = 'builder-row';
-      row.innerHTML = `<b>${d.name}</b><span>${unitValue(d)} pts - ${d.men} men</span>` +
+      row.innerHTML = `<b>${d.name}</b><span>${unitValue(d)} pts - ${Math.round(d.men * G.menScale)} men</span>` +
         `<button aria-label="remove">-</button><span>${builderArmy[k]||0}</span><button aria-label="add">+</button>`;
       const btns2 = row.querySelectorAll('button');
       btns2[0].addEventListener('click', () => { builderArmy[k] = Math.max(0,(builderArmy[k]||0)-1); renderBuilder(); });
@@ -309,15 +319,21 @@ export function wireUI() {
   const startWithIntro = async (force: boolean) => {
     G.audio.unlock(); void tryLandscapeLock(); await ensureRapier();
     const sc = G.briefingScenario;
-    startBattle(sc, G.briefingSide, false);
+    const side = G.briefingSide;
     const intro = introForScenario(sc);
     const seen = localStorage.getItem(`boe-intro-seen-${sc.id}`);
     const forced = force || new URLSearchParams(location.search).has('intro');
     const introsOff = localStorage.getItem('boe-intros-off') === '1';
-    if (intro && (forced || (!seen && !introsOff && !navigator.webdriver))) {
-      localStorage.setItem(`boe-intro-seen-${sc.id}`, '1');
-      void playIntro(intro, G.briefingSide);
-    }
+    const playAfterDeploy = intro && (forced || (!seen && !introsOff && !navigator.webdriver));
+    if (playAfterDeploy) localStorage.setItem(`boe-intro-seen-${sc.id}`, '1');
+    // Deployment phase first; the cinematic (which snapshots and
+    // restores the deployment) plays over YOUR arrangement when you
+    // press Start Battle.
+    startBattle(sc, side, false, undefined, {
+      deploy: true, onExit: backToMenu,
+      onBattleStart: playAfterDeploy
+        ? () => { void playIntro(intro, side); } : undefined,
+    });
   };
   $('briefStart').addEventListener('click', () => { void startWithIntro(false); });
   $('briefWatchBtn').addEventListener('click', () => {
@@ -359,7 +375,8 @@ export function wireUI() {
   $('startBtn').addEventListener('click', async () => {
     G.audio.unlock(); await ensureRapier();
     G.difficulty = G.customOpts.difficulty as typeof G.difficulty;
-    startBattle(buildCustom(false), 'a', false);
+    startBattle(buildCustom(false), 'a', false, undefined,
+      { deploy: true, onExit: backToMenu });
   });
   $('customSetupWatchBtn').addEventListener('click', () =>
     startWatch(buildCustom(true), 'a'));
@@ -389,6 +406,59 @@ export function wireUI() {
       : G.flagMode === 'subtle' ? 'Flags subtle: smaller, no base rings.' : 'Flags off.');
   });
   $('pauseBtns').appendChild(flagBtn);
+  // Troops per unit (troop-density lane): 1x / 1.5x / 2x men in every
+  // unit, both armies, formations deeper not wider (frontage as
+  // authored). Read at battle creation and snapshotted there, so
+  // changing it mid-battle applies to the NEXT battle - the toast and
+  // the button label both say so. Persisted like the intro toggle.
+  const menLabel = () => G.menScale === 2 ? 'Troops per unit: HUGE (2x)'
+    : G.menScale === 1.5 ? 'Troops per unit: LARGE (1.5x)'
+    : 'Troops per unit: STANDARD (1x)';
+  const menBtn = document.createElement('button');
+  menBtn.className = 'tbtn'; menBtn.textContent = menLabel();
+  menBtn.setAttribute('data-tip', 'Men in every unit, both armies. Formations get deeper, not wider. Applies from the next battle; bigger armies need a faster phone');
+  const syncMenSegs = () => {
+    menBtn.textContent = menLabel();
+    document.querySelectorAll('[data-men-seg] button').forEach(b =>
+      b.classList.toggle('on', parseFloat((b as HTMLElement).dataset.v!) === G.menScale));
+  };
+  const setMenScale = (v: number, announce: boolean) => {
+    G.menScale = v;
+    try { localStorage.setItem('boe-men-scale', String(v)); } catch { /* private mode */ }
+    syncMenSegs();
+    if (announce) showInfo(v === 1
+      ? 'Troops per unit STANDARD (1x) from the next battle.'
+      : `Troops per unit ${v === 2 ? 'HUGE (2x)' : 'LARGE (1.5x)'} from the next battle: every unit fields ${v}x men in deeper formations, both armies alike. Restart or start a new battle to see it.`);
+  };
+  menBtn.addEventListener('click', () =>
+    setMenScale(G.menScale === 1 ? 1.5 : G.menScale === 1.5 ? 2 : 1, true));
+  $('pauseBtns').appendChild(menBtn);
+  // Same choice where battles are set up: briefing (after difficulty)
+  // and custom setup (after graphics), injected so index.html - the
+  // shared HUD hotspot - stays untouched.
+  const menSegRow = (label: string) => {
+    const row = document.createElement('div');
+    row.className = 'opt-row';
+    row.innerHTML = `<label>${label}</label><div class="seg" data-men-seg>` +
+      `<button data-v="1" data-tip="Authored unit sizes">Standard</button>` +
+      `<button data-v="1.5" data-tip="1.5x men per unit, deeper formations, both armies">Large 1.5x</button>` +
+      `<button data-v="2" data-tip="2x men per unit, deeper formations, both armies. Needs a faster phone">Huge 2x</button></div>`;
+    row.querySelectorAll('button').forEach(b => b.addEventListener('click', () =>
+      setMenScale(parseFloat((b as HTMLElement).dataset.v!), false)));
+    return row;
+  };
+  const briefDiff = document.getElementById('briefDiff');
+  if (briefDiff) {
+    // Briefing uses h3 + seg, not opt-row.
+    const h = document.createElement('h3');
+    h.textContent = 'Troops per unit';
+    const segRow = menSegRow('Troops per unit');
+    const seg = segRow.querySelector('[data-men-seg]')!;
+    briefDiff.after(h, seg);
+  }
+  const optQuality = document.getElementById('optQuality');
+  if (optQuality?.parentElement) optQuality.parentElement.after(menSegRow('Troops per unit'));
+  syncMenSegs();
   // UI diet: these controls live only in the pause sheet (statically in
   // index.html); re-appending orders them after the range/advisor/flags
   // toggles above, with Exit to Main Menu last and full-width.
@@ -435,7 +505,8 @@ export function wireUI() {
     // Observer session (incl. after take-control): rematch watches
     // again with the same seed; the seed buttons beside it say so.
     if (observerActive()) startBattle(G.scenario, 'a', true, getBattleSeed());
-    else startBattle(G.scenario, G.playerSide, G.aiVsAi, getBattleSeed());
+    else startBattle(G.scenario, G.playerSide, G.aiVsAi, getBattleSeed(),
+      G.aiVsAi ? {} : { deploy: true, onExit: backToMenu });
   });
   $('newBattleBtn').addEventListener('click', backToMenu);
   ($('minimap') as HTMLCanvasElement).addEventListener('click', (ev) => {
@@ -459,6 +530,10 @@ export function applyQuality() {
 }
 
 export function togglePause() {
+  if (G.phase === 'deployment') {
+    toast('Deployment: arrange your army, then Start Battle. Exit is in the deployment panel.');
+    return;
+  }
   G.paused = !G.paused;
   syncModalStability();
   $('pauseSheet').classList.toggle('hidden', !G.paused || G.phase !== 'battle');
@@ -479,16 +554,441 @@ export function cycleSpeed() {
 }
 
 export function backToMenu() {
+  arenaActive = false;
+  clearDeployment();
   G.phase = 'menu'; G.winner = null; G.paused = false; G.speedMul = 1;
   G.selected = []; G.panelStructSig = '';
   $('pauseBtn').innerHTML = '&#10073;&#10073;'; $('pauseBtn').classList.remove('on');
   $('speedBtn').textContent = '1x';
   $('toasts').innerHTML = ''; $('advisor').classList.add('hidden');
   $('rotateHint').classList.add('hidden'); $('banner').classList.add('hidden');
-  for (const id of ['topbar','minimapWrap','unitCards','objectiveBar','hint','selPanel','results','briefing','setup','touchControls','infoBar','help'])
+  for (const id of ['topbar','minimapWrap','unitCards','objectiveBar','hint','selPanel','results','briefing','setup','touchControls','infoBar','help','deployPanel'])
     $(id).classList.add('hidden');
   $('pauseSheet').classList.add('hidden');
   $('menu').classList.remove('hidden');
   updateRotateHint();
   buildMenu();
+}
+
+// ============================================================ test arena
+// Lane R: any two unit defs, instant 1v1 (menu card + ?arena debug URL
+// + __game.startArena). DOM is injected here instead of index.html so
+// the shared HUD file stays untouched; builder/params are pure in
+// data/arena.ts, map JSON in data/map-format.ts. The setup overlay is
+// also the minimal map editor: preset grounds regenerate the JSON,
+// edit/validate/import/export roundtrip through validateMap.
+let arenaOpts: ArenaOpts = { ...ARENA_DEFAULTS };
+let arenaActive = false;
+let arenaTimer: number | null = null;
+
+export function currentArenaOpts(): ArenaOpts { return arenaOpts; }
+
+export async function startArena(raw: Partial<ArenaOpts> = {}): Promise<ArenaOpts> {
+  arenaOpts = normalizeArenaOpts({ ...arenaOpts, ...raw });
+  const { opts, scenario } = arenaScenario(arenaOpts);
+  arenaOpts = opts;
+  G.audio.unlock(); void tryLandscapeLock();
+  await ensureRapier();
+  // Starting (menu, setup, debug URL, or __game) always closes the
+  // setup overlay; startBattle resets pause, so drop the paused flag.
+  document.getElementById('arenaSetup')?.classList.add('hidden');
+  arenaSetupPaused = false;
+  G.difficulty = 'normal'; // arena is an even-terms test, always
+  startBattle(scenario, opts.side === 'ai' ? 'a' : opts.side,
+    opts.side === 'ai', opts.seed);
+  arenaActive = true;
+  // Frame both units: centre between spawns, behind the player's side.
+  const [ua, ub] = G.units;
+  if (ua && ub) {
+    G.cam.x = (ua.x + ub.x) / 2; G.cam.z = (ua.z + ub.z) / 2;
+    G.cam.dist = clamp(Math.hypot(ua.x - ub.x, ua.z - ub.z) * 1.15, 70, 230);
+    G.cam.yaw = opts.side === 'b' ? Math.PI : 0;
+    G.cam.pitch = 0.8;
+  }
+  showArenaPanel();
+  if (!opts.map) {
+    try { history.replaceState(null, '', arenaParams(opts)); } catch { /* file:// */ }
+  }
+  toast(`Arena: ${UNITS[opts.a].name} vs ${UNITS[opts.b].name} on ` +
+    `${opts.map ? `map "${opts.map.id}"` : opts.terrain} ground, seed ${opts.seed}. ` +
+    (opts.side === 'ai' ? 'Watching both AI.' : 'Your unit holds; order it to test.'), 'good');
+  return opts;
+}
+
+export function arenaStatsText(): string {
+  const lines = [
+    `t=${G.battleTime.toFixed(1)}s seed=${getBattleSeed()} ` +
+    `phase=${G.phase}${G.winner ? ` winner=${G.winner}` : ''} fps=${G.fps}`,
+  ];
+  for (const u of G.units) {
+    const alive = u.men.filter(m => m.alive).length;
+    lines.push(
+      `${u.side.toUpperCase()} ${u.name} [${u.defKey}/${u.formation}] ` +
+      `${alive}/${u.initial} men morale ${Math.round(u.morale)} ${u.state}` +
+      `${u.engaged ? ' ENGAGED' : ''} kills ${u.kills} cas ${u.casualties} ` +
+      `ammo ${u.ammo} fatigue ${Math.round(u.fatigue)} ` +
+      `order ${u.order} @(${Math.round(u.x)},${Math.round(u.z)})`);
+  }
+  return lines.join('\n');
+}
+
+export function arenaState() {
+  return {
+    active: arenaActive,
+    opts: { ...arenaOpts, map: arenaOpts.map?.id ?? null },
+    seed: getBattleSeed(),
+    stats: arenaStatsText(),
+    units: G.units.map(u => ({
+      defKey: u.defKey, side: u.side, formation: u.formation,
+      men: u.men.filter(m => m.alive).length, initial: u.initial,
+      morale: Math.round(u.morale), state: u.state, kills: u.kills,
+      casualties: u.casualties, engaged: u.engaged,
+      x: Math.round(u.x), z: Math.round(u.z),
+    })),
+  };
+}
+
+function arenaEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K, css: string, text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  el.style.cssText = css;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+const ARENA_BTN = 'background:#3a2c14;color:#f3e9d2;border:1px solid #c9a227;' +
+  'border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer';
+const ARENA_INPUT = 'background:#1d1608;color:#f3e9d2;border:1px solid #8a6d2f;' +
+  'border-radius:6px;padding:6px;font:inherit;max-width:100%';
+
+function showArenaPanel() {
+  let panel = document.getElementById('arenaPanel');
+  if (!panel) {
+    panel = arenaEl('div',
+      'position:fixed;right:12px;bottom:118px;z-index:34;width:320px;' +
+      'max-width:calc(100vw - 24px);background:rgba(24,20,14,.94);' +
+      'border:1px solid #c9a227;border-radius:11px;padding:10px 12px;' +
+      'color:#f3e9d2;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.6)');
+    panel.id = 'arenaPanel';
+    if (isCoarse()) panel.style.right = '70px';
+    const title = arenaEl('div', 'font-weight:bold;margin-bottom:6px', 'Test Arena');
+    title.id = 'arenaPanelTitle';
+    const stats = arenaEl('pre',
+      'white-space:pre-wrap;margin:0 0 8px;font-size:12px;line-height:1.45');
+    stats.id = 'arenaStats';
+    const row = arenaEl('div', 'display:flex;flex-wrap:wrap;gap:6px');
+    const mkBtn = (label: string, fn: () => void) => {
+      const b = arenaEl('button', ARENA_BTN, label);
+      b.addEventListener('click', fn);
+      row.appendChild(b);
+      return b;
+    };
+    mkBtn('Reset (same seed)', () => { void startArena({}); });
+    mkBtn('New seed', () => {
+      void startArena({ seed: nextSeed(arenaOpts.seed) });
+    });
+    mkBtn('Setup / Map', () => openArenaSetup());
+    mkBtn('Stats on/off', () => {
+      const st = document.getElementById('arenaStats');
+      if (st) st.style.display = st.style.display === 'none' ? '' : 'none';
+    });
+    panel.append(title, stats, row);
+    document.body.appendChild(panel);
+  }
+  panel.style.display = '';
+  const title = document.getElementById('arenaPanelTitle');
+  if (title) title.textContent =
+    `Test Arena: ${UNITS[arenaOpts.a].name} vs ${UNITS[arenaOpts.b].name} ` +
+    `(${arenaOpts.map ? 'map ' + arenaOpts.map.id : arenaOpts.terrain}, seed ${arenaOpts.seed})`;
+  if (arenaTimer !== null) window.clearInterval(arenaTimer);
+  const tick = () => {
+    if (!arenaActive || G.phase === 'menu' || G.phase === 'briefing') {
+      if (panel) panel.style.display = 'none';
+      return;
+    }
+    const stats = document.getElementById('arenaStats');
+    if (stats) stats.textContent = arenaStatsText();
+  };
+  tick();
+  arenaTimer = window.setInterval(tick, 250);
+}
+
+function fillDefSelect(sel: HTMLSelectElement, value: string) {
+  sel.innerHTML = '';
+  for (const key of Object.keys(UNITS).sort()) {
+    const o = document.createElement('option');
+    o.value = key;
+    o.textContent = `${UNITS[key].name} (${key})`;
+    sel.appendChild(o);
+  }
+  sel.value = value;
+}
+function fillFormationSelect(sel: HTMLSelectElement, defKey: string,
+                             value?: string) {
+  sel.innerHTML = '';
+  for (const f of UNITS[defKey].formations) {
+    const o = document.createElement('option');
+    o.value = f; o.textContent = f;
+    sel.appendChild(o);
+  }
+  sel.value = value && UNITS[defKey].formations.includes(value)
+    ? value : UNITS[defKey].formations[0];
+}
+
+let arenaSetupBuilt = false;
+let arenaSetupPaused = false;
+export function openArenaSetup() {
+  if (!arenaSetupBuilt) buildArenaSetup();
+  syncArenaSetup();
+  // Editing a map mid-battle should not cost the battle: pause on
+  // open, resume on close (Start resets pause via startBattle).
+  arenaSetupPaused = G.phase === 'battle' && !G.paused;
+  if (arenaSetupPaused) togglePause();
+  $('arenaSetup').classList.remove('hidden');
+}
+function closeArenaSetup() {
+  $('arenaSetup').classList.add('hidden');
+  if (arenaSetupPaused && G.phase === 'battle' && G.paused) togglePause();
+  arenaSetupPaused = false;
+}
+
+function syncArenaSetup() {
+  const get = (id: string) => document.getElementById(id) as HTMLInputElement;
+  fillDefSelect(get('arenaDefA') as unknown as HTMLSelectElement, arenaOpts.a);
+  fillDefSelect(get('arenaDefB') as unknown as HTMLSelectElement, arenaOpts.b);
+  fillFormationSelect(get('arenaFormA') as unknown as HTMLSelectElement,
+    arenaOpts.a, arenaOpts.formA);
+  fillFormationSelect(get('arenaFormB') as unknown as HTMLSelectElement,
+    arenaOpts.b, arenaOpts.formB);
+  get('arenaSide').value = arenaOpts.side;
+  get('arenaTerrain').value = arenaOpts.terrain;
+  get('arenaSeed').value = String(arenaOpts.seed);
+  get('arenaSep').value = String(arenaOpts.separation);
+  get('arenaScale').value = String(arenaOpts.scale);
+  refreshArenaSummaries();
+  const map = arenaOpts.map ?? arenaMap(arenaOpts.terrain, arenaOpts.separation);
+  get('arenaMapJson').value = serializeMap(map);
+  get('arenaMapMsg').textContent = arenaOpts.map
+    ? `Imported map "${arenaOpts.map.id}" loaded. Start uses it; ` +
+      'changing terrain preset clears it.'
+    : 'Preset map JSON. Edit, validate, then Import & Start - or export it.';
+}
+
+function refreshArenaSummaries() {
+  const get = (id: string) => document.getElementById(id) as HTMLInputElement;
+  const a = get('arenaDefA').value, b = get('arenaDefB').value;
+  get('arenaSumA').textContent = arenaDefSummary(a);
+  get('arenaSumB').textContent = arenaDefSummary(b);
+}
+
+function readArenaSetup(): Partial<ArenaOpts> {
+  const get = (id: string) => document.getElementById(id) as HTMLInputElement;
+  return {
+    a: get('arenaDefA').value, b: get('arenaDefB').value,
+    formA: get('arenaFormA').value, formB: get('arenaFormB').value,
+    side: get('arenaSide').value as ArenaOpts['side'],
+    terrain: get('arenaTerrain').value as ArenaOpts['terrain'],
+    seed: Number(get('arenaSeed').value),
+    separation: Number(get('arenaSep').value),
+    scale: Number(get('arenaScale').value),
+  };
+}
+
+function buildArenaSetup() {
+  arenaSetupBuilt = true;
+  const overlay = arenaEl('div',
+    'position:fixed;inset:0;z-index:60;overflow:auto;padding:14px;' +
+    'background:radial-gradient(ellipse at 50% 35%,rgba(60,48,26,.55),rgba(8,6,3,.92) 75%);' +
+    'display:flex;align-items:flex-start;justify-content:center');
+  overlay.id = 'arenaSetup';
+  overlay.className = 'hidden';
+  const card = arenaEl('div',
+    'background:rgba(24,20,14,.97);border:1px solid #c9a227;border-radius:14px;' +
+    'max-width:760px;width:100%;padding:20px 22px;color:#f3e9d2');
+  const h = arenaEl('h2', 'margin:0 0 4px;color:#e8c96a', 'Test Arena');
+  const sub = arenaEl('div', 'color:#cbbd97;margin-bottom:14px;font-size:14px',
+    'Any two units, instant 1v1. Pick defs, formations, your side and ' +
+    'ground - or edit/import a map (JSON, docs/MAP_FORMAT.md).');
+  card.append(h, sub);
+
+  const grid = arenaEl('div',
+    'display:grid;grid-template-columns:1fr 1fr;gap:12px');
+  const field = (label: string, control: HTMLElement, id?: string) => {
+    const wrap = arenaEl('label', 'display:block;font-size:13px;color:#cbbd97');
+    wrap.append(arenaEl('div', 'margin-bottom:4px', label), control);
+    if (id) control.id = id;
+    return wrap;
+  };
+  const sel = () => arenaEl('select', ARENA_INPUT + ';width:100%');
+  const defA = sel(), defB = sel(), formA = sel(), formB = sel();
+  const sumA = arenaEl('div', 'font-size:12px;color:#cbbd97;margin-top:4px');
+  sumA.id = 'arenaSumA';
+  const sumB = arenaEl('div', 'font-size:12px;color:#cbbd97;margin-top:4px');
+  sumB.id = 'arenaSumB';
+  const colA = arenaEl('div', '');
+  colA.append(field('Unit A (south)', defA, 'arenaDefA'),
+    field('Formation A', formA, 'arenaFormA'), sumA);
+  const colB = arenaEl('div', '');
+  colB.append(field('Unit B (north)', defB, 'arenaDefB'),
+    field('Formation B', formB, 'arenaFormB'), sumB);
+  grid.append(colA, colB);
+  card.appendChild(grid);
+
+  const row2 = arenaEl('div',
+    'display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));' +
+    'gap:12px;margin-top:12px');
+  const side = sel();
+  for (const [v, t] of [['a', 'Play side A'], ['b', 'Play side B'],
+                        ['ai', 'Watch AI vs AI']] as const) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = t; side.appendChild(o);
+  }
+  const terrain = sel();
+  for (const t of ARENA_TERRAINS) {
+    const o = document.createElement('option');
+    o.value = t;
+    o.textContent = t === 'hill' ? 'hill (B holds crest)'
+      : t === 'wall' ? 'wall + gate (B behind)' : t;
+    terrain.appendChild(o);
+  }
+  const seed = arenaEl('input', ARENA_INPUT + ';width:100%');
+  seed.type = 'number';
+  const sep = arenaEl('input', ARENA_INPUT + ';width:100%');
+  sep.type = 'number'; sep.min = '30'; sep.max = '240'; sep.step = '10';
+  const scale = sel();
+  for (const v of ['0.5', '1', '1.5', '2']) {
+    const o = document.createElement('option');
+    o.value = v; o.textContent = `${v}x men`; scale.appendChild(o);
+  }
+  row2.append(field('Your side', side, 'arenaSide'),
+    field('Ground', terrain, 'arenaTerrain'),
+    field('Seed', seed, 'arenaSeed'),
+    field('Separation (m)', sep, 'arenaSep'),
+    field('Unit size', scale, 'arenaScale'));
+  card.appendChild(row2);
+
+  // Minimal map editor: JSON textarea + validate/import/export.
+  const mapH = arenaEl('h3', 'margin:18px 0 6px;color:#e8c96a',
+    'Map editor (JSON)');
+  const json = arenaEl('textarea',
+    ARENA_INPUT + ';width:100%;height:180px;font-family:monospace;' +
+    'font-size:12px;box-sizing:border-box');
+  json.id = 'arenaMapJson';
+  json.spellcheck = false;
+  const msg = arenaEl('pre',
+    'white-space:pre-wrap;font-size:12.5px;color:#cbbd97;margin:8px 0');
+  msg.id = 'arenaMapMsg';
+  const mapRow = arenaEl('div', 'display:flex;flex-wrap:wrap;gap:6px');
+  const validateBtn = arenaEl('button', ARENA_BTN, 'Validate map');
+  const importBtn = arenaEl('button', ARENA_BTN, 'Import map & Start');
+  const exportBtn = arenaEl('button', ARENA_BTN, 'Export map file');
+  const presetBtn = arenaEl('button', ARENA_BTN, 'Regenerate preset JSON');
+  mapRow.append(validateBtn, importBtn, exportBtn, presetBtn);
+  card.append(mapH, json, msg, mapRow);
+
+  const startRow = arenaEl('div',
+    'display:flex;flex-wrap:wrap;gap:8px;margin-top:18px');
+  const startBtn = arenaEl('button',
+    ARENA_BTN + ';font-size:18px;padding:12px 26px;background:#6b5210',
+    'Start Arena');
+  const closeBtn = arenaEl('button', ARENA_BTN, 'Close');
+  startRow.append(startBtn, closeBtn);
+  card.appendChild(startRow);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+
+  const onDef = (which: 'A' | 'B') => () => {
+    const def = (which === 'A' ? defA : defB).value;
+    fillFormationSelect(which === 'A' ? formA : formB, def);
+    refreshArenaSummaries();
+  };
+  defA.addEventListener('change', onDef('A'));
+  defB.addEventListener('change', onDef('B'));
+  terrain.addEventListener('change', () => {
+    arenaOpts = { ...arenaOpts, map: undefined,
+      terrain: terrain.value as ArenaOpts['terrain'] };
+    json.value = serializeMap(arenaMap(arenaOpts.terrain,
+      Number(sep.value) || ARENA_DEFAULTS.separation));
+    msg.textContent = 'Preset regenerated. Edit, validate, Import & Start.';
+  });
+  const checkMap = (): MapDef | null => {
+    let parsed: unknown;
+    try { parsed = JSON.parse(json.value); }
+    catch (e) {
+      msg.textContent = `JSON does not parse: ${(e as Error).message}`;
+      return null;
+    }
+    const v = validateMap(parsed, UNITS);
+    msg.textContent = [
+      ...(v.ok ? ['Map is valid.'] : v.errors.map(e => `ERROR ${e}`)),
+      ...v.warnings.map(w => `warn ${w}`),
+    ].join('\n');
+    return v.map;
+  };
+  validateBtn.addEventListener('click', () => { checkMap(); });
+  importBtn.addEventListener('click', () => {
+    const map = checkMap();
+    if (!map) return;
+    arenaSetupPaused = false;
+    overlay.classList.add('hidden');
+    void startArena({ ...readArenaSetup(), map });
+  });
+  exportBtn.addEventListener('click', () => {
+    const map = checkMap();
+    if (!map) return;
+    const blob = new Blob([serializeMap(map)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `boe-map-${map.id}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  });
+  presetBtn.addEventListener('click', () => {
+    arenaOpts = { ...arenaOpts, map: undefined };
+    json.value = serializeMap(arenaMap(terrain.value as ArenaOpts['terrain'],
+      Number(sep.value) || ARENA_DEFAULTS.separation));
+    msg.textContent = 'Preset regenerated from ground + separation.';
+  });
+  startBtn.addEventListener('click', () => {
+    arenaSetupPaused = false;
+    overlay.classList.add('hidden');
+    // A loaded imported map stays until the terrain preset changes.
+    void startArena({ ...readArenaSetup(), map: arenaOpts.map });
+  });
+  closeBtn.addEventListener('click', () => closeArenaSetup());
+}
+
+/** Menu card + ?arena debug-URL autostart. Called from wireUI. */
+export function wireArena() {
+  const inner = document.querySelector('.menu-inner');
+  if (inner && !document.getElementById('arenaCard')) {
+    const card = arenaEl('div',
+      'border:1px solid #c9a227;border-radius:12px;padding:14px 16px;' +
+      'margin:12px 0;text-align:left;background:rgba(24,20,14,.55)');
+    card.id = 'arenaCard';
+    const title = arenaEl('div', 'font-size:20px;color:#e8c96a',
+      'Test Arena');
+    const hook = arenaEl('div', 'color:#cbbd97;margin:4px 0 10px',
+      'Any two units head-to-head, instant: pick defs, formations, side, ' +
+      'flat/hill/woods/wall ground and seed - or import a map. ' +
+      'Debug URL: ?arena&a=legionary&b=falxman&terrain=hill&seed=7');
+    const row = arenaEl('div', 'display:flex;gap:8px;flex-wrap:wrap');
+    const quick = arenaEl('button',
+      ARENA_BTN + ';font-size:17px;padding:11px 22px;background:#6b5210',
+      'Quick Arena');
+    quick.id = 'arenaQuickBtn';
+    quick.addEventListener('click', () => { void startArena({}); });
+    const setup = arenaEl('button', ARENA_BTN, 'Arena Setup / Map Editor');
+    setup.id = 'arenaSetupBtn';
+    setup.addEventListener('click', () => openArenaSetup());
+    row.append(quick, setup);
+    card.append(title, hook, row);
+    // After the siege card, before the campaign list heading.
+    const scenarioList = document.getElementById('scenarioList');
+    if (scenarioList?.parentElement === inner)
+      inner.insertBefore(card, scenarioList);
+    else inner.appendChild(card);
+  }
+  const fromUrl = arenaOptsFromParams(new URLSearchParams(location.search));
+  if (fromUrl) void startArena(fromUrl);
 }

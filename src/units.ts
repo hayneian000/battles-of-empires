@@ -2,8 +2,8 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { buildHorse, flattenGroup, soldierGeometry, type Pose } from './art/art';
 import { MAT as ARTMAT } from './art/geo';
-import { KIT_BY_ID, type Kit } from './art/kits';
-import { G, clamp, traitMods, type Unit } from './core';
+import { kitFromUnitDef, type Kit } from './art/kits';
+import { G, angDiff, clamp, traitMods, type Soldier, type Unit } from './core';
 import { UNITS } from './data/units/index';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { ZERO_MAT } from './render';
@@ -12,9 +12,94 @@ import { buildBanner, buildGun } from './scene';
 import { WALL_H } from './sim';
 import { concealAt, groundH, inWoods, terrainField } from './terrain';
 import { spottingRange } from './woods';
+import { PARAPET, VIS, firingRevealS, firingStepUp, ghostAlpha, newVisState, rangeThreshold, updateVisibility, type VisEvidence, type VisState } from './visibility';
 import * as THREE from 'three';
 
 export function aliveMen(u: Unit): number { let n = 0; for (const m of u.men) if (m.alive) n++; return n; }
+
+// ============================================================ troop density
+// Ian: more troops per unit if performance permits. G.menScale (1 / 1.5 / 2)
+// multiplies every unit's men at creation, preserving army ratios. The
+// footprint decision is DEEP, not wide and not denser:
+//  - Wide (files x scale, ranks fixed) doubles frontage: authored
+//    deployments space units 18-24m apart with 16-31m widths already, so
+//    2x-wide lines spawn interpenetrating their neighbours, friendly
+//    avoidance (minD from unitWidth) churns, and flank/wrap geometry
+//    (wrap target capped at 14m, edge-contact heuristic capped at 26m
+//    width) stops meaning what balance tuned it to mean.
+//  - Denser (same footprint, spacing /sqrt(scale)) puts foot spacing
+//    0.58m inside the 0.68m body diameter: constant solver pressure,
+//    interpenetration, and missile target density (geometric shot
+//    resolution) all rise; separation neighbour count rises with it.
+//  - Deep (ranks x scale, files ~unchanged) preserves frontage exactly:
+//    deployment spacing, friendly minD, contact edge, charge lane width
+//    and missile target width are all as authored. Depth extends
+//    rearward from the front rank (slot z), so the front rank stands
+//    where it always stood. Cost: melee contact men (front 1-2 ranks)
+//    do not scale, so melee casualty FRACTION rate falls as scale rises
+//    while missile/charge fraction rates are preserved (shooters and
+//    charge momentum scale with men). Measured in
+//    docs/changelog/troop-density.md; combat ranks (ballistics
+//    formationRanks) deliberately stay at base depth so charge-depth /
+//    push factors do not silently rebalance foot vs cavalry - the
+//    multiplier is a representation scale, not a depth order. A player
+//    width-drag still deepens for real (files from width, ranks follow).
+// Square/schiltron split the difference (side x sqrt, spacing /sqrt):
+// perimeter spacing 0.85m cannot halve inside the body diameter, and a
+// 2x-side square is a 4x-area obstacle balance never tuned. Column
+// (6 files fixed), wedge (sqrt ranks) and artillery crews (3-wide grid
+// per gun) already deepen/sqrt-scale with men and need no change.
+// Artillery crews and generals' retinues scale fully: guns are fixed,
+// but an unscaled crew dies fractionally scale-times faster under
+// scaled missile fire and the battery silences early; an unscaled
+// retinue shrinks relative to every cavalry unit around it.
+// ?menfp=wide|sqrt exists only so the bench harness can measure the
+// rejected footprints in the same build; shipped behaviour is deep.
+// === PURE TROOP DENSITY BEGIN ===
+// Extracted and unit-tested by tests/troop-density.test.mjs (this file
+// imports three/scene, so node cannot import it whole). Keep this block
+// dependency-free.
+export type MenFootprint = 'deep' | 'wide' | 'sqrt';
+/** Only 1 / 1.5 / 2 are legal settings; anything else is standard. */
+export function normalizeMenScale(v: number): number {
+  return v === 1.5 || v === 2 ? v : 1;
+}
+/** Men a unit fields: authored def x spawn scale x difficulty x density. */
+export function menCountFor(defMen: number, spawnScale: number,
+                            diffScale: number, menScale: number): number {
+  return Math.max(6, Math.round(defMen * spawnScale * diffScale
+    * normalizeMenScale(menScale)));
+}
+/** Rank-count multiplier: deep scales ranks with men (frontage fixed),
+ *  wide keeps ranks (frontage scales), sqrt splits both. */
+export function rankScaleFor(menScale: number, fp: MenFootprint): number {
+  const s = normalizeMenScale(menScale);
+  return fp === 'wide' ? 1 : fp === 'sqrt' ? Math.sqrt(s) : s;
+}
+export function scaledRanksFor(base: number, menScale: number,
+                               fp: MenFootprint): number {
+  return Math.max(base, Math.round(base * rankScaleFor(menScale, fp)));
+}
+/** Square/schiltron side: perimeter men `per` a side at 0.85m spacing,
+ *  spacing tightened by sqrt(scale) so side grows only sqrt(scale). */
+export function squareSideFor(per: number, menScale: number): number {
+  return Math.max(9, per * 0.85 / Math.sqrt(normalizeMenScale(menScale)));
+}
+// === PURE TROOP DENSITY END ===
+let battleMenScale = 1;
+let battleMenFootprint: MenFootprint = 'deep';
+let menFootprintOverride: MenFootprint | null = null;
+/** Bench/QA only (debug.setMenFootprint): force the footprint variant
+ *  for the next battle so the harness can measure wide/sqrt without a
+ *  page reload per config. Null = shipped deep (or ?menfp=). */
+export function setMenFootprintOverride(fp: MenFootprint | null) {
+  menFootprintOverride = fp;
+}
+/** Multiplier the current battle was created with (snapshot). */
+export function activeMenScale(): number { return battleMenScale; }
+function scaledRanks(base: number): number {
+  return scaledRanksFor(base, battleMenScale, battleMenFootprint);
+}
 
 export function isPlayer(u: Unit): boolean { return !G.aiVsAi && u.side === G.playerSide; }
 
@@ -47,44 +132,168 @@ export function visibilityRange(): number {
 
 // Spotting honesty cache (spec s3.5): minimap/render/input all read
 // unitVisible per frame; the LOS part recomputes at 4Hz per unit or
-// when it has moved >5m, whichever first.
-const visibleCache = new WeakMap<Unit,
-  { at: number; x: number; z: number; visible: boolean }>();
+// when it has moved >5m, whichever first. The binary evidence feeds a
+// per-unit hysteresis tracker (visibility.ts): enter/exit thresholds,
+// confirm + minimum dwells, and a fading last-known ghost instead of
+// popping - Plevna redoubt garrisons sat on every threshold at once
+// (LOS over the crest, rifle reload 7.5s vs the old 6s firing reveal).
+const visibleCache = new WeakMap<Unit, { at: number; x: number; z: number }>();
+const visStates = new WeakMap<Unit, VisState>();
+function visState(u: Unit): VisState {
+  let st = visStates.get(u);
+  if (!st) { st = newVisState(); visStates.set(u, st); }
+  return st;
+}
+
+/** Seconds this unit stays revealed after firing (muzzle/smoke):
+ *  derived from weapon reload so continuous fire never flickers
+ *  between volleys, capped so a silent unit is lost again. */
+export function firingRevealFor(u: Unit): number {
+  const reload = u.def.missile ? WEAPONS[u.def.missile].reload
+    : u.def.artillery ? ARTILLERY[u.def.artillery].reload : undefined;
+  return firingRevealS(reload);
+}
+
+/** Centre inside a live trench/redoubt work (rot-aware). */
+export function inParapetWorks(u: Unit): boolean {
+  for (const f of G.features) {
+    if (f.destroyed) continue;
+    const d = f.def;
+    if (d.kind !== 'trench' && d.kind !== 'redoubt') continue;
+    const rot = d.rot || 0;
+    const dx = u.x - d.x, dz = u.z - d.z;
+    const lx = dx * Math.cos(-rot) - dz * Math.sin(-rot);
+    const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
+    if (Math.abs(lx) < d.w / 2 + 2 && Math.abs(lz) < d.d / 2 + 2) return true;
+  }
+  return false;
+}
+
+/** Up on the firing step, exposed over the parapet (visibility.ts
+ *  PARAPET): can shoot over the crest and be seen over it. Ducked
+ *  defenders (reloading/hold-fire, stationary) are behind the
+ *  parapet: hidden, and flat fire neither leaves nor reaches them. */
+function onFiringStepIn(u: Unit, inWorks: boolean): boolean {
+  return firingStepUp({
+    inWorks, missile: !!u.def.missile,
+    mounted: !!u.def.mounted, artillery: !!u.def.artillery,
+    speed: u.speedNow, reload: u.reload,
+    sinceFired: G.battleTime - u.lastFiredAt,
+    engaged: u.engaged, fireAtWill: u.fireAtWill, ammo: u.ammo,
+  });
+}
+export function onFiringStep(u: Unit): boolean {
+  return onFiringStepIn(u, inParapetWorks(u));
+}
+
+/** Ducked behind a parapet: stationary foot in a work, not on the
+ *  step, not in melee/rout. Mounted/artillery show over works and
+ *  never duck; troops moving through a work are exposed crossing it,
+ *  not hidden/immune mid-stride (tracker dwells absorb slot shuffles). */
+export function duckedBehindParapet(u: Unit): boolean {
+  return !u.onWall && !u.def.mounted && !u.def.artillery
+    && !u.engaged && u.state !== 'routing' && u.speedNow < 0.8
+    && inParapetWorks(u) && !onFiringStep(u);
+}
+
+/** Eye/target sight height for LOS + exposure, shared by spotting
+ *  (unitVisible) and shooting (combat coverDetailFor) so the two can
+ *  never disagree about the parapet: wall walk and firing step raise
+ *  it, ducking behind the parapet lowers it. Works membership is
+ *  computed once: cover reads call this per shooter/target pair. */
+export function sightHeightFor(u: Unit, base: number): number {
+  // Manning a work: stand height is worksH (earthwork firing step
+  // stepH, wall walk WALL_H); eye 2.0 over the stand surface clears
+  // the crest (earthworks.ts profile), hysteresis base may raise it.
+  if (u.onWall) return Math.max(base, 2.0) + (u.worksH || WALL_H);
+  if (!inParapetWorks(u)) return base;
+  if (onFiringStepIn(u, true)) return base + PARAPET.stepHeightM;
+  if (!u.def.mounted && !u.def.artillery && !u.engaged
+      && u.state !== 'routing' && u.speedNow < 0.8) {
+    return PARAPET.duckedHeightM;
+  }
+  return base;
+}
 
 /** Is this enemy honestly spotted by the player's army (spec s3.5)?
  *  Hidden ambush, ground concealment beyond spotting range, fog/
  *  night visibility cap, and dead ground (no friendly unit within
- *  320m has eye-level LOS over crest/works/canopy) all hide it from
- *  minimap, banners and picking alike. Firing/engaged/routing units
- *  are known. Beyond 320m with no friendly near, army-level
- *  knowledge stands (scripted hidden flags own true ambush). */
+ *  ~320m has eye-level LOS over crest/works/canopy) all hide it from
+ *  minimap, banners and picking alike. Firing (bounded reveal),
+ *  engaged, routing and close-range units are always known; observer
+ *  mode sees everything. Beyond ~320m with no friendly near, army-
+ *  level knowledge stands (scripted hidden flags own true ambush).
+ *  Thresholds are phase-dependent (enter stricter than exit) and the
+ *  tracker dwells/ghost in visibility.ts keep a unit on a threshold
+ *  from toggling: lost units fade as a last-known marker (unitGhost)
+ *  at the frozen last-seen position, never tracking unseen. */
 export function unitVisible(u: Unit): boolean {
-  if (u.side === G.playerSide || G.aiVsAi) return true;
-  if (u.hidden && !u.revealed) return false;
-  if (u.engaged || u.state === 'routing'
-      || G.battleTime - u.lastFiredAt <= 6) return true;
+  const now = G.battleTime;
+  if (u.side === G.playerSide || G.aiVsAi) {
+    // Known to the viewer: keep the tracker warm so taking control
+    // (observer -> player) does not blink the whole enemy army.
+    updateVisibility(visState(u), now, 'strong', u.x, u.z);
+    return true;
+  }
+  if (u.hidden && !u.revealed) { visStates.delete(u); return false; }
+  const st = visState(u);
+  // Firing reveal does not render men through a parapet they have
+  // ducked behind to reload: the ghost marker carries last-known.
+  const ducked = duckedBehindParapet(u);
+  const strongNow = u.engaged || u.state === 'routing'
+    || (!ducked && now - u.lastFiredAt <= firingRevealFor(u));
+  if (strongNow) {
+    updateVisibility(st, now, 'strong', u.x, u.z);
+    return true;
+  }
   const hit = visibleCache.get(u);
-  if (hit && G.battleTime - hit.at < 0.25
-      && Math.hypot(u.x - hit.x, u.z - hit.z) < 5) return hit.visible;
+  if (hit && now - hit.at < 0.25
+      && Math.hypot(u.x - hit.x, u.z - hit.z) < 5) return st.phase === 'visible';
   const friends = G.units
     .filter(f => f.side === G.playerSide && f.state !== 'destroyed'
       && f.state !== 'escaped')
     .map(f => ({ f, d: Math.hypot(f.x - u.x, f.z - u.z) }))
     .sort((a, b) => a.d - b.d);
-  let visible = true;
   const nearest = friends[0]?.d ?? Infinity;
-  if (isConcealed(u) && nearest >= spottingRangeFor(u)) visible = false;
-  else if (nearest > visibilityRange()) visible = false;
-  else if (nearest < 320) {
+  const wasVisible = st.phase === 'visible';
+  let evidence: VisEvidence = 'weak';
+  if (nearest <= (wasVisible ? VIS.closeExitM : VIS.closeEnterM)) {
+    evidence = 'strong'; // melee/close range: always visible
+  } else if (ducked) {
+    evidence = 'none'; // behind the parapet: hidden at any range
+  } else if (isConcealed(u)
+      && nearest >= rangeThreshold(spottingRangeFor(u), wasVisible)) {
+    evidence = 'none';
+  } else if (nearest > rangeThreshold(visibilityRange(), wasVisible)) {
+    evidence = 'none';
+  } else if (nearest < (wasVisible ? 300 : 340)) {
     // Dead ground: visible only if one of the nearest friendly units
-    // actually sees it over the crest/through the wood edge.
+    // actually sees it over the crest/through the wood edge. Gate and
+    // eye height both carry hysteresis: stricter to spot, easier to
+    // keep, so a crest-line unit does not toggle as attackers move.
     const field = terrainField();
-    visible = friends.slice(0, 4).some(({ f, d }) => d < 320
+    const h = wasVisible ? 2.2 : 1.7;
+    const seen = friends.slice(0, 4).some(({ f, d }) => d < 340
       && field.losClear(f.x, f.z, u.x, u.z,
-        1.7 + (f.onWall ? WALL_H : 0), 1.7 + (u.onWall ? WALL_H : 0)));
+        sightHeightFor(f, h), sightHeightFor(u, h)));
+    evidence = seen ? 'weak' : 'none';
   }
-  visibleCache.set(u, { at: G.battleTime, x: u.x, z: u.z, visible });
-  return visible;
+  updateVisibility(st, now, evidence, u.x, u.z);
+  visibleCache.set(u, { at: now, x: u.x, z: u.z });
+  return st.phase === 'visible';
+}
+
+/** Last-known ghost marker for a recently lost enemy, or null.
+ *  Position is frozen where it was last actually seen and alpha
+ *  fades to zero over VIS.ghostS - a memory, not x-ray vision. */
+export function unitGhost(u: Unit): { x: number; z: number; alpha: number } | null {
+  if (u.side === G.playerSide || G.aiVsAi) return null;
+  if (u.hidden && !u.revealed) return null;
+  if (u.state === 'destroyed' || u.state === 'escaped') return null;
+  const st = visStates.get(u);
+  if (!st) return null;
+  const alpha = ghostAlpha(st, G.battleTime);
+  return alpha === null ? null : { x: st.lastX, z: st.lastZ, alpha };
 }
 
 export function formationSlots(u: Unit): { x:number; z:number }[] {
@@ -117,7 +326,8 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
     // their slot index) instead of the square shrinking/respacing and
     // twisting under attack. Slots may outnumber alive men.
     const per = Math.ceil(Math.max(n, u.initial || n)/4);
-    const side = Math.max(9, per*0.85);
+    // Density: side x sqrt(scale), spacing /sqrt(scale) (see header).
+    const side = squareSideFor(per, battleMenScale);
     for (let i = 0; i < per*4; i++) {
       // t = k/per (not k/(per-1)): each side owns its starting corner and
       // stops short of the next, so no two men spawn coincident on a
@@ -137,12 +347,18 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
   // computed from formation + men in combat, not from these slots.
   const missileFoot = !u.def.mounted && !!u.def.missile &&
     ['musket','rifle1877','arquebus','handgun','bow','compositeBow','crossbow'].includes(u.def.missile);
-  let ranks = missileFoot ? 2 : 3, spacing = .82, rankGap = 1.15;
+  let ranks = scaledRanks(missileFoot ? 2 : 3), spacing = .82, rankGap = 1.15;
+  // Pike line: 4 dressed ranks (deep-scaled with troop density),
+  // tighter files, points of ranks 1-4 presented (ballistics
+  // PIKE_POINT_RANKS / formationRanks mirror at base depth).
+  if (f === 'line' && u.def.weapon === 'pike' && !u.def.mounted) {
+    ranks = scaledRanks(4); spacing = .78; rankGap = 1.0;
+  }
   if (f === 'column') { ranks = Math.ceil(n/6); spacing = .85; }
-  else if (f === 'loose') { ranks = 2; spacing = 2.1; rankGap = 2.4; }
-  else if (f === 'shieldwall' || f === 'testudo') { ranks = 4; spacing = .72; rankGap = .95; }
+  else if (f === 'loose') { ranks = scaledRanks(2); spacing = 2.1; rankGap = 2.4; }
+  else if (f === 'shieldwall' || f === 'testudo') { ranks = scaledRanks(4); spacing = .72; rankGap = .95; }
   else if (f === 'wedge') { ranks = Math.ceil(Math.sqrt(n*1.6)); spacing = .95; }
-  else if (u.def.mounted) { ranks = 2; spacing = 1.7; rankGap = 2.6; }
+  else if (u.def.mounted) { ranks = scaledRanks(2); spacing = 1.7; rankGap = 2.6; }
   if (f !== 'line') {
     const files = f === 'wedge' ? ranks : Math.ceil(n / ranks);
     for (let i = 0; i < n; i++) {
@@ -224,13 +440,93 @@ export function slotWorld(u: Unit, s: {x:number;z:number}): {x:number;z:number} 
   return { x: u.x + lx*cos - lz*sin, z: u.z + lx*sin + lz*cos };
 }
 
+// Width cached by slots-array identity: formationSlots returns the
+// same cached array until strength/formation/width changes, and
+// unitWidth is called per melee pair / movement tick.
+const unitWidthCache = new WeakMap<{ x:number; z:number }[], number>();
+// ---- per-face perimeter facing (square / schiltron) ---------------------
+// Ian screenshot: a formed square with every model, musket and shield
+// pointing the unit's way, rear face included. The unit facing is only
+// the formation's reference direction; a man on the perimeter faces OUT
+// of his own face. Square: face normal per side, corner men diagonal
+// (45 degrees, covering both faces). Schiltron: radial, each man along
+// centre->slot, so the ring reads as a ring not four dressed lines.
+// Local slot axes: +x right, +z rear, front face at z<0 (slotWorld), so
+// a local outward bearing is atan2(lx, -lz) and world facing is simply
+// u.facing + that bearing (facing 0 = north/-z, vector (sin f, -cos f)).
+export function isPerimeterFormation(formation: string): boolean {
+  return formation === 'square' || formation === 'schiltron';
+}
+
+export function perimeterFacing(
+    u: Pick<Unit, 'formation' | 'facing'>,
+    slot: { x: number; z: number }): number | null {
+  if (!isPerimeterFormation(u.formation)) return null;
+  const ax = Math.abs(slot.x), az = Math.abs(slot.z);
+  if (ax < 1e-6 && az < 1e-6) return u.facing; // centre: no outward
+  let local: number;
+  if (u.formation === 'schiltron') {
+    local = Math.atan2(slot.x, -slot.z); // radial
+  } else if (Math.abs(ax - az) <= .35 && Math.min(ax, az) > 1) {
+    // Corner slot (both coords at the half-side; the next man along a
+    // face is a full slot spacing, >=.85m, away from equality): diagonal.
+    local = Math.atan2(slot.x, -slot.z);
+  } else if (az >= ax) {
+    local = slot.z < 0 ? 0 : Math.PI; // front / rear face normal
+  } else {
+    local = slot.x > 0 ? Math.PI / 2 : -Math.PI / 2; // right / left face
+  }
+  return u.facing + local;
+}
+
+/** The direction this man himself faces: outward on a square/schiltron
+ *  perimeter, the unit facing everywhere else (and once routing, when
+ *  the perimeter has dissolved and every man runs the unit's way). */
+export function soldierFacing(u: Unit, m: Soldier): number {
+  if (u.state === 'routing') return u.facing;
+  return perimeterFacing(u, { x: m.slotX, z: m.slotZ }) ?? u.facing;
+}
+
+/** Alive men whose own face can bear on `bearing` (dot of his outward
+ *  facing with the bearing direction above minDot): the firing face of
+ *  a square (corners included, dot .71), the bearing sector of a
+ *  schiltron ring. Non-perimeter formations return every alive man. */
+export function faceMenToward(u: Unit, bearing: number, minDot = .35): Soldier[] {
+  const alive = u.men.filter(m => m.alive);
+  if (!isPerimeterFormation(u.formation) || u.state === 'routing') return alive;
+  const bx = Math.sin(bearing), bz = -Math.cos(bearing);
+  return alive.filter(m => {
+    const f = soldierFacing(u, m);
+    return Math.sin(f) * bx - Math.cos(f) * bz > minDot;
+  });
+}
+
+/** Bounded turn toward a target facing: formation transitions rotate
+ *  each man to his new face over ~1s instead of snapping (or twisting
+ *  through the long way round), and an idle man's target never moves,
+ *  so his facing is bit-stable frame to frame. */
+export function turnManFacingToward(current: number, target: number, maxStep: number): number {
+  return current + clamp(angDiff(target, current), -Math.abs(maxStep), Math.abs(maxStep));
+}
+
 export function unitWidth(u: Unit): number {
   const slots = formationSlots(u);
-  let mx = 4; for (const s of slots) mx = Math.max(mx, Math.abs(s.x)*2);
+  let mx = unitWidthCache.get(slots);
+  if (mx === undefined) {
+    mx = 4; for (const s of slots) mx = Math.max(mx, Math.abs(s.x)*2);
+    unitWidthCache.set(slots, mx);
+  }
   return mx;
 }
 
 export function createUnits() {
+  // Snapshot the density setting for this battle: slots read the
+  // snapshot, so toggling the setting mid-battle cannot reshape units
+  // already on the field; it applies to the next battle.
+  battleMenScale = normalizeMenScale(G.menScale);
+  const fp = new URLSearchParams(location.search).get('menfp');
+  battleMenFootprint = menFootprintOverride
+    ?? (fp === 'wide' || fp === 'sqrt' ? fp : 'deep');
   G.units = []; G.nextUnitId = 1;
   G.initialMen = { a: 0, b: 0 };
   let renderIdx = 0;
@@ -241,8 +537,12 @@ export function createUnits() {
   for (const spawn of G.scenario.units) {
     const def = UNITS[spawn.def];
     if (!def) continue;
-    const scale = (spawn.scale ?? 1) * diffScale(spawn.side);
-    const count = Math.max(6, Math.round(def.men * scale));
+    // Troop density multiplies on top of authored spawn scale and
+    // difficulty scale, both sides alike (ratios preserved). Custom
+    // battle size 'large' (spawn scale 1.5) stacks with it by design:
+    // that is the player's explicit biggest-battle choice.
+    const count = menCountFor(def.men, spawn.scale ?? 1,
+      diffScale(spawn.side), battleMenScale);
     const u: Unit = {
       id: G.nextUnitId++, defKey: spawn.def, def, side: spawn.side,
       name: spawn.name || def.name,
@@ -269,7 +569,7 @@ export function createUnits() {
       awake: !(G.scenario.id === 'targoviste' && spawn.side === 'b' && spawn.plan !== 'screen'),
       waypoint: null, committed: false, fireQueue: 0, volleyAt: -99, generalDead: false, engaged: false,
       onWall: !!spawn.onWall, ladderT: 0, ladderX: 0, ladderZ: 0, climbed: 0,
-      wallSeg: null, wallPath: [], wallBlend: spawn.onWall ? 1 : 0,
+      wallSeg: null, wallPath: [], wallBlend: spawn.onWall ? 1 : 0, worksH: spawn.onWall ? WALL_H : 0,
       fireDrill: 'volley', autoRetreat: true, feignUntil: 0, feignFromX: 0, feignFromZ: 0,
       dismounted: false, bannerFallen: false, orderDelayUntil: 0,
     };
@@ -280,7 +580,7 @@ export function createUnits() {
     const slots = formationSlots(u);
     u.men.forEach((m, i) => {
       const s = slots[i] || {x:0,z:0}; m.slotX = s.x; m.slotZ = s.z;
-      const w = slotWorld(u, s); m.x = w.x; m.z = w.z; m.y = groundH(w.x, w.z) + (u.onWall ? WALL_H : 0);
+      const w = slotWorld(u, s); m.x = w.x; m.z = w.z; m.y = groundH(w.x, w.z) + u.worksH;
     });
     G.initialMen[spawn.side] += count;
     G.units.push(u);
@@ -352,40 +652,28 @@ function riderlessHorseGeometry(kit: Kit): THREE.BufferGeometry {
 }
 
 export function kitFor(u: Unit): Kit {
-  const byId: Record<string,string> = {
-    legionary:'legionary', romanGeneral:'trajan', falxman:'falxman', dacianArcher:'dacianArcher',
-    wallachianInf:'wallachian', wallachianArcher:'wallachianArcher', knight:'knight',
-    janissary:'janissary', janissaryBow:'janissary', sipahi:'sipahi', boyarCavalry:'boyar',
-    lineInfRed:'lineRed', lineInfBlue:'lineBlue', grenadierRed:'grenadier', grenadierBlue:'grenadier',
-    hussarRed:'hussar', hussarBlue:'hussar', heavyCavRed:'cuirassier', heavyCavBlue:'cuirassier',
-    romanianInf1877:'romanian1877', ottomanInf1877:'ottoman1877',
-  };
-  const known = KIT_BY_ID[byId[u.defKey] || ''];
-  if (known && !!known.mounted === !!u.def.mounted) return known;
-  const d = u.def;
-  const hatMap: Record<string, Kit['hat']> = { helmet:'greatHelm', shako:'shako', turban:'turban',
-    cap:'cap', furcap:'furCap', tricorn:'tricorn', hood:'hood', janissary:'janissary', none:'cap' };
-  const wepMap: Record<string, Kit['weapon']> = { spear:'spear', sword:'sword', falx:'falx', bow:'bow',
-    crossbow:'crossbow', musket:'musket', rifle:'rifle', lance:'lance', axe:'axe', club:'axe', handgun:'handgun' };
-  return {
-    id: u.defKey, name: d.name, era: '', coat: d.coat, facings: d.shieldColor, legs: d.legs,
-    hat: hatMap[d.hat] || 'cap', hatColor: d.hatColor,
-    armor: d.armor > .65 ? 'plate' : d.armor > .4 ? 'mail' : d.armor > .15 ? 'coat' : 'none',
-    shield: d.shieldType, shieldColor: d.shieldColor, weapon: wepMap[d.weapon] || 'sword',
-    crossbelt: !!d.missile && (d.missile === 'musket' || d.missile === 'rifle1877'),
-    mounted: !!d.mounted, horse: d.horseColor ?? 0x6b4a2e, commander: !!d.general,
-    note: '',
-  };
+  // Mapping + synthetic fallback live in art/kits.ts (lane R asset
+  // audit); this stays as the sim-side entry point.
+  return kitFromUnitDef(u.defKey, u.def);
 }
 
 export function poseFor(u: Unit): Pose {
   if (u.state === 'routing') return u.def.mounted ? 'charge' : 'rout';
   if (u.engaged) return u.def.mounted ? 'charge'
-    : (u.def.weapon === 'sword' && u.def.shieldType !== 'none') ? 'thrust' : 'melee';
+    : (u.def.weapon === 'sword' && u.def.shieldType !== 'none')
+      || u.def.weapon === 'pike' ? 'thrust' : 'melee';
   if (u.speedNow > .4) return u.def.mounted ? (u.speedNow > 3.4 ? 'charge' : 'march') : 'march';
-  if (u.def.missile && G.battleTime - u.volleyAt < .45) return 'fire';
-  if (u.def.missile && u.reload < 1.2 && u.fireAtWill && u.ammo > 0) return 'aim';
-  if (u.def.missile && G.battleTime - u.volleyAt < 6) return 'reload';
+  // Lane H: the reload pose runs the whole actual timer (musket 26 s,
+  // handgun 36 s), not a 6 s window after the volley. reloadTotal is set
+  // by combat at the shot; before the first shot the unit is loaded, so
+  // no reload pose. The last 1.2 s is present/aim, then fire/recoil.
+  // Lane G: melee mode suppresses the aim pose (no shooting while ON);
+  // the reload pose stays - reload keeps ticking under the stance, so
+  // toggling OFF resumes fire at once, matching combat/render.
+  if ((u.def.missile || u.def.artillery) && G.battleTime - u.volleyAt < .45) return 'fire';
+  if ((u.def.missile || u.def.artillery) && !(u.meleeMode && u.def.missile && !u.def.artillery)
+      && u.reload < 1.2 && u.fireAtWill && u.ammo > 0) return 'aim';
+  if ((u.def.missile || u.def.artillery) && u.reloadTotal && u.reload >= 1.2) return 'reload';
   return u.def.mounted ? 'seated' : 'stand';
 }
 
@@ -401,7 +689,8 @@ export function attachUnitVisuals(group: THREE.Group) {
       const im2 = new THREE.InstancedMesh(
         soldierGeometry(kit, pose, g / PHASE_GROUPS), ARTMAT.vc, Math.max(1, counts[g]));
       im2.count = counts[g];
-      im2.castShadow = G.quality === 'high'; im2.frustumCulled = false;
+      im2.castShadow = G.quality === 'high'; im2.frustumCulled = true;
+      im2.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 90);
       im2.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       group.add(im2);
       aliveIms.push(im2);
@@ -413,13 +702,15 @@ export function attachUnitVisuals(group: THREE.Group) {
     // with the mounted rig.)
     const deadIm = new THREE.InstancedMesh(
       soldierGeometry({ ...kit, mounted: false }, 'fall'), ARTMAT.vc, u.men.length);
-    deadIm.castShadow = G.quality === 'high'; deadIm.frustumCulled = false;
+    deadIm.castShadow = G.quality === 'high'; deadIm.frustumCulled = true;
+    deadIm.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 130);
     deadIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const deadHorseIm = kit.mounted
       ? new THREE.InstancedMesh(riderlessHorseGeometry(kit), ARTMAT.vc, u.men.length)
       : null;
     if (deadHorseIm) {
-      deadHorseIm.castShadow = G.quality === 'high'; deadHorseIm.frustumCulled = false;
+      deadHorseIm.castShadow = G.quality === 'high'; deadHorseIm.frustumCulled = true;
+      deadHorseIm.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 130);
       deadHorseIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     }
     const tint = new THREE.Color();

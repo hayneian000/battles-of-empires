@@ -39,9 +39,9 @@ assert.equal(typeof friendlyAvoidanceStep, 'function', 'friendlyAvoidanceStep ex
 // Wiring contract: applySeparation must route through the pure step with
 // idle units as anchors, not re-inline a shear push.
 test('wiring: applySeparation uses friendlyAvoidanceStep, no shear push remains', () => {
-  assert.match(src, /friendlyAvoidanceStep\(friendlyBody\(a\), friendlyBody\(b\), minD, dt\)/);
+  assert.match(src, /friendlyAvoidanceStep\(fillFriendly\(sepFriendlyA, a\), fillFriendly\(sepFriendlyB, b\), minD, dt\)/);
   assert.doesNotMatch(src, /px\*pushAmt/, 'old orbiting shear push is gone');
-  assert.match(src, /mobility: routing \? 0 : active \? 1 : \.08/);
+  assert.match(src, /out\.mobility = routing \? 0 : active \? 1 : \.08;/);
 });
 
 const DEFS = { ...UNITS, ...MEDIEVAL_UNITS };

@@ -176,6 +176,18 @@ Still open after sign-off:
   queue priority) and needs a coordinator/Ian decision plus a
   full-table re-run. 36/36 resolved, zero NaN/errors; determinism
   re-run identical. Larger n still owed for the coin flips.
+  Path-timing lever lane (agent/path-timing-lever, detail
+  docs/changelog/path-timing-lever.md): AI hold-until-routed
+  (AI units hold position max 2.5 sim-s while their path queues,
+  player orders keep the provisional leg; budget unchanged)
+  restored Plevna Romanian 2/6 -> 6/6 decisive and Vaslui
+  1/3 -> 3/3, Hastings Norman 2/6 -> 3/6 coin flip (wins
+  decisive, losses still timer), Grunwald unchanged 1/3,
+  Agincourt 2/3 held, controls Crecy 3/3 held and Bannockburn
+  3/3 -> 2/3. Queue-fairness/priority variant tried and
+  reverted on evidence (Plevna 3/6, Hastings 0/6). Still owed:
+  full 12-battle re-run, Hastings wave-sync decision, device
+  frame numbers.
 - Artillery dense-wood/marsh reload penalty instead of unlimber refusal.
 - Visual cosmetics: marsh disc edges, hedge scrub ellipses, tree tips
   through roofs (no building-footprint exclusion), straight river banks,

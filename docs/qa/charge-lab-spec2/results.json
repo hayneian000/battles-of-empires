@@ -1,0 +1,2274 @@
+{
+ "generated": "2026-12-23T21:35:36.865Z",
+ "seeds": [
+  11
+ ],
+ "summary": [
+  {
+   "id": "heavy-vs-sword-4r",
+   "n": 1,
+   "defLoss2": 0,
+   "defLoss15": 3.3,
+   "defLossEnd": 10.8,
+   "atkLoss5": 0,
+   "atkLossEnd": 6.7,
+   "pen": 5.63,
+   "penCentre": 0,
+   "displace": 4.58,
+   "lane": 100,
+   "morale15": 82.1,
+   "routs": 0,
+   "slow": 2,
+   "overlap": 1.23,
+   "spread15": 14.37
+  },
+  {
+   "id": "heavy-vs-spear-3r",
+   "n": 1,
+   "defLoss2": 5,
+   "defLoss15": 10,
+   "defLossEnd": 18.3,
+   "atkLoss5": 15,
+   "atkLossEnd": 28.3,
+   "pen": 5.85,
+   "penCentre": 0,
+   "displace": 6.5,
+   "lane": 100,
+   "morale15": 79,
+   "routs": 0,
+   "slow": 2.25,
+   "overlap": 1.16,
+   "spread15": 13.46
+  },
+  {
+   "id": "heavy-vs-musket-line-fire",
+   "n": 1,
+   "defLoss2": 8.3,
+   "defLoss15": 13.3,
+   "defLossEnd": 18.3,
+   "atkLoss5": 22.9,
+   "atkLossEnd": 68.8,
+   "pen": 3.03,
+   "penCentre": 0,
+   "displace": 5.82,
+   "lane": 100,
+   "morale15": 70.4,
+   "routs": 0,
+   "slow": 2.5,
+   "overlap": 1.19,
+   "spread15": 10.69
+  },
+  {
+   "id": "heavy-vs-sword-flank",
+   "n": 1,
+   "defLoss2": 20.8,
+   "defLoss15": 25,
+   "defLossEnd": 33.3,
+   "atkLoss5": 1.7,
+   "atkLossEnd": 11.7,
+   "pen": 58.76,
+   "penCentre": 37.91,
+   "displace": 2.44,
+   "lane": 100,
+   "morale15": 33.8,
+   "routs": 0,
+   "slow": 13.5,
+   "overlap": 1.25,
+   "spread15": 15.78
+  },
+  {
+   "id": "heavy-vs-sword-rear",
+   "n": 1,
+   "defLoss2": 35.8,
+   "defLoss15": 40.8,
+   "defLossEnd": 40.8,
+   "atkLoss5": 1.7,
+   "atkLossEnd": 1.7,
+   "pen": 15.54,
+   "penCentre": 14.24,
+   "displace": 30.24,
+   "lane": 100,
+   "morale15": 0,
+   "routs": 1,
+   "slow": 9.75,
+   "overlap": 0.73,
+   "spread15": 15.01
+  },
+  {
+   "id": "heavy-tired-vs-sword",
+   "n": 1,
+   "defLoss2": 0,
+   "defLoss15": 3.3,
+   "defLossEnd": 9.2,
+   "atkLoss5": 1.7,
+   "atkLossEnd": 8.3,
+   "pen": 8,
+   "penCentre": 0,
+   "displace": 5.97,
+   "lane": 100,
+   "morale15": 82,
+   "routs": 0,
+   "slow": 3.75,
+   "overlap": 0.98,
+   "spread15": 14.51
+  },
+  {
+   "id": "spec60-square",
+   "n": 1,
+   "defLoss2": 0,
+   "defLoss15": 0.8,
+   "defLossEnd": 2.5,
+   "atkLoss5": 6.7,
+   "atkLossEnd": 63.3,
+   "pen": 2.59,
+   "penCentre": 0,
+   "displace": 0.27,
+   "lane": 100,
+   "morale15": 91.4,
+   "routs": 0,
+   "slow": null,
+   "overlap": 1.46,
+   "spread15": 13.02
+  },
+  {
+   "id": "heavy-short-runup",
+   "n": 1,
+   "defLoss2": 4.2,
+   "defLoss15": 9.2,
+   "defLossEnd": 15.8,
+   "atkLoss5": 3.3,
+   "atkLossEnd": 11.7,
+   "pen": 7.85,
+   "penCentre": 0,
+   "displace": 6.2,
+   "lane": 100,
+   "morale15": 78.5,
+   "routs": 0,
+   "slow": 2.5,
+   "overlap": 1.26,
+   "spread15": 13.52
+  }
+ ],
+ "results": [
+  {
+   "id": "heavy-vs-sword-4r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 1.2,
+   "timeToSlow": 2,
+   "defLoss2": 0,
+   "defLoss5": 0.8,
+   "defLoss15": 3.3,
+   "defLoss30": 8.3,
+   "defLossEnd": 10.8,
+   "atkLoss2": 0,
+   "atkLoss5": 0,
+   "atkLoss15": 1.7,
+   "atkLoss30": 5,
+   "atkLossEnd": 6.7,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 82.1,
+   "defMoraleEnd": 74.4,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 5.63,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 3.5,
+   "defDisplace": 4.58,
+   "defDisplace15": 1.87,
+   "laneCasPct": 100,
+   "overlapMax": 1.229,
+   "overlapPairsMax": 6,
+   "atkSpread0": 14.77,
+   "atkSpread15": 14.37,
+   "atkSpreadEnd": 13.71,
+   "defSpread0": 7.21,
+   "defSpreadEnd": 7.74,
+   "contactMen15": 20,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 1.2,
+     "gap": 18.3
+    },
+    {
+     "t": 9,
+     "v": 1.2,
+     "gap": 11.6
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5
+    },
+    {
+     "t": 11,
+     "v": 1.11,
+     "gap": 4.9
+    },
+    {
+     "t": 12,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 13,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 14,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 15,
+     "v": 1.15,
+     "gap": 4.9
+    },
+    {
+     "t": 16,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 0.77,
+     "gap": 5
+    },
+    {
+     "t": 18,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 19,
+     "v": 1.14,
+     "gap": 5
+    },
+    {
+     "t": 20,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 21,
+     "v": 0.74,
+     "gap": 5
+    },
+    {
+     "t": 22,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 23,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 24,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 25,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 26,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 27,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 28,
+     "v": 0.74,
+     "gap": 5
+    },
+    {
+     "t": 29,
+     "v": 0.77,
+     "gap": 5
+    },
+    {
+     "t": 30,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 31,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 32,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 33,
+     "v": 0.92,
+     "gap": 5
+    },
+    {
+     "t": 34,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 35,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 36,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 37,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 38,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 39,
+     "v": 0.96,
+     "gap": 5
+    },
+    {
+     "t": 40,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 41,
+     "v": 1.17,
+     "gap": 4.9
+    },
+    {
+     "t": 42,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 43,
+     "v": 0.77,
+     "gap": 5
+    },
+    {
+     "t": 44,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 45,
+     "v": 0.91,
+     "gap": 5
+    }
+   ],
+   "lastCharge": null,
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-spear-3r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.73,
+   "timeToSlow": 2.25,
+   "defLoss2": 5,
+   "defLoss5": 5.8,
+   "defLoss15": 10,
+   "defLoss30": 15.8,
+   "defLossEnd": 18.3,
+   "atkLoss2": 13.3,
+   "atkLoss5": 15,
+   "atkLoss15": 18.3,
+   "atkLoss30": 26.7,
+   "atkLossEnd": 28.3,
+   "defMorale0": 88,
+   "defMoraleContact": 81.2,
+   "defMorale15": 79,
+   "defMoraleEnd": 72.7,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 5.85,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 6.5,
+   "defDisplace15": 2.68,
+   "laneCasPct": 100,
+   "overlapMax": 1.161,
+   "overlapPairsMax": 11,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.46,
+   "atkSpreadEnd": 12.9,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 10.17,
+   "contactMen15": 25,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.4
+    },
+    {
+     "t": 9,
+     "v": 7.67,
+     "gap": 11.8
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 11,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 12,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 13,
+     "v": 0.96,
+     "gap": 5
+    },
+    {
+     "t": 14,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 15,
+     "v": 0.96,
+     "gap": 5
+    },
+    {
+     "t": 16,
+     "v": 1.17,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 1.17,
+     "gap": 5
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 6.6
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.7
+    }
+   ],
+   "lastCharge": {
+    "t": 9.9,
+    "speedNow": 7.6,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": true,
+    "rear": false,
+    "flank": false,
+    "cas": 4.8,
+    "shock": 4.1,
+    "cavCas": 3.8
+   },
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-musket-line-fire",
+   "contactT": 8.25,
+   "peakSpeed": 8.18,
+   "speedAtContact": 7.83,
+   "timeToSlow": 2.5,
+   "defLoss2": 8.3,
+   "defLoss5": 9.2,
+   "defLoss15": 13.3,
+   "defLoss30": 18.3,
+   "defLossEnd": 18.3,
+   "atkLoss2": 22.9,
+   "atkLoss5": 22.9,
+   "atkLoss15": 27.1,
+   "atkLoss30": 68.8,
+   "atkLossEnd": 68.8,
+   "defMorale0": 84,
+   "defMoraleContact": 74,
+   "defMorale15": 70.4,
+   "defMoraleEnd": 67.3,
+   "defRoutAt": null,
+   "atkRoutAt": 41.13,
+   "maxPenRanks": 3.03,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 5.82,
+   "defDisplace15": 2.68,
+   "laneCasPct": 100,
+   "overlapMax": 1.19,
+   "overlapPairsMax": 7,
+   "atkSpread0": 11.84,
+   "atkSpread15": 10.69,
+   "atkSpreadEnd": 10.9,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 10.08,
+   "contactMen15": 24,
+   "winner": "b",
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.98,
+     "gap": 71.9
+    },
+    {
+     "t": 2,
+     "v": 8.17,
+     "gap": 63.7
+    },
+    {
+     "t": 3,
+     "v": 7.89,
+     "gap": 55.8
+    },
+    {
+     "t": 4,
+     "v": 8.16,
+     "gap": 47.7
+    },
+    {
+     "t": 5,
+     "v": 7.89,
+     "gap": 39.7
+    },
+    {
+     "t": 6,
+     "v": 6.99,
+     "gap": 32.5
+    },
+    {
+     "t": 7,
+     "v": 7.09,
+     "gap": 25.6
+    },
+    {
+     "t": 8,
+     "v": 7.78,
+     "gap": 18.1
+    },
+    {
+     "t": 9,
+     "v": 7.76,
+     "gap": 11.4
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 11,
+     "v": 0.91,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 0.74,
+     "gap": 5
+    },
+    {
+     "t": 13,
+     "v": 1.15,
+     "gap": 4.9
+    },
+    {
+     "t": 14,
+     "v": 0.94,
+     "gap": 5
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 16,
+     "v": 0.77,
+     "gap": 5.1
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 5.5
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 6.5
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 8.8
+    }
+   ],
+   "lastCharge": {
+    "t": 9.85,
+    "speedNow": 7.7,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 10.6,
+    "shock": 14.5,
+    "cavCas": 0.8
+   },
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-sword-flank",
+   "contactT": 7.75,
+   "peakSpeed": 7.94,
+   "speedAtContact": 7.14,
+   "timeToSlow": 13.5,
+   "defLoss2": 20.8,
+   "defLoss5": 20.8,
+   "defLoss15": 25,
+   "defLoss30": 33.3,
+   "defLossEnd": 33.3,
+   "atkLoss2": 1.7,
+   "atkLoss5": 1.7,
+   "atkLoss15": 5,
+   "atkLoss30": 11.7,
+   "atkLossEnd": 11.7,
+   "defMorale0": 88,
+   "defMoraleContact": 23.7,
+   "defMorale15": 33.8,
+   "defMoraleEnd": 56.8,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 58.76,
+   "maxPenCentreRanks": 37.91,
+   "defDepthM": 32,
+   "defDisplace": 2.44,
+   "defDisplace15": 1.05,
+   "laneCasPct": 100,
+   "overlapMax": 1.245,
+   "overlapPairsMax": 17,
+   "atkSpread0": 14.77,
+   "atkSpread15": 15.78,
+   "atkSpreadEnd": 17.61,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 9.62,
+   "contactMen15": 21,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.42,
+     "gap": 72.2
+    },
+    {
+     "t": 2,
+     "v": 7.94,
+     "gap": 64.4
+    },
+    {
+     "t": 3,
+     "v": 7.7,
+     "gap": 56.7
+    },
+    {
+     "t": 4,
+     "v": 7.62,
+     "gap": 49
+    },
+    {
+     "t": 5,
+     "v": 7.61,
+     "gap": 41.4
+    },
+    {
+     "t": 6,
+     "v": 7.73,
+     "gap": 33.7
+    },
+    {
+     "t": 7,
+     "v": 7.85,
+     "gap": 25.8
+    },
+    {
+     "t": 8,
+     "v": 5.92,
+     "gap": 19.1
+    },
+    {
+     "t": 9,
+     "v": 3.06,
+     "gap": 17.1
+    },
+    {
+     "t": 10,
+     "v": 3,
+     "gap": 15.2
+    },
+    {
+     "t": 11,
+     "v": 3,
+     "gap": 13.2
+    },
+    {
+     "t": 12,
+     "v": 3,
+     "gap": 11.3
+    },
+    {
+     "t": 13,
+     "v": 3,
+     "gap": 9.4
+    },
+    {
+     "t": 14,
+     "v": 3,
+     "gap": 7.4
+    },
+    {
+     "t": 15,
+     "v": 3,
+     "gap": 5.5
+    },
+    {
+     "t": 16,
+     "v": 3,
+     "gap": 3.5
+    },
+    {
+     "t": 17,
+     "v": 3,
+     "gap": 1.6
+    },
+    {
+     "t": 18,
+     "v": 3,
+     "gap": 0.9
+    },
+    {
+     "t": 19,
+     "v": 3,
+     "gap": 4.9
+    },
+    {
+     "t": 20,
+     "v": 3,
+     "gap": 9
+    },
+    {
+     "t": 21,
+     "v": 1.54,
+     "gap": 12.6
+    },
+    {
+     "t": 22,
+     "v": 0.02,
+     "gap": 13.6
+    },
+    {
+     "t": 23,
+     "v": 0,
+     "gap": 14.7
+    },
+    {
+     "t": 24,
+     "v": 0,
+     "gap": 15.7
+    },
+    {
+     "t": 25,
+     "v": 0,
+     "gap": 16.7
+    },
+    {
+     "t": 26,
+     "v": 0,
+     "gap": 17.8
+    },
+    {
+     "t": 27,
+     "v": 0,
+     "gap": 18.8
+    },
+    {
+     "t": 28,
+     "v": 0,
+     "gap": 19.9
+    },
+    {
+     "t": 29,
+     "v": 0,
+     "gap": 20.9
+    },
+    {
+     "t": 30,
+     "v": 0,
+     "gap": 22
+    },
+    {
+     "t": 31,
+     "v": 0,
+     "gap": 23
+    },
+    {
+     "t": 32,
+     "v": 0,
+     "gap": 24.1
+    },
+    {
+     "t": 33,
+     "v": 0,
+     "gap": 25.1
+    },
+    {
+     "t": 34,
+     "v": 0,
+     "gap": 26.1
+    },
+    {
+     "t": 35,
+     "v": 0,
+     "gap": 27.2
+    },
+    {
+     "t": 36,
+     "v": 0,
+     "gap": 28.2
+    },
+    {
+     "t": 37,
+     "v": 0,
+     "gap": 29.2
+    },
+    {
+     "t": 38,
+     "v": 0,
+     "gap": 30
+    },
+    {
+     "t": 39,
+     "v": 0,
+     "gap": 30
+    },
+    {
+     "t": 40,
+     "v": 0,
+     "gap": 30
+    },
+    {
+     "t": 41,
+     "v": 0,
+     "gap": 30
+    },
+    {
+     "t": 42,
+     "v": 0,
+     "gap": 30
+    },
+    {
+     "t": 43,
+     "v": 0,
+     "gap": 30
+    },
+    {
+     "t": 44,
+     "v": 0,
+     "gap": 30
+    },
+    {
+     "t": 45,
+     "v": 0,
+     "gap": 30
+    }
+   ],
+   "lastCharge": {
+    "t": 7.6,
+    "speedNow": 7.73,
+    "chargeGround": 1,
+    "chargeScale": 1.11,
+    "cohesion": 1,
+    "runUp": 58,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": true,
+    "cas": 25.7,
+    "shock": 40.3,
+    "cavCas": 1.4
+   },
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-sword-rear",
+   "contactT": 8,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.8,
+   "timeToSlow": 9.75,
+   "defLoss2": 35.8,
+   "defLoss5": 37.5,
+   "defLoss15": 40.8,
+   "defLoss30": 40.8,
+   "defLossEnd": 40.8,
+   "atkLoss2": 1.7,
+   "atkLoss5": 1.7,
+   "atkLoss15": 1.7,
+   "atkLoss30": 1.7,
+   "atkLossEnd": 1.7,
+   "defMorale0": 88,
+   "defMoraleContact": 54,
+   "defMorale15": 0,
+   "defMoraleEnd": 0,
+   "defRoutAt": 8.75,
+   "atkRoutAt": null,
+   "maxPenRanks": 15.54,
+   "maxPenCentreRanks": 14.24,
+   "defDepthM": 2.3,
+   "defDisplace": 30.24,
+   "defDisplace15": 30.24,
+   "laneCasPct": 100,
+   "overlapMax": 0.729,
+   "overlapPairsMax": 13,
+   "atkSpread0": 14.77,
+   "atkSpread15": 15.01,
+   "atkSpreadEnd": 15.01,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 10.64,
+   "contactMen15": 0,
+   "winner": "a",
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.67,
+     "gap": 72.1
+    },
+    {
+     "t": 2,
+     "v": 8.05,
+     "gap": 64.1
+    },
+    {
+     "t": 3,
+     "v": 7.81,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.75,
+     "gap": 48.5
+    },
+    {
+     "t": 5,
+     "v": 7.57,
+     "gap": 40.9
+    },
+    {
+     "t": 6,
+     "v": 7.81,
+     "gap": 33.1
+    },
+    {
+     "t": 7,
+     "v": 7.82,
+     "gap": 25.3
+    },
+    {
+     "t": 8,
+     "v": 7.8,
+     "gap": 17.8
+    },
+    {
+     "t": 9,
+     "v": 3.24,
+     "gap": 14.2
+    },
+    {
+     "t": 10,
+     "v": 3,
+     "gap": 10.2
+    },
+    {
+     "t": 11,
+     "v": 3,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 3,
+     "gap": 0.2
+    },
+    {
+     "t": 13,
+     "v": 3,
+     "gap": 6.7
+    },
+    {
+     "t": 14,
+     "v": 3,
+     "gap": 13.2
+    },
+    {
+     "t": 15,
+     "v": 3,
+     "gap": 19.7
+    },
+    {
+     "t": 16,
+     "v": 3,
+     "gap": 26.2
+    },
+    {
+     "t": 17,
+     "v": 6.16,
+     "gap": 33.9
+    },
+    {
+     "t": 18,
+     "v": 0.24,
+     "gap": 38.5
+    },
+    {
+     "t": 19,
+     "v": 0,
+     "gap": 41.3
+    },
+    {
+     "t": 20,
+     "v": 0,
+     "gap": 44
+    }
+   ],
+   "lastCharge": {
+    "t": 8.25,
+    "speedNow": 7.78,
+    "chargeGround": 1,
+    "chargeScale": 1.11,
+    "cohesion": 1,
+    "runUp": 63,
+    "bracedSpears": false,
+    "rear": true,
+    "flank": true,
+    "cas": 35.2,
+    "shock": 52,
+    "cavCas": 1.4
+   },
+   "seed": 11
+  },
+  {
+   "id": "heavy-tired-vs-sword",
+   "contactT": 11.25,
+   "peakSpeed": 5.88,
+   "speedAtContact": 5.53,
+   "timeToSlow": 3.75,
+   "defLoss2": 0,
+   "defLoss5": 0.8,
+   "defLoss15": 3.3,
+   "defLoss30": 7.5,
+   "defLossEnd": 9.2,
+   "atkLoss2": 0,
+   "atkLoss5": 1.7,
+   "atkLoss15": 3.3,
+   "atkLoss30": 8.3,
+   "atkLossEnd": 8.3,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 82,
+   "defMoraleEnd": 75.3,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 8,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 5.97,
+   "defDisplace15": 2.69,
+   "laneCasPct": 100,
+   "overlapMax": 0.983,
+   "overlapPairsMax": 7,
+   "atkSpread0": 14.77,
+   "atkSpread15": 14.51,
+   "atkSpreadEnd": 13.21,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 9.77,
+   "contactMen15": 25,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 5.76,
+     "gap": 74.1
+    },
+    {
+     "t": 2,
+     "v": 5.86,
+     "gap": 68.3
+    },
+    {
+     "t": 3,
+     "v": 5.83,
+     "gap": 62.4
+    },
+    {
+     "t": 4,
+     "v": 5.62,
+     "gap": 56.8
+    },
+    {
+     "t": 5,
+     "v": 5.78,
+     "gap": 51
+    },
+    {
+     "t": 6,
+     "v": 5.84,
+     "gap": 45.2
+    },
+    {
+     "t": 7,
+     "v": 5.79,
+     "gap": 39.4
+    },
+    {
+     "t": 8,
+     "v": 5.28,
+     "gap": 34
+    },
+    {
+     "t": 9,
+     "v": 4.95,
+     "gap": 29
+    },
+    {
+     "t": 10,
+     "v": 5.44,
+     "gap": 23.7
+    },
+    {
+     "t": 11,
+     "v": 5.56,
+     "gap": 18.5
+    },
+    {
+     "t": 12,
+     "v": 5.47,
+     "gap": 14.1
+    },
+    {
+     "t": 13,
+     "v": 5.38,
+     "gap": 9.7
+    },
+    {
+     "t": 14,
+     "v": 1.21,
+     "gap": 5.9
+    },
+    {
+     "t": 15,
+     "v": 0.74,
+     "gap": 5
+    },
+    {
+     "t": 16,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 18,
+     "v": 0.73,
+     "gap": 5.1
+    },
+    {
+     "t": 19,
+     "v": 1.15,
+     "gap": 5
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 5.5
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 6.6
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 8.8
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9
+    }
+   ],
+   "lastCharge": {
+    "t": 14,
+    "speedNow": 4.04,
+    "chargeGround": 1,
+    "chargeScale": 0.77,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 1.5,
+    "shock": 2.1,
+    "cavCas": 1.4
+   },
+   "seed": 11
+  },
+  {
+   "id": "spec60-square",
+   "contactT": 8,
+   "peakSpeed": 8.21,
+   "speedAtContact": 1.2,
+   "timeToSlow": null,
+   "defLoss2": 0,
+   "defLoss5": 0,
+   "defLoss15": 0.8,
+   "defLoss30": 1.7,
+   "defLossEnd": 2.5,
+   "atkLoss2": 3.3,
+   "atkLoss5": 6.7,
+   "atkLoss15": 15,
+   "atkLoss30": 40,
+   "atkLossEnd": 63.3,
+   "defMorale0": 88,
+   "defMoraleContact": 86,
+   "defMorale15": 91.4,
+   "defMoraleEnd": 85.6,
+   "defRoutAt": null,
+   "atkRoutAt": 57.63,
+   "maxPenRanks": 2.59,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 25.5,
+   "defDisplace": 0.27,
+   "defDisplace15": 0.08,
+   "laneCasPct": 100,
+   "overlapMax": 1.459,
+   "overlapPairsMax": 6,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.02,
+   "atkSpreadEnd": 10.52,
+   "defSpread0": 14.73,
+   "defSpreadEnd": 15.48,
+   "contactMen15": 22,
+   "winner": "b",
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.97,
+     "gap": 71.9
+    },
+    {
+     "t": 2,
+     "v": 8.17,
+     "gap": 63.7
+    },
+    {
+     "t": 3,
+     "v": 7.89,
+     "gap": 55.8
+    },
+    {
+     "t": 4,
+     "v": 8.15,
+     "gap": 47.7
+    },
+    {
+     "t": 5,
+     "v": 8.15,
+     "gap": 39.5
+    },
+    {
+     "t": 6,
+     "v": 7.25,
+     "gap": 32.1
+    },
+    {
+     "t": 7,
+     "v": 7.34,
+     "gap": 25
+    },
+    {
+     "t": 8,
+     "v": 1.2,
+     "gap": 17.4
+    },
+    {
+     "t": 9,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 46,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 47,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 48,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 49,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 50,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 51,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 52,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 53,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 54,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 55,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 56,
+     "v": 1.2,
+     "gap": 16.3
+    },
+    {
+     "t": 57,
+     "v": 1.2,
+     "gap": 16.3
+    }
+   ],
+   "lastCharge": null,
+   "seed": 11
+  },
+  {
+   "id": "heavy-short-runup",
+   "contactT": 1,
+   "peakSpeed": 7.88,
+   "speedAtContact": 7.82,
+   "timeToSlow": 2.5,
+   "defLoss2": 4.2,
+   "defLoss5": 5,
+   "defLoss15": 9.2,
+   "defLoss30": 15,
+   "defLossEnd": 15.8,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 6.7,
+   "atkLoss30": 10,
+   "atkLossEnd": 11.7,
+   "defMorale0": 88,
+   "defMoraleContact": 85.9,
+   "defMorale15": 78.5,
+   "defMoraleEnd": 72.5,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 7.85,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 6.2,
+   "defDisplace15": 2.73,
+   "laneCasPct": 100,
+   "overlapMax": 1.265,
+   "overlapPairsMax": 7,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.52,
+   "atkSpreadEnd": 13.24,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 9.82,
+   "contactMen15": 24,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 24
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 16.5
+    },
+    {
+     "t": 2,
+     "v": 7.8,
+     "gap": 9.8
+    },
+    {
+     "t": 3,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 4,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 5,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 6,
+     "v": 0.96,
+     "gap": 5
+    },
+    {
+     "t": 7,
+     "v": 0.92,
+     "gap": 5
+    },
+    {
+     "t": 8,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 9,
+     "v": 0.77,
+     "gap": 5.1
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 5.3
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 5.5
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 5.8
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 6.3
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 6.5
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 6.8
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 9.2
+    }
+   ],
+   "lastCharge": {
+    "t": 2.6,
+    "speedNow": 7.76,
+    "chargeGround": 1,
+    "chargeScale": 1.11,
+    "cohesion": 1,
+    "runUp": 18,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 4.9,
+    "shock": 6.7,
+    "cavCas": 1.4
+   },
+   "seed": 11
+  }
+ ],
+ "errors": []
+}

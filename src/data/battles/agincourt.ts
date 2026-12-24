@@ -19,6 +19,20 @@ export default defineBattle({
   // horns forward at the wood edges, crossbows/guns behind the
   // men-at-arms; Henry in the centre line, York east, Camoys west,
   // longbow wings angled forward behind stakes, baggage at Maisoncelle.
+  // Layout reworked Dec 23 2026 against Ian's three deployment maps
+  // (third, thehistoryofengland, clearest) + specs-western s1: archer
+  // wedges between the three battles, larger angled flank wings into
+  // the wood edges, French front Orleans/d'Albret/Boucicault with
+  // Alencon's main battle behind, mounted horns Rambures (west) and
+  // Cligny de Brabant (east), crossbowmen west rear only with guns
+  // behind them, baggage/Maisoncelles south-west. Orientation: the
+  // maps are rotated (Fawkes north arrow points up-right; the third
+  // map's line runs SW-NE on the page) while the game is north-up, so
+  // page-left is not west. Read by compass, Fawkes' Erpingham/Camoys
+  // labels look swapped; the third map and the spec agree Camoys
+  // west/left, Henry centre, York east/right, and that is shipped.
+  // Army numbers are ranges, not settled counts (see history.forces).
+  // Men preserved exactly from the Dec 22 balance pass: 614 v 791.
   {
     id: 'agincourt', title: 'Agincourt', year: '1415', era: 'Late Medieval',
     factionA: 'England', factionB: 'France', commanderA: 'Henry V', commanderB: 'Charles d\u2019Albret, Constable of France',
@@ -28,7 +42,7 @@ export default defineBattle({
       textA: 'Break the French vanguard and main battle and open the Calais road north. You cannot wait: advance into longbow range, replant the stakes, and make the mud fight for you.',
       textB: 'Destroy Henry\u2019s army or capture Henry. Or simply hold the road to nightfall: a starving English army that cannot pass has already lost. Patience is the winning plan.' },
     signature: 'Mud and frontage: armour weight against rain-soaked plough, a funnel too narrow for French numbers, stakes before the archers.',
-    aiNotes: 'French AI crowds the vanguard with lords, charges the mounted horns at the archers early, feeds the second line into the press; English advance, stake, shoot horses, convert archers to melee.',
+    aiNotes: 'French AI crowds the vanguard with lords, charges the mounted horns (tagged agincourt-horn-west/east: Rambures west, Cligny de Brabant east) at the archer wings early, feeds Alencon\u2019s main battle into the press; English advance, stake, shoot horses, convert archers to melee.',
     features: [
       // Funnel woods, stepped segments (spec s1.2): west edge x=-95 at
       // the French end narrowing to x=-73 at the English end, east
@@ -46,11 +60,15 @@ export default defineBattle({
       { kind: 'hedge', x: 90, z: 2, w: 5, d: 56, label: 'Wood-edge hedge' },
       { kind: 'building', x: -122, z: -140, w: 24, d: 15, label: 'Azincourt' },
       { kind: 'building', x: 124, z: -136, w: 24, d: 15, label: 'Tramecourt' },
-      { kind: 'building', x: 0, z: 145, w: 26, d: 15, label: 'Maisoncelle' },
-      { kind: 'supply', x: -30, z: 132, w: 20, d: 12, tag: 'supply', label: 'English baggage' },
-      { kind: 'tent', x: -54, z: 140, w: 14, d: 10 }, { kind: 'tent', x: 40, z: 140, w: 14, d: 10 },
-      { kind: 'stakes', x: -50, z: 52, w: 56, d: 4, label: 'Archers\u2019 stakes' },
-      { kind: 'stakes', x: 50, z: 52, w: 56, d: 4, label: 'Archers\u2019 stakes' },
+      // Maisoncelles + baggage south-west behind the English left
+      // (maps: baggage train west of the village, camp beyond it).
+      { kind: 'building', x: -24, z: 144, w: 26, d: 15, label: 'Maisoncelle' },
+      { kind: 'supply', x: -52, z: 134, w: 20, d: 12, tag: 'supply', label: 'English baggage' },
+      { kind: 'tent', x: -78, z: 140, w: 14, d: 10 }, { kind: 'tent', x: -38, z: 152, w: 14, d: 10 },
+      // Stake lines angled with the wings: outer ends forward into
+      // the wood edges (rot: west line's west end north, east mirrored).
+      { kind: 'stakes', x: -56, z: 48, w: 64, d: 4, rot: -0.42, label: 'Archers\u2019 stakes' },
+      { kind: 'stakes', x: 56, z: 48, w: 64, d: 4, rot: 0.42, label: 'Archers\u2019 stakes' },
     ],
     zones: [
       // Mud corridor centre and French approach (mud, not marsh - baked
@@ -71,34 +89,51 @@ export default defineBattle({
     // Moved to Curry's 4:3 shape (614v791): archer-heavy English
     // scaled up, French press trimmed, longbow ammo/melee up.
     units: [
-      // English south, facing north: men-at-arms in three battles
-      // (Camoys west/left, Henry centre in the line, York east/right),
-      // longbow wings angled forward behind the stakes, second archer
-      // echelon behind each wing. Archers outnumber men-at-arms about
-      // four to one in game, five to one in the historical estimate.
-      { def: 'longbowman', side: 'a', x: -62, z: 62, facing: N, plan: 'screen', scale: 1.1, name: 'Longbow Wing (west)' },
-      { def: 'longbowman', side: 'a', x: -44, z: 66, facing: N, plan: 'screen', scale: 1.1 },
-      { def: 'longbowman', side: 'a', x: 44, z: 66, facing: N, plan: 'screen', scale: 1.1 },
-      { def: 'longbowman', side: 'a', x: 62, z: 62, facing: N, plan: 'screen', scale: 1.1, name: 'Longbow Wing (east)' },
-      ...line('longbowman', 'a', [-54, -36, 36, 54], 80, N, 'screen', { scale: 1.1 }),
-      { def: 'englishManAtArms1415', side: 'a', x: -24, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Camoys\u2019 Battle (left)' },
-      { def: 'englishManAtArms1415', side: 'a', x: 0, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Centre Battle' },
-      { def: 'englishManAtArms1415', side: 'a', x: 24, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'York\u2019s Battle (right)' },
+      // English south, facing north, three battles in one line:
+      // Camoys west/left, Henry centre, York east/right. Between the
+      // battles, smaller archer wedges angled forward (the maps'
+      // triangles; longbow def offers line/loose only, so the wedge
+      // is placement + facing angle, not the wedge formation). Larger
+      // flank wings step forward and outward into the wood edges
+      // behind the angled stakes. No rear archer echelon. Men: wedges
+      // 2x50 + wings 6x66 = 496 archers, as before.
+      { def: 'longbowman', side: 'a', x: -71, z: 50, facing: 0.6, plan: 'screen', scale: 1.18, name: 'Longbow Wing (west, wood edge)', tag: 'agincourt-archer-wing-west' },
+      { def: 'longbowman', side: 'a', x: -58, z: 59, facing: 0.45, plan: 'screen', scale: 1.18, tag: 'agincourt-archer-wing-west' },
+      { def: 'longbowman', side: 'a', x: -42, z: 66, facing: 0.3, plan: 'screen', scale: 1.18, tag: 'agincourt-archer-wing-west' },
+      { def: 'englishManAtArms1415', side: 'a', x: -28, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Camoys\u2019 Battle (west)' },
+      { def: 'longbowman', side: 'a', x: -14, z: 64, facing: 0.3, plan: 'screen', scale: 0.9, name: 'Archer Wedge (Camoys-Henry)', tag: 'agincourt-archer-wedge-west' },
+      { def: 'englishManAtArms1415', side: 'a', x: 0, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'Henry\u2019s Battle (centre)' },
       { def: 'henryV', side: 'a', x: 0, z: 77, facing: N, plan: 'defend', name: 'Henry V & Household', tag: 'general' },
-      // French north, facing south: mounted horns slightly forward at
-      // both wood edges, dismounted vanguard five blocks wider than the
-      // English line, main battle a bowshot behind, crossbowmen and
-      // guns pushed behind the men-at-arms for lack of room, mounted
-      // rearguard and valets behind that.
-      { def: 'frenchKnight1346', side: 'b', x: -86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Richemont, west)' },
-      { def: 'frenchKnight1346', side: 'b', x: 86, z: -42, facing: S, plan: 'flank', name: 'Mounted Horn (Vendôme, east)' },
-      ...line('frenchManAtArms1415', 'b', [-72, -36, 0, 36, 72], -58, S, 'advance', { scale: 0.95 }),
-      { def: 'frenchCommander1415', side: 'b', x: 0, z: -68, facing: S, plan: 'advance', name: 'Constable d\u2019Albret & Guard', tag: 'general' },
-      ...line('frenchManAtArms1415', 'b', [-54, -18, 18, 54], -88, S, 'reserve', { scale: 0.9 }),
-      { def: 'crossbowman', side: 'b', x: -62, z: -104, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (no room)' },
-      { def: 'crossbowman', side: 'b', x: 62, z: -104, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (no room)' },
-      { def: 'bombardCrewWest', side: 'b', x: 0, z: -104, facing: S, plan: 'hold', name: 'French Guns (stuck behind)' },
-      ...line('frenchInfantry', 'b', [-40, 0, 40], -120, S, 'reserve', { scale: 0.9 }),
+      { def: 'longbowman', side: 'a', x: 14, z: 64, facing: -0.3, plan: 'screen', scale: 0.9, name: 'Archer Wedge (Henry-York)', tag: 'agincourt-archer-wedge-east' },
+      { def: 'englishManAtArms1415', side: 'a', x: 28, z: 70, facing: N, plan: 'defend', scale: 1.2, name: 'York\u2019s Battle (east)' },
+      { def: 'longbowman', side: 'a', x: 42, z: 66, facing: -0.3, plan: 'screen', scale: 1.18, tag: 'agincourt-archer-wing-east' },
+      { def: 'longbowman', side: 'a', x: 58, z: 59, facing: -0.45, plan: 'screen', scale: 1.18, tag: 'agincourt-archer-wing-east' },
+      { def: 'longbowman', side: 'a', x: 71, z: 50, facing: -0.6, plan: 'screen', scale: 1.18, name: 'Longbow Wing (east, wood edge)', tag: 'agincourt-archer-wing-east' },
+      // French north, facing south, successive lines wider than the
+      // English line: mounted horns forward at both wood edges tasked
+      // against the archer wings (Rambures west, Cligny de Brabant
+      // east - not Richemont/Vendome, who led dismounted wing
+      // battles in other reconstructions); dismounted front line of
+      // Orleans (west), d'Albret (centre), Boucicault (east);
+      // Alencon's main battle behind it; crossbowmen west rear only
+      // with the guns behind them; rearguard/valets last. Men:
+      // front 5x52 + main 43+43+43+44 = 433 men-at-arms, as before.
+      { def: 'frenchKnight1346', side: 'b', x: -88, z: -40, facing: S + 0.25, plan: 'flank', name: 'Mounted Horn (Rambures, west)', tag: 'agincourt-horn-west' },
+      { def: 'frenchKnight1346', side: 'b', x: 88, z: -40, facing: S - 0.25, plan: 'flank', name: 'Mounted Horn (Cligny de Brabant, east)', tag: 'agincourt-horn-east' },
+      { def: 'frenchManAtArms1415', side: 'b', x: -78, z: -56, facing: S, plan: 'advance', name: 'Vanguard (west)' },
+      { def: 'frenchManAtArms1415', side: 'b', x: -39, z: -56, facing: S, plan: 'advance', name: 'Orl\u00e9ans\u2019 Battle (vanguard)' },
+      { def: 'frenchManAtArms1415', side: 'b', x: 0, z: -56, facing: S, plan: 'advance', name: 'Vanguard (centre)' },
+      { def: 'frenchManAtArms1415', side: 'b', x: 39, z: -56, facing: S, plan: 'advance', name: 'Boucicault\u2019s Battle (vanguard)' },
+      { def: 'frenchManAtArms1415', side: 'b', x: 78, z: -56, facing: S, plan: 'advance', name: 'Vanguard (east)' },
+      { def: 'frenchCommander1415', side: 'b', x: 0, z: -68, facing: S, plan: 'advance', name: 'Constable d\u2019Albret & Guard (centre)', tag: 'general' },
+      { def: 'frenchManAtArms1415', side: 'b', x: -54, z: -88, facing: S, plan: 'reserve', scale: 0.83, name: 'Alen\u00e7on\u2019s Main Battle (west)' },
+      { def: 'frenchManAtArms1415', side: 'b', x: -18, z: -88, facing: S, plan: 'reserve', scale: 0.83, name: 'Alen\u00e7on\u2019s Main Battle' },
+      { def: 'frenchManAtArms1415', side: 'b', x: 18, z: -88, facing: S, plan: 'reserve', scale: 0.83, name: 'Alen\u00e7on\u2019s Main Battle' },
+      { def: 'frenchManAtArms1415', side: 'b', x: 54, z: -88, facing: S, plan: 'reserve', scale: 0.84, name: 'Alen\u00e7on\u2019s Main Battle (east)' },
+      { def: 'crossbowman', side: 'b', x: -60, z: -108, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (west rear, no room)' },
+      { def: 'crossbowman', side: 'b', x: -36, z: -112, facing: S, plan: 'screen', scale: 0.9, name: 'Crossbowmen (west rear, no room)' },
+      { def: 'bombardCrewWest', side: 'b', x: -52, z: -128, facing: S, plan: 'hold', name: 'French Guns (behind crossbowmen)' },
+      ...line('frenchInfantry', 'b', [-24, 8, 40], -120, S, 'reserve', { scale: 0.9 }),
     ],
   },
   history: {
@@ -118,7 +153,7 @@ export default defineBattle({
       whyItMatters: 'French nobility was decimated, the road to the conquest of Normandy and the Treaty of Troyes in 1420 opened, and Shakespeare\u2019s Henry V fixed the myth. The St Crispin speech is Shakespeare, not a transcript, and the numbers in the play are not the record.',
       aftermathWin: 'The vanguard and main battle break in the mud and the Calais road opens, as on 25 October 1415. The honest frame includes the prisoner killing after the baggage raid: exceptional even by contemporary standards, recorded with unease by chroniclers, and never a rewarded action here.',
       aftermathLose: 'France holds the road to nightfall or destroys Henry\u2019s army in the defile. Historically French patience was the winning plan and French pride refused it; losing as England to a patient France is the plausible alternate history.',
-      uncertainty: 'Army sizes remain contested between Curry\u2019s administrative-records case and higher traditional estimates; the exact site is disputed, with no battle archaeology on the traditional field, and the woods\u2019 1415 extent is unrecoverable, though the funnel, mud and narrow English end are common ground in every reconstruction. Whether archers also stood between the battles, whether the French guns were present at all, and how many prisoners were killed are all unresolved. Erpingham\u2019s thrown baton and the Burgundian two-fingers story are tradition, labelled as such.',
+      uncertainty: 'Army sizes are ranges, not settled counts, and remain contested between Curry\u2019s administrative-records case and higher traditional estimates; the exact site is disputed, with no battle archaeology on the traditional field, and the woods\u2019 1415 extent is unrecoverable, though the funnel, mud and narrow English end are common ground in every reconstruction. Whether archers also stood between the battles, whether the French guns were present at all, and how many prisoners were killed are all unresolved. Erpingham\u2019s thrown baton and the Burgundian two-fingers story are tradition, labelled as such.',
       commanders: { a: 'Henry V of England', b: 'Charles d\u2019Albret, Constable of France, with Marshal Boucicaut' },
       unitNotes: {
         longbowman: 'Stakes, arrow storm, then hatchet and mallet when the sheaves ran out.',
@@ -129,8 +164,8 @@ export default defineBattle({
       },
       dateLine: '25 October 1415, St Crispin\u2019s Day, wet night, advance late morning',
       placeLine: 'Between Azincourt and Tramecourt, Pas-de-Calais, about 50.463 N, 2.141 E',
-      geography: 'A narrow open field, frontage roughly 750-900 metres, between the Woods of Azincourt west and Tramecourt east, larger in 1415 than today and narrowing toward the English end like a funnel, freshly ploughed and rain-soaked. Gentle rises at both ends with a shallow dip between: the English are not on a hill and not in the lowest ground. Maisoncelle and the baggage behind the English in the south, Azincourt north-west, Tramecourt north-east, Calais road through the defile, no river on the field.',
-      deployment: 'English south facing north: men-at-arms in three battles, Camoys west, Henry in the centre line, York east, longbow wings angled forward behind stakes. French north facing south: mounted horns forward at the wood edges, a dismounted vanguard wider than the English line, main battle a bowshot behind, crossbowmen and guns pushed behind the men-at-arms for lack of room, rearguard and valets behind that.',
+      geography: 'A narrow open field, frontage roughly 750-900 metres, between the Woods of Azincourt west and Tramecourt east, larger in 1415 than today and narrowing toward the English end like a funnel, freshly ploughed and rain-soaked. Gentle rises at both ends with a shallow dip between: the English are not on a hill and not in the lowest ground. Maisoncelles and the baggage south-west behind the English left, Azincourt and its wood west, Tramecourt and its wood east, Calais road through the defile, no river on the field.',
+      deployment: 'English south facing north: men-at-arms in three battles in one line, Camoys west, Henry in the centre, York east, smaller archer wedges between the battles and larger longbow wings angled forward into the wood edges behind stakes, baggage and Maisoncelles south-west behind the left. French north facing south in successive lines: mounted horns forward at the wood edges, Rambures west and Cligny de Brabant east, tasked against the archers; a dismounted front line under Orleans, d\u2019Albret and Boucicault wider than the English line; Alencon\u2019s main battle behind it; crossbowmen pushed to the west rear for lack of room with the guns behind them, rearguard and valets last. Deployment maps are usually drawn rotated, with the English line running diagonally; read by compass rather than page-left, Camoys is west and York east.',
       compression: 'The corridor, mud and stake line are the battle and are modelled directly; army sizes follow the contested modern range in shape rather than as settled counts. The prisoner killing is narrated history, never a player action.',
     },
   intro: {

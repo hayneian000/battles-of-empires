@@ -1,14 +1,24 @@
 // Troop kit definitions: one row per era/faction silhouette.
 // Colors are strong faction blocks first, historical detail second - at battle
 // zoom a man is 20 pixels tall, so coat + hat + shield + weapon must carry it.
-import type { WeaponKind } from './equipment';
+import type { WeaponKind } from './equipment.ts';
 
-export type HatKind =
-  | 'galea' | 'galeaCrest' | 'dacianCap' | 'kettle' | 'greatHelm' | 'cap' | 'furCap'
-  | 'janissary' | 'turban' | 'tricorn' | 'mitre' | 'shako' | 'busby' | 'cuirassHelm'
-  | 'kepi' | 'fez' | 'hood';
-export type ShieldKind = 'scutum' | 'round' | 'kite' | 'pavise' | 'none';
-export type ArmorKind = 'none' | 'lorica' | 'mail' | 'plate' | 'cuirass' | 'coat';
+// Swappable-part catalogs (asset skeleton, docs/ASSET_SKELETON.md):
+// a Kit is one shared skeleton (art.ts buildSoldier) + one choice from
+// each catalog below + colors. Const arrays are the single source the
+// types derive from, so editors/tests can enumerate parts at runtime.
+export const HAT_KINDS = [
+  'galea', 'galeaCrest', 'dacianCap', 'kettle', 'greatHelm', 'cap',
+  'furCap', 'janissary', 'turban', 'tricorn', 'mitre', 'shako', 'busby',
+  'cuirassHelm', 'kepi', 'fez', 'hood',
+] as const;
+export type HatKind = typeof HAT_KINDS[number];
+export const SHIELD_KINDS = ['scutum', 'round', 'kite', 'pavise', 'none'] as const;
+export type ShieldKind = typeof SHIELD_KINDS[number];
+export const ARMOR_KINDS = [
+  'none', 'lorica', 'mail', 'plate', 'cuirass', 'coat',
+] as const;
+export type ArmorKind = typeof ARMOR_KINDS[number];
 
 export interface Kit {
   id: string;
@@ -115,3 +125,109 @@ export const KITS: Kit[] = [
 export const KIT_BY_ID: Record<string, Kit> = Object.fromEntries(KITS.map(k => [k.id, k]));
 
 export const SKIN_TONES = [0xe8b98f, 0xd9a06f, 0xc98a58, 0xb87a4e, 0xf0c8a0];
+
+// ---------------------------------------------------------- kit plumbing
+// Moved from units.ts kitFor (lane R asset audit): the def->kit mapping
+// and the synthetic-kit fallback are art data, not sim logic. units.ts
+// kitFor is now a one-line delegate; behavior identical.
+
+/** Hand-authored kits for signature defs; everything else synthesizes
+ *  from its UnitDef colors/hat/shield/weapon below. Note grenadier /
+ *  hussar / cuirassier kits are shared red+blue (blue coat) - a known
+ *  visual debt, see docs/ASSET_SKELETON.md. */
+export const KIT_ID_BY_DEF: Record<string, string> = {
+  legionary: 'legionary', romanGeneral: 'trajan', falxman: 'falxman',
+  dacianArcher: 'dacianArcher', wallachianInf: 'wallachian',
+  wallachianArcher: 'wallachianArcher', knight: 'knight',
+  janissary: 'janissary', janissaryBow: 'janissary', sipahi: 'sipahi',
+  boyarCavalry: 'boyar', lineInfRed: 'lineRed', lineInfBlue: 'lineBlue',
+  grenadierRed: 'grenadier', grenadierBlue: 'grenadier',
+  hussarRed: 'hussar', hussarBlue: 'hussar',
+  heavyCavRed: 'cuirassier', heavyCavBlue: 'cuirassier',
+  romanianInf1877: 'romanian1877', ottomanInf1877: 'ottoman1877',
+};
+
+/** Structural slice of UnitDef the synthetic kit reads (avoids a
+ *  kits -> data import; UnitDef satisfies this shape). */
+export interface KitSourceDef {
+  name: string; coat: number; legs: number; hat: string; hatColor: number;
+  shieldType: ShieldKind; shieldColor: number; weapon: string;
+  armor: number; missile?: string; mounted?: boolean; general?: boolean;
+  horseColor?: number;
+}
+
+const HAT_FROM_DEF: Record<string, HatKind> = {
+  helmet: 'greatHelm', shako: 'shako', turban: 'turban', cap: 'cap',
+  furcap: 'furCap', tricorn: 'tricorn', hood: 'hood',
+  janissary: 'janissary', none: 'cap',
+};
+const WEAPON_FROM_DEF: Record<string, WeaponKind> = {
+  spear: 'spear', pike: 'pike', sword: 'sword', falx: 'falx', bow: 'bow',
+  crossbow: 'crossbow', musket: 'musket', rifle: 'rifle', lance: 'lance',
+  axe: 'axe', club: 'axe', handgun: 'handgun',
+};
+
+/** Kit for a unit def: hand-authored when mapped (and mounted-ness
+ *  agrees), else synthesized from the def's own visual fields. Every
+ *  def therefore has a kit; adding a def needs no art work, adding a
+ *  signature silhouette is one KITS row + one KIT_ID_BY_DEF entry. */
+export function kitFromUnitDef(defKey: string, d: KitSourceDef): Kit {
+  const known = KIT_BY_ID[KIT_ID_BY_DEF[defKey] || ''];
+  if (known && !!known.mounted === !!d.mounted) return known;
+  return {
+    id: defKey, name: d.name, era: '', coat: d.coat,
+    facings: d.shieldColor, legs: d.legs,
+    hat: HAT_FROM_DEF[d.hat] || 'cap', hatColor: d.hatColor,
+    armor: d.armor > .65 ? 'plate' : d.armor > .4 ? 'mail'
+      : d.armor > .15 ? 'coat' : 'none',
+    shield: d.shieldType, shieldColor: d.shieldColor,
+    weapon: WEAPON_FROM_DEF[d.weapon] || 'sword',
+    crossbelt: !!d.missile && (d.missile === 'musket' || d.missile === 'rifle1877'),
+    mounted: !!d.mounted, horse: d.horseColor ?? 0x6b4a2e,
+    commander: !!d.general, note: '',
+  };
+}
+
+/** Every visual field of a kit, as a stable cache key. soldierGeometry
+ *  keyed only on kit.id before lane R, so a swapped hat/coat/weapon on
+ *  a kit with the same id silently returned the old geometry - the
+ *  exact failure a swappable-parts pipeline must not have. */
+export function kitSignature(kit: Kit): string {
+  return [
+    kit.id, kit.coat, kit.facings, kit.legs, kit.hat, kit.hatColor,
+    kit.armor, kit.shield, kit.shieldColor, kit.weapon,
+    kit.crossbelt ? 1 : 0, kit.cloak ?? '', kit.plume ?? '',
+    kit.mounted ? 1 : 0, kit.horse ?? '', kit.scale ?? '',
+  ].join(':');
+}
+
+/** Runtime kit check for editors/imported kits: catalog membership +
+ *  color ranges. Returns problems, empty = valid. */
+export function validateKit(kit: Partial<Kit>): string[] {
+  const problems: string[] = [];
+  const color = (name: string, v: unknown, required = true) => {
+    if (v === undefined && !required) return;
+    if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 0xffffff)
+      problems.push(`${name}: must be an integer 0x000000..0xffffff`);
+  };
+  if (!kit.id) problems.push('id: required');
+  color('coat', kit.coat); color('facings', kit.facings);
+  color('legs', kit.legs); color('hatColor', kit.hatColor);
+  color('shieldColor', kit.shieldColor);
+  color('cloak', kit.cloak, false); color('plume', kit.plume, false);
+  color('horse', kit.horse, false);
+  if (!HAT_KINDS.includes(kit.hat as HatKind))
+    problems.push(`hat: must be one of ${HAT_KINDS.join('|')}`);
+  if (!SHIELD_KINDS.includes(kit.shield as ShieldKind))
+    problems.push(`shield: must be one of ${SHIELD_KINDS.join('|')}`);
+  if (!ARMOR_KINDS.includes(kit.armor as ArmorKind))
+    problems.push(`armor: must be one of ${ARMOR_KINDS.join('|')}`);
+  // WeaponKind catalog lives in equipment.ts (three-importing); kits
+  // stays three-free, so weapon membership is checked by the caller
+  // against WEAPON_KINDS when needed.
+  if (!kit.weapon) problems.push('weapon: required');
+  if (kit.scale !== undefined
+      && !(typeof kit.scale === 'number' && kit.scale > 0.5 && kit.scale < 2))
+    problems.push('scale: must be in (0.5, 2)');
+  return problems;
+}

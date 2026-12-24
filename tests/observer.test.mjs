@@ -164,7 +164,10 @@ test('graphs + journal in pause and results, modal-stable', () => {
 test('rematch same/new seed + restart preserve seed', () => {
   assert.match(menu, /rematchWatch\(getBattleSeed\(\)\)/);
   assert.match(menu, /rematchWatch\(nextSeed\(getBattleSeed\(\)\)\)/);
-  assert.match(menu, /startBattle\(G\.scenario, G\.playerSide, G\.aiVsAi, getBattleSeed\(\)\)/);
+  // Restart/rematch keep the seed; player restarts re-enter the
+  // deployment phase, observer restarts skip it (deploy gated on
+  // !G.aiVsAi so the observer table never sees AI deployment plans).
+  assert.match(menu, /startBattle\(G\.scenario, G\.playerSide, G\.aiVsAi, getBattleSeed\(\),\s*G\.aiVsAi \? \{\} : \{ deploy: true/);
   assert.match(battle, /resetObserver\(seedValue, ai\)/);
   assert.match(debug, /startObserver:/);
   assert.match(debug, /takeControl:/);

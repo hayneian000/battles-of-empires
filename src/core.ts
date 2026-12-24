@@ -11,6 +11,7 @@ import { type PointerState } from './input';
 import { type PartMeshes } from './scene';
 import { type UnitMesh } from './units';
 import { type StairNode, type WallSegment } from './walls';
+import { type EWSegment } from './earthworks';
 import * as THREE from 'three';
 
 // Data tables come from the src/data registry (phase 2): era unit/weapon
@@ -18,11 +19,20 @@ import * as THREE from 'three';
 // No Object.assign merging or scenario patching here any more - the old
 // schiltron/Agincourt-mud patches are baked into the data files.
 
+// traitMods is a pure function of (scenario, side) but was rebuilt -
+// object + trait walk - on hot paths (every volley, melee pair, unit
+// movement tick). Cached per scenario+side; callers only read fields
+// (verified: no caller mutates the result), so sharing is safe.
+const traitModsCache = new Map<string, Record<string, number>>();
 export function traitMods(side: Side): Record<string, number> {
+  const cacheKey = G.scenario.id + ':' + side;
+  const hit = traitModsCache.get(cacheKey);
+  if (hit) return hit;
   const ids = FACTION_IDS[G.scenario.id];
   const fac = ids ? (FACTION_TRAITS as any)[side === 'a' ? ids.a : ids.b] : null;
   const out: Record<string, number> = {};
   if (fac) for (const t of fac.traits) for (const k in t.mods) out[k] = (out[k] ?? (k.endsWith('Mult') ? 1 : 0)) * (k.endsWith('Mult') ? t.mods[k] : 1) + (k.endsWith('Mult') ? 0 : t.mods[k]);
+  traitModsCache.set(cacheKey, out);
   return out;
 }
 
@@ -33,7 +43,7 @@ export function doctrineText(side: Side): string {
 }
 
 // ============================================================ types / state
-export type Phase = 'menu' | 'briefing' | 'battle' | 'results';
+export type Phase = 'menu' | 'briefing' | 'deployment' | 'battle' | 'results';
 
 export type UnitState = 'steady' | 'wavering' | 'routing' | 'destroyed' | 'escaped';
 
@@ -55,6 +65,10 @@ export interface Unit {
   destFacing: number | null; width: number; formation: string;
   men: Soldier[]; initial: number; morale: number; fatigue: number; state: UnitState;
   reload: number; ammo: number; fireAtWill: boolean; run: boolean; meleeMode: boolean;
+  /** Exact seconds combat assigned to `reload` at the last shot (Lane H
+   *  reload animation progress = 1 - reload/reloadTotal). Undefined until
+   *  the first shot: the unit starts loaded. */
+  reloadTotal?: number;
   order: 'idle' | 'move' | 'attack' | 'melee'; target: Unit | null;
   plan: string; hidden: boolean; revealed: boolean; tag: string;
   recentCas: number; casAcc: number; aiTimer: number; chargeCd: number; lastFiredAt: number;
@@ -64,8 +78,12 @@ export interface Unit {
   slotsCache: {x:number;z:number}[] | null; slotsKey: string;
   formationReadyAt: number; shattered: boolean; stillSince: number; routSince: number;
   fireQueue: number; volleyAt: number; generalDead: boolean; engaged: boolean;
+  // onWall = manning a work: wall walk (worksH = WALL_H) or earthwork
+  // firing step (worksH = segment stepH, earthworks.ts). wallSeg holds
+  // either a wall segment id or an earthwork segment id (ew*).
   onWall: boolean; ladderT: number; ladderX: number; ladderZ: number; climbed: number;
-  wallSeg: string | null; wallPath: {x:number;z:number;onWall:boolean}[]; wallBlend: number;
+  wallSeg: string | null; wallPath: {x:number;z:number;onWall:boolean;h?:number}[]; wallBlend: number;
+  worksH: number;
   fireDrill: 'volley'|'platoon'; autoRetreat: boolean; feignUntil: number; feignFromX: number; feignFromZ: number;
   dismounted: boolean; bannerFallen: boolean; orderDelayUntil: number;
 }
@@ -73,9 +91,15 @@ export interface Unit {
 export interface PhysBody {
   body: any; mesh: THREE.Object3D; kind: string; unit: Unit | null;
   life: number; radius: number; pierced: number; hitSet: Set<Soldier>;
+  /** Features this projectile has already damaged (once per feature:
+   *  a ball crossing a work must not deal damage per physics step). */
+  featHits?: Set<number>;
 }
 
-export interface FeatureRT { def: Feature; group: THREE.Group; hp: number; destroyed: boolean; burned: boolean }
+export interface FeatureRT { def: Feature; group: THREE.Group; hp: number; maxHp: number; destroyed: boolean; burned: boolean;
+  /** Rapier rigid body for this feature's collider (combat.buildPhysics
+   *  writes it; destruction removes it so rubble stops stopping shot). */
+  physBody?: any }
 
 export interface Particle { x:number;y:number;z:number;vx:number;vy:number;vz:number;life:number;maxLife:number;size:number;kind:number }
 
@@ -108,6 +132,12 @@ export interface GameState {
   showBoxes: boolean;
   boxGroup: THREE.Group | null;
   quality: 'high'|'low';
+  /** Troops-per-unit multiplier chosen by the player (1 / 1.5 / 2).
+   *  Read once per battle by units.createUnits and snapshotted there,
+   *  so changing it mid-battle applies to the NEXT battle, never to
+   *  units already on the field. Contract change (troop-density lane):
+   *  integrator merges first. See docs/changelog/troop-density.md. */
+  menScale: number;
   units: Unit[];
   features: FeatureRT[];
   physBodies: PhysBody[];
@@ -135,6 +165,7 @@ export interface GameState {
   oilWarned: boolean;
   wallSegments: WallSegment[];
   wallStairs: StairNode[];
+  earthSegments: EWSegment[];
   initialMen: Record<Side, number>;
   stats: { shotsFired: number; cannonFired: number; charges: number };
   trees: { x:number; z:number; s:number; rot:number; fallT:number; fallDir:number }[];
@@ -215,6 +246,20 @@ export const G: GameState = {
   quality: new URLSearchParams(location.search).get('quality')==='low' ||
   (window.matchMedia?.('(pointer:coarse)').matches && !new URLSearchParams(location.search).has('quality'))
   ? 'low' : 'high',
+  // Troops per unit: ?men=1|1.5|2 (QA/bench override) wins, then the
+  // player's saved choice, then Standard (1). Default stays 1 until
+  // the bench matrix completes and Ian's iPhone gate passes Huge;
+  // flipping it is this one return value. See
+  // docs/changelog/troop-density.md.
+  menScale: (() => {
+    const q = parseFloat(new URLSearchParams(location.search).get('men') || '');
+    if (q === 1 || q === 1.5 || q === 2) return q;
+    try {
+      const saved = parseFloat(localStorage.getItem('boe-men-scale') || '');
+      if (saved === 1 || saved === 1.5 || saved === 2) return saved;
+    } catch { /* private mode: fall through to default */ }
+    return 1;
+  })(),
   units: [],
   features: [],
   physBodies: [],
@@ -242,6 +287,7 @@ export const G: GameState = {
   oilWarned: false,
   wallSegments: [],
   wallStairs: [],
+  earthSegments: [],
   initialMen: { a: 0, b: 0 },
   stats: { shotsFired: 0, cannonFired: 0, charges: 0 },
   trees: [],

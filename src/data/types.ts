@@ -36,7 +36,15 @@ export interface UnitSpawn {
   name?: string; plan?: AIPlan; formation?: string; hidden?: boolean; tag?: string; scale?: number; onWall?: boolean;
 }
 
-export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply'|'hedge';
+export type FeatureKind = 'wall'|'fence'|'woods'|'building'|'tent'|'trench'|'redoubt'|'gate'|'bridge'|'campfire'|'rockpile'|'tower'|'stakes'|'supply'|'hedge'|'earthwork'|'gabion'|'cheval';
+// 'earthwork'|'gabion'|'cheval' (deployment phase): player/AI-placed
+// field works, never authored in battle data (yet). Contract with the
+// earthworks visual lane: w = length across the frontage (stretched
+// with the regiment), d = depth, rot = -facing (THREE rotation.y, so
+// local +x runs along the owner's right and local -z is the FRONT,
+// toward the enemy), facing = compass radians the work faces,
+// side = owning side, tag = 'deploy:<side>:<unitId>:<kind>'.
+// Numbers (cover/charge/hp/collider) live in src/deployment-core.ts.
 // 'hedge' (spec s3.4): linear hedgerow bank, authored as a thin rect
 // (long side = length, short side ~5m); gaps between segments are
 // the gates cavalry/guns must use. Numbers: HEDGE in terrain-field.ts.
@@ -57,6 +65,9 @@ export interface WoodsSpec {
 
 export interface Feature {
   kind: FeatureKind; x: number; z: number; w: number; d: number; rot?: number; label?: string; tag?: string;
+  // Deployable works only: compass facing (front toward enemy) and
+  // owning side. See FeatureKind note above.
+  facing?: number; side?: Side;
   // Lane D bridge data (spec s3.3): men abreast the deck carries,
   // deck height above water, hit points. `ford: true` = bridge-kind
   // feature that is really a ford sill (Bannockburn), no deck raised.
@@ -94,6 +105,36 @@ export interface RoadSeg {
   cls?: RoadClass; width?: number; // corridor full width, metres
 }
 
+// Authored height profile carried by a scenario/map (map format v1,
+// docs/MAP_FORMAT.md). Structurally heightmap.HeightProfile; duplicated
+// here so data/ imports nothing. When present it wins over the
+// HEIGHT_PROFILES[id] lookup and the procedural fallback, which is what
+// makes an imported/arena map's ground reproducible. hills entries are
+// [x, z, heightM, sigmaM] gaussians; micro is the analytic micro-noise
+// amplitude (default 0.35, 0 = billiard flat before the bake's bounded
+// micro-relief). ridge is the Hastings-style logistic escarpment.
+export interface ScenarioHeight {
+  slopeZ: number;
+  hills: [number, number, number, number][];
+  micro?: number;
+  ridge?: {
+    westX: number; eastX: number;
+    heightWest: number; heightEast: number;
+    breakZWest: number; breakZEast: number;
+    softWest: number; softEast: number;
+    flankStart: number; flankEnd: number; flankDrop: number;
+    riseWest: number; riseEast: number; riseZ: number; riseSoft: number;
+  };
+}
+
+// Deployment zone (map format v1): where a side may/must form up.
+// The arena spawns its two units at the zone centres; a future
+// deployment phase / editor reads the rects. rot radians, as Feature.
+export interface DeploymentZone {
+  side: Side; x: number; z: number; w: number; d: number;
+  rot?: number; label?: string;
+}
+
 export interface ObjectiveDef {
   type: 'rout'|'capture'|'hold'|'escape'|'destroy'|'raid'|'survive'|'checkWithdraw'|'captureHold';
   x?: number; z?: number; r?: number; seconds?: number;
@@ -117,6 +158,11 @@ export interface ScenarioDef {
   features: Feature[]; zones: Zone[];
   river?: RiverSeg[];
   road?: RoadSeg[];
+  // Map-format ground (arena/imported maps): explicit height profile +
+  // deployment zones. Absent on the 12 historical battles, whose ground
+  // stays HEIGHT_PROFILES[id] + terrain-kind shaping.
+  heightProfile?: ScenarioHeight;
+  deploymentZones?: DeploymentZone[];
   units: UnitSpawn[];
   aiNotes: string;
   signature: string; // signature mechanism, shown in briefing
@@ -201,7 +247,7 @@ export type HatType = 'helmet'|'shako'|'turban'|'cap'|'furcap'|'tricorn'|'hood'|
 
 export type ShieldType = 'scutum'|'round'|'kite'|'pavise'|'none';
 
-export type WeaponVisual = 'spear'|'sword'|'falx'|'bow'|'crossbow'|'musket'|'rifle'|'lance'|'axe'|'club'|'handgun';
+export type WeaponVisual = 'spear'|'pike'|'sword'|'falx'|'bow'|'crossbow'|'musket'|'rifle'|'lance'|'axe'|'club'|'handgun';
 
 export interface UnitDef {
   name: string; men: number; speed: number; // m/s walk

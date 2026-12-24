@@ -36,6 +36,9 @@ export function analyticGroundH(x: number, z: number): number {
   if (!fn) {
     fn = prepareMacroHeight({
       id: sc.id, kind: sc.terrainKind, zones: sc.zones, river: sc.river,
+      // Arena/imported maps carry their own ground (map format v1);
+      // historical battles leave heightProfile absent, unchanged.
+      profile: sc.heightProfile,
       fallback: (fx, fz) => terrainHeight(fx, fz, sc.terrain),
     });
     macroCache.set(sc, fn);
@@ -63,6 +66,7 @@ export function bakeCurrentTerrain(): TerrainField {
     heightAt: analyticGroundH,
     zones: withWoods(sc.zones), river: sc.river, road: sc.road,
     features: withWoods(sc.features), weather: sc.weather,
+    gunSpawns: sc.units.map(u => ({ def: u.def, x: u.x, z: u.z })),
   });
   fieldCache.set(sc, field);
   return field;

@@ -13,10 +13,12 @@ import { unitValue } from './data/points';
 import { renderMen } from './render';
 import { type ScenarioDef, type Side, type UnitSpawn } from './data/types';
 import { applyCamera, buildFeature, buildSoldierMeshes, buildTerrain, buildTrees, hemi, renderer, resize, scene, sun } from './scene';
-import { buildStairGeometry } from './siege';
+import { assignEarthworkGarrison, buildStairGeometry } from './siege';
+import { alignEarthworkGuns, buildEarthworkSegments } from './earthworks';
 import { attachUnitVisuals, createUnits } from './units';
 import { prebuildBattlePathGrids, resetPathQueue } from './orders';
 import { buildWallSegments, segmentAt } from './walls';
+import { clearDeployment, enterDeployment, type DeploymentOpts } from './deployment';
 import * as THREE from 'three';
 
 // ============================================================ battle setup
@@ -149,7 +151,13 @@ export function takeControl(side: Side): boolean {
 // (ui -> contracts -> app), not a hud -> battle import.
 registerTakeControlHandler(takeControl);
 
-export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: number) {
+export interface StartBattleOpts extends DeploymentOpts {
+  /** Player battles from the menu enter the deployment phase first.
+   *  Observer and QA/debug starts omit it and begin at once. */
+  deploy?: boolean;
+}
+export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: number,
+                            opts: StartBattleOpts = {}) {
   const seedValue = battleSeed(sc.id, side, seed);
   currentSeed = seedValue;
   resetObserver(seedValue, ai);
@@ -164,6 +172,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   // (briefingScenario/Side) deliberately persist. Notable former leaks:
   // pendingOrders (queued orders firing in the next battle), sepAcc
   // (separation phase), advisor timers, orderLog, input/preview state.
+  clearDeployment();
   G.phase = 'menu';
   G.battleTime = 0; G.winner = null; G.winReason = ''; G.paused = false; G.speedMul = 1;
   G.alarm = 0; G.objectivePhase = 0; G.captureTimer = 0; G.holdTimer = 0; G.raidScore = 0;
@@ -175,7 +184,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   resetPathQueue(); // queued path searches from the previous battle die here
   G.selected = []; G.groups = {}; G.selSig = ''; G.selExpanded = false;
   G.stats = { shotsFired: 0, cannonFired: 0, charges: 0 };
-  G.units = []; G.features = []; G.wallSegments = []; G.wallStairs = [];
+  G.units = []; G.features = []; G.wallSegments = []; G.wallStairs = []; G.earthSegments = [];
   G.initialMen = { a: 0, b: 0 }; G.nextUnitId = 1;
   G.trees = []; G.treeGrid = new Map();
   G.parts = {}; G.usedPartKeys = []; G.unitMeshes = new Map();
@@ -195,16 +204,21 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   if (G.worldGroup) { scene.remove(G.worldGroup); }
   G.worldGroup = new THREE.Group(); scene.add(G.worldGroup);
   applyWeather();
+  alignEarthworkGuns(sc.features, sc.units); // embrasure lanes before bake/art
   buildTerrain(G.worldGroup);
   prebuildBattlePathGrids(); // cost grids at load, not on first order (perf s5)
   G.smokeBank = new SmokeBank(2400); G.worldGroup.add(G.smokeBank.points);
   G.features = sc.features.map(f => { const rt = buildFeature(f); G.worldGroup!.add(rt.group); return rt; });
   const wallModel = buildWallSegments(sc.features, sc.objective.z ?? -100);
   G.wallSegments = wallModel.segments; G.wallStairs = wallModel.stairs;
+  // Mannable earthwork segments; embrasure alignment from artillery
+  // spawns behind each work (same derivation as the art builder).
+  G.earthSegments = buildEarthworkSegments(sc.features);
   buildStairGeometry(G.worldGroup);
   buildTrees(G.worldGroup);
   createUnits();
   for (const u of G.units) if (u.onWall) u.wallSeg = segmentAt(G.wallSegments, u.x, u.z, 30)?.id ?? null;
+  assignEarthworkGarrison();
   const totalMen = G.units.reduce((s,u) => s+u.men.length, 0);
   buildSoldierMeshes(G.worldGroup, totalMen);
   attachUnitVisuals(G.worldGroup);
@@ -216,7 +230,8 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   // shifts and same-seed reruns diverge. A fresh stream here makes the
   // battle a function of the seed alone.
   G.rng = mulberry32(seedValue ^ 0x9e3779b9);
-  G.phase = 'battle';
+  const deploying = !!opts.deploy && !ai;
+  G.phase = deploying ? 'deployment' : 'battle';
   G.lastT = 0; // first frame dt caps at 0.1s; performance.now() here can be
   // AFTER the queued rAF frame timestamp when the build above was slow,
   // making frameDt (and battleTime/clock) negative
@@ -253,7 +268,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   $('unitCards').classList.remove('hidden');
   $('objectiveBar').classList.remove('hidden');
   $('boxBtn').classList.toggle('hidden', ai); // box select is an order tool
-  if (ai) $('hint').classList.add('hidden');
+  if (ai || deploying) $('hint').classList.add('hidden');
   else if (!localStorage.getItem('boe-hint-dismissed')) {
     $('hint').classList.remove('hidden');
     window.setTimeout(() => $('hint').classList.add('hidden'), 30000);
@@ -268,15 +283,25 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   sampleObserver(true);
   renderObserverPanels();
   const hist = HISTORY[sc.id];
-  if (ai) {
+  if (deploying) {
+    // Deployment phase owns the toast/objective hook from here;
+    // the history hook fires when the battle actually starts.
+    enterDeployment(seedValue, {
+      onExit: opts.onExit,
+      onBattleStart: () => {
+        if (hist && sc.id !== 'custom') setTimeout(() => toast(hist.hook), 2600);
+        opts.onBattleStart?.();
+      },
+    });
+  } else if (ai) {
     toast(`Watching AI vs AI: ${sc.factionA} vs ${sc.factionB} (seed ${seedValue}). ` +
       'Tap any unit to inspect it. Pause for graphs, journal, take control and rematch.', 'good');
   } else
   toast(`${sc.title}, ${sc.year}. You command ${side==='a'?sc.factionA:sc.factionB}.`, 'good');
-  if (!ai && sc.id==='vaslui' && side==='a') toast('Fog. Your decoy trumpeters are sounding in the valley. Let them come.', '');
-  if (!ai && sc.id==='posada' && side==='a') toast('Your men are hidden on the heights. Let the column come deep into the pass.', '');
-  if (!ai && sc.id==='targoviste' && side==='a') toast('Night. Move fast and quiet: the alarm meter is your clock.', '');
-  if (hist && sc.id!=='custom') setTimeout(() => toast(hist.hook), 2600);
+  if (!ai && !deploying && sc.id==='vaslui' && side==='a') toast('Fog. Your decoy trumpeters are sounding in the valley. Let them come.', '');
+  if (!ai && !deploying && sc.id==='posada' && side==='a') toast('Your men are hidden on the heights. Let the column come deep into the pass.', '');
+  if (!ai && !deploying && sc.id==='targoviste' && side==='a') toast('Night. Move fast and quiet: the alarm meter is your clock.', '');
+  if (!deploying && hist && sc.id!=='custom') setTimeout(() => toast(hist.hook), 2600);
   G.audio.unlock(); G.audio.drum();
   resize(); applyCamera(); renderMen(); updateHUD(true); updateRotateHint();
 }

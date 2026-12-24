@@ -1,0 +1,12 @@
+key,name,range,reload,sigma,penetration,arc,speed,ammo,smoke,usedBy,note
+pilum,Pilum,32,999,1.4,0.75,0.55,22,1,0,legionary,"Heavy Roman javelin, thrown once before the charge. Bends in shields."
+javelin,Javelins,45,7,1.5,0.45,0.6,26,8,0,auxilia;dacianCavalry;peasantMilitia;lightCavalryMed,"Skirmish javelins, harassment at short range."
+bow,War bow,165,6,1.15,0.35,1,52,24,0,romanArcher;dacianArcher;hungarianArcher;wallachianArcher;azap;moldavianArcher;wallArcher;saxonArcher;normanArcher;scotsArcher;englishArcher1314,"Arcing arrow fire. Weak against good armor and big shields, deadly to exposed men."
+compositeBow,Composite bow,180,5,1,0.42,1,58,26,0,janissaryBow;akinci;ottomanArcher;moldavianHorseArcher;lithuanianHorse;tatarAuxiliary,"Short, powerful recurved bow of the steppe and Ottoman horse archers."
+crossbow,Crossbow,150,14,0.55,0.8,0.35,70,20,0,crossbowman;czechMercenary,"Slow to span, but punches through mail and plate."
+handgun,Handgun,80,36,1.7,0.85,0,180,10,0.8,handgunner,"Early hand cannon on a tiller. Terrifying noise, wild accuracy."
+arquebus,Arquebus,115,32,1.25,0.9,0,220,14,1,janissary;sekban,"Matchlock arquebus. Slow, smoky, lethal through armor."
+musket,Smoothbore musket,145,26,1,0.92,0,260,16,1,lineInfRed;lineInfBlue;grenadierRed;grenadierBlue;lightInfRed;lightInfBlue;dragoonRed;dragoonBlue;rifleLightRed,Flintlock musket. Volleys at 60-90m decide 1700s battles.
+rifle1877,Breech-loading rifle,340,7.5,0.52,0.95,0,380,40,0.55,romanianInf1877;romanianHunter1877;russianInf1877;ottomanInf1877;ottomanReserve1877,1877 breechloader (Peabody / Martini type). Accurate at ranges muskets could not reach.
+longbow,Longbow,210,5.5,1.05,0.55,1,58,34,0,longbowman,"Welsh/English longbow. Outranges the war bow, shoots more than three times as fast as a crossbow, and kills horses and unarmoured men in storms; good plate mostly turns it, which is why stakes and mud matter."
+arbalest,Arbalest,165,16,0.5,0.85,0.35,76,18,0,genoeseCrossbowman,"Steel-prod crossbow of professional Genoese companies. Slow to span with windlass and stirrup, murderous through mail at moderate range."

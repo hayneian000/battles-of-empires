@@ -11,5 +11,6 @@ export const WESTERN_MEDIEVAL_WEAPONS: Record<string, WeaponDef> = {
   arbalest: { name: 'Arbalest', range: 165, reload: 16, sigma: .5, penetration: .85, arc: .35, speed: 76, ammo: 18, smoke: 0,
     note: 'Steel-prod crossbow of professional Genoese companies. Slow to span with windlass and stirrup, murderous through mail at moderate range.' },
   // No pike WeaponDef: a pike is a melee weapon, and WeaponDef is the
-  // missile table. Schiltron spearmen carry weapon:'spear' as the visual.
+  // missile table. Schiltron spearmen carry weapon:'pike' (melee
+  // model in ballistics.ts, visual in art/equipment.ts).
 };

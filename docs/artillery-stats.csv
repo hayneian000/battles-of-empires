@@ -1,0 +1,6 @@
+key,name,range,reload,speed,guns,canisterRange,bolt,usedBy,note
+ballista,Ballistae,260,16,78,3,0,TRUE,ballistaCrew,Roman torsion engines hurling heavy bolts. Pick off men and smash timber.
+scorpion,Scorpiones,220,11,85,3,0,TRUE,scorpionCrew,"Light Roman bolt-shooters, accurate against individuals and crews."
+bombard,Bombards,300,46,52,2,0,FALSE,bombardCrew;cannonCrewMed;bombardCrewWest,"Early gunpowder bombards. Slow, inaccurate, morale-shaking."
+cannon1700,12-pounder guns,520,38,95,4,110,FALSE,artilleryRed;artilleryBlue;horseArtilleryBlue,Smoothbore field guns. Round shot bounces through ranks; canister shreds at close range.
+cannon1877,Field guns (1877),700,20,150,4,140,FALSE,artillery1877Ro;artillery1877Ot,Rifled breech-loading field artillery. Long-ranged and accurate.

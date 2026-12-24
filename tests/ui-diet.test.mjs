@@ -61,12 +61,12 @@ test('help text matches current controls (run default, melee, tilt, formation, e
   const help = between('<div id="help"', '<div id="results"');
   assert.match(help, /run is ON by default/i, 'run default stated');
   assert.ok(!/shakes formation/.test(html), 'no phantom formation-shake claim');
-  assert.match(help, /<b>Melee \/ fire mode<\/b> M /, 'melee mode M documented');
+  assert.match(help, /<b>Melee mode<\/b> M /, 'melee mode M documented');
   assert.match(help, /dropdown in the selected-unit panel/, 'formation dropdown documented');
   assert.match(help, /tilts and rotates/, 'camera tilt documented');
   assert.match(help, /Exit to Main Menu \(tap it twice to confirm/, 'exit confirm documented');
   assert.match(html, /Run is the default pace/, 'setup help states run default');
-  assert.match(menu, /Run is default; walk, melee\/fire, formation in panel; exit in pause/, 'touch hint current');
+  assert.match(menu, /Run is default; walk, melee mode \(ranged troops\), formation in panel; exit in pause/, 'touch hint current');
 });
 
 test('mobile diet pass 2: auto-fade idle, contextual objective, translucent', () => {

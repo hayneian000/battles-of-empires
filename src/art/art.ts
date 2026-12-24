@@ -3,9 +3,11 @@
 // before the game's 1.16 render scale. Proportions are deliberately heroic:
 // big head/hat, wide coat block, oversized weapon - readable at battle zoom.
 import * as THREE from 'three';
-import { P, MAT, mergeParts, meshOf, shade, mulberry32, triCount, type Part } from './geo';
-import { KITS, SKIN_TONES, type Kit, type HatKind, type ShieldKind } from './kits';
-import { buildWeapon } from './equipment';
+import { P, MAT, mergeParts, meshOf, shade, mulberry32, triCount, type Part } from './geo.ts';
+import { KITS, SKIN_TONES, kitSignature, type Kit, type HatKind, type ShieldKind } from './kits.ts';
+import { buildWeapon, type WeaponKind } from './equipment.ts';
+import type { ReloadVariant } from './reload.ts';
+import { sampleReloadPose, presentPose, propsFor, type PoseState, type PropKind } from './reload-pose.ts';
 
 export type Pose = 'stand' | 'idle' | 'march' | 'aim' | 'fire' | 'reload' | 'melee' | 'thrust' | 'point' | 'rout' | 'fall' | 'charge' | 'seated';
 
@@ -246,20 +248,49 @@ export interface SoldierRig {
   group: THREE.Group;
   kit: Kit;
   setPose: (pose: Pose, t?: number) => void;
+  /** Named attachment points (asset skeleton contract,
+   *  docs/ASSET_SKELETON.md). head carries the hat mesh; handR the
+   *  weapon; shieldMount the shield group (null when shield 'none');
+   *  torso the uniform/armor mesh. Node names mirror these keys, so
+   *  getObjectByName('socket:handR') works on any rig. */
+  sockets: {
+    head: THREE.Group;
+    torso: THREE.Mesh;
+    handL: THREE.Group;
+    handR: THREE.Group;
+    shieldMount: THREE.Group | null;
+  };
 }
 
-export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; variant?: number } = {}): SoldierRig {
+export interface SoldierOpts {
+  pose?: Pose; seed?: number; variant?: number;
+  /** Reload-cycle variant (Lane H): swaps in the era-correct weapon and
+   *  drives aim/fire/reload from the reload-pose timelines. */
+  reloadVariant?: ReloadVariant;
+  /** Front-rank kneel (1700s line infantry reload/present). */
+  kneel?: boolean;
+  /** Gun-crew role 0-3 for the artillery variant. */
+  crewRole?: number;
+}
+const VARIANT_WEAPON: Partial<Record<ReloadVariant, WeaponKind>> = {
+  musket: 'musket', rifle1877: 'rifle', arquebus: 'arquebus', handgun: 'handCannon',
+  crossbow: 'crossbow', longbow: 'longbow', bow: 'bow', artillery: 'rammer', thrown: 'pilum',
+};
+export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   const rng = mulberry32(opts.seed ?? 42);
   const variant = opts.variant ?? rng();
   const coat = shade(kit.coat, 0.88 + variant * 0.24);
   const skin = SKIN_TONES[Math.floor(rng() * SKIN_TONES.length)];
   const g = new THREE.Group();
 
+  g.name = 'soldier';
   const torso = meshOf(torsoParts(kit, coat), MAT.vc, 11);
+  torso.name = 'socket:torso';
   torso.position.y = 0.86;
   g.add(torso);
 
   const headG = new THREE.Group();
+  headG.name = 'socket:head';
   headG.position.y = 1.66;
   const headParts: Part[] = [
     P.sphere(0.21, skin, { sy: 1.08 }, 12, 10),
@@ -270,27 +301,58 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
   if (kit.id === 'vlad' || kit.id === 'stephen' || kit.id === 'hajduk' || kit.id === 'falxman')
     headParts.push(P.sphere(0.17, 0x2c2119, { y: -0.13, z: -0.07, sy: 0.85, sz: 0.8 }, 10, 8));      // beard
   const head = meshOf(headParts, MAT.vcSmooth, 13);
+  head.name = 'head';
   headG.add(head);
   const hat = meshOf(hatParts(kit.hat, kit.hatColor, kit.facings), MAT.vc, 17);
+  hat.name = 'hat';
   hat.position.y = 0.1;
   headG.add(hat);
   g.add(headG);
 
   const armL = armMesh(kit, coat, skin, -1);
   const armR = armMesh(kit, coat, skin, 1);
+  armL.shoulder.name = 'armL.shoulder'; armL.elbow.name = 'armL.elbow';
+  armL.hand.name = 'socket:handL';
+  armR.shoulder.name = 'armR.shoulder'; armR.elbow.name = 'armR.elbow';
+  armR.hand.name = 'socket:handR';
   g.add(armL.shoulder, armR.shoulder);
   const legL = legMesh(kit, -1);
   const legR = legMesh(kit, 1);
+  legL.hip.name = 'legL.hip'; legL.knee.name = 'legL.knee';
+  legR.hip.name = 'legR.hip'; legR.knee.name = 'legR.knee';
   g.add(legL.hip, legR.hip);
 
-  const weapon = buildWeapon(kit.weapon);
-  if (kit.weapon === 'falx') weapon.scale.setScalar(1.4);
-  if (kit.weapon === 'gladius' || kit.weapon === 'saber') weapon.scale.setScalar(1.2);
+  const weaponKind = (opts.reloadVariant && VARIANT_WEAPON[opts.reloadVariant]) || kit.weapon;
+  const weapon = buildWeapon(weaponKind);
+  weapon.name = 'weapon';
+  if (weaponKind === 'falx') weapon.scale.setScalar(1.4);
+  if (weaponKind === 'gladius' || weaponKind === 'saber') weapon.scale.setScalar(1.2);
   armR.hand.add(weapon);
+  // Reload hand props (ramrod, cartridge, bolt, arrow...), body-space,
+  // hidden unless the current reload phase calls for them.
+  const propMeshes = new Map<PropKind, THREE.Object3D>();
+  if (opts.reloadVariant && opts.reloadVariant !== 'none') {
+    const mk = (parts: Part[]) => { const m = meshOf(parts, MAT.vc, 23); m.visible = false; g.add(m); return m; };
+    propMeshes.set('ramrod', mk([P.cyl(.011, .011, .85, 0xc8ccd2, {}, 6),
+      P.cyl(.02, .014, .07, 0xc9a227, { y: .45 }, 7)]));
+    propMeshes.set('cartridge', mk([P.cyl(.028, .032, .17, 0xf2ecdc, {}, 8)]));
+    propMeshes.set('flask', mk([P.cone(.07, .24, 0x7a5a38, { rx: Math.PI }, 9),
+      P.cyl(.02, .02, .07, 0xc9a227, { y: .15 }, 7)]));
+    propMeshes.set('ball', mk([P.sphere(.13, 0x2b2b30, {}, 11, 9)]));
+    propMeshes.set('bolt', mk([P.cyl(.013, .015, .55, 0xb08c58, {}, 7),
+      P.cone(.028, .1, 0xb9bec6, { y: .32 }, 7),
+      P.box(.08, .1, .01, 0xe9dcbc, { y: -.22 })]));
+    propMeshes.set('arrow', mk([P.cyl(.011, .013, .85, 0xb08c58, {}, 7),
+      P.cone(.024, .09, 0xb9bec6, { y: .47 }, 7),
+      P.box(.09, .12, .01, 0xe9dcbc, { y: -.36 })]));
+    propMeshes.set('match', mk([P.cyl(.012, .012, .4, 0x5d4630, {}, 6),
+      P.sphere(.028, 0xff7a30, { y: .21 }, 8, 6)]));
+  }
 
   let shield: THREE.Group | null = null;
   if (kit.shield !== 'none') {
     shield = buildShield(kit.shield, kit.shieldColor);
+    shield.name = 'socket:shield';
     shield.position.set(-0.46, 0.02, -0.3);
     shield.rotation.y = 0.22;
     g.add(shield);
@@ -299,6 +361,10 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
 
   const rig: SoldierRig = {
     group: g, kit,
+    sockets: {
+      head: headG, torso, handL: armL.hand, handR: armR.hand,
+      shieldMount: shield,
+    },
     setPose(pose: Pose, t = 0) {
       // reset
       g.rotation.set(0, 0, 0); g.position.y = 0;
@@ -307,8 +373,14 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
       legL.hip.rotation.set(0, 0, 0.03); legR.hip.rotation.set(0, 0, -0.03);
       legL.knee.rotation.set(0, 0, 0); legR.knee.rotation.set(0, 0, 0);
       weapon.rotation.set(0, 0, 0); weapon.position.set(0, 0, 0);
+      if (weapon.parent !== armR.hand) armR.hand.add(weapon);
+      for (const m of propMeshes.values()) m.visible = false;
+      torso.position.y = 0.86; headG.position.y = 1.66;
+      armL.shoulder.position.y = 1.46; armR.shoulder.position.y = 1.46;
+      legL.hip.position.y = 0.84; legR.hip.position.y = 0.84;
       headG.rotation.set(0, 0, 0);
-      const gun = kit.weapon === 'musket' || kit.weapon === 'rifle' || kit.weapon === 'handgun';
+      const gun = weaponKind === 'musket' || weaponKind === 'rifle' || weaponKind === 'handgun' ||
+        weaponKind === 'arquebus' || weaponKind === 'handCannon';
       const bladed = kit.weapon === 'saber' || kit.weapon === 'sword' ||
         kit.weapon === 'gladius' || kit.weapon === 'falx' || kit.weapon === 'axe';
       // Weapon orientation convention (round 2 fix - Ian: "swords are backwards"):
@@ -324,6 +396,55 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
         const B = armR.shoulder.rotation.x + armR.elbow.rotation.x;
         weapon.rotation.set(A - B, Math.PI / 2, 0);
       };
+      // Reload-cycle poses (Lane H): aim/fire/reload for a missile variant
+      // come from the reload-pose timelines, sampled at cycle progress
+      // (reload: t = 0..1 of the actual timer; fire: t = seconds since
+      // the shot, recoil decay; aim: the present/hold end state).
+      const rv = opts.reloadVariant;
+      if (rv && rv !== 'none' && (pose === 'reload' || pose === 'aim' || pose === 'fire')) {
+        const role = opts.crewRole ?? 0;
+        const shift = opts.kneel ? -0.37 : 0;
+        let st: PoseState;
+        let propP = -1;
+        if (pose === 'reload') { st = sampleReloadPose(rv, t, role); propP = t; }
+        else if (pose === 'aim') st = presentPose(rv, role);
+        else {
+          st = presentPose(rv, role);
+          const k = Math.exp(-t * 9); // recoil kick, decays over ~0.45 s
+          if (rv === 'longbow' || rv === 'bow') st = sampleReloadPose(rv, .04 + (1 - k) * .04, role);
+          else if (rv !== 'artillery' && rv !== 'thrown') {
+            st.w[2] += k * .13; st.w[1] += k * .045; st.w[3] += k * .2; // back + muzzle rise
+            st.lean -= k * .07; st.head[0] += k * .06;
+          } else st.lean -= k * .05;
+        }
+        torso.position.y += shift; headG.position.y += shift;
+        armL.shoulder.position.y += shift; armR.shoulder.position.y += shift;
+        legL.hip.position.y += shift; legR.hip.position.y += shift;
+        g.add(weapon); // body-space: butt grounded / barrel level exactly
+        weapon.position.set(st.w[0], st.w[1] + shift * (1 - st.grounded), st.w[2]);
+        weapon.rotation.set(st.w[3], st.w[4], st.w[5]);
+        armL.shoulder.rotation.set(st.armL[0], 0, st.armL[1]); armL.elbow.rotation.x = st.armL[2];
+        armR.shoulder.rotation.set(st.armR[0], 0, st.armR[1]); armR.elbow.rotation.x = st.armR[2];
+        headG.rotation.set(-st.head[0], st.head[1], 0); // pitch down = -x in rig space
+        g.rotation.set(-st.lean, st.yaw, 0); // lean forward = -x (faces -Z)
+        if (opts.kneel) {
+          legL.hip.rotation.x = 1.35; legL.knee.rotation.x = -1.35; // foot planted forward
+          legR.hip.rotation.x = -0.3; legR.knee.rotation.x = -1.3;  // knee down, shin back
+        } else {
+          legL.hip.rotation.x = st.legL[0]; legL.knee.rotation.x = st.legL[1];
+          legR.hip.rotation.x = st.legR[0]; legR.knee.rotation.x = st.legR[1];
+        }
+        if (propP >= 0) for (const prop of propsFor(rv, propP, role)) {
+          const m = propMeshes.get(prop.kind);
+          if (!m) continue;
+          m.visible = true;
+          const drop = opts.kneel && prop.kind !== 'ramrod' ? shift * .7 : 0;
+          m.position.set(prop.pos[0], prop.pos[1] + drop, prop.pos[2]);
+          m.rotation.set(prop.rot[0], prop.rot[1], prop.rot[2]);
+        }
+        if (shield) shield.visible = true;
+        return;
+      }
       switch (pose) {
         case 'stand':
           if (gun) { armR.shoulder.rotation.x = 0.25; weapon.rotation.z = 0.12; }                    // shouldered
@@ -333,12 +454,16 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
           }
           else if (bladed) setBlade(0.4);                                                            // blade up, slight back tilt
           else if (kit.weapon === 'bow') { armL.shoulder.rotation.x = 0.5; weapon.rotation.z = 0.2; }
+          else if (kit.weapon === 'pike') { // upright, butt grounded, slight forward rake
+            weapon.rotation.x = -0.06; armL.shoulder.rotation.x = 0.35;
+          }
           break;
         case 'idle': {
           const br = Math.sin(t * 1.7) * 0.03;
           armL.shoulder.rotation.x = br; armR.shoulder.rotation.x = gun ? 0.25 : -br;
           headG.rotation.y = Math.sin(t * 0.45) * 0.22;
           if (gun) { weapon.rotation.x = -0.1; weapon.position.y = 0.6; }
+          else if (kit.weapon === 'pike') { weapon.rotation.x = -0.06 + br; armL.shoulder.rotation.x = 0.35; }
           else if (bladed) setBlade(0.4 + br);
           g.position.y = Math.abs(Math.sin(t * 1.7)) * 0.012;
           break;
@@ -388,6 +513,10 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
             setBlade(0.55 + s * 0.06);
           }
           else if (bladed) setBlade(0.45 + s * 0.08);                                                // carried blade-up
+          else if (kit.weapon === 'pike') { // slope arms: shaft near-vertical, bobbing with stride
+            weapon.rotation.x = -0.14 + s * 0.05; armR.shoulder.rotation.x = -0.15;
+            armL.shoulder.rotation.x = 0.4;
+          }
           break;
         }
         case 'aim':
@@ -429,7 +558,7 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
           const A = -0.75 + u * 1.35;
           if (bladed) setBlade(A);
           else if (gun) weapon.rotation.x = A - (armR.shoulder.rotation.x + armR.elbow.rotation.x); // bayonet/butt stroke, point leading
-          else if (kit.weapon === 'spear' || kit.weapon === 'lance' || kit.weapon === 'pilum')
+          else if (kit.weapon === 'spear' || kit.weapon === 'lance' || kit.weapon === 'pilum' || kit.weapon === 'pike')
             weapon.rotation.x = (-1.25 + u * 0.3) - (armR.shoulder.rotation.x + armR.elbow.rotation.x);
           legL.hip.rotation.x = 0.45; legR.hip.rotation.x = -0.35;
           legL.knee.rotation.x = -0.25;
@@ -460,7 +589,7 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
         case 'charge': {
           armR.shoulder.rotation.set(1.25, 0, -0.25); armR.elbow.rotation.x = 0.25;
           const B = armR.shoulder.rotation.x + armR.elbow.rotation.x;
-          if (kit.weapon === 'lance' || kit.weapon === 'spear')
+          if (kit.weapon === 'lance' || kit.weapon === 'spear' || kit.weapon === 'pike')
             weapon.rotation.x = (-Math.PI / 2 + 0.14) - B;                                           // couched: point forward, slight rise
           else if (bladed) setBlade(-0.85);                                                          // saber/sword point forward-up, edge down-forward
           armL.shoulder.rotation.x = 0.55;
@@ -490,7 +619,13 @@ export function buildSoldier(kit: Kit, opts: { pose?: Pose; seed?: number; varia
 }
 
 // ---------------------------------------------------------------- horse + rider
-export interface HorseRig { group: THREE.Group; setGait: (gait: 'stand' | 'gallop', t?: number) => void; }
+export interface HorseRig {
+  group: THREE.Group;
+  setGait: (gait: 'stand' | 'gallop', t?: number) => void;
+  /** Rider attachment point (the rider group sits here when present). */
+  saddle: THREE.Group;
+  rider: SoldierRig | null;
+}
 
 export function buildHorse(kit: Kit, opts: { rider?: boolean; seed?: number; riderPose?: Pose } = {}): HorseRig {
   const rng = mulberry32(opts.seed ?? 5);
@@ -558,20 +693,29 @@ export function buildHorse(kit: Kit, opts: { rider?: boolean; seed?: number; rid
     legs.push({ hip, knee, front });
   }
 
+  g.name = 'horse';
+  neck.name = 'neck'; headG.name = 'horseHead'; tail.name = 'tail';
+  legs.forEach((l, i) => {
+    l.hip.name = `leg${i}.hip`; l.knee.name = `leg${i}.knee`;
+  });
+  const saddle = new THREE.Group();
+  saddle.name = 'socket:saddle';
+  saddle.position.set(0, 1.08, 0.05);
+  g.add(saddle);
   let rider: SoldierRig | null = null;
   if (opts.rider !== false) {
     rider = buildSoldier(kit, { pose: opts.riderPose ?? 'seated', seed: (opts.seed ?? 5) + 100 });
-    rider.group.position.set(0, 1.08, 0.05);
-    g.add(rider.group);
+    rider.group.position.set(0, 0, 0);
+    saddle.add(rider.group);
   }
 
   return {
-    group: g,
+    group: g, saddle, rider,
     setGait(gait, t = 0) {
       if (gait === 'stand') {
         legs.forEach((l, i) => { l.hip.rotation.x = i === 1 ? 0.06 : 0; l.knee.rotation.x = 0; });
         neck.rotation.x = -0.55; g.position.y = 0; g.rotation.x = 0;
-        if (rider) { rider.group.rotation.x = 0; rider.group.position.y = 1.08; }
+        if (rider) { rider.group.rotation.x = 0; rider.group.position.y = 0; }
       } else {
         // Gallop phase (round 2 fix): horse faces -Z, travels -Z. Same rule
         // as the march - during stance the hoof moves backward (+Z) relative
@@ -593,7 +737,7 @@ export function buildHorse(kit: Kit, opts: { rider?: boolean; seed?: number; rid
         tail.rotation.x = Math.PI + 0.75;
         if (rider) {
           rider.group.rotation.x = -0.14 + Math.sin(ph - 0.5) * 0.04;                                // lean into the motion
-          rider.group.position.y = 1.08 + Math.sin(ph + 0.6) * 0.035;
+          rider.group.position.y = Math.sin(ph + 0.6) * 0.035;
         }
       }
     },
@@ -610,7 +754,7 @@ export function flattenGroup(root: THREE.Group): THREE.BufferGeometry {
   const v = new THREE.Vector3(), n = new THREE.Vector3();
   root.traverse(o => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || !mesh.visible) return;
     const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
     const m = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
     nm.getNormalMatrix(m);
@@ -636,30 +780,59 @@ const _geoCache = new Map<string, THREE.BufferGeometry>();
 // Dominant cycle frequency (rad/s) of each time-parameterised pose, matching
 // the sin(t*w) inside setPose / setGait. `phase` below is a true cycle
 // fraction for every animated pose (previously only march was exact: rout,
-// melee and thrust were scaled by march's 7.5, reload ignored phase, and the
-// gallop took phase as raw seconds), so phase-group offsets of 1/4 land a
-// quarter cycle apart in stride, chop, thrust and ramrod alike.
+// melee and thrust were scaled by march's 7.5 and the gallop took phase as
+// raw seconds), so phase-group offsets of 1/4 land a quarter cycle apart
+// in stride, chop and thrust alike. Reload/fire are NOT in this table:
+// their phase is cycle progress on the unit's actual reload timer
+// (reload.ts), quantized in soldierGeometry below.
 const POSE_FREQ: Partial<Record<Pose, number>> = {
-  march: 7.5, rout: 11, melee: 7, thrust: 6, reload: 5, idle: 1.7,
+  march: 7.5, rout: 11, melee: 7, thrust: 6, idle: 1.7,
 };
 const GALLOP_FREQ = 9;
 /** Whole-soldier merged geometry for a kit+pose at a cycle-fraction phase.
  *  Static poses (stand/aim/fire/point/fall/charge-on-foot/seated) ignore
  *  phase and share one cached geometry across phase groups. */
-export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0): THREE.BufferGeometry {
+export interface GeometryOpts {
+  reloadVariant?: ReloadVariant;
+  kneel?: boolean;
+  crewRole?: number;
+}
+/** Whole-soldier merged geometry for a kit+pose at a cycle-fraction phase.
+ *  Static poses (stand/point/fall/charge-on-foot/seated) ignore phase and
+ *  share one cached geometry across phase groups. For reload, phase is
+ *  progress 0..1 on the unit's reload timer, quantized to 40 steps (a
+ *  musket step is ~0.65 s of drill; ram strokes still read); for fire it
+ *  is recoil age as a fraction of the 0.45 s fire window, 10 steps. */
+export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0,
+                                opts: GeometryOpts = {}): THREE.BufferGeometry {
   const gallop = kit.mounted && (pose === 'charge' || pose === 'march');
   const freq = POSE_FREQ[pose];
-  const effPhase = gallop || freq ? ((phase % 1) + 1) % 1 : 0;
-  const key = `${kit.id}:${pose}:${effPhase}`;
+  const variantPose = !!opts.reloadVariant && opts.reloadVariant !== 'none' &&
+    (pose === 'reload' || pose === 'aim' || pose === 'fire');
+  let effPhase: number;
+  if (pose === 'reload' && variantPose) effPhase = Math.round(Math.max(0, Math.min(1, phase)) * 40) / 40;
+  else if (pose === 'fire' && variantPose) effPhase = Math.round(Math.max(0, Math.min(1, phase)) * 10) / 10;
+  else effPhase = gallop || freq ? ((phase % 1) + 1) % 1 : 0;
+  // Full visual signature, not kit.id alone: swapping a hat/coat/
+  // weapon on a same-id kit must not return stale geometry (lane R).
+  const key = variantPose
+    ? `${kitSignature(kit)}:${pose}:${effPhase}:${opts.reloadVariant}:${opts.kneel ? 'k' : ''}${opts.crewRole ?? ''}`
+    : `${kitSignature(kit)}:${pose}:${effPhase}`;
   let geo = _geoCache.get(key);
   if (!geo) {
-    if (kit.mounted) {
+    if (kit.mounted && !variantPose) {
       const h = buildHorse(kit, { seed: 3 });
       h.setGait(gallop ? 'gallop' : 'stand', effPhase * (Math.PI * 2 / GALLOP_FREQ));
       geo = flattenGroup(h.group);
     } else {
-      const s = buildSoldier(kit, { pose, seed: 3 });
-      if (freq) s.setPose(pose, effPhase * (Math.PI * 2 / freq));
+      const s = buildSoldier(kit, { seed: 3,
+        reloadVariant: variantPose ? opts.reloadVariant : undefined,
+        kneel: variantPose ? opts.kneel : undefined,
+        crewRole: variantPose ? opts.crewRole : undefined });
+      if (pose === 'reload' && variantPose) s.setPose(pose, effPhase);
+      else if (pose === 'fire' && variantPose) s.setPose(pose, effPhase * .45);
+      else if (freq) s.setPose(pose, effPhase * (Math.PI * 2 / freq));
+      else s.setPose(pose);
       geo = flattenGroup(s.group);
     }
     _geoCache.set(key, geo);

@@ -1,18 +1,26 @@
 // ai.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
-import { nearestEnemy, setFormation } from './combat';
+import {
+  BEHAVIOR, defaultBehavior, noteRetreat, sinceRetreat, stanceOf,
+  type ThreatSnap,
+} from './behavior';
+import { ammoChoice, commandState } from './command';
+import {
+  assignFireTarget, maxAmmo, nearestEnemy, ownWagon, pickArtilleryTarget,
+  setFormation, wagonStandPoint,
+} from './combat';
 import { G, angDiff, clamp, type Unit } from './core';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import { generalOf, sideStrength } from './morale';
 import { haltUnit, orderAttack, orderMove } from './orders';
-import { leaveWallTo, orderToWall, wallOccupant } from './siege';
+import { earthOccupant, leaveWorksTo, orderToEarthwork, orderToWall, wallOccupant } from './siege';
 import { Surface, slopeAlong, terrainField } from './terrain';
 import {
   bestGroundNear, difficultyTerrainScale, isCrossingSurface,
   routeBadness, sampleAt, scoreGround, type AiRole,
 } from './terrain-combat';
-import { isConcealed, spottingRangeFor, unitWidth } from './units';
+import { aliveMen, isConcealed, spottingRangeFor, unitWidth } from './units';
 import { segmentAt } from './walls';
 
 // ============================================================ AI
@@ -134,6 +142,205 @@ export function objectiveCommit(objectiveType: string, battleTime: number,
   return 'none';
 }
 // === PURE OBJECTIVE CORE END ===
+
+// === PURE AGINCOURT HORN CORE BEGIN ===
+// Agincourt mounted horns (layout contract: French horns tagged
+// agincourt-horn-west/east, Rambures west, Cligny de Brabant east,
+// plan flank at the wood edges; English archer wedges/wings behind
+// stakes). Generic flank AI scored artillery/routers/flank angle and
+// re-picked its target every tick, so the horns could cut for the
+// centre, flip targets and orbit a formed wing. This core is the
+// scenario-aware replacement, pure so tests/agincourt-cavalry.test.mjs
+// extracts and exercises it exactly as the game runs it:
+//   advance down its own wood-edge lane at the nearest same-side
+//   archer wing (target locked, incumbent bonus kills flip-flop),
+//   check at the stakes under longbow fire, break off on a bounded
+//   stakes/casualty/morale/dwell trigger, retire back through the
+//   French front disordering the dismounted units it passes (once
+//   per unit, bounded), then rally/reform behind the French line
+//   or rout off. Phases and waypoint indices only move forward, so
+//   heading changes are one wheeling-about at the repulse plus
+//   gentle lane bends - no circling, no square/archer orbiting.
+export const HORN_CHECK_DWELL_S = 9;      // checked at stakes, then break
+export const HORN_CHECK_DWELL_MAX_S = 16; // absolute check cap
+export const HORN_ADVANCE_TIMEOUT_S = 95; // jammed in mud/woods: break off
+export const HORN_ATTACK_TIMEOUT_S = 40;  // stakes gone: bounded melee
+export const HORN_DISORDER_RADIUS = 27;
+export const HORN_DISORDER_MORALE = 7;
+export const HORN_DISORDER_FATIGUE = 9;
+
+export type HornPhase = 'advance' | 'check' | 'attack' | 'retire'
+  | 'done' | 'routoff';
+export interface HornPoint { x: number; z: number }
+export interface HornCandidate {
+  id: number; x: number; z: number; missile: boolean;
+  general: boolean; artillery: boolean; mounted: boolean;
+  state: string; formation: string;
+}
+
+function clampH(v: number, a: number, b: number): number {
+  return Math.max(a, Math.min(b, v));
+}
+
+/** -1 west horn, +1 east horn, 0 not an Agincourt horn. Tag is the
+ *  layout contract; name/position fallback covers the pre-layout
+ *  data (Mounted Horn names) so the behaviour is live either way.
+ *  Scenario/side/plan/mounted gates keep generic flank AI elsewhere
+ *  (and idle squares, which are foot) completely untouched. */
+export function agincourtHornSide(u: {
+  scenarioId: string; side: string; plan: string; mounted: boolean;
+  tag: string; name: string; x: number;
+}): number {
+  if (u.scenarioId !== 'agincourt' || u.side !== 'b'
+      || u.plan !== 'flank' || !u.mounted) return 0;
+  if (u.tag === 'agincourt-horn-west') return -1;
+  if (u.tag === 'agincourt-horn-east') return 1;
+  if (/Rambures/i.test(u.name)) return -1;
+  if (/Cligny/i.test(u.name)) return 1;
+  if (/Mounted Horn/i.test(u.name)) return u.x < 0 ? -1 : 1;
+  return 0;
+}
+
+/** Nearest same-side archer wing. Centre/general/artillery/mounted
+ *  and formed square-like targets are never chosen; the incumbent
+ *  gets a score bonus so a locked target cannot flip-flop between
+ *  two wings as distances jitter. */
+export function pickHornTarget(
+    sign: number, hx: number, hz: number,
+    candidates: HornCandidate[], incumbentId: number): number | null {
+  let best: number | null = null, bestScore = Infinity;
+  for (const c of candidates) {
+    if (!c.missile || c.general || c.artillery || c.mounted) continue;
+    if (c.state === 'routing' || c.state === 'destroyed'
+        || c.state === 'escaped') continue;
+    if (c.formation === 'square' || c.formation === 'schiltron'
+        || c.formation === 'shieldwall') continue;
+    if (sign * c.x < 20) continue; // own wing only, never the centre
+    const d = Math.hypot(c.x - hx, c.z - hz);
+    // Nearest wing, slight preference for the forward/outer wedge.
+    let score = d - 0.15 * Math.abs(c.x) + 0.1 * c.z;
+    if (c.id === incumbentId) score -= 18;
+    if (score < bestScore) { bestScore = score; best = c.id; }
+  }
+  return best;
+}
+
+/** Wood-edge advance lane: |x| stays in [58, 88] on the horn's own
+ *  side, converging gently from the wood edge to a check point just
+ *  north of the stakes in front of the target wing. */
+export function hornAdvanceLane(
+    sign: number, startX: number, startZ: number,
+    targetX: number, stakesZ: number): HornPoint[] {
+  const outer = clampH(Math.abs(startX), 76, 88);
+  const checkAbs = clampH(Math.abs(targetX) + 8, 58, 74);
+  const checkZ = clampH(stakesZ - 13, 24, 48);
+  const pts: HornPoint[] = [
+    { x: sign * outer, z: -6 },
+    { x: sign * (outer + checkAbs) / 2, z: 16 },
+    { x: sign * checkAbs, z: checkZ },
+  ];
+  return pts.filter((p, i) => i === pts.length - 1 || p.z > startZ + 8);
+}
+
+/** Retire lane back through the French front: out along the wood
+ *  edge, then bending in through the vanguard/main-battle flank
+ *  (the panic-through-own-infantry of the sources), ending at a
+ *  rally point behind the French line. */
+export function hornRetireLane(sign: number): HornPoint[] {
+  return [
+    { x: sign * 76, z: 6 },
+    { x: sign * 64, z: -34 },
+    { x: sign * 58, z: -62 },
+    { x: sign * 66, z: -96 },
+    { x: sign * 68, z: -112 },
+  ];
+}
+
+/** Repulse trigger: stakes proximity plus longbow-fire effect
+ *  (casualties / recent casualties / morale), with a bounded dwell
+ *  so a horn that takes no casualties still checks and breaks
+ *  instead of milling at the stakes forever. */
+export function hornRepulse(o: {
+  distToStakes: number; lossFraction: number; recentCas: number;
+  morale: number; checkDwellS: number;
+}): string | null {
+  if (o.morale < 30) return 'morale';
+  if (o.lossFraction >= 0.16) return 'casualties';
+  if (o.distToStakes <= 40 && o.lossFraction >= 0.10) return 'casualties';
+  if (o.distToStakes <= 34 && o.morale < 38) return 'morale';
+  if (o.distToStakes <= 15 && (o.lossFraction >= 0.035
+      || o.recentCas >= 1.2 || o.morale < 58)) return 'stakes-fire';
+  if (o.distToStakes <= 16 && o.checkDwellS >= HORN_CHECK_DWELL_S)
+    return 'stakes-check';
+  if (o.checkDwellS >= HORN_CHECK_DWELL_MAX_S) return 'stakes-check';
+  return null;
+}
+
+/** Disorder a retiring horn inflicts on a friendly dismounted unit
+ *  it passes: bounded, once per unit per horn (caller tracks). */
+export function hornDisorder(
+    dist: number, alreadyHit: boolean): { morale: number; fatigue: number } {
+  if (alreadyHit || dist > HORN_DISORDER_RADIUS)
+    return { morale: 0, fatigue: 0 };
+  return { morale: HORN_DISORDER_MORALE, fatigue: HORN_DISORDER_FATIGUE };
+}
+
+/** Behind the French line: reform, or rout off the field. */
+export function hornRallyOutcome(
+    morale: number, lossFraction: number,
+    shattered: boolean): 'rally' | 'rout' {
+  return !shattered && morale >= 34 && lossFraction < 0.45
+    ? 'rally' : 'rout';
+}
+// === PURE AGINCOURT HORN CORE END ===
+
+// === PURE COMMIT CORE BEGIN ===
+// AI commit hysteresis (lane O audit). Layers: strategic commit is
+// already latched by time (anti-stall levels, objective deadline);
+// tactical plans are authored and one-way (siege reserve -> flank).
+// The flip-flop risk was unit-level, re-decided every ~1s AI tick:
+// a reserve set committed=true but its branch ignored the flag, so
+// when the trigger cleared (engagement ended, strength ratio crossed
+// back over .82) it stopped advancing and terrain-shifted - commit
+// then un-commit. Counterattack had no latch at all. Flank cavalry
+// re-picked its target by raw score every tick, so two near-equal
+// targets swapped back and forth. Square/testudo formed/unformed on
+// a single distance boundary (7s/5s formation time each flip).
+// Pure so tests/ai-order-feedback.test.mjs can extract it exactly.
+export function reserveCommits(committed: boolean, friendsEngaged: boolean,
+                               strengthRatio: number, dEnemy: number): boolean {
+  // Latched: once committed a reserve stays committed (no un-commit
+  // when the trigger clears). Enter thresholds unchanged from before.
+  return committed || friendsEngaged || strengthRatio < 0.82 || dEnemy < 85;
+}
+export function counterattackCommits(committed: boolean, dEnemy: number,
+                                     friendsEngaged: boolean): boolean {
+  return committed || dEnemy < 78 || friendsEngaged;
+}
+/** Flank target stickiness: keep the current target unless another
+ *  candidate beats it by more than the margin (score units ~ metres
+ *  of distance in the flank scorer). A dead/gone current target
+ *  (absent from candidates) never sticks. */
+export const FLANK_STICKY_MARGIN = 35;
+export function stickyTargetId(
+    cands: { id: number; score: number }[], currentId: number | null,
+    margin = FLANK_STICKY_MARGIN): number | null {
+  if (!cands.length) return null;
+  let best = cands[0];
+  for (const c of cands) if (c.score > best.score) best = c;
+  const cur = currentId === null ? undefined
+    : cands.find(c => c.id === currentId);
+  if (cur && best.score - cur.score <= margin) return cur.id;
+  return best.id;
+}
+/** Formation hysteresis band: form at enterDist, unform only past
+ *  exitDist, so a threat hovering on one boundary cannot flip the
+ *  formation (and restart its forming timer) every AI tick. */
+export function bracedWanted(active: boolean, threatDist: number,
+                             enterDist: number, exitDist: number): boolean {
+  return active ? threatDist < exitDist : threatDist < enterDist;
+}
+// === PURE COMMIT CORE END ===
 
 // Stall tracker: module state, reset by resetAIState() from startBattle
 // (battle.ts) so no quiet-clock leaks between battles in one page.
@@ -262,6 +469,7 @@ function scoredPoint(u: Unit, enemy: Unit | null, x: number, z: number,
 
 export function resetAIState() {
   lastCasualtyAt = 0; lastCasualtyTotal = 0; lastStallCheckAt = -1;
+  hornStates.clear();
 }
 
 function currentStallLevel(): 0 | 1 | 2 {
@@ -314,7 +522,7 @@ function applyPressure(u: Unit, enemy: Unit | null, level: 0 | 1 | 2): boolean {
     tx = cx / n; tz = cz / n;
   }
   u.committed = true;
-  if (u.onWall) { leaveWallTo(u, tx, tz); return true; } // sally via the stairs
+  if (u.onWall) { leaveWorksTo(u, tx, tz); return true; } // sally via stairs / rear slope
   const gate = gateBetween(u, tx, tz);
   // Missile troops shoot over the wall from either side, unless they are
   // sallying, out of ammo, or too far away to shoot at all - then they
@@ -344,8 +552,476 @@ function applyPressure(u: Unit, enemy: Unit | null, level: 0 | 1 | 2): boolean {
   return true;
 }
 
+// ---- Agincourt horns: scenario state machine over the pure core ----
+// One state per horn, keyed by unit id, cleared by resetAIState().
+// Orders are direct lane legs (orders.ts direct modifier): the
+// least-cost router would cut the corner through the mud centre or
+// bend round the hedge, breaking the wood-edge lane; the authored
+// lane IS the route. Waypoint/phase indices only advance, orders
+// are issued on leg change (or if combat idled the unit), so there
+// is no per-tick destination jitter to circle on.
+interface HornState {
+  sign: number; phase: HornPhase; targetId: number;
+  lane: HornPoint[]; wpIdx: number; phaseSince: number;
+  checkSince: number; disordered: Set<number>;
+  toastedCheck: boolean; toastedRepulse: boolean;
+  toastedDisorder: boolean; lastOrderKey: string;
+  lastDisorderAt: number;
+}
+const hornStates = new Map<number, HornState>();
+
+function hornSignOf(u: Unit): number {
+  return agincourtHornSide({
+    scenarioId: G.scenario.id, side: u.side, plan: u.plan,
+    mounted: !!u.def.mounted && !u.dismounted,
+    tag: u.tag, name: u.name, x: u.x,
+  });
+}
+function hornToastKind(u: Unit): 'bad' | 'good' {
+  return u.side === G.playerSide && !G.aiVsAi ? 'bad' : 'good';
+}
+/** Same-side intact stakes feature, or null (destroyed / none). */
+function hornStakes(sign: number) {
+  return G.features.find(f => !f.destroyed && f.def.kind === 'stakes'
+    && sign * f.def.x > 0) || null;
+}
+function hornStakesDist(u: Unit, sign: number): number {
+  const f = hornStakes(sign);
+  if (!f) return Infinity;
+  const dx = Math.max(Math.abs(u.x - f.def.x) - f.def.w / 2, 0);
+  const dz = Math.max(Math.abs(u.z - f.def.z) - f.def.d / 2, 0);
+  return Math.hypot(dx, dz);
+}
+function hornPickTarget(u: Unit, st: HornState): Unit | null {
+  const id = pickHornTarget(st.sign, u.x, u.z,
+    G.units.filter(e => e.side !== u.side).map(e => ({
+      id: e.id, x: e.x, z: e.z, missile: !!e.def.missile,
+      general: !!e.def.general, artillery: !!e.def.artillery,
+      mounted: !!e.def.mounted, state: e.state,
+      formation: e.formation,
+    })), st.targetId);
+  st.targetId = id ?? -1;
+  return id === null ? null
+    : G.units.find(e => e.id === id) || null;
+}
+function hornIssueMove(u: Unit, st: HornState, p: HornPoint,
+                       facing: number | null) {
+  const key = `${st.phase}:${st.wpIdx}:${Math.round(p.x)},${Math.round(p.z)}`;
+  const d = Math.hypot(p.x - u.x, p.z - u.z);
+  if (key !== st.lastOrderKey || u.target
+      || (u.order === 'idle' && !u.hasDest && d > 15)) {
+    st.lastOrderKey = key;
+    orderMove(u, p.x, p.z, facing, 0, true, { direct: true });
+  }
+}
+/** Panic through the French front: bounded disorder, once per
+ *  friendly dismounted unit, named toast on first contact. Runs in
+ *  retire/routoff including while the horn itself is routing
+ *  (movement owns the rout path; this owns the collateral). */
+function applyHornDisorder(u: Unit, st: HornState) {
+  if (G.battleTime - st.lastDisorderAt < 0.45) return;
+  st.lastDisorderAt = G.battleTime;
+  for (const f of G.units) {
+    if (f === u || f.side !== u.side || f.def.mounted && !f.dismounted
+        || f.def.artillery || f.def.general
+        || f.state === 'routing' || f.state === 'destroyed'
+        || f.state === 'escaped') continue;
+    const eff = hornDisorder(Math.hypot(f.x - u.x, f.z - u.z),
+      st.disordered.has(f.id));
+    if (!eff.morale) continue;
+    st.disordered.add(f.id);
+    f.morale = Math.max(5, f.morale - eff.morale);
+    f.fatigue = clamp(f.fatigue + eff.fatigue, 0, 100);
+    if (!st.toastedDisorder) {
+      st.toastedDisorder = true;
+      emitToast(`${u.name} panics back through the French front, disordering ${f.name}!`,
+        hornToastKind(u));
+    }
+  }
+}
+function hornBeginRetire(u: Unit, st: HornState, reason: string) {
+  st.phase = 'retire'; st.wpIdx = 0;
+  st.lane = hornRetireLane(st.sign);
+  st.phaseSince = G.battleTime; st.lastOrderKey = '';
+  u.committed = false;
+  if (!st.toastedRepulse) {
+    st.toastedRepulse = true;
+    const msg = reason === 'no-target'
+      ? `${u.name} finds no archer wing standing and retires to reform.`
+      : `${u.name} breaks on the stakes and longbow fire, panicking back through the French front!`;
+    emitToast(msg, hornToastKind(u));
+  }
+  if (u.state !== 'routing') {
+    hornIssueMove(u, st, st.lane[0], null);
+    u.run = true;
+  }
+}
+function hornFinishRetire(u: Unit, st: HornState) {
+  const loss = 1 - aliveMen(u) / Math.max(1, u.initial);
+  if (hornRallyOutcome(u.morale, loss, u.shattered) === 'rally') {
+    st.phase = 'done'; st.phaseSince = G.battleTime;
+    st.lastOrderKey = '';
+    haltUnit(u);
+    u.destFacing = Math.PI; // reform facing the English (south)
+    u.morale = Math.min(80, u.morale + 8);
+    emitToast(`${u.name} rallies and reforms behind the French line.`,
+      u.side === G.playerSide && !G.aiVsAi ? 'good' : '');
+  } else {
+    st.phase = 'routoff'; st.phaseSince = G.battleTime;
+    u.state = 'routing'; u.shattered = true;
+    u.routSince = G.battleTime; G.routedEver = true;
+    u.hasDest = false; u.order = 'idle'; u.target = null;
+    emitToast(`${u.name} routs from the field!`, hornToastKind(u));
+  }
+}
+/** Routing horn: movement routes it north; keep the phase machine
+ *  and front-disorder collateral alive while it goes. */
+function hornRoutingTick(u: Unit) {
+  if (u.state !== 'routing') return;
+  const st = hornStates.get(u.id);
+  if (!st) return;
+  if (st.phase === 'advance' || st.phase === 'check'
+      || st.phase === 'attack' || st.phase === 'done')
+    hornBeginRetire(u, st, 'morale');
+  if (st.phase === 'retire' || st.phase === 'routoff')
+    applyHornDisorder(u, st);
+}
+
+/** Owns the Agincourt horns end to end (before anti-stall pressure,
+ *  terrain shifts and the generic flank plan). Returns false for
+ *  every other unit, which keeps its existing AI untouched. */
+function updateAgincourtHorn(u: Unit): boolean {
+  const sign = hornSignOf(u);
+  if (!sign) return false;
+  let st = hornStates.get(u.id);
+  if (!st) {
+    st = {
+      sign, phase: 'advance', targetId: -1, lane: [], wpIdx: 0,
+      phaseSince: G.battleTime, checkSince: 0,
+      disordered: new Set(), toastedCheck: false,
+      toastedRepulse: false, toastedDisorder: false,
+      lastOrderKey: '', lastDisorderAt: -9,
+    };
+    hornStates.set(u.id, st);
+    const target = hornPickTarget(u, st);
+    const stakes = hornStakes(sign);
+    st.lane = hornAdvanceLane(sign, u.x, u.z,
+      target ? target.x : sign * 62,
+      stakes ? stakes.def.z : (target ? target.z - 10 : 52));
+  }
+  const loss = 1 - aliveMen(u) / Math.max(1, u.initial);
+  // Locked target; re-pick only when it is gone/routing (the pure
+  // pick's incumbent bonus also guards any re-pick jitter).
+  let target = G.units.find(e => e.id === st.targetId) || null;
+  if (!target || target.state === 'routing'
+      || target.state === 'destroyed' || target.state === 'escaped')
+    target = hornPickTarget(u, st);
+
+  if (st.phase === 'advance' || st.phase === 'check'
+      || st.phase === 'attack') {
+    const dwell = st.phase === 'check'
+      ? G.battleTime - st.checkSince : 0;
+    const reason = hornRepulse({
+      distToStakes: hornStakesDist(u, sign), lossFraction: loss,
+      recentCas: u.recentCas, morale: u.morale, checkDwellS: dwell,
+    });
+    if (reason) { hornBeginRetire(u, st, reason); return true; }
+    if (!target) { hornBeginRetire(u, st, 'no-target'); return true; }
+  }
+
+  switch (st.phase) {
+    case 'advance': {
+      if (G.battleTime - st.phaseSince > HORN_ADVANCE_TIMEOUT_S) {
+        hornBeginRetire(u, st, 'stakes-check'); return true;
+      }
+      // Stakes gone and wing in reach: charge it, bounded below.
+      if (!hornStakes(sign) && target
+          && Math.hypot(target.x - u.x, target.z - u.z) < 55) {
+        st.phase = 'attack'; st.phaseSince = G.battleTime;
+        st.lastOrderKey = '';
+        orderAttack(u, target, true, true); u.run = true;
+        return true;
+      }
+      while (st.wpIdx < st.lane.length) {
+        const p = st.lane[st.wpIdx];
+        const last = st.wpIdx === st.lane.length - 1;
+        if (Math.hypot(p.x - u.x, p.z - u.z) < (last ? 14 : 13)
+            || (!last && u.z > p.z + 6)) st.wpIdx++;
+        else break;
+      }
+      if (st.wpIdx >= st.lane.length) {
+        st.phase = 'check'; st.checkSince = G.battleTime;
+        st.phaseSince = G.battleTime; st.lastOrderKey = '';
+        haltUnit(u); u.run = false; u.destFacing = Math.PI;
+        if (!st.toastedCheck) {
+          st.toastedCheck = true;
+          emitToast(`${u.name} checks at the stakes before the longbow wing!`,
+            hornToastKind(u));
+        }
+        return true;
+      }
+      u.committed = true;
+      hornIssueMove(u, st, st.lane[st.wpIdx], null);
+      u.run = true;
+      return true;
+    }
+    case 'check': {
+      if (!hornStakes(sign) && target) {
+        st.phase = 'attack'; st.phaseSince = G.battleTime;
+        orderAttack(u, target, true, true); u.run = true;
+        return true;
+      }
+      // Checked: hold the anchor, face the wing, take the fire
+      // until the repulse trigger above breaks the horn off.
+      if (u.order !== 'idle' || u.hasDest || u.target) haltUnit(u);
+      u.run = false; u.destFacing = Math.PI;
+      return true;
+    }
+    case 'attack': {
+      if (!target
+          || G.battleTime - st.phaseSince > HORN_ATTACK_TIMEOUT_S) {
+        hornBeginRetire(u, st, 'stakes-check'); return true;
+      }
+      if (u.target !== target || u.order === 'idle')
+        orderAttack(u, target, true, true);
+      u.run = true;
+      return true;
+    }
+    case 'retire': {
+      applyHornDisorder(u, st);
+      while (st.wpIdx < st.lane.length) {
+        const p = st.lane[st.wpIdx];
+        const last = st.wpIdx === st.lane.length - 1;
+        if (Math.hypot(p.x - u.x, p.z - u.z) < (last ? 15 : 14)
+            || (!last && u.z < p.z - 6)) st.wpIdx++;
+        else break;
+      }
+      const age = G.battleTime - st.phaseSince;
+      if (st.wpIdx >= st.lane.length
+          || (age > 90 && u.z < -84) || age > 150) {
+        hornFinishRetire(u, st); return true;
+      }
+      hornIssueMove(u, st, st.lane[st.wpIdx],
+        st.wpIdx === st.lane.length - 1 ? Math.PI : null);
+      u.run = true;
+      return true;
+    }
+    case 'done': {
+      // Reformed behind the line: fight only what reaches it, then
+      // return to the rally point. Never re-enters generic flank.
+      const rally = hornRetireLane(sign)[4];
+      const foe = nearestEnemy(u, 52);
+      if (foe && foe.state !== 'routing') {
+        if (u.target !== foe || u.order === 'idle')
+          orderAttack(u, foe, true, true);
+        u.run = true;
+      } else if (Math.hypot(rally.x - u.x, rally.z - u.z) > 18) {
+        st.wpIdx = 4;
+        hornIssueMove(u, st, rally, Math.PI);
+        u.run = false;
+      } else {
+        if (u.order !== 'idle' || u.hasDest || u.target) haltUnit(u);
+        u.run = false; u.destFacing = Math.PI;
+      }
+      return true;
+    }
+    case 'routoff': {
+      applyHornDisorder(u, st);
+      return true;
+    }
+  }
+}
+
+/** Nearest honestly-visible enemy as a behavior threat snapshot.
+ *  Non-routing enemies outrank routers (a router beside a charging
+ *  squadron is not the threat); closing = moving and headed at us,
+ *  both observable on the field. Artillery reads its real auto
+ *  target (combat.pickArtilleryTarget) instead of the nearest. */
+function threatFor(u: Unit): { unit: Unit; snap: ThreatSnap } | null {
+  let best: Unit | null = null, bestD = Infinity, bestRouting = true;
+  const consider = (e: Unit) => {
+    const d = Math.hypot(e.x - u.x, e.z - u.z);
+    const routing = e.state === 'routing';
+    if ((bestRouting && !routing) || (routing === bestRouting && d < bestD)) {
+      best = e; bestD = d; bestRouting = routing;
+    }
+  };
+  if (u.def.artillery) {
+    const t = pickArtilleryTarget(u);
+    if (t) consider(t);
+  } else {
+    for (const e of G.units) {
+      if (e.side === u.side || e.state === 'destroyed'
+          || e.state === 'escaped' || (e.hidden && !e.revealed)) continue;
+      const d = Math.hypot(e.x - u.x, e.z - u.z);
+      if (d > 420) continue;
+      if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+      consider(e);
+    }
+  }
+  if (!best) return null;
+  const e: Unit = best;
+  const bearing = Math.atan2(e.x - u.x, -(e.z - u.z));
+  const headingAtUs = Math.abs(angDiff(
+    Math.atan2(u.x - e.x, -(u.z - e.z)), e.facing)) < 0.7;
+  return { unit: e, snap: {
+    dist: bestD,
+    angleAbs: Math.abs(angDiff(bearing, u.facing)),
+    mounted: !!e.def.mounted && !e.dismounted,
+    routing: e.state === 'routing',
+    missile: !!e.def.missile,
+    artillery: !!e.def.artillery,
+    closing: e.speedNow > 1.0 && headingAtUs,
+    name: e.name,
+  } };
+}
+
+/** Default behavior for player units with no explicit order
+ *  (docs/DEFAULT_BEHAVIOR.md): return fire, face flank threats,
+ *  guard/chase stance, skirmisher auto-retreat, artillery traverse.
+ *  Runs in the AI phase of stepSim; AI-controlled units never reach
+ *  it, so enemy plans and observer balance are unchanged. Formation
+ *  and artillery ammunition are manual and never touched here. */
+export function updatePlayerDefaultBehavior(u: Unit, dt: number) {
+  if (u.order !== 'idle' || u.hasDest || u.state === 'routing'
+      || u.state === 'destroyed' || u.state === 'escaped' || !u.awake)
+    return;
+  const threat = threatFor(u);
+  const decision = defaultBehavior({
+    order: u.order, hasDest: u.hasDest, engaged: u.engaged,
+    routing: false, destroyed: false, awake: u.awake,
+    onWall: u.onWall, formation: u.formation,
+    braced: bracedFormation(u.formation),
+    mounted: !!u.def.mounted && !u.dismounted,
+    general: !!u.def.general,
+    hasMissile: !!u.def.missile,
+    missileRange: u.def.missile ? WEAPONS[u.def.missile].range : 0,
+    hasArtillery: !!u.def.artillery,
+    artilleryRange: u.def.artillery ? ARTILLERY[u.def.artillery].range : 0,
+    meleeMode: u.meleeMode, fireAtWill: u.fireAtWill,
+    autoRetreat: u.autoRetreat, ammo: u.ammo,
+    stance: stanceOf(u), sinceRetreat: sinceRetreat(u, G.battleTime),
+    threat: threat?.snap ?? null,
+  });
+  if (!threat) return;
+  const e = threat.unit;
+  const bearing = Math.atan2(e.x - u.x, -(e.z - u.z));
+  switch (decision.action) {
+    case 'face-threat': {
+      // destFacing too: movement's idle turn would otherwise rotate
+      // the unit back to the player's old drag-facing next tick.
+      u.destFacing = bearing;
+      u.facing += clamp(angDiff(bearing, u.facing),
+        -dt * BEHAVIOR.faceTurnRate, dt * BEHAVIOR.faceTurnRate);
+      break;
+    }
+    case 'artillery-engage': {
+      u.destFacing = bearing;
+      u.facing += clamp(angDiff(bearing, u.facing),
+        -dt * BEHAVIOR.artilleryTurnRate, dt * BEHAVIOR.artilleryTurnRate);
+      break;
+    }
+    case 'skirmish-retreat': {
+      const dx = u.x - e.x, dz = u.z - e.z;
+      const dd = Math.hypot(dx, dz) || 1;
+      const destX = clamp(u.x + dx / dd * BEHAVIOR.skirmishRetreatDist, -225, 225);
+      const destZ = clamp(u.z + dz / dd * BEHAVIOR.skirmishRetreatDist, -165, 165);
+      // Face the threat on arrival so return fire resumes at once.
+      if (orderMove(u, destX, destZ, bearing, 0, true)) {
+        u.run = true;
+        noteRetreat(u, G.battleTime, G.battleTime + 9);
+      }
+      break;
+    }
+    case 'chase': {
+      orderAttack(u, e, true, true);
+      break;
+    }
+    default:
+      break; // return-fire/hold/guard: updateFire + contact own it
+  }
+}
+
+/** Ammunition choices (command.ts ammoChoice), executed by the AI:
+ *  dry missile/artillery units fight in melee, withdraw on the
+ *  general, or go back to their own wagons/baggage and refill,
+ *  instead of standing dry or charging by default. Returns true
+ *  when the unit's orders this tick are owned by the ammo decision.
+ *  Player units never reach here (aiControlled guard in updateAI);
+ *  their ammunition stays manual (advisor + panel buttons). */
+function aiAmmoTick(u: Unit, enemy: Unit | null, dEnemy: number): boolean {
+  if ((!u.def.missile && !u.def.artillery) || u.def.general) return false;
+  const cs = commandState(u);
+  if (cs.ammoMode) {
+    const stuck = G.battleTime - cs.ammoModeSince > 240;
+    if (u.engaged || stuck
+        || (cs.ammoMode === 'resupply' && dEnemy < 34)) {
+      cs.ammoMode = null; // contact/stuck: fall through to plan/melee
+    } else if (cs.ammoMode === 'withdraw' && enemy && dEnemy < 38
+        && u.def.melee >= 0.5) {
+      cs.ammoMode = null;
+      orderAttack(u, enemy, true, true); u.run = true; return true;
+    } else {
+      // Travelling to the wagons / fallen back on the general: hold
+      // the decision, do not let plan or anti-stall re-order it.
+      if (cs.ammoMode === 'withdraw' && !u.hasDest && u.order !== 'idle') {
+        // Arrived: stay fallen back. Not haltUnit - that clears the
+        // ammo mode and the choice would re-fire (and re-journal).
+        u.order = 'idle'; u.target = null;
+      }
+      return true;
+    }
+  }
+  if (!enemy) return false;
+  const wagon = ownWagon(u);
+  const weaponAmmo = u.def.missile ? WEAPONS[u.def.missile].ammo : 40;
+  const read = ammoChoice({
+    ammo: u.ammo, maxAmmo: maxAmmo(u), weaponAmmo,
+    artillery: !!u.def.artillery, mounted: !!u.def.mounted && !u.dismounted,
+    melee: u.def.melee, plan: u.plan,
+    objectiveType: G.scenario.objective.type,
+    enemyDist: dEnemy,
+    enemyWavering: enemy.state === 'wavering' || enemy.state === 'routing',
+    engaged: u.engaged, wagonDist: wagon ? wagon.dist : null,
+    morale: u.morale, onWall: u.onWall,
+  });
+  switch (read.choice) {
+    case 'melee':
+      if (u.order !== 'melee' || u.target !== enemy)
+        orderAttack(u, enemy, true, true);
+      u.run = true; return true;
+    case 'resupply': {
+      if (!wagon) return false;
+      const stand = wagonStandPoint(u, wagon);
+      orderMove(u, stand.x, stand.z, null, 0, true);
+      u.run = dEnemy < 95;
+      cs.ammoMode = 'resupply'; cs.ammoModeSince = G.battleTime;
+      cs.wagonX = wagon.x; cs.wagonZ = wagon.z; cs.wagonLabel = wagon.label;
+      cs.resupplyAnnounced = false;
+      return true;
+    }
+    case 'withdraw': {
+      const gen = generalOf(u.side);
+      const away = Math.sign(u.z - enemy.z) || (u.side === 'a' ? 1 : -1);
+      const dest = gen && !gen.generalDead
+        ? { x: gen.x + (u.id % 5 - 2) * 10, z: gen.z + away * 16 }
+        : { x: u.x * 0.6, z: away * 148 };
+      orderMove(u, dest.x, dest.z, null, 0, true);
+      u.run = dEnemy < 75;
+      cs.ammoMode = 'withdraw'; cs.ammoModeSince = G.battleTime;
+      return true;
+    }
+    default:
+      return false; // fight in place / objective movement: plan owns it
+  }
+}
+
 export function updateAI(u: Unit, dt: number) {
-  if (!aiControlled(u) || u.state==='routing' || u.state==='destroyed' || u.state==='escaped') return;
+  if (G.scenario.id === 'charge-lab') return; // private 1v1 lab: scripted orders only
+  if (!aiControlled(u)) { updatePlayerDefaultBehavior(u, dt); return; }
+  if (u.state==='routing' || u.state==='destroyed' || u.state==='escaped') {
+    hornRoutingTick(u); return;
+  }
   u.aiTimer -= dt;
   if (u.aiTimer > 0) return;
   const react = G.aiVsAi || u.side===G.playerSide ? 1 : G.difficulty==='hard' ? .55 : G.difficulty==='easy' ? 1.7 : 1;
@@ -354,6 +1030,7 @@ export function updateAI(u: Unit, dt: number) {
     if (G.alarm > 22 + (u.id%5)*9) { u.awake = true; if (u.side!==G.playerSide) emitToast(`${u.name} wakes and forms up!`, 'bad'); }
     else return;
   }
+  if (updateAgincourtHorn(u)) return;
   const enemy = nearestEnemy(u, 900);
   const level = currentStallLevel();
   const dEnemy = enemy ? Math.hypot(enemy.x-u.x, enemy.z-u.z) : Infinity;
@@ -388,6 +1065,9 @@ export function updateAI(u: Unit, dt: number) {
     }
     return;
   }
+  // Ammunition: dry units melee / withdraw / resupply at their own
+  // wagons (command.ts) instead of standing dry.
+  if (aiAmmoTick(u, enemy, dEnemy)) return;
   // artillery handled by fire control; just choose ammo
   if (u.def.artillery) {
     const art = ARTILLERY[u.def.artillery];
@@ -411,16 +1091,28 @@ export function updateAI(u: Unit, dt: number) {
   if (!enemy) { applyPressure(u, null, level); return; }
   // square vs cavalry (1700s infantry)
   if (!u.def.mounted && u.def.formations.includes('square')) {
-    const cav = G.units.find(e => e.side!==u.side && e.def.mounted && e.state!=='routing' && knownEnemy(u, e) &&
-      e.state!=='destroyed' && Math.hypot(e.x-u.x,e.z-u.z) < 88);
-    if (cav && u.formation !== 'square') { setFormation(u,'square'); haltUnit(u); return; }
-    if (!cav && u.formation === 'square' && dEnemy > 60) setFormation(u,'line');
+    let cavDist = Infinity;
+    for (const e of G.units) {
+      if (e.side===u.side || !e.def.mounted || e.state==='routing'
+          || e.state==='destroyed' || !knownEnemy(u, e)) continue;
+      cavDist = Math.min(cavDist, Math.hypot(e.x-u.x, e.z-u.z));
+    }
+    // hysteresis: form at 88m, unform only past 118m (lane O)
+    const wantSquare = bracedWanted(u.formation === 'square', cavDist, 88, 118);
+    if (wantSquare && u.formation !== 'square') { setFormation(u,'square'); haltUnit(u); return; }
+    if (!wantSquare && u.formation === 'square' && dEnemy > 60) setFormation(u,'line');
   }
   // testudo/shieldwall under missile fire while advancing (Romans / shield infantry)
   if (u.def.formations.includes('testudo')) {
-    const archers = G.units.some(e => e.side!==u.side && e.def.missile && e.state!=='destroyed' && knownEnemy(u, e) &&
-      Math.hypot(e.x-u.x,e.z-u.z) < 175);
-    setFormation(u, archers && dEnemy > 42 ? 'testudo' : 'line');
+    let archerDist = Infinity;
+    for (const e of G.units) {
+      if (e.side===u.side || !e.def.missile || e.state==='destroyed'
+          || !knownEnemy(u, e)) continue;
+      archerDist = Math.min(archerDist, Math.hypot(e.x-u.x, e.z-u.z));
+    }
+    const wantTestudo = dEnemy > 42
+      && bracedWanted(u.formation === 'testudo', archerDist, 175, 205);
+    setFormation(u, wantTestudo ? 'testudo' : 'line');
   }
   // anti-stall pressure overrides the plan while the battlefield is silent
   if (level >= 1 && applyPressure(u, enemy, level)) return;
@@ -434,7 +1126,7 @@ export function updateAI(u: Unit, dt: number) {
   const dirToEnemy = Math.sign(enemy.z - u.z) || (u.side === 'a' ? -1 : 1);
   switch (u.plan) {
     case 'wall': {
-      if (u.def.missile) { u.target = enemy; u.order = 'attack'; }
+      if (u.def.missile) assignFireTarget(u); // switch/hold rules
       else if (dEnemy < 40) orderAttack(u, enemy, true, true);
       // shift along the wall walk toward ladder climbers / nearest threat sector
       const climber = G.units.find(e => e.side !== u.side && (e.ladderT > 0 || e.onWall) &&
@@ -453,6 +1145,35 @@ export function updateAI(u: Unit, dt: number) {
       return;
     }
     case 'hold': case 'defend': {
+      // Earthwork garrison: man the nearest unoccupied parapet segment
+      // of a work this unit is inside/behind; shift along the step
+      // toward a threatened sector; fire/melee from the step.
+      if (!u.def.mounted && !u.def.artillery && !u.def.general && G.earthSegments.length) {
+        const mySeg = G.earthSegments.find(s2 => s2.id === u.wallSeg);
+        if (u.onWall && mySeg) {
+          if (u.def.missile && dEnemy < WEAPONS[u.def.missile].range) {
+            u.target = enemy; u.order = 'attack';
+          } else if (dEnemy < 30) orderAttack(u, enemy, true, true);
+          return;
+        }
+        if (!u.onWall && !u.wallPath.length && dEnemy > 34) {
+          let best = null, bd = 1e9;
+          for (const seg of G.earthSegments) {
+            if (seg.side === 'rear') continue;
+            const f = G.scenario.features[seg.featureIdx];
+            if (G.features[seg.featureIdx]?.destroyed) continue;
+            // only works this defender is inside or directly behind
+            const behind = (u.x - seg.crestX) * seg.outwardX
+                         + (u.z - seg.crestZ) * seg.outwardZ;
+            if (behind > 4) continue;
+            if (Math.abs(u.x - f.x) > f.w / 2 + 26 || Math.abs(u.z - f.z) > f.d / 2 + 26) continue;
+            if (earthOccupant(seg.id, u)) continue;
+            const d = Math.hypot(seg.cx - u.x, seg.cz - u.z);
+            if (d < bd) { bd = d; best = seg; }
+          }
+          if (best && bd < 70 && orderToEarthwork(u, best, true)) return;
+        }
+      }
       // defender reserve mans the wall segment nearest a climber (graph AI)
       const climber2 = G.units.find(e => e.side !== u.side && e.ladderT > 0 && e.state !== 'destroyed');
       if (climber2 && !u.onWall && !u.def.mounted && !u.def.artillery && G.wallSegments.length) {
@@ -460,7 +1181,7 @@ export function updateAI(u: Unit, dt: number) {
         if (seg2 && !wallOccupant(seg2.id, u)) { orderToWall(u, seg2, true); return; }
       }
       if (dEnemy < 46 && !u.def.missile) orderAttack(u, enemy, true, true);
-      else if (u.def.missile && dEnemy < WEAPONS[u.def.missile].range) { u.target = enemy; u.order='attack'; }
+      else if (u.def.missile && dEnemy < WEAPONS[u.def.missile].range) assignFireTarget(u);
       return;
     }
     case 'column': {
@@ -538,7 +1259,8 @@ export function updateAI(u: Unit, dt: number) {
     case 'flank': {
       if (!u.def.mounted) { orderAttack(u, enemy, !u.def.missile, true); return; }
       // pick exposed target: artillery, light troops, routers, flank of line
-      let target: Unit | null = null, best = -1;
+      let target: Unit | null = null;
+      const cands: { id: number; score: number; unit: Unit }[] = [];
       for (const e of G.units) {
         if (e.side===u.side || e.state==='destroyed' || e.state==='escaped' || !knownEnemy(u, e)) continue;
         const d = Math.hypot(e.x-u.x,e.z-u.z);
@@ -560,8 +1282,12 @@ export function updateAI(u: Unit, dt: number) {
         if (e.formation==='square') score -= 220;
         const ang = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
         if (ang > 1.25) score += 80;
-        if (score > best) { best = score; target = e; }
+        cands.push({ id: e.id, score, unit: e });
       }
+      // stickiness: no target flip-flop between near-equal scores
+      const pickId = stickyTargetId(cands,
+        u.target && u.target.side !== u.side ? u.target.id : null);
+      target = cands.find(c => c.id === pickId)?.unit ?? null;
       if (!target) return;
       const td = Math.hypot(target.x-u.x, target.z-u.z);
       if (td < 95 || u.committed) {
@@ -579,19 +1305,26 @@ export function updateAI(u: Unit, dt: number) {
     case 'reserve': {
       const friendsEngaged = G.units.some(f => f.side===u.side && f.engaged);
       const myStrength = sideStrength(u.side), foeStrength = sideStrength(u.side==='a'?'b':'a');
-      const losing = myStrength.fighting < foeStrength.fighting * .82;
+      const strengthRatio = myStrength.fighting
+        / Math.max(1, foeStrength.fighting);
       if (u.def.general) {
-        // stay behind the line, near wavering troops
+        // Rally first: ride to routing troops so they come back
+        // sooner inside his radius (command.ts rallyReady), then
+        // steady the wavering; stay behind the line either way.
+        const routing = G.units.filter(f => f.side===u.side
+            && f.state==='routing' && !f.shattered)
+          .sort((p,q) => p.morale-q.morale)[0];
         const wavering = G.units.filter(f => f.side===u.side && f.state==='wavering')
           .sort((p,q) => p.morale-q.morale)[0];
-        if (wavering) orderMove(u, wavering.x, wavering.z - dirToEnemy*26, null, 0, true);
+        const rallyTo = routing || wavering;
+        if (rallyTo) orderMove(u, rallyTo.x, rallyTo.z - dirToEnemy*22, null, 0, true);
         else if (dEnemy < 55) {
           const dest = scoredPoint(u, enemy, u.x, u.z - dirToEnemy*40, 36);
           orderMove(u, dest.x, dest.z, null, 0, true);
         }
         return;
       }
-      if (friendsEngaged || losing || dEnemy < 85) {
+      if (reserveCommits(u.committed, friendsEngaged, strengthRatio, dEnemy)) {
         u.committed = true; aiAdvance(u, enemy, !u.def.missile);
         u.run = !!u.def.mounted; return;
       }
@@ -601,8 +1334,9 @@ export function updateAI(u: Unit, dt: number) {
       return;
     }
     case 'counterattack': {
-      if (dEnemy < 78 || G.units.some(f => f.side===u.side && f.engaged)) {
-        aiAdvance(u, enemy, true); u.run = true;
+      if (counterattackCommits(u.committed, dEnemy,
+            G.units.some(f => f.side===u.side && f.engaged))) {
+        u.committed = true; aiAdvance(u, enemy, true); u.run = true;
       }
       return;
     }

@@ -1224,6 +1224,46 @@ export class PathQueue<T> {
   }
 }
 
+// ------------------------------------------- AI hold-until-routed
+// Path-timing lever (docs/changelog/path-timing-lever.md): marching
+// the provisional straight leg while a search resolves desyncs AI
+// assault waves - units whose searches land early march the routed
+// line, units queued behind a burst of orders march straight at the
+// destination through bad ground, and stationary defenders pay
+// nothing. AI-controlled units therefore HOLD POSITION until their
+// routed path lands, then march it from the order point exactly as
+// the pre-queue synchronous search had them do (minus the queue
+// delay, which is the frame-budget price). Player orders keep the
+// immediate provisional leg: feel first, the player chose the line.
+// The hold is bounded in sim-time: a unit whose search is starved
+// behind a long queue releases to the provisional leg after
+// AI_PATH_HOLD_MAX_S so it can never freeze waiting on the queue,
+// and re-issued orders during one pending chain do not extend the
+// deadline (orders.ts anchors it at the chain's first hold).
+
+/** Max sim-seconds an AI unit holds for its routed path before
+ *  releasing to the provisional leg. Sized against the queue: a
+ *  typical cross-map search (5-9k expansions) resolves in 2-3 ticks
+ *  uncontended and a full-army order burst (~30 searches) drains in
+ *  ~1-2 sim-seconds at PATH_BUDGET_PER_TICK, so 2.5s covers the
+ *  burst case while bounding worst-case starvation delay. */
+export const AI_PATH_HOLD_MAX_S = 2.5;
+
+/** Should this unit hold position for its pending routed path?
+ *  Pure sim-time decision: AI-controlled units hold until the
+ *  chain deadline; player units never hold; engaged units never
+ *  hold (melee movement owns them, a stop order mid-contact would
+ *  read as a freeze). */
+export function shouldHoldForPath(opts: {
+  aiControlled: boolean;
+  engaged: boolean;
+  now: number;
+  /** Sim-time deadline anchored at the pending chain's first hold. */
+  holdUntil: number;
+}): boolean {
+  return opts.aiControlled && !opts.engaged && opts.now < opts.holdUntil;
+}
+
 // ------------------------------------------------- anchor / arrival
 // Pure waypoint-advance + idle-anchor rules (spec s3.6: steering stays
 // slot-based, pather moves the anchor; idle units anchor-locked).
@@ -1272,4 +1312,99 @@ export function idleAnchorCorrection(
   return state.order === 'idle' && !state.hasDest && !state.engaged
     && !state.hasTarget && state.corrections < 1
     && Math.hypot(x - anchor.x, z - anchor.z) > 2.5;
+}
+
+// ------------------------------------------------- formation narrowing
+// The pather has always been able to SAY "lane narrower than formation
+// - will column" (narrowed flag above), but nothing ever narrowed the
+// men: slots stayed full width, flank men pressed into the gate/wall
+// faces (slotBlocked hold) and the unit jammed or strung out around
+// the obstacle while its centre threaded the gap. orders.ts now
+// records the lane half-width here when a routed/direct result is
+// narrowed; movement.ts folds slots to that width for the march and
+// orders clears it on arrival/halt/new order, so the unit reforms on
+// its destination (bounded: slot catch-up, no state to leak - a
+// WeakMap keyed by the unit object, no core.ts contract field).
+const narrowHalfByUnit = new WeakMap<object, number>();
+export function setFormationNarrowHalfWidth(
+  u: object, halfWidth: number | null,
+): void {
+  if (halfWidth === null || !isFinite(halfWidth) || halfWidth <= 0)
+    narrowHalfByUnit.delete(u);
+  else narrowHalfByUnit.set(u, clamp(halfWidth, 2, 12));
+}
+export function formationNarrowHalfWidth(u: object): number | null {
+  return narrowHalfByUnit.get(u) ?? null;
+}
+
+/** Fold formation slots into a lane of half-width maxHalf: men re-lay
+ *  into a column grid (front-to-back, left-to-right order preserved),
+ *  depth growing as width shrinks. Pure and deterministic; returns
+ *  the input array unchanged when it already fits. Slot i of the
+ *  output is the folded position of slot i of the input, so slotIdx
+ *  identity survives the fold/unfold. */
+export function foldSlotsToWidth(
+  slots: { x: number; z: number }[], maxHalf: number,
+  spacing = .82, rankGap = 1.15,
+): { x: number; z: number }[] {
+  if (!slots.length || !isFinite(maxHalf) || maxHalf <= 0) return slots;
+  let widest = 0;
+  for (const s of slots) widest = Math.max(widest, Math.abs(s.x));
+  if (widest <= maxHalf + .01) return slots;
+  const files = clamp(Math.round((2 * maxHalf) / spacing) + 1, 2, slots.length);
+  const order = slots.map((s, i) => ({ s, i }))
+    .sort((a, b) => (a.s.z - b.s.z) || (a.s.x - b.s.x) || (a.i - b.i));
+  const out = new Array<{ x: number; z: number }>(slots.length);
+  order.forEach(({ i }, k) => {
+    const file = k % files, rank = Math.floor(k / files);
+    out[i] = { x: (file - (files - 1) / 2) * spacing, z: rank * rankGap };
+  });
+  return out;
+}
+
+// ---------------------------------------------------- stuck recovery
+// Progress is distance-to-waypoint IMPROVEMENT, not displacement: the
+// old follower reset its blockage clock whenever the centre moved
+// >1.5m in any direction, so a unit circling/oscillating against a
+// gate or a formed friend reset the clock forever and never
+// recovered. Escalation is bounded and explains itself (orders.ts
+// toasts player units): sidestep + narrow, repath narrower and
+// routed (never direct - direct was the jam), repath at minimum
+// width, then halt on the spot instead of orbiting.
+export type StuckAction =
+  'none' | 'sidestep' | 'repath-narrow' | 'repath-route' | 'halt';
+export interface StuckVerdict {
+  action: StuckAction;
+  /** Best (smallest) distance to the waypoint seen since `since`. */
+  bestDist: number;
+  /** Time progress last improved by >=1m. */
+  since: number;
+}
+export function stuckRecovery(input: {
+  dist: number; now: number; bestDist: number; since: number;
+  attempts: number; engaged: boolean;
+}): StuckVerdict {
+  const { dist, now, attempts, engaged } = input;
+  let { bestDist, since } = input;
+  if (engaged) return { action: 'none', bestDist: dist, since: now };
+  if (dist < bestDist - 1) { bestDist = dist; since = now; }
+  if (now - since <= 4)
+    return { action: 'none', bestDist, since };
+  const action: StuckAction = attempts <= 0 ? 'sidestep'
+    : attempts === 1 ? 'repath-narrow'
+    : attempts === 2 ? 'repath-route' : 'halt';
+  return { action, bestDist: dist, since: now };
+}
+
+/** Temporary sidestep point beside the line to the waypoint (side
+ *  +1 = own right of travel, -1 = left), far enough to clear a gate
+ *  jamb / formed friend, near enough to stay on the route. */
+export function sidestepWaypoint(
+  x: number, z: number, wp: PathPoint, side: number, dist = 7,
+): PathPoint {
+  const dx = wp.x - x, dz = wp.z - z, d = Math.hypot(dx, dz) || 1;
+  // Right of travel in game coords: forward (dx,dz)/d, right = (-dz,dx)/d
+  // rotated the same way slotWorld maps local +x (cos,sin) for facing.
+  const rx = -dz / d, rz = dx / d, s = side < 0 ? -1 : 1;
+  return { x: x + rx * dist * s, z: z + rz * dist * s };
 }

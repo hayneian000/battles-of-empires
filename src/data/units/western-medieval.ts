@@ -36,8 +36,8 @@ export const WESTERN_MEDIEVAL_UNITS: Record<string, UnitDef> = {
   schiltronSpearman: u({ name: 'Schiltron Spearmen', men: 80, morale: 80, quality: 1.05, armor: .25, shield: .3, melee: 1.15, charge: .4, speed: 1.35,
     formations: ['schiltron', 'line', 'column'], // baked from the old core.ts patch (square removed once schiltron existed)
     coat: 0x3a5d8a, legs: 0xd8d2c0, hat: 'helmet', hatColor: 0x9aa0a8,
-    shieldType: 'round', shieldColor: 0x2e4a7a, weapon: 'spear', // 12-ft spear; no pike visual exists
-    note: 'Dense spear blocks, spears about twelve feet in Barbour\u2019s telling, drilled by Bruce to advance in echelon. Cavalry cannot break them frontally; archery and flank attacks can. Static schiltrons died at Falkirk; moving ones won here.' }),
+    shieldType: 'round', shieldColor: 0x2e4a7a, weapon: 'pike', // 12-ft long spear/pike (docs/changelog/pikes.md audit)
+    note: 'Dense blocks of twelve-foot spears - pikes in effect - drilled by Bruce to advance in echelon. Cavalry cannot break the presented points frontally; archery, flank attacks, rough ground and disorder can. Static schiltrons died at Falkirk; moving ones won here.' }),
   scotsArcher: u({ name: 'Scots Archers', men: 40, morale: 66, quality: .95, armor: .1, melee: .5, missile: 'bow', speed: 1.75,
     formations: ['line', 'loose'], coat: 0x4a6b5d, legs: 0xd8d2c0, hat: 'cap', hatColor: 0x4a3a2a, weapon: 'bow',
     note: 'Few Scots bowmen against a Welsh archer arm several times their size. Bruce\u2019s answer was not a shooting match; it was Keith\u2019s horse.' }),

@@ -1,5 +1,6 @@
 // objectives.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { armyCollapse, collapseReasonText, collapseThreshold } from './command';
 import { spawnParticles } from './combat';
 import { G, clamp, fmtTime } from './core';
 import { emit, emitSound, emitToast } from './contracts/events';
@@ -56,6 +57,8 @@ export function objectiveText(): string {
     return `${base} ${G.captureTimer > 0 ? `Holding: ${Math.round(G.captureTimer)}s.` : ''} ${G.holdTimer>0&&o.seconds?`Consolidate ${Math.round(G.holdTimer)}/${o.seconds}s.` : ''}`;
   if (o.type === 'survive' && o.seconds)
     return `${base} Time: ${fmtTime(Math.max(0, o.seconds - G.battleTime))} remaining.`;
+  if (o.type === 'rout')
+    return `${base} An army breaks below ${Math.round(collapseThreshold('rout', 'a') * 100)}% still fighting - no hunting stragglers.`;
   return base;
 }
 
@@ -91,8 +94,9 @@ export function checkObjectives(dt: number) {
   // king out is the historical result, not a Wallachian rout win).
   switch (o.type) {
     case 'rout': {
-      if (G.battleTime > 30 && A.fighting < G.initialMen.a*.28) return endBattle('b', 'Your army is routed.');
-      if (G.battleTime > 30 && B.fighting < G.initialMen.b*.28) return endBattle('a', 'The enemy army is routed.');
+      // The break itself is adjudged by armyCollapse below (30%
+      // fighting, routing cascade, or general dead + 40%); dusk is
+      // only the backstop if neither army breaks.
       if (G.battleTime > 720) return endBattle(A.fighting >= B.fighting ? 'a' : 'b',
         'Dusk ends the battle; the stronger army holds the field.');
       break;
@@ -179,8 +183,8 @@ export function checkObjectives(dt: number) {
       break;
     }
     case 'survive': {
-      if (B.fighting < G.initialMen.b*.24) return endBattle('a', 'The Ottoman attack breaks on the marsh.');
-      if (A.fighting < G.initialMen.a*.2) return endBattle('b', 'Mircea\u2019s army is destroyed in the marsh.');
+      // Collapse thresholds (command.ts) end it when either army
+      // breaks; the timer below is the defender's historical win.
       if (o.seconds && G.battleTime > o.seconds)
         return endBattle(A.total > G.initialMen.a*.34 ? 'a' : 'b',
           A.total > G.initialMen.a*.34 ? 'The Ottomans give up the marsh and withdraw. Wallachia stands.' : 'Too little of the Wallachian army remains.');
@@ -210,10 +214,25 @@ export function checkObjectives(dt: number) {
       break;
     }
   }
-  // generic collapse (after the objective switch, see above)
-  if (G.battleTime > 20) {
-    if (A.fighting < G.initialMen.a * .1 && B.fighting > G.initialMen.b * .18) return endBattle('b', `${G.scenario.factionA} has broken and quit the field.`);
-    if (B.fighting < G.initialMen.b * .1 && A.fighting > G.initialMen.a * .18) return endBattle('a', `${G.scenario.factionB} has broken and quit the field.`);
+  // Army-rout collapse adjudication (after the objective switch, so
+  // an escape/raid/withdrawal reached this tick wins first): the
+  // battle ends when an army breaks - fighting fraction at the
+  // objective threshold, a routing cascade, or a dead general with
+  // the army mauled - not when the last straggler is hunted down.
+  const collapse = armyCollapse({
+    objectiveType: o.type, battleTime: G.battleTime,
+    fightingFracA: A.fighting / Math.max(1, G.initialMen.a),
+    fightingFracB: B.fighting / Math.max(1, G.initialMen.b),
+    routingFracA: A.routing / Math.max(1, G.initialMen.a),
+    routingFracB: B.routing / Math.max(1, G.initialMen.b),
+    generalDeadA: !!genA?.generalDead, generalDeadB: !!genB?.generalDead,
+  });
+  if (collapse) {
+    const collapsedName = collapse.collapsedSide === 'a'
+      ? G.scenario.factionA : G.scenario.factionB;
+    const winnerName = collapse.winner === 'a'
+      ? G.scenario.factionA : G.scenario.factionB;
+    return endBattle(collapse.winner,
+      collapseReasonText(collapse, collapsedName, winnerName));
   }
-  void genA; void genB;
 }

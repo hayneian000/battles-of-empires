@@ -23,7 +23,7 @@
 // position/alpha curves as update(), so the accuracy hook sees the
 // bank the player sees.
 import * as THREE from 'three';
-import { mulberry32, smokeTexture } from './geo';
+import { mulberry32, smokeTexture } from './geo.ts';
 
 export interface SmokeBurstOpts {
   count: number;
@@ -108,6 +108,8 @@ export class SmokeBank {
    *  both sides, drifts the same way), varied battle to battle. */
   wind: THREE.Vector3;
   spawnedTotal = 0;
+  private scratchDir = new THREE.Vector3();
+  private scratchPos = { x: 0, y: 0, z: 0 };
 
   constructor(capacity = 1800) {
     this.capacity = capacity;
@@ -131,10 +133,15 @@ export class SmokeBank {
       this.pos[i * 3 + 1] = -50;
     }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1));
-    geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alpha, 1));
-    geo.setAttribute('aShade', new THREE.BufferAttribute(this.shade, 1));
+    const mkAttr = (arr: Float32Array, itemSize: number) => {
+      const a = new THREE.BufferAttribute(arr, itemSize);
+      a.setUsage(THREE.DynamicDrawUsage);
+      return a;
+    };
+    geo.setAttribute('position', mkAttr(this.pos, 3));
+    geo.setAttribute('aSize', mkAttr(this.size, 1));
+    geo.setAttribute('aAlpha', mkAttr(this.alpha, 1));
+    geo.setAttribute('aShade', mkAttr(this.shade, 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 500);
     const mat = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG,
@@ -149,7 +156,7 @@ export class SmokeBank {
   /** Schedule a burst at absolute time `birth` from `origin` toward `dir`. */
   burst(birth: number, origin: THREE.Vector3, dir: THREE.Vector3, o: SmokeBurstOpts) {
     const rng = mulberry32(o.seed ?? (12345 + this.spawnedTotal * 7919));
-    const d = dir.clone().normalize();
+    const d = this.scratchDir.copy(dir).normalize(); // was clone() per shooter
     for (let n = 0; n < o.count; n++) {
       const p = this.particles[this.cursor];
       this.cursor = (this.cursor + 1) % this.capacity;
@@ -214,7 +221,7 @@ export class SmokeBank {
 
   /** Evaluate every particle at absolute time t. Cheap: capacity iterations. */
   update(t: number) {
-    const tmp = { x: 0, y: 0, z: 0 };
+    const tmp = this.scratchPos;
     for (let i = 0; i < this.capacity; i++) {
       const p = this.particles[i];
       const age = t - p.birth;
@@ -243,7 +250,7 @@ export class SmokeBank {
    *  into spotting/accuracy so lines that keep volleying blind themselves. */
   densityAt(point: THREE.Vector3, t: number): number {
     let sum = 0;
-    const tmp = { x: 0, y: 0, z: 0 };
+    const tmp = this.scratchPos;
     for (const p of this.particles) {
       const age = t - p.birth;
       if (age < 0 || age > p.life) continue;

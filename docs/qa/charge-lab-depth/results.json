@@ -1,0 +1,3541 @@
+{
+ "generated": "2026-12-23T21:42:03.650Z",
+ "seeds": [
+  11,
+  22,
+  33
+ ],
+ "summary": [
+  {
+   "id": "heavy-vs-sword-3r",
+   "n": 3,
+   "defLoss2": 13.37,
+   "defLoss15": 18.07,
+   "defLossEnd": 25.57,
+   "atkLoss5": 2.77,
+   "atkLossEnd": 11.13,
+   "pen": 8.88,
+   "penCentre": 0,
+   "displace": 7.46,
+   "lane": 100,
+   "morale15": 56.6,
+   "routs": 0,
+   "slow": 2.42,
+   "overlap": 0.93,
+   "spread15": 13.46
+  },
+  {
+   "id": "heavy-vs-sword-4r",
+   "n": 3,
+   "defLoss2": 9.73,
+   "defLoss15": 13.07,
+   "defLossEnd": 19.47,
+   "atkLoss5": 3.3,
+   "atkLossEnd": 8.87,
+   "pen": 4.9,
+   "penCentre": 0,
+   "displace": 4.9,
+   "lane": 100,
+   "morale15": 73.57,
+   "routs": 0,
+   "slow": 2.5,
+   "overlap": 1.13,
+   "spread15": 13.97
+  },
+  {
+   "id": "heavy-vs-sword-6r",
+   "n": 3,
+   "defLoss2": 4.73,
+   "defLoss15": 7.23,
+   "defLossEnd": 11.4,
+   "atkLoss5": 3.87,
+   "atkLossEnd": 7.23,
+   "pen": 3.09,
+   "penCentre": 0,
+   "displace": 2.52,
+   "lane": 100,
+   "morale15": 79.57,
+   "routs": 0,
+   "slow": null,
+   "overlap": 1.2,
+   "spread15": 14.58
+  },
+  {
+   "id": "heavy-vs-spear-3r",
+   "n": 3,
+   "defLoss2": 4.43,
+   "defLoss15": 9.73,
+   "defLossEnd": 18.3,
+   "atkLoss5": 13.33,
+   "atkLossEnd": 27.77,
+   "pen": 6.34,
+   "penCentre": 0,
+   "displace": 6.5,
+   "lane": 100,
+   "morale15": 79.77,
+   "routs": 0,
+   "slow": 2.25,
+   "overlap": 1.03,
+   "spread15": 13.24
+  }
+ ],
+ "results": [
+  {
+   "id": "heavy-vs-sword-3r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.73,
+   "timeToSlow": 2.5,
+   "defLoss2": 14.2,
+   "defLoss5": 15,
+   "defLoss15": 19.2,
+   "defLoss30": 24.2,
+   "defLossEnd": 26.7,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 6.7,
+   "atkLoss30": 10,
+   "atkLossEnd": 11.7,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 51.1,
+   "defMoraleEnd": 65.7,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 9.08,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 7.5,
+   "defDisplace15": 3.02,
+   "laneCasPct": 100,
+   "overlapMax": 0.835,
+   "overlapPairsMax": 6,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.42,
+   "atkSpreadEnd": 12.89,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 10.15,
+   "contactMen15": 24,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.4
+    },
+    {
+     "t": 9,
+     "v": 7.67,
+     "gap": 11.8
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 11,
+     "v": 0.92,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 0.77,
+     "gap": 5
+    },
+    {
+     "t": 13,
+     "v": 0.75,
+     "gap": 5
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 15,
+     "v": 0.94,
+     "gap": 5
+    },
+    {
+     "t": 16,
+     "v": 0.96,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.8
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6.6
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.8
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9.5
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.7
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.9
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 10.1
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 10.3
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 10.5
+    },
+    {
+     "t": 45,
+     "v": 2.86,
+     "gap": 9.4
+    }
+   ],
+   "lastCharge": {
+    "t": 9.9,
+    "speedNow": 7.6,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 14.3,
+    "shock": 19.4,
+    "cavCas": 1.4
+   },
+   "defFormation": "line",
+   "atkGait": "trot",
+   "atkCohesion": 1,
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-sword-3r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.74,
+   "timeToSlow": 2.5,
+   "defLoss2": 14.2,
+   "defLoss5": 15,
+   "defLoss15": 19.2,
+   "defLoss30": 24.2,
+   "defLossEnd": 26.7,
+   "atkLoss2": 1.7,
+   "atkLoss5": 1.7,
+   "atkLoss15": 5,
+   "atkLoss30": 8.3,
+   "atkLossEnd": 10,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 51.1,
+   "defMoraleEnd": 65.6,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 7.92,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 7.62,
+   "defDisplace15": 3.06,
+   "laneCasPct": 100,
+   "overlapMax": 1.027,
+   "overlapPairsMax": 7,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.65,
+   "atkSpreadEnd": 12.47,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 9.7,
+   "contactMen15": 23,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.4
+    },
+    {
+     "t": 9,
+     "v": 7.65,
+     "gap": 11.8
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.8
+    },
+    {
+     "t": 11,
+     "v": 0.77,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 0.74,
+     "gap": 5
+    },
+    {
+     "t": 13,
+     "v": 1.15,
+     "gap": 4.9
+    },
+    {
+     "t": 14,
+     "v": 0.92,
+     "gap": 5
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5.3
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.5
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 6.3
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.5
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.6
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.8
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.8
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 10
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 10.2
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 10.5
+    },
+    {
+     "t": 44,
+     "v": 2.19,
+     "gap": 10.2
+    },
+    {
+     "t": 45,
+     "v": 2.98,
+     "gap": 8.3
+    }
+   ],
+   "lastCharge": {
+    "t": 9.9,
+    "speedNow": 7.55,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 14.1,
+    "shock": 19.3,
+    "cavCas": 1.4
+   },
+   "defFormation": "line",
+   "atkGait": "trot",
+   "atkCohesion": 1,
+   "seed": 22
+  },
+  {
+   "id": "heavy-vs-sword-3r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.73,
+   "timeToSlow": 2.25,
+   "defLoss2": 11.7,
+   "defLoss5": 12.5,
+   "defLoss15": 15.8,
+   "defLoss30": 21.7,
+   "defLossEnd": 23.3,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 6.7,
+   "atkLoss30": 10,
+   "atkLossEnd": 11.7,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 67.6,
+   "defMoraleEnd": 68,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 9.63,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 7.25,
+   "defDisplace15": 2.93,
+   "laneCasPct": 100,
+   "overlapMax": 0.921,
+   "overlapPairsMax": 7,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.3,
+   "atkSpreadEnd": 12.93,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 9.96,
+   "contactMen15": 23,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.4
+    },
+    {
+     "t": 9,
+     "v": 7.57,
+     "gap": 11.9
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 11,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 0.73,
+     "gap": 5
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 4.9
+    },
+    {
+     "t": 14,
+     "v": 1.15,
+     "gap": 5
+    },
+    {
+     "t": 15,
+     "v": 0.77,
+     "gap": 5
+    },
+    {
+     "t": 16,
+     "v": 0.94,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 0.94,
+     "gap": 5
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6.3
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.5
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.5
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.7
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.9
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 10.1
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 10.3
+    }
+   ],
+   "lastCharge": {
+    "t": 9.95,
+    "speedNow": 7.43,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 13.8,
+    "shock": 18.8,
+    "cavCas": 1.4
+   },
+   "defFormation": "line",
+   "atkGait": "walk",
+   "atkCohesion": 1,
+   "seed": 33
+  },
+  {
+   "id": "heavy-vs-sword-4r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.75,
+   "timeToSlow": 2.5,
+   "defLoss2": 11.7,
+   "defLoss5": 12.5,
+   "defLoss15": 15,
+   "defLoss30": 19.2,
+   "defLossEnd": 21.7,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 5,
+   "atkLoss30": 8.3,
+   "atkLossEnd": 8.3,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 70.1,
+   "defMoraleEnd": 67.3,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 5.83,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 3.5,
+   "defDisplace": 5.01,
+   "defDisplace15": 2.01,
+   "laneCasPct": 100,
+   "overlapMax": 1.013,
+   "overlapPairsMax": 8,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.97,
+   "atkSpreadEnd": 13.85,
+   "defSpread0": 7.21,
+   "defSpreadEnd": 7.57,
+   "contactMen15": 19,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.3
+    },
+    {
+     "t": 9,
+     "v": 7.67,
+     "gap": 11.6
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 5.3
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 6.5
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 6.8
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.6
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.7
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.9
+    }
+   ],
+   "lastCharge": {
+    "t": 9.8,
+    "speedNow": 7.62,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 73,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 11.4,
+    "shock": 15.5,
+    "cavCas": 1.7
+   },
+   "defFormation": "line",
+   "atkGait": "walk",
+   "atkCohesion": 1,
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-sword-4r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.75,
+   "timeToSlow": 2.5,
+   "defLoss2": 10.8,
+   "defLoss5": 11.7,
+   "defLoss15": 14.2,
+   "defLoss30": 18.3,
+   "defLossEnd": 20,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 5,
+   "atkLoss30": 6.7,
+   "atkLossEnd": 8.3,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 72.2,
+   "defMoraleEnd": 69.8,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 3.37,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 3.5,
+   "defDisplace": 4.96,
+   "defDisplace15": 2,
+   "laneCasPct": 100,
+   "overlapMax": 1.454,
+   "overlapPairsMax": 7,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.97,
+   "atkSpreadEnd": 13.55,
+   "defSpread0": 7.21,
+   "defSpreadEnd": 7.66,
+   "contactMen15": 20,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.3
+    },
+    {
+     "t": 9,
+     "v": 7.66,
+     "gap": 11.6
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 5
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 5.3
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 5.8
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 6.5
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 6.8
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.6
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.7
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.8
+    }
+   ],
+   "lastCharge": {
+    "t": 9.8,
+    "speedNow": 7.57,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 73,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 11.2,
+    "shock": 15.3,
+    "cavCas": 1.7
+   },
+   "defFormation": "line",
+   "atkGait": "walk",
+   "atkCohesion": 1,
+   "seed": 22
+  },
+  {
+   "id": "heavy-vs-sword-4r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.75,
+   "timeToSlow": null,
+   "defLoss2": 6.7,
+   "defLoss5": 7.5,
+   "defLoss15": 10,
+   "defLoss30": 15,
+   "defLossEnd": 16.7,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 5,
+   "atkLoss30": 8.3,
+   "atkLossEnd": 10,
+   "defMorale0": 88,
+   "defMoraleContact": 79.2,
+   "defMorale15": 78.4,
+   "defMoraleEnd": 71.7,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 5.5,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 3.5,
+   "defDisplace": 4.72,
+   "defDisplace15": 1.91,
+   "laneCasPct": 100,
+   "overlapMax": 0.927,
+   "overlapPairsMax": 9,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.97,
+   "atkSpreadEnd": 13.69,
+   "defSpread0": 7.21,
+   "defSpreadEnd": 7.7,
+   "contactMen15": 21,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.3
+    },
+    {
+     "t": 9,
+     "v": 7.58,
+     "gap": 11.7
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 5.5
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 5.8
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 6
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 6.3
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 6.5
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 6.8
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.6
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.8
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.7
+    }
+   ],
+   "lastCharge": {
+    "t": 9.8,
+    "speedNow": 7.46,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 73,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 11,
+    "shock": 15,
+    "cavCas": 1.7
+   },
+   "defFormation": "line",
+   "atkGait": "charge",
+   "atkCohesion": 1,
+   "seed": 33
+  },
+  {
+   "id": "heavy-vs-sword-6r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.77,
+   "timeToSlow": null,
+   "defLoss2": 5,
+   "defLoss5": 5,
+   "defLoss15": 7.5,
+   "defLoss30": 10.8,
+   "defLossEnd": 11.7,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 3.3,
+   "atkLoss30": 5,
+   "atkLossEnd": 6.7,
+   "defMorale0": 88,
+   "defMoraleContact": 78,
+   "defMorale15": 79.6,
+   "defMoraleEnd": 74.4,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 3.25,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 5.8,
+   "defDisplace": 2.55,
+   "defDisplace15": 1.04,
+   "laneCasPct": 100,
+   "overlapMax": 1.249,
+   "overlapPairsMax": 10,
+   "atkSpread0": 14.77,
+   "atkSpread15": 14.9,
+   "atkSpreadEnd": 14.4,
+   "defSpread0": 5.12,
+   "defSpreadEnd": 5.3,
+   "contactMen15": 14,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.2
+    },
+    {
+     "t": 9,
+     "v": 7.65,
+     "gap": 11.3
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 8.6
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.8
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.5
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.6
+    }
+   ],
+   "lastCharge": {
+    "t": 9.55,
+    "speedNow": 7.65,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 72,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 6.6,
+    "shock": 9,
+    "cavCas": 2.3
+   },
+   "defFormation": "line",
+   "atkGait": "charge",
+   "atkCohesion": 1,
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-sword-6r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.77,
+   "timeToSlow": null,
+   "defLoss2": 5,
+   "defLoss5": 5,
+   "defLoss15": 7.5,
+   "defLoss30": 10,
+   "defLossEnd": 11.7,
+   "atkLoss2": 3.3,
+   "atkLoss5": 3.3,
+   "atkLoss15": 3.3,
+   "atkLoss30": 6.7,
+   "atkLossEnd": 6.7,
+   "defMorale0": 88,
+   "defMoraleContact": 78,
+   "defMorale15": 78.8,
+   "defMoraleEnd": 74,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 2.53,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 5.8,
+   "defDisplace": 2.54,
+   "defDisplace15": 1.03,
+   "laneCasPct": 100,
+   "overlapMax": 1.421,
+   "overlapPairsMax": 10,
+   "atkSpread0": 14.77,
+   "atkSpread15": 14.69,
+   "atkSpreadEnd": 14.17,
+   "defSpread0": 5.12,
+   "defSpreadEnd": 5.51,
+   "contactMen15": 14,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.2
+    },
+    {
+     "t": 9,
+     "v": 7.7,
+     "gap": 11.3
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8.6
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.8
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.8
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.5
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.5
+    }
+   ],
+   "lastCharge": {
+    "t": 9.55,
+    "speedNow": 7.65,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 72,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 6.6,
+    "shock": 9,
+    "cavCas": 2.3
+   },
+   "defFormation": "line",
+   "atkGait": "charge",
+   "atkCohesion": 1,
+   "seed": 22
+  },
+  {
+   "id": "heavy-vs-sword-6r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.77,
+   "timeToSlow": null,
+   "defLoss2": 4.2,
+   "defLoss5": 4.2,
+   "defLoss15": 6.7,
+   "defLoss30": 9.2,
+   "defLossEnd": 10.8,
+   "atkLoss2": 5,
+   "atkLoss5": 5,
+   "atkLoss15": 6.7,
+   "atkLoss30": 8.3,
+   "atkLossEnd": 8.3,
+   "defMorale0": 88,
+   "defMoraleContact": 78,
+   "defMorale15": 80.3,
+   "defMoraleEnd": 74.9,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 3.5,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 5.8,
+   "defDisplace": 2.48,
+   "defDisplace15": 1.01,
+   "laneCasPct": 100,
+   "overlapMax": 0.921,
+   "overlapPairsMax": 17,
+   "atkSpread0": 14.77,
+   "atkSpread15": 14.14,
+   "atkSpreadEnd": 14.07,
+   "defSpread0": 5.12,
+   "defSpreadEnd": 5.24,
+   "contactMen15": 15,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.2
+    },
+    {
+     "t": 9,
+     "v": 7.62,
+     "gap": 11.3
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 11,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 12,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 13,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 14,
+     "v": 1.2,
+     "gap": 7.2
+    },
+    {
+     "t": 15,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 16,
+     "v": 1.2,
+     "gap": 7.4
+    },
+    {
+     "t": 17,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 7.9
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 8.1
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 8.6
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 8.8
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.3
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.5
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.6
+    }
+   ],
+   "lastCharge": {
+    "t": 9.55,
+    "speedNow": 7.53,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 72,
+    "bracedSpears": false,
+    "rear": false,
+    "flank": false,
+    "cas": 6.4,
+    "shock": 8.8,
+    "cavCas": 2.3
+   },
+   "defFormation": "line",
+   "atkGait": "charge",
+   "atkCohesion": 1,
+   "seed": 33
+  },
+  {
+   "id": "heavy-vs-spear-3r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.73,
+   "timeToSlow": 2.25,
+   "defLoss2": 5,
+   "defLoss5": 5.8,
+   "defLoss15": 10,
+   "defLoss30": 15.8,
+   "defLossEnd": 18.3,
+   "atkLoss2": 13.3,
+   "atkLoss5": 15,
+   "atkLoss15": 18.3,
+   "atkLoss30": 26.7,
+   "atkLossEnd": 28.3,
+   "defMorale0": 88,
+   "defMoraleContact": 81.2,
+   "defMorale15": 79,
+   "defMoraleEnd": 72.7,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 5.85,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 6.5,
+   "defDisplace15": 2.68,
+   "laneCasPct": 100,
+   "overlapMax": 1.161,
+   "overlapPairsMax": 11,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.46,
+   "atkSpreadEnd": 12.9,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 10.17,
+   "contactMen15": 25,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.4
+    },
+    {
+     "t": 9,
+     "v": 7.67,
+     "gap": 11.8
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 11,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 12,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 13,
+     "v": 0.96,
+     "gap": 5
+    },
+    {
+     "t": 14,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 15,
+     "v": 0.96,
+     "gap": 5
+    },
+    {
+     "t": 16,
+     "v": 1.17,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 1.17,
+     "gap": 5
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.2
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 6.6
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 6.7
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.3
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.7
+    }
+   ],
+   "lastCharge": {
+    "t": 9.9,
+    "speedNow": 7.6,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": true,
+    "rear": false,
+    "flank": false,
+    "cas": 4.8,
+    "shock": 4.1,
+    "cavCas": 3.8
+   },
+   "defFormation": "line",
+   "atkGait": "walk",
+   "atkCohesion": 1,
+   "seed": 11
+  },
+  {
+   "id": "heavy-vs-spear-3r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.74,
+   "timeToSlow": 2.25,
+   "defLoss2": 5,
+   "defLoss5": 5.8,
+   "defLoss15": 10,
+   "defLoss30": 15.8,
+   "defLossEnd": 18.3,
+   "atkLoss2": 11.7,
+   "atkLoss5": 11.7,
+   "atkLoss15": 16.7,
+   "atkLoss30": 23.3,
+   "atkLossEnd": 26.7,
+   "defMorale0": 88,
+   "defMoraleContact": 81.2,
+   "defMorale15": 79,
+   "defMoraleEnd": 71.7,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 6.57,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 6.5,
+   "defDisplace15": 2.68,
+   "laneCasPct": 100,
+   "overlapMax": 1.13,
+   "overlapPairsMax": 13,
+   "atkSpread0": 14.77,
+   "atkSpread15": 13.45,
+   "atkSpreadEnd": 13.13,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 10.14,
+   "contactMen15": 25,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.4
+    },
+    {
+     "t": 9,
+     "v": 7.65,
+     "gap": 11.8
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.8
+    },
+    {
+     "t": 11,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 12,
+     "v": 1.14,
+     "gap": 4.9
+    },
+    {
+     "t": 13,
+     "v": 0.94,
+     "gap": 5
+    },
+    {
+     "t": 14,
+     "v": 0.92,
+     "gap": 5
+    },
+    {
+     "t": 15,
+     "v": 0.75,
+     "gap": 5.1
+    },
+    {
+     "t": 16,
+     "v": 0.94,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 0.77,
+     "gap": 5.1
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.3
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 6.6
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 6.8
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 6.9
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 7.6
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.8
+    }
+   ],
+   "lastCharge": {
+    "t": 9.9,
+    "speedNow": 7.55,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": true,
+    "rear": false,
+    "flank": false,
+    "cas": 4.8,
+    "shock": 4.1,
+    "cavCas": 3.8
+   },
+   "defFormation": "line",
+   "atkGait": "walk",
+   "atkCohesion": 1,
+   "seed": 22
+  },
+  {
+   "id": "heavy-vs-spear-3r",
+   "contactT": 8.25,
+   "peakSpeed": 8.05,
+   "speedAtContact": 7.73,
+   "timeToSlow": 2.25,
+   "defLoss2": 3.3,
+   "defLoss5": 4.2,
+   "defLoss15": 9.2,
+   "defLoss30": 15.8,
+   "defLossEnd": 18.3,
+   "atkLoss2": 13.3,
+   "atkLoss5": 13.3,
+   "atkLoss15": 18.3,
+   "atkLoss30": 25,
+   "atkLossEnd": 28.3,
+   "defMorale0": 88,
+   "defMoraleContact": 81.2,
+   "defMorale15": 81.3,
+   "defMoraleEnd": 71.7,
+   "defRoutAt": null,
+   "atkRoutAt": null,
+   "maxPenRanks": 6.61,
+   "maxPenCentreRanks": 0,
+   "defDepthM": 2.3,
+   "defDisplace": 6.51,
+   "defDisplace15": 2.68,
+   "laneCasPct": 100,
+   "overlapMax": 0.806,
+   "overlapPairsMax": 8,
+   "atkSpread0": 14.77,
+   "atkSpread15": 12.8,
+   "atkSpreadEnd": 12.31,
+   "defSpread0": 9.51,
+   "defSpreadEnd": 10.5,
+   "contactMen15": 28,
+   "winner": null,
+   "speedProfile": [
+    {
+     "t": 0,
+     "v": 0,
+     "gap": 80
+    },
+    {
+     "t": 1,
+     "v": 7.82,
+     "gap": 72
+    },
+    {
+     "t": 2,
+     "v": 8.01,
+     "gap": 64
+    },
+    {
+     "t": 3,
+     "v": 7.71,
+     "gap": 56.3
+    },
+    {
+     "t": 4,
+     "v": 7.98,
+     "gap": 48.4
+    },
+    {
+     "t": 5,
+     "v": 8.03,
+     "gap": 40.3
+    },
+    {
+     "t": 6,
+     "v": 7.24,
+     "gap": 32.9
+    },
+    {
+     "t": 7,
+     "v": 7.1,
+     "gap": 25.9
+    },
+    {
+     "t": 8,
+     "v": 7.73,
+     "gap": 18.4
+    },
+    {
+     "t": 9,
+     "v": 7.57,
+     "gap": 11.9
+    },
+    {
+     "t": 10,
+     "v": 1.2,
+     "gap": 5.8
+    },
+    {
+     "t": 11,
+     "v": 0.73,
+     "gap": 5.1
+    },
+    {
+     "t": 12,
+     "v": 0.73,
+     "gap": 5.1
+    },
+    {
+     "t": 13,
+     "v": 1.17,
+     "gap": 4.9
+    },
+    {
+     "t": 14,
+     "v": 1.15,
+     "gap": 4.9
+    },
+    {
+     "t": 15,
+     "v": 1.15,
+     "gap": 5
+    },
+    {
+     "t": 16,
+     "v": 0.77,
+     "gap": 5
+    },
+    {
+     "t": 17,
+     "v": 0.94,
+     "gap": 5
+    },
+    {
+     "t": 18,
+     "v": 1.2,
+     "gap": 5.1
+    },
+    {
+     "t": 19,
+     "v": 1.2,
+     "gap": 5.3
+    },
+    {
+     "t": 20,
+     "v": 1.2,
+     "gap": 5.4
+    },
+    {
+     "t": 21,
+     "v": 1.2,
+     "gap": 5.6
+    },
+    {
+     "t": 22,
+     "v": 1.2,
+     "gap": 5.7
+    },
+    {
+     "t": 23,
+     "v": 1.2,
+     "gap": 5.9
+    },
+    {
+     "t": 24,
+     "v": 1.2,
+     "gap": 6.1
+    },
+    {
+     "t": 25,
+     "v": 1.2,
+     "gap": 6.2
+    },
+    {
+     "t": 26,
+     "v": 1.2,
+     "gap": 6.4
+    },
+    {
+     "t": 27,
+     "v": 1.2,
+     "gap": 6.6
+    },
+    {
+     "t": 28,
+     "v": 1.2,
+     "gap": 6.8
+    },
+    {
+     "t": 29,
+     "v": 1.2,
+     "gap": 7
+    },
+    {
+     "t": 30,
+     "v": 1.2,
+     "gap": 7.1
+    },
+    {
+     "t": 31,
+     "v": 1.2,
+     "gap": 7.3
+    },
+    {
+     "t": 32,
+     "v": 1.2,
+     "gap": 7.5
+    },
+    {
+     "t": 33,
+     "v": 1.2,
+     "gap": 7.7
+    },
+    {
+     "t": 34,
+     "v": 1.2,
+     "gap": 7.8
+    },
+    {
+     "t": 35,
+     "v": 1.2,
+     "gap": 8
+    },
+    {
+     "t": 36,
+     "v": 1.2,
+     "gap": 8.2
+    },
+    {
+     "t": 37,
+     "v": 1.2,
+     "gap": 8.4
+    },
+    {
+     "t": 38,
+     "v": 1.2,
+     "gap": 8.5
+    },
+    {
+     "t": 39,
+     "v": 1.2,
+     "gap": 8.7
+    },
+    {
+     "t": 40,
+     "v": 1.2,
+     "gap": 8.9
+    },
+    {
+     "t": 41,
+     "v": 1.2,
+     "gap": 9.1
+    },
+    {
+     "t": 42,
+     "v": 1.2,
+     "gap": 9.2
+    },
+    {
+     "t": 43,
+     "v": 1.2,
+     "gap": 9.4
+    },
+    {
+     "t": 44,
+     "v": 1.2,
+     "gap": 9.6
+    },
+    {
+     "t": 45,
+     "v": 1.2,
+     "gap": 9.8
+    }
+   ],
+   "lastCharge": {
+    "t": 9.95,
+    "speedNow": 6.64,
+    "chargeGround": 1,
+    "chargeScale": 1.08,
+    "cohesion": 1,
+    "runUp": 74,
+    "bracedSpears": true,
+    "rear": false,
+    "flank": false,
+    "cas": 3.9,
+    "shock": 3.4,
+    "cavCas": 3.8
+   },
+   "defFormation": "line",
+   "atkGait": "walk",
+   "atkCohesion": 1,
+   "seed": 33
+  }
+ ],
+ "errors": []
+}

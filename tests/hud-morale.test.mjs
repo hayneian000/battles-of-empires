@@ -37,7 +37,8 @@ test('hud wires meleeMoraleRead with live unit inputs', () => {
                        'lossFraction:', 'fatigue: u.fatigue'])
     assert.ok(hud.includes(field), `helper input ${field} wired`);
   // general aura matches morale.ts radius; general is not near himself
-  assert.match(hud, /78 \* \(traitMods\(u\.side\)\.auraRadius \|\| 1\)/);
+  assert.match(hud, /generalRadius\(traitMods\(u\.side\)\.auraRadius \|\| 1\)/,
+    'radius from command.ts, same number morale.ts and the ring use');
   assert.match(hud, /gen !== u/);
   // ring formations have no flank to name
   assert.match(hud, /formation === 'square' \|\| u\.formation === 'schiltron'/);

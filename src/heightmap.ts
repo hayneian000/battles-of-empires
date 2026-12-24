@@ -33,6 +33,9 @@ export interface HeightProfile {
   slopeZ: number;
   hills: [number, number, number, number][];
   ridge?: RidgeProfile;
+  /** Analytic micro-noise amplitude; absent = 0.35 (historical
+   *  profiles), 0 = flat (arena/map-format ground). */
+  micro?: number;
 }
 
 export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
@@ -96,6 +99,9 @@ export const HEIGHT_PROFILES: Record<string, HeightProfile> = {
   agincourt: { slopeZ: 0.0035, hills: [[-130,95,1.32,85],[130,95,1.32,85],[-130,-95,1.6,85],[130,-95,1.6,85],[-55,0,-2.12,58],[55,0,-2.12,58],[0,0,1.82,300],[0,60,1.72,44],[0,-80,1.5,52]] },
   test: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
   custom: { slopeZ: 0.006, hills: [[-120,-40,2.5,90],[120,50,2,90]] },
+  // Private 1v1 charge lab: deliberately near-flat so charge geometry,
+  // not slope, is the variable under test.
+  'charge-lab': { slopeZ: 0, hills: [] },
 };
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -113,7 +119,7 @@ export function distToSegment(px: number, pz: number, x1: number, z1: number, x2
 // Exactly the profile branch of groundH: slope + micro-noise + gaussians
 // (+ optional ridge escarpment / opposing rise).
 export function profileHeight(x: number, z: number, profile: HeightProfile): number {
-  let h = profile.slopeZ * z + 0.35 * Math.sin(x * 0.045 - z * 0.03);
+  let h = profile.slopeZ * z + (profile.micro ?? 0.35) * Math.sin(x * 0.045 - z * 0.03);
   // Index loop, no iterator/destructure: this runs per bake cell
   // (52k/battle, perf lane). Arithmetic unchanged.
   const hills = profile.hills;
@@ -203,9 +209,12 @@ export function macroHeight(
     id: string; kind: string;
     zones?: ShapeZone[]; river?: ShapeRiver[];
     fallback?: (x: number, z: number) => number;
+    /** Explicit authored profile (scenario.heightProfile): wins over
+     *  HEIGHT_PROFILES[id] and the fallback. */
+    profile?: HeightProfile;
   },
 ): number {
-  const prof = HEIGHT_PROFILES[opts.id];
+  const prof = opts.profile ?? HEIGHT_PROFILES[opts.id];
   let h = prof ? profileHeight(x, z, prof) : (opts.fallback?.(x, z) ?? 0);
   h = shapedHeight(x, z, h, opts.kind, opts.zones ?? [], opts.river);
   if (opts.kind === 'redoubt' && !prof) {
@@ -224,8 +233,9 @@ export function prepareMacroHeight(opts: {
   id: string; kind: string;
   zones?: ShapeZone[]; river?: ShapeRiver[];
   fallback?: (x: number, z: number) => number;
+  profile?: HeightProfile;
 }): (x: number, z: number) => number {
-  const prof = HEIGHT_PROFILES[opts.id];
+  const prof = opts.profile ?? HEIGHT_PROFILES[opts.id];
   const kind = opts.kind;
   const zones = opts.zones ?? [];
   const fallback = opts.fallback;

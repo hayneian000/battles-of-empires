@@ -1,14 +1,17 @@
 // render.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { soldierGeometry, type Pose } from './art/art';
-import { contactDepth, contactRank, contactRole, knockdownPitch, meleePoseFor } from './ballistics';
-import { G, angDiff, clamp, type Soldier, type Unit } from './core';
+import { reloadVariantFor, manProgress, kneelsFrontRank } from './art/reload';
+import { contactDepth, contactRank, contactRole, knockdownPitch, matchedKillAnimation, meleePoseFor, strikeCycle } from './ballistics';
+import { generalRadius } from './command';
+import { G, angDiff, clamp, traitMods, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { soldierRadius, riderlessHorse } from './movement';
-import { scene, treePlan } from './scene';
-import { WALL_H } from './sim';
+import { camera, scene, treePlan } from './scene';
+import { ringFadeAt } from './earthworks';
 import { groundH } from './terrain';
-import { PHASE_GROUPS, aliveMen, formationSlots, poseFor, slotWorld, unitVisible, unitWidth } from './units';
+import { PHASE_GROUPS, aliveMen, formationSlots, isPerimeterFormation, poseFor, slotWorld, soldierFacing, turnManFacingToward, unitGhost, unitVisible, unitWidth } from './units';
+import { lodGate, particleStride, qualityProfile, unitCullRadius } from './engine-lod';
 import * as THREE from 'three';
 
 // ============================================================ objectives
@@ -51,6 +54,9 @@ export function updateBoxOverlay() {
 // ============================================================ rendering men
 export const dummy = new THREE.Object3D();
 
+// General rally rings, one per side, created lazily in renderMen.
+const generalRings: { a?: THREE.Line; b?: THREE.Line } = {};
+
 export const baseMat = new THREE.Matrix4(), partMat = new THREE.Matrix4(), tmpMat = new THREE.Matrix4();
 
 export const ZERO_MAT = new THREE.Matrix4().makeScale(0,0,0);
@@ -71,8 +77,30 @@ export function setPart(mesh: THREE.InstancedMesh, idx: number, lx:number,ly:num
 // anchor is captured render-side the first frame the dead man is drawn.
 const horseAnchors = new WeakMap<Soldier, { x: number; y: number; z: number }>();
 function deadFacingOf(m: Soldier): number {
-  if (m.deadFacing === undefined) m.deadFacing = m.unit.facing;
+  // Per-man: a rear-face man falls facing out of the rear face, not
+  // frozen pointing the unit's way through his own square.
+  if (m.deadFacing === undefined) m.deadFacing = m.facing ?? soldierFacing(m.unit, m);
   return m.deadFacing;
+}
+
+// Per-man visual facing, turned at a bounded rate toward its target
+// (soldierFacing, or the opponent in contact): forming square rotates
+// each man onto his face over ~1s instead of snapping, leaving square
+// rotates him back, and an idle man's target is constant so he never
+// twists. Clock is battleTime, so pause freezes the turn too. First
+// sight of a man (battle start) starts him on target, no spin-up.
+const visualFacing = new WeakMap<Soldier, { facing: number; at: number }>();
+function smoothedFacing(m: Soldier, target: number): number {
+  let v = visualFacing.get(m);
+  if (!v || G.battleTime < v.at) {
+    v = { facing: target, at: G.battleTime };
+    visualFacing.set(m, v);
+    return target;
+  }
+  const dt = G.battleTime - v.at;
+  v.at = G.battleTime;
+  v.facing = turnManFacingToward(v.facing, target, dt * 2.4);
+  return v.facing;
 }
 function horseAnchorOf(m: Soldier): { x: number; y: number; z: number } {
   let a = horseAnchors.get(m);
@@ -131,7 +159,8 @@ function ensureRoleMeshes(u: Unit, um: { aliveIms: THREE.InstancedMesh[]; kit: a
     const make = () => {
       const im = new THREE.InstancedMesh(
         soldierGeometry(um.kit, 'stand'), um.aliveIms[0].material, Math.max(1, u.men.length));
-      im.count = 0; im.frustumCulled = false;
+      im.count = 0; im.frustumCulled = true;
+      im.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 90);
       im.castShadow = um.aliveIms[0].castShadow;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       for (let i = 0; i < u.men.length; i++) im.setColorAt(i, tmpColor.setRGB(1, 1, 1));
@@ -141,7 +170,8 @@ function ensureRoleMeshes(u: Unit, um: { aliveIms: THREE.InstancedMesh[]; kit: a
     const litter = new THREE.InstancedMesh(shieldLitterGeo,
       new THREE.MeshLambertMaterial({ color: u.def.shieldColor }),
       Math.max(1, u.men.length));
-    litter.count = 0; litter.frustumCulled = false;
+    litter.count = 0; litter.frustumCulled = true;
+    litter.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 110);
     litter.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     parent.add(litter);
     set = { alt: make(), block: make(), supportA: make(), supportB: make(), ready: make(), litter };
@@ -149,6 +179,35 @@ function ensureRoleMeshes(u: Unit, um: { aliveIms: THREE.InstancedMesh[]; kit: a
   }
   for (const im of Object.values(set)) if (im.parent !== parent) parent.add(im);
   return set;
+}
+// Front-rank kneel meshes (Lane H): 1700s line infantry front rank kneels
+// through reload/present. One mesh per phase group so kneeling men keep
+// their group's desync offset; men route here instead of aliveIms[g].
+const kneelMeshes = new WeakMap<Unit, THREE.InstancedMesh[]>();
+function ensureKneelMeshes(u: Unit, um: { aliveIms: THREE.InstancedMesh[] }): THREE.InstancedMesh[] | null {
+  const parent = um.aliveIms[0]?.parent;
+  if (!parent) return null;
+  let set = kneelMeshes.get(u);
+  if (!set) {
+    set = [];
+    for (let g = 0; g < PHASE_GROUPS; g++) {
+      const im = new THREE.InstancedMesh(
+        um.aliveIms[g].geometry, um.aliveIms[0].material, Math.max(1, u.men.length));
+      im.count = 0; im.frustumCulled = false;
+      im.castShadow = um.aliveIms[0].castShadow;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let i = 0; i < u.men.length; i++) im.setColorAt(i, tmpColor.setRGB(1, 1, 1));
+      parent.add(im);
+      set.push(im);
+    }
+    kneelMeshes.set(u, set);
+  }
+  for (const im of set) if (im.parent !== parent) parent.add(im);
+  return set;
+}
+function hideKneelMeshes(u: Unit) {
+  const set = kneelMeshes.get(u);
+  if (set) for (const im of set) { im.visible = false; im.count = 0; }
 }
 function hideRoleMeshes(u: Unit) {
   const set = roleMeshes.get(u);
@@ -160,6 +219,11 @@ function hideRoleMeshes(u: Unit) {
 // grind) makes nearby front/support men flinch; a big jump knocks a
 // fraction down and they get up over ~1.6 s (knockdownPitch).
 interface HitEvent { cas: number; at: number; mag: number }
+// Synced reactive combat (Ian Dec 23): per-unit contact clock anchors the
+// first strike at contact; pair seeds pair a man with his nearest opponent
+// so one strike drives that opponent's block/flinch/stagger/knockdown.
+const contactSince = new WeakMap<Unit, number>();
+const pairCache = new WeakMap<Soldier, { at: number; seed: number; dist: number }>();
 const hitEvents = new WeakMap<Unit, HitEvent>();
 
 // Death direction variety, captured the first frame a man is drawn
@@ -277,9 +341,11 @@ function orderDestination(u: Unit): { x: number; z: number; facing: number; atta
   return null;
 }
 
+const overlaySelected: Unit[] = [];
 function updateOrderOverlays() {
   ensureOverlays();
-  const selected = G.selected.filter(u => aliveMen(u) > 0 && unitVisible(u));
+  const selected = overlaySelected; selected.length = 0;
+  for (const u of G.selected) if (aliveMen(u) > 0 && unitVisible(u)) selected.push(u);
   // --- thin destination lines (capped, subtler as the selection grows)
   let shown = 0;
   const lineOpacity = selected.length > 6 ? .42 : .62;
@@ -355,7 +421,7 @@ function updateOrderOverlays() {
       for (const m of u.men) {
         if (!m.alive || m.slotZ > minSlotZ + band || n >= FOOT_MARKER_CAP) continue;
         dummy.position.set(m.x, m.y + .16, m.z);
-        dummy.rotation.set(0, -u.facing, 0);
+        dummy.rotation.set(0, -(m.facing ?? soldierFacing(u, m)), 0); // perimeter: triangle points out of his face
         dummy.scale.setScalar(scale * (u.def.mounted ? 1.35 : 1));
         dummy.updateMatrix();
         footMarkers.setMatrixAt(n++, dummy.matrix);
@@ -363,14 +429,77 @@ function updateOrderOverlays() {
     }
     footMarkers.count = n;
     footMarkers.visible = n > 0;
-    if (n > 0) footMarkers.instanceMatrix.needsUpdate = true;
+    if (n > 0) {
+      const attr = footMarkers.instanceMatrix as THREE.BufferAttribute & {
+        addUpdateRange?: (start: number, count: number) => void };
+      if (attr.addUpdateRange) attr.addUpdateRange(0, n * 16);
+      attr.needsUpdate = true;
+    }
   }
+}
+
+// renderMen per-frame scratch (was: enemies array + sort, threats
+// objects, roleCounts object per unit per frame).
+const renderEnemies: Unit[] = [];
+interface ThreatScratch { e: Unit; wx: number; wz: number; dirX: number; dirZ: number; maxProj: number; bearing: number }
+const renderThreats: ThreatScratch[] = [];
+const roleCounts = { alt: 0, block: 0, supportA: 0, supportB: 0, ready: 0 };
+const kneelCounts = [0, 0, 0, 0]; // per phase group, reset per unit
+const ROLE_KEYS = ['alt', 'block', 'supportA', 'supportB', 'ready'] as const;
+const poseOpts: { role: 'fight'|'support'|'ready'; weapon: string; shield: boolean;
+  formation: string; braced?: boolean; enemyMounted?: boolean; variant?: boolean; block?: boolean } =
+  { role: 'fight', weapon: '', shield: false, formation: '' };
+const roleSplitOn = new WeakMap<Unit, boolean>();
+const litterOn = new WeakMap<Unit, boolean>();
+
+function setCullSphere(im: THREE.InstancedMesh, u: Unit, radius: number) {
+  if (!im.boundingSphere)
+    im.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius);
+  im.boundingSphere.center.set(u.x, groundH(u.x, u.z) + 1, u.z);
+  im.boundingSphere.radius = radius;
+  im.frustumCulled = true;
+}
+
+// Last-known ghost markers (visibility.ts): a fading ground ring at
+// the frozen last-seen position of a recently lost enemy. The men and
+// banner hide; the ring is a memory, it never tracks the unseen unit.
+const ghostRings = new Map<Unit, THREE.Mesh>();
+let ghostWorld: THREE.Group | null = null;
+const GHOST_PALE = new THREE.Color(0xe8e2d2);
+function updateGhostMarker(u: Unit) {
+  // Rings live in the battle worldGroup (removed wholesale on the
+  // next startBattle), never the persistent scene: a ghost at battle
+  // end must not leak into the next battle/menu. Drop stale entries
+  // when the world is swapped.
+  if (ghostWorld !== G.worldGroup) { ghostRings.clear(); ghostWorld = G.worldGroup; }
+  const ghost = unitGhost(u);
+  let ring = ghostRings.get(u);
+  if (!ghost) { if (ring) ring.visible = false; return; }
+  if (!ring) {
+    ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.84, 1, 40),
+      new THREE.MeshBasicMaterial({ color: 0xe8e2d2, transparent: true,
+        opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.renderOrder = 6;
+    ghostRings.set(u, ring);
+    (G.worldGroup ?? scene).add(ring);
+  }
+  const r = Math.max(4, unitWidth(u) / 2 + 2);
+  ring.scale.set(r, r, 1);
+  ring.position.set(ghost.x, groundH(ghost.x, ghost.z) + 0.4, ghost.z);
+  (ring.material as THREE.MeshBasicMaterial).color
+    .set(u.side === 'a' ? G.scenario.colorA : G.scenario.colorB)
+    .lerp(GHOST_PALE, 0.72);
+  (ring.material as THREE.MeshBasicMaterial).opacity = ghost.alpha;
+  ring.visible = true;
 }
 
 export function renderMen() {
   if (!G.parts.torso) return;
   for (const u of G.units) {
     const visible = unitVisible(u);
+    updateGhostMarker(u);
     const um = G.unitMeshes.get(u.id);
     if (um) {
       // Per-soldier desync: men sit in PHASE_GROUPS instanced meshes by phase
@@ -394,8 +523,18 @@ export function renderMen() {
       // Contact-rank split for engaged foot (see roleMeshes above).
       const shield = u.def.shieldType !== 'none';
       const braced = u.speedNow < .55;
-      const enemies: Unit[] = [];
-      if (u.engaged && !u.def.mounted && u.state !== 'routing' && visible) {
+      const enemies = renderEnemies; enemies.length = 0;
+      // Distance LOD (engine-lod.ts): the contact-rank role split is
+      // melee readability detail; past the profile distance the unit
+      // draws in its phase-group meshes only (up to 5 fewer draw
+      // calls per engaged unit). Render-only, hysteresis-gated.
+      const profile = qualityProfile(G.quality);
+      const camDistU = Math.hypot(u.x - camera.position.x, u.z - camera.position.z);
+      const splitOn = lodGate(roleSplitOn.get(u) || false, camDistU, profile.roleSplitDist);
+      roleSplitOn.set(u, splitOn);
+      // Mounted units always collect enemies (synced rider strike +
+      // contact clock); foot only inside the LOD split distance.
+      if (((splitOn && !u.def.mounted) || u.def.mounted) && u.engaged && u.state !== 'routing' && visible) {
         for (const e of G.units) {
           if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
           if (!aliveMen(e)) continue;
@@ -406,22 +545,56 @@ export function renderMen() {
         enemies.sort((x, y) => Math.hypot(x.x-u.x, x.z-u.z) - Math.hypot(y.x-u.x, y.z-u.z));
         enemies.length = Math.min(2, enemies.length); // surrounded: two threatened edges
       }
-      const contactSplit = enemies.length > 0;
+      const contactSplit = enemies.length > 0 && !u.def.mounted;
+      if (u.engaged && enemies.length) { if (!contactSince.has(u)) contactSince.set(u, G.battleTime); }
+      else contactSince.delete(u);
       const enemyMounted = enemies.some(e => e.def.mounted);
-      const fightPose = meleePoseFor({ role: 'fight', weapon: u.def.weapon, shield,
-        formation: u.formation, braced, enemyMounted }) as Pose;
+      poseOpts.role = 'fight'; poseOpts.weapon = u.def.weapon; poseOpts.shield = shield;
+      poseOpts.formation = u.formation; poseOpts.braced = braced;
+      poseOpts.enemyMounted = enemyMounted; poseOpts.variant = false; poseOpts.block = false;
+      const fightPose = meleePoseFor(poseOpts) as Pose;
       if (contactSplit) pose = fightPose;
       const cycleW = pose === 'rout' ? 11 : pose === 'melee' ? 7 : pose === 'thrust' ? 6
-        : pose === 'reload' ? 5 : pose === 'charge' ? 9 : pose === 'march' ? 7.5 : 0;
+        : pose === 'charge' ? 9 : pose === 'march' ? 7.5 : 0;
       const phaseBucket = cycleW ? Math.floor(G.battleTime * cycleW / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS : 0;
-      const poseKey = pose + ':' + phaseBucket;
+      // Reload-cycle poses (Lane H): geometry phase is progress on the
+      // unit's actual reload timer (u.reload/u.reloadTotal, so pause and
+      // speedMul scale it for free), offset per phase group so neighbours
+      // never drill in lockstep. Mounted missile troops keep the legacy
+      // seated aim - no grounded-butt drill from the saddle.
+      const reloadVariant = !u.def.mounted && (pose === 'reload' || pose === 'aim' || pose === 'fire')
+        ? reloadVariantFor(u.def.missile, u.def.artillery) : 'none';
+      const reloadPoseActive = reloadVariant !== 'none';
+      const groupPhase = (g: number) => pose === 'reload'
+        ? manProgress(u.reload, u.reloadTotal, g, reloadVariant)
+        : pose === 'fire' ? Math.max(0, Math.min(1, (G.battleTime - u.volleyAt) / .45)) : 0;
+      const reloadBucket = reloadPoseActive
+        ? Math.floor(groupPhase(0) * (pose === 'fire' ? 10 : 40)) : 0;
+      const poseKey = pose + ':' + phaseBucket + ':' + reloadVariant + ':' + reloadBucket;
       if (poseKey !== um.pose) { um.pose = poseKey;
         for (let g = 0; g < PHASE_GROUPS; g++)
-          um.aliveIms[g].geometry = soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS); }
+          um.aliveIms[g].geometry = reloadPoseActive
+            ? soldierGeometry(um.kit, pose, groupPhase(g),
+                { reloadVariant, crewRole: g })
+            : soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS);
+        const kneelSet = kneelMeshes.get(u);
+        if (kneelSet && reloadPoseActive) for (let g = 0; g < PHASE_GROUPS; g++)
+          kneelSet[g].geometry = soldierGeometry(um.kit, pose, groupPhase(g),
+            { reloadVariant, kneel: true, crewRole: g });
+      }
+      const kneeling = reloadPoseActive && kneelsFrontRank(reloadVariant, u.formation, 0) && !contactSplit;
       for (const im of um.aliveIms) im.visible = visible;
       um.deadIm.visible = visible;
       if (um.deadHorseIm) um.deadHorseIm.visible = visible;
+      if (visible) {
+        const w = unitWidth(u);
+        const aliveR = unitCullRadius(w, false), deadR = unitCullRadius(w, true);
+        for (const im of um.aliveIms) setCullSphere(im, u, aliveR);
+        setCullSphere(um.deadIm, u, deadR);
+        if (um.deadHorseIm) setCullSphere(um.deadHorseIm, u, deadR);
+      }
       if (!visible || !contactSplit) hideRoleMeshes(u);
+      if (!visible || !kneeling) hideKneelMeshes(u);
       if (!visible) { const rs = roleMeshes.get(u); if (rs) rs.litter.visible = false; }
       if (visible) {
         const moving2 = u.speedNow > .25;
@@ -436,31 +609,38 @@ export function renderMen() {
         const hitAge = G.battleTime - hit.at;
         // role-mesh setup
         const roles = contactSplit ? ensureRoleMeshes(u, um) : null;
-        const roleCounts = { alt: 0, block: 0, supportA: 0, supportB: 0, ready: 0 };
-        const variantPose = meleePoseFor({ role: 'fight', weapon: u.def.weapon, shield,
-          formation: u.formation, braced, enemyMounted, variant: true }) as Pose;
+        roleCounts.alt = roleCounts.block = roleCounts.supportA =
+          roleCounts.supportB = roleCounts.ready = 0;
+        kneelCounts[0] = kneelCounts[1] = kneelCounts[2] = kneelCounts[3] = 0;
+        const kneelSet = kneeling ? ensureKneelMeshes(u, um) : null;
+        if (kneelSet) for (let g = 0; g < PHASE_GROUPS; g++)
+          kneelSet[g].geometry = soldierGeometry(um.kit, pose, groupPhase(g),
+            { reloadVariant, kneel: true, crewRole: g });
+        poseOpts.role = 'fight'; poseOpts.variant = true; poseOpts.block = false;
+        const variantPose = meleePoseFor(poseOpts) as Pose;
         if (roles) {
           const bucketFor = (w: number) =>
             Math.floor(G.battleTime * w / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS;
           roles.alt.geometry = soldierGeometry(um.kit, variantPose,
             bucketFor(variantPose === 'thrust' ? 6 : 7) / PHASE_GROUPS);
-          roles.block.geometry = soldierGeometry(um.kit, meleePoseFor({
-            role: 'fight', weapon: u.def.weapon, shield, formation: u.formation,
-            braced, enemyMounted, block: true }) as Pose);
-          const supportPose = meleePoseFor({ role: 'support', weapon: u.def.weapon, shield,
-            formation: u.formation, braced, enemyMounted }) as Pose;
+          poseOpts.role = 'fight'; poseOpts.variant = false; poseOpts.block = true;
+          roles.block.geometry = soldierGeometry(um.kit, meleePoseFor(poseOpts) as Pose);
+          poseOpts.role = 'support'; poseOpts.block = false;
+          const supportPose = meleePoseFor(poseOpts) as Pose;
           const sb = bucketFor(supportPose === 'thrust' ? 6 : 7);
           roles.supportA.geometry = soldierGeometry(um.kit, supportPose, sb / PHASE_GROUPS);
           roles.supportB.geometry = soldierGeometry(um.kit, supportPose,
             ((sb + 2) % PHASE_GROUPS) / PHASE_GROUPS); // half-cycle offset: no chorus
-          roles.ready.geometry = soldierGeometry(um.kit, meleePoseFor({
-            role: 'ready', weapon: u.def.weapon, shield, formation: u.formation }) as Pose,
+          poseOpts.role = 'ready';
+          roles.ready.geometry = soldierGeometry(um.kit, meleePoseFor(poseOpts) as Pose,
             bucketFor(1.7) / PHASE_GROUPS);
         }
         // enemy direction in unit-local slot space + contact edge per enemy
         const rankGap = u.formation === 'loose' ? 2.4
           : u.formation === 'shieldwall' || u.formation === 'testudo' ? .95 : 1.15;
-        const threats = enemies.map(e => {
+        const threats = renderThreats;
+        for (let ti = 0; ti < enemies.length; ti++) {
+          const e = enemies[ti];
           const dx = e.x - u.x, dz = e.z - u.z, d = Math.hypot(dx, dz) || 1;
           const wx = dx / d, wz = dz / d;
           const cos = Math.cos(u.facing), sin = Math.sin(u.facing);
@@ -469,9 +649,12 @@ export function renderMen() {
           let maxProj = -Infinity;
           for (const m of u.men) if (m.alive)
             maxProj = Math.max(maxProj, m.slotX * dirX + m.slotZ * dirZ);
-          return { e, wx, wz, dirX, dirZ, maxProj,
-            bearing: Math.atan2(dx, -dz) };
-        });
+          let t = threats[ti];
+          if (!t) { t = { e, wx, wz, dirX, dirZ, maxProj, bearing: 0 }; threats[ti] = t; }
+          t.e = e; t.wx = wx; t.wz = wz; t.dirX = dirX; t.dirZ = dirZ;
+          t.maxProj = maxProj; t.bearing = Math.atan2(dx, -dz);
+        }
+        threats.length = enemies.length;
         u.men.forEach((m, i) => {
           const g = um.aliveGroupOf[i], slot = um.aliveIndexOf[i];
           if (m.alive) {
@@ -481,8 +664,16 @@ export function renderMen() {
             let swayRoll = idle ? Math.sin(G.battleTime*1.3 + m.phase)*.022 : 0;
             let swayPitch = idle ? Math.sin(G.battleTime*.9 + m.phase*1.7)*.016
               : moving2 ? Math.sin(ph)*.045 : 0;
-            const yawJitter = (moving2 || idle) ? Math.sin(m.phase*3.1)*.04 : 0;
-            let yaw = -u.facing + yawJitter;
+            const yawJitter = (moving2 || idle) ? Math.sin(m.phase*3.1)*.04
+              : pose === 'reload' ? Math.sin(m.phase*3.1)*.03 : 0;
+            // His own facing: outward from his face on a square/
+            // schiltron perimeter (models, weapons and shields are one
+            // baked geometry, so this yaw turns all three), unit facing
+            // elsewhere. Contact may bend it toward the opponent below.
+            const baseFacing = soldierFacing(u, m);
+            const perimeter = isPerimeterFormation(u.formation) && u.state !== 'routing';
+            let targetFacing = baseFacing;
+            let yaw = -baseFacing + yawJitter;
             let offX = 0, offZ = 0;
             let dest: THREE.InstancedMesh | null = null;
             let destKey: keyof typeof roleCounts | null = null;
@@ -494,38 +685,85 @@ export function renderMen() {
                   contactDepth(m.slotX, m.slotZ, t.dirX, t.dirZ, t.maxProj), rankGap);
                 if (rank < bestRank) { bestRank = rank; threat = t; }
               }
-              const role = contactRole({ rank: bestRank, formation: u.formation });
+              let role = contactRole({ rank: bestRank, formation: u.formation, weapon: u.def.weapon }); // pike ranks 2-4 present points
+              if (perimeter) {
+                // Only the face that can bear on an enemy fights him:
+                // dot(outward, to-enemy) > .35 picks that face plus its
+                // diagonal corners. The other faces hold ready, facing
+                // out - they do not all turn/lunge at one threat.
+                let bestDot = .35, faceThreat: typeof threat | null = null;
+                for (const t of threats) {
+                  const dot = Math.sin(baseFacing) * t.wx - Math.cos(baseFacing) * t.wz;
+                  if (dot > bestDot) { bestDot = dot; faceThreat = t; }
+                }
+                if (faceThreat) threat = faceThreat; else role = 'ready';
+              }
               const h1 = hash01(m.phase * 12.9898 + u.id * 7.7);
               const h2 = hash01(m.phase * 78.233 + u.id * 3.1);
-              // block/parry window interleaved between attacks, per man
-              const period = 2.3 + h1 * 1.4;
-              const cyc = ((G.battleTime / period) + h1 * 7) % 1;
-              const blocking = role === 'fight' && cyc < (shield ? .26 : .16);
-              // knockdown / flinch from the unit's last casualty jump
+              // Synced reactive: pair with nearest opponent man (cached
+              // 4 Hz), shared strike clock anchored at unit contact.
+              // This man both strikes (lunge on his phase) and reacts to
+              // his opponent's strike (block/flinch/stagger/knockdown
+              // landing on the opponent's strike frame, offset half a
+              // cycle so exchanges alternate instead of mirroring).
+              let pair = pairCache.get(m);
+              if (!pair || G.battleTime - pair.at > .25) {
+                let bestD = 1e9, bestSeed = m.renderIdx * 31 + u.id;
+                for (const em of threat.e.men) {
+                  if (!em.alive) continue;
+                  const d = (em.x - m.x) ** 2 + (em.z - m.z) ** 2;
+                  if (d < bestD) { bestD = d; bestSeed = m.renderIdx * 131 + em.renderIdx * 17; }
+                }
+                pair = { at: G.battleTime, seed: bestSeed, dist: Math.sqrt(bestD) };
+                pairCache.set(m, pair);
+              }
+              const contactAt = contactSince.get(u) ?? G.battleTime;
+              const inReach = pair.dist < 4.2;
+              const mine = strikeCycle({ pairSeed: pair.seed, time: G.battleTime,
+                contactAt, shield, braced });
+              const theirs = strikeCycle({ pairSeed: pair.seed + 5000,
+                time: G.battleTime, contactAt: contactAt + .8,
+                shield, braced, attackerMounted: enemyMounted,
+                attackerCharging: enemyMounted && threat.e.speedNow > 3.4 });
+              const reacting = role !== 'ready' && inReach && theirs.reactionPhase > 0 && theirs.reactionPhase < 1;
+              const blocking = role === 'fight' && reacting && theirs.reaction === 'block';
               let knock = 0;
-              if (hitAge < 1.6 && hit.mag >= 3 && role !== 'ready' &&
+              if (reacting && theirs.reaction === 'knockdown')
+                knock = knockdownPitch(theirs.reactionPhase * 1.6);
+              // charge-impact casualty jump: matched knockdown wave, major
+              // impacts only (matchedKillAnimation gate)
+              if (hitAge < 1.6 && role !== 'ready' &&
+                  matchedKillAnimation({ chargeImpact: enemyMounted, casualtyJump: hit.mag }) &&
                   hash01(m.phase * 39.7 + hit.cas) <
                     Math.min(.5, hit.mag / Math.max(8, aliveMen(u)) * 2.2))
-                knock = knockdownPitch(hitAge);
-              const flinch = hitAge < .35 && hit.mag >= 1 && role !== 'ready' &&
+                knock = Math.max(knock, knockdownPitch(hitAge));
+              const reactiveFlinch = reacting && (theirs.reaction === 'flinch' || theirs.reaction === 'stagger')
+                ? (theirs.reaction === 'stagger' ? .34 : .2) *
+                  Math.sin(Math.min(1, theirs.reactionPhase) * Math.PI) : 0;
+              const hitFlinch = hitAge < .35 && hit.mag >= 1 && role !== 'ready' &&
                 hash01(m.phase * 17.3 + hit.cas * 2.7) < .4
                 ? .22 * (1 - hitAge / .35) : 0;
-              // face the opponent, lunge into weapon reach by role
+              const flinch = Math.max(reactiveFlinch, hitFlinch);
+              (m as any)._strike = mine;
+              // Face the opponent from his own face: bend outward
+              // facing toward the threat bearing (clamped, so a corner
+              // man still covers his diagonal), never reset to the unit
+              // facing. A perimeter face with no bearing enemy holds
+              // ready facing straight out. Lunge along that facing.
               const yawBlend = role === 'fight' ? .8 : role === 'support' ? .45 : .15;
-              // Per-man facing contract (core Soldier.facing): contact
-              // men face their opponent, not the unit facing.
-              m.facing = u.facing +
-                clamp(angDiff(threat.bearing, u.facing), -.55, .55) * yawBlend;
+              targetFacing = perimeter && role === 'ready' ? baseFacing
+                : baseFacing + clamp(angDiff(threat.bearing, baseFacing), -.55, .55) * yawBlend;
               m.pose = knock > 0 ? 'knockdown' : blocking ? 'block' : role;
               m.poseT = G.battleTime;
-              yaw = -m.facing + Math.sin(m.phase * 3.1) * .05;
+              const strikePulse = mine.striking ? Math.sin((mine.phase - .38) / .2 * Math.PI) : 0;
               const lunge = knock > 0 ? 0
-                : role === 'fight' ? .2 + .16 * Math.sin(ph)
-                : role === 'support' ? .08 + .06 * Math.sin(ph + 1.3) : 0;
-              offX = threat.wx * lunge; offZ = threat.wz * lunge;
+                : role === 'fight' ? .12 + .3 * strikePulse - flinch * .5
+                : role === 'support' ? .08 + .12 * strikePulse : 0;
+              offX = Math.sin(targetFacing) * lunge;
+              offZ = -Math.cos(targetFacing) * lunge;
               // Edge-first wavering: edge men shed backward before the
               // unit state flips (pose flag for movement to take over).
-              if (u.state === 'wavering' && role !== 'fight' &&
+              if (!perimeter && u.state === 'wavering' && role !== 'fight' &&
                   Math.abs(m.slotX) > unitWidth(u) * .38 &&
                   hash01(m.phase * 61.7 + u.id) < .35) {
                 offX -= threat.wx * .9; offZ -= threat.wz * .9;
@@ -547,16 +785,41 @@ export function renderMen() {
                 dest = roles[destKey];
               } else if (role === 'ready') { dest = roles.ready; destKey = 'ready'; }
             }
-            if (!roles) { m.facing = undefined; if (!u.def.mounted) m.pose = undefined; }
+            // Per-man facing contract (core Soldier.facing): publish
+            // the smoothed visual facing every frame (combat freezes
+            // it as deadFacing, foot markers read it), in and out of
+            // contact alike.
+            m.facing = smoothedFacing(m, targetFacing);
+            yaw = -m.facing + (roles ? Math.sin(m.phase * 3.1) * .05 : yawJitter);
+            if (!roles && !u.def.mounted) m.pose = undefined;
+            let kneelDest: THREE.InstancedMesh | null = null;
+            if (kneelSet && !dest && kneelsFrontRank(reloadVariant, u.formation, m.slotZ))
+              kneelDest = kneelSet[g];
+            // Mounted synced strike: charge animates THROUGH contact -
+            // gallop/charge pose held while moving, rider strike pulse
+            // (pitch + lunge along facing) on the shared cycle, immediate
+            // first strike at contact. Stopped cavalry keeps striking.
+            if (u.def.mounted && u.engaged && enemies.length) {
+              const cyc = strikeCycle({ pairSeed: m.renderIdx * 131 + enemies[0].id * 17,
+                time: G.battleTime, contactAt: contactSince.get(u) ?? G.battleTime,
+                attackerMounted: true, attackerCharging: u.speedNow > 3.4 });
+              const pulse = cyc.striking ? Math.sin((cyc.phase - .38) / .2 * Math.PI) : 0;
+              const fx = Math.sin(u.facing), fz = -Math.cos(u.facing);
+              offX += fx * .34 * pulse; offZ += fz * .34 * pulse;
+              swayPitch += -.16 * pulse + (u.speedNow > 2.2 ? Math.sin(ph) * .03 : 0);
+              m.pose = u.speedNow > 2.2 ? 'charge-strike' : 'melee-strike';
+              m.poseT = G.battleTime;
+            }
             dummy.position.set(m.x + offX, m.y + bob, m.z + offZ);
             dummy.rotation.set(swayPitch, yaw, swayRoll, 'YXZ');
             dummy.scale.setScalar(scale);
             dummy.updateMatrix();
-            if (dest && destKey) {
-              const idx = roleCounts[destKey]++;
-              dest.setMatrixAt(idx, dummy.matrix);
+            if ((dest && destKey) || kneelDest) {
+              const target = kneelDest ?? dest!;
+              const idx = kneelDest ? kneelCounts[g]++ : roleCounts[destKey!]++;
+              target.setMatrixAt(idx, dummy.matrix);
               const src = um.aliveIms[g].instanceColor;
-              if (src) dest.setColorAt(idx, tmpColor.setRGB(
+              if (src) target.setColorAt(idx, tmpColor.setRGB(
                 src.array[slot*3], src.array[slot*3+1], src.array[slot*3+2]));
               um.aliveIms[g].setMatrixAt(slot, ZERO_MAT);
             } else {
@@ -600,7 +863,14 @@ export function renderMen() {
         });
         // Dropped-shield litter where shield men fell (Attila eval):
         // cheap instanced shields marking where the fight travelled.
-        const litterSet = u.def.shieldType !== 'none' ? ensureRoleMeshes(u, um) : null;
+        const litterVisible = lodGate(litterOn.get(u) || false, camDistU, profile.litterDist);
+        litterOn.set(u, litterVisible);
+        const litterSet = litterVisible && u.def.shieldType !== 'none'
+          ? ensureRoleMeshes(u, um) : null;
+        if (!litterVisible) {
+          const rs = roleMeshes.get(u);
+          if (rs) { rs.litter.visible = false; rs.litter.count = 0; }
+        }
         if (litterSet) {
           let ln = 0;
           for (const m of u.men) {
@@ -615,16 +885,28 @@ export function renderMen() {
           }
           litterSet.litter.count = ln;
           litterSet.litter.visible = ln > 0;
+          if (ln > 0) setCullSphere(litterSet.litter, u, unitCullRadius(unitWidth(u), true));
           litterSet.litter.instanceMatrix.needsUpdate = true;
         }
         if (roles) {
-          for (const key of Object.keys(roleCounts) as (keyof typeof roleCounts)[]) {
+          for (const key of ROLE_KEYS) {
             const im = roles[key];
             im.count = roleCounts[key];
             im.visible = roleCounts[key] > 0;
-            im.instanceMatrix.needsUpdate = true;
+            if (im.visible) setCullSphere(im, u, unitCullRadius(unitWidth(u), false));
+            const attr = im.instanceMatrix as THREE.BufferAttribute & {
+              addUpdateRange?: (start: number, count: number) => void };
+            if (attr.addUpdateRange) attr.addUpdateRange(0, Math.max(1, roleCounts[key]) * 16);
+            attr.needsUpdate = true;
             if (im.instanceColor) im.instanceColor.needsUpdate = true;
           }
+        }
+        if (kneelSet) for (let g = 0; g < PHASE_GROUPS; g++) {
+          const im = kneelSet[g];
+          im.count = kneelCounts[g];
+          im.visible = kneelCounts[g] > 0;
+          im.instanceMatrix.needsUpdate = true;
+          if (im.instanceColor) im.instanceColor.needsUpdate = true;
         }
         for (const im of um.aliveIms) im.instanceMatrix.needsUpdate = true;
         um.deadIm.instanceMatrix.needsUpdate = true;
@@ -644,7 +926,7 @@ export function renderMen() {
       const swing = m.alive && moving ? Math.sin(G.battleTime*(routing?11:7.5)+m.phase)*.62 : 0;
       // Dead: frozen death facing (never the unit's live facing), no bob or
       // swing; mounted riders topple sideways off the frozen horse.
-      const facing = m.alive ? u.facing : deadFacingOf(m);
+      const facing = m.alive ? (m.facing ?? soldierFacing(u, m)) : deadFacingOf(m);
       const side = !m.alive && u.def.mounted ? .85 * fall : 0;
       dummy.position.set(m.x + Math.cos(facing)*side, m.y + bob, m.z + Math.sin(facing)*side);
       dummy.rotation.set(-fall*Math.PI/2*.94, -facing, 0, 'YXZ');
@@ -668,9 +950,9 @@ export function renderMen() {
         setPart(G.parts.legR, i, .13, .74, 0, -swing);
       }
       // arms + weapon
-      const aiming = m.alive && u.def.missile && u.reload < 1.2 && !moving && u.state!=='routing';
+      const aiming = m.alive && u.def.missile && !u.meleeMode && u.fireAtWill && u.reload < 1.2 && !moving && u.state!=='routing';
       const meleeSwing = m.alive && u.engaged ? Math.sin(G.battleTime*7.5+m.phase)*.95 - .4 : 0;
-      const reloadPose = m.alive && u.def.missile && u.reload > 1.2 && G.battleTime-u.volleyAt < 6 && !moving;
+      const reloadPose = m.alive && u.def.missile && u.reload > 1.2 && !!u.reloadTotal && !moving;
       setPart(G.parts.armL, i, -.33, 1.32+riderY, 0, aiming ? -1.35 : -swing*.7, 0, .14);
       setPart(G.parts.armR, i, .33, 1.32+riderY, 0,
         aiming ? -1.25 : m.alive && u.engaged ? meleeSwing : reloadPose ? -.7 : swing*.7, 0, -.14);
@@ -781,9 +1063,11 @@ export function renderMen() {
   if (G.particlePoints) {
     const pos = G.particlePoints.geometry.attributes.position as THREE.BufferAttribute;
     const col = G.particlePoints.geometry.attributes.color as THREE.BufferAttribute;
-    const n = Math.min(G.particles.length, 9000);
+    const stride = particleStride(G.particles.length,
+      qualityProfile(G.quality).particleDrawCap);
+    const n = Math.ceil(Math.min(G.particles.length, 9000) / stride);
     for (let i = 0; i < n; i++) {
-      const p = G.particles[i];
+      const p = G.particles[i * stride];
       pos.setXYZ(i, p.x, p.y, p.z);
       const fade = clamp(p.life / p.maxLife, 0, 1);
       if (p.kind === 0) col.setXYZ(i, .82*fade+.2, .8*fade+.2, .76*fade+.2);       // smoke
@@ -793,29 +1077,49 @@ export function renderMen() {
       else col.setXYZ(i, .25, .2, .15);                                             // arrow
     }
     G.particlePoints.geometry.setDrawRange(0, n);
+    const posAttr = pos as THREE.BufferAttribute & {
+      addUpdateRange?: (start: number, count: number) => void };
+    const colAttr = col as THREE.BufferAttribute & {
+      addUpdateRange?: (start: number, count: number) => void };
+    if (posAttr.addUpdateRange) posAttr.addUpdateRange(0, n * 3);
+    if (colAttr.addUpdateRange) colAttr.addUpdateRange(0, n * 3);
     pos.needsUpdate = true; col.needsUpdate = true;
   }
   // range rings: selected unit, ammo-aware, effective inner ring, label
   if (G.rangeRing) {
     const ringRange = (u: Unit) => {
+      if (u.def.general && !u.generalDead)
+        return generalRadius(traitMods(u.side).auraRadius || 1,
+          u.state === 'routing');
       if (u.def.artillery) {
         const art = ARTILLERY[u.def.artillery];
         return u.artilleryMode === 'canister' && art.canisterRange ? art.canisterRange : art.range;
       }
       if (u.def.missile) {
         const w = WEAPONS[u.def.missile];
-        return w.range * clamp(1 + (groundH(u.x,u.z)+(u.onWall?WALL_H:0))*.008, .9, 1.2);
+        return w.range * clamp(1 + (groundH(u.x,u.z)+u.worksH)*.008, .9, 1.2);
       }
       return 0;
     };
     const drawRing = (line: THREE.Line, u: Unit, r: number, n: number) => {
       const pos = line.geometry.attributes.position as THREE.BufferAttribute;
+      // Clip/fade at fortifications: ring points inside a work sink
+      // below the parapet and darken instead of drawing through it.
+      let col = line.geometry.attributes.color as THREE.BufferAttribute | undefined;
+      if (!col) {
+        col = new THREE.BufferAttribute(new Float32Array((n + 1) * 3), 3);
+        line.geometry.setAttribute('color', col);
+        const m = line.material as THREE.LineBasicMaterial;
+        m.vertexColors = true; m.needsUpdate = true;
+      }
       for (let i = 0; i <= n; i++) {
         const a = i/n*Math.PI*2;
         const x = u.x + Math.cos(a)*r, z = u.z + Math.sin(a)*r;
-        pos.setXYZ(i, x, groundH(x,z)+.7, z);
+        const fade = ringFadeAt(G.scenario.features, x, z);
+        pos.setXYZ(i, x, groundH(x,z) + (fade < 0.5 ? -1.2 : .7), z);
+        col.setXYZ(i, fade, fade, fade);
       }
-      pos.needsUpdate = true;
+      pos.needsUpdate = true; col.needsUpdate = true;
     };
     // Faint ground arc only (Attila): 1px lines at low opacity, never a
     // bright ring competing with the order line.
@@ -830,7 +1134,9 @@ export function renderMen() {
     if (show && u) {
       drawRing(G.rangeRing, u, range, 96);
       if (G.rangeRingInner) drawRing(G.rangeRingInner, u, range * .82, 96);
-      const label = u.def.artillery
+      const label = u.def.general
+        ? `Rally radius ${Math.round(range)}m \u00b7 +10 morale`
+        : u.def.artillery
         ? `${u.artilleryMode === 'canister' ? 'Canister' : 'Round shot'} ${Math.round(range)}m`
         : `${WEAPONS[u.def.missile!].name} ${Math.round(range)}m`;
       if (label !== G.rangeLabelText) {
@@ -860,6 +1166,38 @@ export function renderMen() {
       el.visible = G.showRangeRings && !!uu && rr > 0 && aliveMen(uu) > 0;
       if (el.visible && uu) drawRing(el, uu, rr, 64);
     });
+    // General rally rings (command.ts radius): the player's general
+    // always shows a faint ring so the aura is legible without
+    // selecting him; the enemy's shows when selected or watching
+    // AI vs AI. Selecting a general promotes it to the bright
+    // labelled range ring above, so the faint one hides then.
+    for (const side of ['a', 'b'] as const) {
+      const gen = G.units.find(x => x.side === side && x.def.general);
+      let line = generalRings[side];
+      if (!line) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position',
+          new THREE.BufferAttribute(new Float32Array(97 * 3), 3));
+        line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+          color: side === 'a' ? 0xffd98a : 0xff8a6a,
+          transparent: true, opacity: .22 }));
+        line.frustumCulled = false;
+        generalRings[side] = line;
+      }
+      if (line.parent !== G.rangeRing.parent) G.rangeRing.parent?.add(line);
+      const selected = !!gen && G.selected.includes(gen);
+      const showGen = G.showRangeRings && !!gen && !gen.generalDead
+        && aliveMen(gen) > 0 && !selected
+        && (G.aiVsAi || side === G.playerSide);
+      line.visible = showGen;
+      if (showGen && gen) {
+        (line.material as THREE.LineBasicMaterial).opacity =
+          gen.state === 'routing' ? .12 : .22;
+        drawRing(line, gen,
+          generalRadius(traitMods(side).auraRadius || 1,
+            gen.state === 'routing'), 96);
+      }
+    }
   }
   if (G.objectiveMarker) {
     const s = 1 + Math.sin(G.battleTime*2.4)*.035;

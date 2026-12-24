@@ -18,6 +18,7 @@
                 "src/battle.ts",
                 "src/core.ts",
                 "src/debug.ts",
+                "src/deployment.ts",
                 "src/main.ts",
                 "src/sim.ts"
             ]
@@ -66,6 +67,7 @@
                 "src/art/**",
                 "src/audio.ts",
                 "src/cinematic.ts",
+                "src/engine-lod.ts",
                 "src/flags.ts",
                 "src/render.ts",
                 "src/scene.ts"
@@ -89,8 +91,12 @@
             "owner": "simulation systems (combat/movement/morale/ai/orders/objectives/siege/terrain)",
             "paths": [
                 "src/ai.ts",
+                "src/behavior.ts",
                 "src/ballistics.ts",
                 "src/combat.ts",
+                "src/command.ts",
+                "src/earthworks.ts",
+                "src/deployment-core.ts",
                 "src/heightmap.ts",
                 "src/morale.ts",
                 "src/movement.ts",
@@ -98,10 +104,11 @@
                 "src/orders.ts",
                 "src/pathfind.ts",
                 "src/siege.ts",
-                "src/terrain.ts",
                 "src/terrain-combat.ts",
                 "src/terrain-field.ts",
+                "src/terrain.ts",
                 "src/units.ts",
+                "src/visibility.ts",
                 "src/walls.ts",
                 "src/woods.ts"
             ]
@@ -125,11 +132,11 @@
             ],
             "owner": "HUD/UI/input",
             "paths": [
+                "index.html",
                 "src/gestures.ts",
                 "src/hud.ts",
                 "src/input.ts",
-                "src/menu.ts",
-                "index.html"
+                "src/menu.ts"
             ]
         }
     },

@@ -30,12 +30,23 @@
 // preview steps its own job in bounded slices per pointermove and
 // never touches the sim budget pool, so previewing cannot change
 // sim outcomes.
+//
+// Path-timing lever (docs/changelog/path-timing-lever.md):
+// provisional-leg marching desynced AI assault waves (observer
+// recheck: Plevna/Hastings historical majorities inverted), so
+// AI-controlled units now hold position while their routed path is
+// queued (bounded AI_PATH_HOLD_MAX_S sim-seconds per pending chain,
+// then release to the provisional leg) and march the routed line
+// from the order point when it lands. Player orders are unchanged:
+// immediate provisional leg, feel first.
+import { clearAmmoMode, commandState } from './command';
 import { G, clamp, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import {
-  createPathJob, idleAnchorCorrection, PathQueue, PATH_BUDGET_PER_TICK,
-  prebuildPathGrids, waypointArrival,
+  AI_PATH_HOLD_MAX_S, createPathJob, idleAnchorCorrection, PathQueue,
+  PATH_BUDGET_PER_TICK, prebuildPathGrids, setFormationNarrowHalfWidth,
+  shouldHoldForPath, sidestepWaypoint, stuckRecovery, waypointArrival,
   type MoveClass, type PathJob, type PathPoint, type PathResult,
 } from './pathfind';
 import { terrainField } from './terrain';
@@ -43,6 +54,74 @@ import {
   difficultyTerrainScale, threatCostAt, type ThreatSource,
 } from './terrain-combat';
 import { isConcealed, isPlayer, spottingRangeFor, unitWidth } from './units';
+
+
+// === PURE ORDER ACK CORE BEGIN ===
+// Order acknowledgement text (lane O). Before: a tap-move acked with
+// marker+drum only - no destination distance, path cost or blocked
+// reason unless the route was bad enough to toast; attack acked the
+// target name only. These pure builders turn the SAME PathResult the
+// order runs on into one short line for the info bar (wraps on
+// mobile, auto-hides, never stacks like toasts). Extracted by
+// tests/ai-order-feedback.test.mjs exactly as run.
+export interface AckPath {
+  status: string; length: number; cost: number; reason: string;
+  tooltip: string; narrowed: boolean; provisional?: boolean;
+}
+export function facingDeg(facing: number): number {
+  return Math.round(((facing * 180 / Math.PI) % 360 + 360) % 360);
+}
+/** Move ack: who, how far, route cost/reason, facing when ordered.
+ *  Blocked/unreachable names the reason and where they will stop. */
+export function moveAckText(name: string, count: number,
+                            path: AckPath | null,
+                            facing: number | null): string {
+  const who = count > 1 ? `${count} units` : name;
+  const face = facing !== null ? `, facing ${facingDeg(facing)}\u00b0` : '';
+  if (!path) return `${who}: moving${face}.`;
+  const dist = Math.round(path.length);
+  if (path.status === 'unreachable')
+    return `${who}: blocked - ${path.reason || 'no route there'}`
+      + ` (${dist}m to nearest reachable ground${face}).`;
+  if (path.status === 'already' || dist < 3)
+    return `${who}: already there${face}.`;
+  const costRatio = path.cost / Math.max(1, path.length);
+  const slow = costRatio >= 1.6 ? ', slow going'
+    : costRatio >= 1.25 ? ', rough going' : '';
+  const why = path.reason ? ` - ${path.reason}` : '';
+  const routing = path.provisional ? ' (routing\u2026)' : '';
+  return `${who}: moving ${dist}m${slow}${why}${face}${routing}.`;
+}
+/** Attack ack: target, distance, melee/fire and range state. */
+export function attackAckText(name: string, count: number,
+                              targetName: string, distM: number,
+                              melee: boolean,
+                              weaponRange: number | null): string {
+  const who = count > 1 ? `${count} units` : name;
+  const d = Math.round(distM);
+  if (melee) return `${who}: charging ${targetName} (${d}m).`;
+  if (weaponRange !== null && distM > weaponRange)
+    return `${who}: advancing on ${targetName} (${d}m, range ${weaponRange}m).`;
+  return `${who}: firing on ${targetName} (${d}m, in range).`;
+}
+/** Why a preview footprint centre is blocked, named (was a bare
+ *  BLOCKED). Features are the structural subset input.ts reads. */
+export function blockedReasonAt(
+    x: number, z: number,
+    features: { kind: string; x: number; z: number; w: number;
+                d: number; destroyed: boolean }[],
+    inRiver: boolean): string | null {
+  if (Math.abs(x) > 228 || Math.abs(z) > 168) return 'off the field';
+  for (const f of features) {
+    if (f.destroyed) continue;
+    if (['wall', 'gate', 'tower', 'building', 'tent', 'supply'].includes(f.kind)
+        && Math.abs(x - f.x) < f.w / 2 && Math.abs(z - f.z) < f.d / 2)
+      return f.kind === 'supply' ? 'supply wagons' : f.kind;
+  }
+  if (inRiver) return 'deep water';
+  return null;
+}
+// === PURE ORDER ACK CORE END ===
 
 export interface MoveOrderOptions {
   /** Straight line regardless of cost (direct-order modifier). */
@@ -70,10 +149,19 @@ interface PathState {
   anchorCorrections: number;
   repaths: number;
   lastX: number; lastZ: number; lastProgressAt: number;
+  /** Best distance to current waypoint (stuck = no improvement). */
+  bestDist: number;
   computedAt: number;
-  /** True while the routed result is still in the path queue; the
-   *  unit marches the provisional straight leg meanwhile. */
+  /** True while the routed result is still in the path queue. */
   pending: boolean;
+  /** AI hold-until-routed (path-timing lever): while pending, an
+   *  AI-controlled unit holds position instead of marching the
+   *  provisional straight leg, until the routed result lands or
+   *  holdUntil (sim-time, anchored at the pending chain's first
+   *  hold so re-issued orders cannot extend it) passes and it
+   *  releases to the provisional leg. Player units never hold. */
+  holding: boolean;
+  holdUntil: number;
 }
 
 const pathStates = new WeakMap<Unit, PathState>();
@@ -143,7 +231,23 @@ export function idleAnchorFor(u: Unit): PathPoint | null {
   return pathStates.get(u)?.anchor ?? null;
 }
 
+/** AI-controlled for path-timing purposes: both sides in AI-vs-AI,
+ *  the enemy side against a human. Player units keep the immediate
+ *  provisional leg (feel first). */
+function aiControlledUnit(u: Unit): boolean { return !isPlayer(u); }
+
+/** Enter the hold state for a pending AI order: stand at the order
+ *  point (order stays 'move', no destination) until the routed
+ *  result lands or the chain deadline passes. */
+function beginHold(u: Unit, st: PathState) {
+  st.holding = true;
+  u.hasDest = false;
+  u.destX = u.x; u.destZ = u.z;
+  u.waypoint = st.final;
+}
+
 function clearPath(u: Unit) {
+  setFormationNarrowHalfWidth(u, null); // reform: no lane, no fold
   const st = pathStates.get(u);
   if (st) st.gen = -1; // stale follower ticks no-op
   pathStates.delete(u);
@@ -247,6 +351,18 @@ export function previewMoveOrder(
   return job.done ? job.result! : job.provisional;
 }
 
+/** Record/clear the lane fold from a path result: narrowed routes
+ *  (and direct orders through a lane narrower than the formation)
+ *  fold the men to the clearance the route actually has; anything
+ *  else reforms to full width. movement.ts owns the slot fold. */
+function applyNarrowing(u: Unit, result: PathResult) {
+  if (result.narrowed)
+    setFormationNarrowHalfWidth(u, Math.min(6, Math.max(2.5, result.clearance)));
+  else if (result.reason.includes('will column'))
+    setFormationNarrowHalfWidth(u, 4.5); // direct: lane width unknown, column
+  else setFormationNarrowHalfWidth(u, null);
+}
+
 function scheduleFollower(u: Unit, gen: number, delay = 0.25) {
   G.pendingOrders.push({
     at: G.battleTime + delay,
@@ -255,6 +371,7 @@ function scheduleFollower(u: Unit, gen: number, delay = 0.25) {
 }
 
 function lockIdleAnchor(u: Unit, st: PathState) {
+  setFormationNarrowHalfWidth(u, null); // arrived: reform full width
   st.anchor = { x: u.x, z: u.z };
   st.idx = st.points.length;
   u.hasDest = false;
@@ -277,6 +394,8 @@ function lockIdleAnchor(u: Unit, st: PathState) {
 function applyRoutedResult(u: Unit, st: PathState, result: PathResult,
                            quiet: boolean) {
   st.pending = false;
+  st.holding = false;
+  st.holdUntil = 0;
   st.result = result;
   st.points = result.points;
   st.idx = 0;
@@ -284,6 +403,9 @@ function applyRoutedResult(u: Unit, st: PathState, result: PathResult,
   st.anchor = null;
   st.computedAt = G.battleTime;
   st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
+  st.bestDist = result.points.length
+    ? Math.hypot(result.points[0].x - u.x, result.points[0].z - u.z) : 0;
+  applyNarrowing(u, result);
   u.order = 'move'; u.target = null;
   if (!result.points.length) {
     lockIdleAnchor(u, st);
@@ -336,10 +458,22 @@ function followPath(u: Unit, gen: number) {
     return;
   }
   if (st.pending) {
-    // Marching (or waiting at) the provisional leg while the routed
-    // result resolves: no waypoint advance, no blockage repath, no
-    // anchor lock until it lands. Keep the chain alive and the
-    // blockage clock reset so it starts at resolution.
+    // Waiting for the routed result: AI units hold position (see
+    // beginHold), player units march the provisional leg. Either
+    // way: no waypoint advance, no blockage repath, no anchor lock
+    // until it lands. Keep the chain alive and the blockage clock
+    // reset so it starts at resolution. A hold whose bounded
+    // deadline passes (queue starvation) or whose unit gets engaged
+    // releases to the provisional leg here.
+    if (st.holding && !shouldHoldForPath({
+          aiControlled: aiControlledUnit(u), engaged: u.engaged,
+          now: G.battleTime, holdUntil: st.holdUntil })) {
+      st.holding = false;
+      if (st.points.length) {
+        u.destX = st.points[0].x; u.destZ = st.points[0].z;
+        u.hasDest = true; u.order = 'move'; u.waypoint = st.final;
+      }
+    }
     st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
     scheduleFollower(u, gen);
     return;
@@ -359,6 +493,7 @@ function followPath(u: Unit, gen: number) {
       u.destX = anchor.x; u.destZ = anchor.z;
       u.hasDest = true; u.order = 'move';
       st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
+      st.bestDist = Math.hypot(anchor.x - u.x, anchor.z - u.z);
       scheduleFollower(u, gen);
     }
     return;
@@ -372,6 +507,7 @@ function followPath(u: Unit, gen: number) {
       u.destX = adv.next.x; u.destZ = adv.next.z;
       u.hasDest = true; u.order = 'move'; u.waypoint = st.final;
       st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
+      st.bestDist = Math.hypot(adv.next.x - u.x, adv.next.z - u.z);
       scheduleFollower(u, gen);
     }
     return; // halted/attacked elsewhere: generation guard owns cleanup
@@ -385,27 +521,44 @@ function followPath(u: Unit, gen: number) {
     if (adv.done || !adv.next) { lockIdleAnchor(u, st); return; }
     u.destX = adv.next.x; u.destZ = adv.next.z;
     u.waypoint = st.final;
+    st.bestDist = Math.hypot(adv.next.x - u.x, adv.next.z - u.z);
     scheduleFollower(u, gen);
     return;
   }
-  // Blockage repath: no progress toward the waypoint for 4s while not
-  // engaged (a formed friend, a shut gate, collision jam). Repath from
-  // here; after two failures accept the nearest reachable point / halt
-  // rather than orbit the obstacle forever.
-  const progressed = Math.hypot(u.x - st.lastX, u.z - st.lastZ);
-  if (progressed > 1.5) {
-    st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
-  } else if (!u.engaged && G.battleTime - st.lastProgressAt > 4) {
-    if (st.repaths >= 2) { lockIdleAnchor(u, st); return; }
+  // Stuck recovery (pathfind.stuckRecovery): no distance-to-waypoint
+  // improvement for 4s while unengaged. Escalates sidestep+narrow ->
+  // repath narrower/routed -> repath minimum width -> halt with an
+  // explanation, instead of the old same-parameters repath x2 then a
+  // silent stop (and displacement-based progress that circling reset
+  // forever). Attempts are bounded per order (st.repaths).
+  const wp = st.points[st.idx];
+  const verdict = stuckRecovery({
+    dist: Math.hypot(wp.x - u.x, wp.z - u.z), now: G.battleTime,
+    bestDist: st.bestDist, since: st.lastProgressAt,
+    attempts: st.repaths, engaged: u.engaged,
+  });
+  st.bestDist = verdict.bestDist; st.lastProgressAt = verdict.since;
+  st.lastX = u.x; st.lastZ = u.z;
+  if (verdict.action === 'sidestep') {
     st.repaths++;
-    st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
-    // Repath through the queue like any order (AI priority unless a
-    // player unit): provisional straight leg meanwhile, routed
-    // result lands via applyRoutedResult.
+    setFormationNarrowHalfWidth(u, 4);
+    const side = sidestepWaypoint(u.x, u.z, wp, u.id % 2 ? 1 : -1);
+    st.points.splice(st.idx, 0, side);
+    u.destX = side.x; u.destZ = side.z; u.hasDest = true; u.order = 'move';
+    st.bestDist = Math.hypot(side.x - u.x, side.z - u.z);
+    if (isPlayer(u)) emitToast(
+      `${u.name} is jammed - sidestepping and narrowing to get through.`);
+  } else if (verdict.action === 'repath-narrow'
+      || verdict.action === 'repath-route') {
+    st.repaths++;
+    const width = verdict.action === 'repath-narrow'
+      ? Math.max(6, st.width * .45) : 6;
+    st.width = width;
+    // Routed, never direct: a direct leg is what jammed. Provisional
+    // straight leg meanwhile, routed result via applyRoutedResult.
     const job = createPathJob(terrainField(), u.x, u.z,
       st.final.x, st.final.z, {
-        cls: st.cls, width: st.width, direct: st.direct,
-        extraCostAt: orderStamp(u),
+        cls: st.cls, width, direct: false, extraCostAt: orderStamp(u),
       });
     const initial = job.done ? job.result! : job.provisional;
     st.result = initial;
@@ -413,11 +566,34 @@ function followPath(u: Unit, gen: number) {
     st.idx = 0;
     st.final = initial.destination;
     st.pending = !job.done;
+    st.direct = false;
     if (!initial.points.length) { lockIdleAnchor(u, st); return; }
-    u.destX = initial.points[0].x; u.destZ = initial.points[0].z;
-    u.hasDest = true; u.order = 'move';
-    u.waypoint = st.final;
+    applyNarrowing(u, initial);
+    if (!initial.narrowed) setFormationNarrowHalfWidth(u, width / 2);
+    u.order = 'move';
+    st.bestDist = Math.hypot(initial.points[0].x - u.x,
+      initial.points[0].z - u.z);
+    if (isPlayer(u)) emitToast(
+      `${u.name} is still jammed - re-routing in column.`);
+    // AI units hold for the routed path (path-timing lever); player
+    // units march the provisional leg immediately.
+    if (st.pending && shouldHoldForPath({
+          aiControlled: aiControlledUnit(u), engaged: u.engaged,
+          now: G.battleTime,
+          holdUntil: G.battleTime + AI_PATH_HOLD_MAX_S })) {
+      st.holdUntil = G.battleTime + AI_PATH_HOLD_MAX_S;
+      beginHold(u, st);
+    } else {
+      u.destX = initial.points[0].x; u.destZ = initial.points[0].z;
+      u.hasDest = true;
+      u.waypoint = st.final;
+    }
     if (!job.done) submitJob(u, st, job, true);
+  } else if (verdict.action === 'halt') {
+    if (isPlayer(u)) emitToast(
+      `${u.name} cannot get through - halting here.`, 'bad');
+    lockIdleAnchor(u, st);
+    return;
   }
   scheduleFollower(u, gen);
 }
@@ -429,6 +605,10 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
   const destX = clamp(x, -225, 225), destZ = clamp(z, -165, 165);
   u.destFacing = facing; if (width > 0) u.width = width;
   u.revealed = true;
+  // A fresh order cancels resupply/withdraw mode and any ordered
+  // fire target (the resupply order itself re-sets the mode after
+  // calling orderMove - see ai.ts / hud.ts).
+  clearAmmoMode(u); commandState(u).orderedTargetId = null;
   // Wall walk owns its own routing (siege.ts); ground pather must not
   // route an on-wall unit off the walk through impassable wall cells.
   if (u.onWall || u.wallPath.length) {
@@ -478,15 +658,34 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
     final: initial.destination, facing, width: effWidth, direct, cls,
     anchor: null, anchorCorrections: 0, repaths: 0,
     lastX: u.x, lastZ: u.z, lastProgressAt: G.battleTime,
+    bestDist: initial.points.length
+      ? Math.hypot(initial.points[0].x - u.x, initial.points[0].z - u.z) : 0,
     computedAt: G.battleTime,
     pending: !!job && !job.done,
+    holding: false,
+    // Chain-anchored deadline: a restart while the previous search
+    // was still pending inherits its deadline, so re-issued orders
+    // with a shifting destination cannot hold the unit forever.
+    holdUntil: prev && prev.pending && prev.holdUntil > 0
+      ? prev.holdUntil
+      : G.battleTime + AI_PATH_HOLD_MAX_S,
   };
   pathStates.set(u, st);
+  if (!st.pending) applyNarrowing(u, initial);
   u.order = 'move'; u.target = null; // meleeMode stance persists
   if (!initial.points.length) {
     // Already there, or unreachable with nowhere nearer to offer:
     // stop here, anchor locked, explanation toasted below.
     lockIdleAnchor(u, st);
+  } else if (st.pending && shouldHoldForPath({
+        aiControlled: aiControlledUnit(u), engaged: u.engaged,
+        now: G.battleTime, holdUntil: st.holdUntil })) {
+    // AI order, routed path still queued: hold at the order point
+    // instead of marching the provisional straight leg. submitJob
+    // below may still land the result this tick (immediate slice),
+    // which clears the hold and sets the routed destination.
+    beginHold(u, st);
+    scheduleFollower(u, st.gen);
   } else {
     u.destX = initial.points[0].x; u.destZ = initial.points[0].z;
     u.hasDest = true;
@@ -512,13 +711,19 @@ export function orderAttack(u: Unit, target: Unit, melee = false, quiet = false)
   clearPath(u);
   u.target = target; u.order = melee ? 'melee' : 'attack'; u.hasDest = false;
   u.revealed = true;
+  clearAmmoMode(u);
+  // Explicit player order (quiet=false): fire control holds this
+  // target (command.ts). AI attack orders stay switchable.
+  commandState(u).orderedTargetId = melee || quiet ? null : target.id;
   if (!quiet && isPlayer(u)) {
     const friendNear = G.units.find(f => f.side === u.side && f !== u && f.state !== 'destroyed' &&
       Math.hypot(f.x-target.x, f.z-target.z) < 14);
     if (friendNear && u.def.missile && !melee)
-      emitToast(`Warning: ${friendNear.name} is in the beaten zone - friendly fire risk!`, 'bad');
+      emitToast(`Warning: ${friendNear.name} is in the beaten zone - ${u.name} will hold fire until they clear.`, 'bad');
     const d = Math.hypot(u.x-target.x, u.z-target.z);
-    if (u.def.missile && !melee && d > WEAPONS[u.def.missile].range)
+    if (u.def.missile && !u.def.artillery && melee)
+      emitToast(`${u.name} closing to melee - will not stop to fire.`);
+    else if (u.def.missile && !melee && d > WEAPONS[u.def.missile].range)
       emitToast(`${u.name} advancing into range (${Math.round(d)}m, weapon range ${WEAPONS[u.def.missile].range}m).`);
   }
   return true;
@@ -526,6 +731,7 @@ export function orderAttack(u: Unit, target: Unit, melee = false, quiet = false)
 
 export function haltUnit(u: Unit) {
   clearPath(u);
+  clearAmmoMode(u); commandState(u).orderedTargetId = null;
   u.hasDest = false; u.order = 'idle'; u.target = null;
   u.destX = u.x; u.destZ = u.z; u.waypoint = null;
   // Anchor locked where halted: record it so idle drift is visible to
@@ -541,7 +747,7 @@ export function haltUnit(u: Unit) {
     points: [], idx: 0, final: { x: u.x, z: u.z }, facing: u.destFacing,
     width: unitWidth(u), direct: false, cls: moveClassForUnit(u),
     anchor: { x: u.x, z: u.z }, anchorCorrections: 1, repaths: 0,
-    lastX: u.x, lastZ: u.z, lastProgressAt: G.battleTime,
-    computedAt: G.battleTime, pending: false,
+    lastX: u.x, lastZ: u.z, lastProgressAt: G.battleTime, bestDist: 0,
+    computedAt: G.battleTime, pending: false, holding: false, holdUntil: 0,
   });
 }

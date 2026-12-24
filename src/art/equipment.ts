@@ -3,7 +3,7 @@
 // silhouette-first. Built on the shared geo.ts core (vertex-colored merged
 // parts, one or two draw calls per prop).
 import * as THREE from 'three';
-import { P, MAT, meshOf, shade, mix, mulberry32, canvasTex, triCount, type Part } from './geo';
+import { P, MAT, meshOf, shade, mix, mulberry32, canvasTex, triCount, type Part } from './geo.ts';
 
 // ---------------------------------------------------------------- palette
 const WOOD_D = 0x5d3f26, WOOD = 0x7d5732, WOOD_L = 0x9c7443, WOOD_PALE = 0xb08c58;
@@ -58,8 +58,16 @@ function assemble(vc: Part[], steel: Part[] = [], seed = 11): THREE.Group {
 }
 
 // ================================================================= weapons
-export type WeaponKind = 'musket' | 'rifle' | 'falx' | 'gladius' | 'pilum' | 'spear' |
-  'bow' | 'crossbow' | 'lance' | 'saber' | 'sword' | 'axe' | 'handgun';
+export const WEAPON_KINDS = [
+  'musket', 'rifle', 'falx', 'gladius', 'pilum', 'spear', 'pike', 'bow',
+  'crossbow', 'lance', 'saber', 'sword', 'axe', 'handgun',
+  // Reload-cycle variants (Lane H): the missile key, not the kit,
+  // picks these, so arquebusiers/handgunners/longbowmen stop aiming
+  // pistols and recurves, and gun crews get a sponge-rammer staff.
+  // Buildable catalog entries; no kit names them as its weapon.
+  'arquebus', 'handCannon', 'longbow', 'rammer',
+] as const;
+export type WeaponKind = typeof WEAPON_KINDS[number];
 
 /** Straight flattened blade from y0 to y1 with a pointed tip; ridge down the middle. */
 function straightBlade(steel: Part[], y0: number, y1: number, w0: number, w1: number, thick = 0.16) {
@@ -212,6 +220,23 @@ export function buildWeapon(kind: WeaponKind): THREE.Group {
       steel.push(P.cone(0.024, 0.14, IRON, { y: -1.2, rx: Math.PI }, 8)); // butt spike
       break;
     }
+    case 'pike': {
+      // 12 ft (3.66 m) schiltron long spear, slightly exaggerated
+      // for readability: butt spike -1.24, point +2.71 from the grip. Long ash shaft, small leaf head, langets down
+      // the top of the shaft (anti-cut), butt spike to plant/brace.
+      // Deliberately much longer than 'spear' (~2.8 m) so ranks of
+      // points read at battle zoom.
+      vc.push(P.cyl(0.017, 0.027, 3.3, WOOD_L, { y: 0.57, jitter: 0.08 }, 8));
+      grip(vc, -0.22, 0.18, 0.028, LEATHER_D);
+      steel.push(P.cyl(0.024, 0.03, 0.22, STEEL_D, { y: 2.28 }, 8)); // socket
+      steel.push(P.taper(0.012, 0.055, 0.26, STEEL, { y: 2.5, sz: 0.22 })); // leaf head
+      steel.push(P.cone(0.012, 0.1, STEEL, { y: 2.66, sz: 0.22, ry: Math.PI / 4 }, 4));
+      steel.push(P.box(0.012, 0.24, 0.018, shade(STEEL, 0.85), { y: 2.5, z: 0.005 })); // midrib
+      for (const sx of [-1, 1]) // langets
+        steel.push(P.box(0.014, 0.55, 0.03, STEEL_D, { x: sx * 0.026, y: 1.95 }));
+      steel.push(P.cone(0.022, 0.16, IRON, { y: -1.16, rx: Math.PI }, 8)); // butt spike
+      break;
+    }
     case 'bow': {
       // Recurve composite bow, ~1.5 m tip to tip, string on the -X side
       const upper: V3[] = [[0, 0.02, 0], [-0.035, 0.19, 0], [-0.105, 0.38, 0], [-0.175, 0.55, 0], [-0.215, 0.66, 0], [-0.2, 0.75, 0]];
@@ -306,6 +331,51 @@ export function buildWeapon(kind: WeaponKind): THREE.Group {
       steel.push(P.box(0.008, 0.03, 0.01, IRON, { y: 0.4, z: 0.075 }));
       steel.push(P.cyl(0.006, 0.006, 0.3, STEEL, { y: 0.16, z: 0.058 }, 6)); // ramrod
       flintlock(vc, steel, 0.03, 0.85);
+      break;
+    }
+    case 'arquebus': {
+      // matchlock: longer and slimmer than the musket, serpentine + pan,
+      // fork rest lashed under the fore-end (planted while loading)
+      longArm(vc, steel, { yBot: -0.48, yMuz: 0.95, barrelR: 0.019, bands: 2, ramrod: true });
+      steel.push(P.box(0.014, 0.11, 0.05, STEEL_D, { x: 0.032, y: 0.02, z: 0.01 })); // lock plate
+      beam(steel, [0.04, 0.05, 0.01], [0.05, 0.16, 0.05], 0.009, 0.006, STEEL_D, 6); // serpentine
+      vc.push(P.cyl(0.008, 0.008, 0.09, 0xc93a30, { x: 0.05, y: 0.19, z: 0.055, rx: 0.4 }, 6)); // match cord tip
+      steel.push(P.cyl(0.03, 0.03, 0.025, BRASS, { x: 0.035, y: 0.075, z: 0.045 }, 9)); // priming pan
+      vc.push(P.cyl(0.014, 0.017, 1.05, WOOD_D, { x: 0.09, y: 0.05, z: -0.02 }, 7)); // fork rest pole
+      beam(steel, [0.09, 0.56, -0.02], [0.05, 0.68, 0.0], 0.008, 0.006, IRON, 5);
+      beam(steel, [0.09, 0.56, -0.02], [0.13, 0.68, 0.0], 0.008, 0.006, IRON, 5);
+      break;
+    }
+    case 'handCannon': {
+      // early handgun: bronze tube socketed on a long wooden tiller,
+      // touch-hole on top, no lock - primed and touched off with a match
+      vc.push(P.cyl(0.026, 0.034, 1.15, WOOD_D, { y: -0.28, jitter: 0.08 }, 9)); // tiller, butt -0.85
+      vc.push(P.torus(0.04, 0.012, LEATHER_D, { y: -0.05, rx: Math.PI / 2 })); // grip wrap
+      steel.push(P.cyl(0.052, 0.066, 0.58, BRONZE, { y: 0.42, z: 0.02 }, 11)); // tube, muzzle 0.71
+      steel.push(P.cyl(0.072, 0.072, 0.07, BRONZE_D, { y: 0.68, z: 0.02 }, 11)); // muzzle swell
+      steel.push(P.cyl(0.075, 0.075, 0.09, BRONZE_D, { y: 0.16, z: 0.02 }, 11)); // breech reinforce
+      steel.push(P.sphere(0.035, BRONZE, { y: 0.1, z: 0.02 }, 9, 7)); // cascabel
+      steel.push(P.cyl(0.012, 0.012, 0.05, IRON, { y: 0.2, z: 0.085 }, 6)); // touch-hole vent
+      steel.push(P.cyl(0.006, 0.006, 0.5, STEEL, { y: 0.35, z: 0.085 }, 6)); // ramrod in pipes
+      break;
+    }
+    case 'longbow': {
+      // six-foot yew stave: near-straight limbs, horn nocks, string -X
+      for (const s of [1, -1]) {
+        const pts: V3[] = [[0, 0, 0], [-0.02, 0.34 * s, 0], [-0.055, 0.66 * s, 0], [-0.1, 0.95 * s, 0]];
+        for (let i = 0; i < pts.length - 1; i++)
+          beamBox(vc, pts[i], pts[i + 1], 0.042 - i * 0.008, 0.03 - i * 0.005, WOOD_PALE, 0.05);
+        vc.push(P.cone(0.018, 0.07, HORN, { x: -0.105, y: 0.98 * s, rz: s > 0 ? 0.1 : Math.PI - 0.1 }, 7));
+      }
+      grip(vc, -0.1, 0.1, 0.028, LEATHER_D);
+      beam(vc, [-0.1, -0.95, 0], [-0.1, 0.95, 0], 0.0045, 0.0045, 0xe8e0cc, 5); // string
+      break;
+    }
+    case 'rammer': {
+      // artillery sponge-rammer staff: sponge head one end, rammer the other
+      vc.push(P.cyl(0.02, 0.02, 1.7, WOOD_L, { y: 0 }, 8));
+      vc.push(P.cyl(0.075, 0.075, 0.3, 0x8a7a5a, { y: 0.92, jitter: 0.3 }, 10)); // sponge
+      vc.push(P.cyl(0.07, 0.07, 0.16, WOOD_D, { y: -0.9 }, 10)); // rammer head
       break;
     }
   }

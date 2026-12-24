@@ -2,6 +2,9 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { flattenGroup } from './art/art';
 import { buildBallista, buildBanner as artBanner, buildCannon, buildTent } from './art/equipment';
+import { buildEarthwork, buildStakes } from './art/earthworks-art';
+import { EW, parapetOccludes, ringFadeAt, wireEntanglement, worldToLocal } from './earthworks';
+import { UNITS } from './data/units/index';
 import {
   apronFades, clamp01, parcelAt, parcelTint, polygonEdgeDist,
   roadClassVisual, slopeShade, smoothstep, splatWeights,
@@ -16,6 +19,7 @@ import { updateRotateHint } from './hud';
 import { type Feature, type Side } from './data/types';
 import { WALL_H } from './sim';
 import { groundH, seedFromId, terrainField } from './terrain';
+import { qualityProfile } from './engine-lod';
 import { planTrees, type PlannedTree } from './woods';
 import * as THREE from 'three';
 
@@ -110,6 +114,32 @@ function maybeFrameStartCamera() {
   }
 }
 
+
+// Camera cutaway: zoomed in behind a work, the parapet hides the men
+// on the firing step - fade that work's revetment/crest to 32% so the
+// garrison stays visible (earthworks.ts parapetOccludes raycast).
+let fadedFeature = -2;
+function fadeOccludingEarthwork() {
+  if (!G.features.length) return;
+  const idx = G.cam.dist < 115
+    ? parapetOccludes(G.scenario.features, camera.position.x, camera.position.z,
+        camera.position.y, G.cam.x, G.cam.z, groundH)
+    : -1;
+  if (idx === fadedFeature) return;
+  fadedFeature = idx;
+  G.features.forEach((f, i) => {
+    if (f.def.kind !== 'trench' && f.def.kind !== 'redoubt') return;
+    f.group.traverse(o => {
+      if ((o.name === 'ew-gabions' || o.name === 'ew-timber' || o.name === 'ew-crest')
+          && o instanceof THREE.InstancedMesh) {
+        const m = o.material as THREE.MeshStandardMaterial;
+        m.opacity = i === idx ? 0.32 : 1;
+        m.depthWrite = i !== idx;
+      }
+    });
+  });
+}
+
 export function applyCamera() {
   maybeFrameStartCamera();
   // bound the camera so the map-edge void is never in frame (Ian approved)
@@ -121,6 +151,7 @@ export function applyCamera() {
   const tx = G.cam.x, tz = G.cam.z, ty = groundH(G.cam.x, G.cam.z);
   camera.position.set(tx - Math.sin(G.cam.yaw) * cp * G.cam.dist, ty + sp * G.cam.dist, tz + Math.cos(G.cam.yaw) * cp * G.cam.dist);
   camera.lookAt(tx, ty + 2, tz);
+  fadeOccludingEarthwork();
   sun.position.set(tx + Math.sin(G.scenario.sunAngle) * 260, 300, tz + Math.cos(G.scenario.sunAngle) * 260);
   sun.target.position.set(tx, 0, tz);
 }
@@ -128,7 +159,7 @@ export function applyCamera() {
 export function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h);
-  renderer.setPixelRatio(G.quality === 'high' ? Math.min(2, window.devicePixelRatio || 1) : 1);
+  renderer.setPixelRatio(Math.min(qualityProfile(G.quality).pixelRatioCap, window.devicePixelRatio || 1));
   camera.aspect = w / h;
   // Portrait phones get a wider vertical FOV so the deployed line fits
   // horizontally (gestures.fovForAspect); landscape/desktop stay 50deg.
@@ -996,83 +1027,29 @@ export function foundation(f: Feature): { floor: number; skirtBottom: number } {
   return { floor: hi - cy, skirtBottom: lo - cy - 1.5 };
 }
 
-// QA-B defect 3: earthworks were flat-topped boxes placed at centre
-// height - on Plevna's slopes the ends floated as slabs and the
-// vertical faces read as concrete. A parapet is now a ribbon swept
-// along its centreline: stations every ~3.5m sample the real ground
-// (rotation-aware, like foundation()), and the cross-section is a
-// proper field-work profile - ditch, glacis, crest, rear slope down
-// to a firing step, trench floor, rear lip - with each profile point
-// riding its own ground height, so the work hugs the hill. Ends
-// taper into the ground instead of ending in a slab face. Vertex
-// colours darken ditch/floor and lighten the crest (fresh earth).
-const earthworkMat = new THREE.MeshStandardMaterial({
-  map: earthTex, roughness: 1, vertexColors: true,
-});
-type ProfilePt = [off: number, h: number, tint: number];
-function parapetProfile(crestH: number): ProfilePt[] {
-  // off: metres from centreline, + toward the enemy (front).
-  return [
-    [8.2, -0.35, 0.72],        // ditch outer lip, buried
-    [6.4, -1.15, 0.55],        // ditch bottom
-    [4.6, -0.95, 0.60],
-    [3.4, 0.10, 0.82],         // glacis foot
-    [1.7, crestH * 0.82, 1.0], // front slope
-    [0.7, crestH, 1.12],       // crest (fresh earth, pale)
-    [-0.9, crestH * 0.94, 1.05],
-    [-2.3, crestH * 0.42, 0.88], // rear slope to firing step
-    [-3.4, -0.55, 0.62],       // trench floor behind the parapet
-    [-4.8, 0.05, 0.78],        // rear lip
-    [-6.4, -0.35, 0.85],       // skirt into the ground
-  ];
-}
-function earthworkRibbon(
-  f: Feature, cx: number, cz: number, dirX: number, dirZ: number,
-  length: number, crestH: number,
-): THREE.Mesh {
+
+// Earthwork art context: ground sampler (rotation-aware), artillery
+// spawns behind/inside the work (embrasure/platform alignment), unit
+// spawns (stakes outward audit), scenario features (covered approach).
+function ewCtx(f: Feature) {
   const cy = groundH(f.x, f.z);
   const rot = f.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
-  // Local (lx,lz) -> world, matching foundation()'s transform; the
-  // mesh lives in the feature group, so Y is relative to centre ground.
-  const groundAtLocal = (lx: number, lz: number) =>
-    groundH(f.x + lx*cos + lz*sin, f.z - lx*sin + lz*cos) - cy;
-  const profile = parapetProfile(crestH);
-  const stations = Math.max(2, Math.ceil(length / 3.5) + 1);
-  const pos: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
-  // Front normal: perpendicular to the run direction, pointing away
-  // from the feature centre (front parapet) - caller passes dir so
-  // that (-dirZ, dirX) is outward; see trench/redoubt case.
-  const nx = -dirZ, nz = dirX;
-  for (let si = 0; si < stations; si++) {
-    const t = si / (stations - 1);
-    const along = (t - .5) * length;
-    // End taper: crest melts into the hill over the last ~7m.
-    const taper = smoothstep(0, 7, Math.min(along + length/2, length/2 - along));
-    const px = cx + dirX * along, pz = cz + dirZ * along;
-    for (const [off, h, tint] of profile) {
-      const lx = px + nx * off, lz = pz + nz * off;
-      const y = groundAtLocal(lx, lz) + h * (h > 0 ? taper : Math.max(taper, .35)) - .06;
-      pos.push(lx, y, lz);
-      uv.push(along / 6, off / 6);
-      const v = tint * (0.92 + 0.08 * Math.sin(along * 1.7 + off));
-      col.push(v, v * 0.97, v * 0.92);
-    }
-    if (si > 0) {
-      const a = (si - 1) * profile.length;
-      for (let pi = 0; pi < profile.length - 1; pi++)
-        idx.push(a + pi, a + profile.length + pi, a + pi + 1,
-                 a + pi + 1, a + profile.length + pi, a + profile.length + pi + 1);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const m = new THREE.Mesh(geo, earthworkMat);
-  m.castShadow = true; m.receiveShadow = true;
-  return m;
+  const featureIdx = G.scenario.features.indexOf(f);
+  const guns = G.scenario.units
+    .filter(u => UNITS[u.def]?.artillery)
+    .map(u => worldToLocal(f, u.x, u.z))
+    .filter(p => Math.abs(p.lx) < f.w / 2 + 6 && Math.abs(p.lz) < f.d / 2 + 16)
+    .map(p => ({ lx: p.lx, lz: p.lz }));
+  return {
+    groundAtLocal: (lx: number, lz: number) =>
+      groundH(f.x + lx * cos + lz * sin, f.z - lx * sin + lz * cos) - cy,
+    rng: mulberry32(Math.floor(f.x * 13 + f.z * 7 + 999)),
+    wire: wireEntanglement(G.scenario.year, G.scenario.era), guns,
+    features: G.scenario.features, featureIdx,
+    spawns: G.scenario.units.map(u => ({ x: u.x, z: u.z, side: u.side })),
+    objective: G.scenario.objective, roads: G.scenario.road,
+    mats: { earth: MAT.earth, wood: MAT.wood, woodDark: MAT.woodDark, rock: MAT.rock },
+  };
 }
 
 export function buildFeature(f: Feature): FeatureRT {
@@ -1351,44 +1328,16 @@ export function buildFeature(f: Feature): FeatureRT {
       break;
     }
     case 'stakes': {
-      const n = Math.floor(f.w / 2.1);
-      for (let i = 0; i < n; i++) {
-        const s = new THREE.Mesh(new THREE.ConeGeometry(.24, 2.6, 6), MAT.woodDark);
-        s.position.set(-f.w/2 + i*2.1 + (r()-.5), .8, (r()-.5)*f.d);
-        s.rotation.x = .85; s.castShadow = true; g.add(s);
-      }
+      g.add(buildStakes(f, ewCtx(f)));
       break;
     }
     case 'trench': case 'redoubt': {
-      // QA-B defect 3: sloped parapet ribbons hugging the ground
-      // (earthworkRibbon) instead of floating slabs. Front faces the
-      // map centre / enemy approach: Plevna's flipNS mirrors z without
-      // rotating features, so the old fixed +z mound faced away from
-      // the attackers on the redoubts. s = front direction in local z.
-      const isR = f.kind === 'redoubt';
-      const s = f.z > 0 ? -1 : 1;
-      const crestH = isR ? 3.1 : 1.9;
-      const frontZ = isR ? s * (f.d/2 - 2.5) : 0;
-      g.add(earthworkRibbon(f, 0, frontZ, s, 0, f.w, crestH));
-      if (isR) {
-        // Flanks + lower rear parapet close the work; corners overlap
-        // and taper into each other, no slab end faces anywhere.
-        g.add(earthworkRibbon(f, -(f.w/2 - 2.5), 0, 0, 1, f.d - 1, crestH * .92));
-        g.add(earthworkRibbon(f, f.w/2 - 2.5, 0, 0, -1, f.d - 1, crestH * .92));
-        g.add(earthworkRibbon(f, 0, -s * (f.d/2 - 2.5), -s, 0, f.w, crestH * .62));
-        // Gabions on the front crest, each seated on its own ground.
-        const cy = groundH(f.x, f.z);
-        const rot = f.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
-        const nGab = Math.max(3, Math.floor(f.w / 11));
-        for (let i = 0; i < nGab; i++) {
-          const lx = -f.w/2 + 9 + i * (f.w - 18) / Math.max(1, nGab - 1);
-          const lz = frontZ + s * 0.7;
-          const gy = groundH(f.x + lx*cos + lz*sin, f.z - lx*sin + lz*cos) - cy;
-          const gab = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.15, 2.1, 8), MAT.wood);
-          gab.position.set(lx, gy + crestH - .45, lz);
-          gab.castShadow = true; gab.receiveShadow = true; g.add(gab);
-        }
-      }
+      // Engineered works (earthworks.ts model): gabion/timber
+      // revetment, sandbag crest, ditch/glacis, banquette firing
+      // step, traverses, embrasure gun platforms, rifle pits, wire
+      // (post-1898 only, never Plevna 1877),
+      // covered approach - visuals = bake cover/pathing bands.
+      g.add(buildEarthwork(f, ewCtx(f)));
       break;
     }
     case 'bridge': {
@@ -1432,10 +1381,102 @@ export function buildFeature(f: Feature): FeatureRT {
       }
       break;
     }
+    case 'earthwork': case 'gabion': case 'cheval': {
+      // Deployable field works (deployment phase; contract in
+      // data/types.ts): rot = -facing, local -z is the FRONT toward
+      // the enemy, w stretches across the owning regiment. Visual
+      // placeholder pending the earthworks visual lane: segmented
+      // earth bank hugging ground. NOT buildEarthwork (art/
+      // earthworks-art.ts) - that model assumes authored trench/
+      // redoubt runs facing map centre with an ~18m profile, while
+      // placed works face any compass point in a 4-7m rect; reusing
+      // it would draw ditch/step well outside the cover rect.
+      const s = f.facing !== undefined ? -1 : (f.z > 0 ? -1 : 1);
+      const cy = groundH(f.x, f.z);
+      const rot = f.rot || 0, cos = Math.cos(rot), sin = Math.sin(rot);
+      const groundAt = (lx: number, lz: number) =>
+        groundH(f.x + lx*cos + lz*sin, f.z - lx*sin + lz*cos) - cy;
+      if (f.kind === 'earthwork') {
+        // Crest 2.0m: chest-high parapet bank in ground-hugging
+        // segments, low firing step behind it.
+        const nSeg = Math.max(2, Math.ceil(f.w / 4));
+        for (let i = 0; i < nSeg; i++) {
+          const lx = -f.w/2 + (i + .5) * f.w / nSeg;
+          const segW = f.w / nSeg + .35;
+          g.add(box(segW, 2.0, 3.4, MAT.earth, lx,
+            groundAt(lx, s * .8) + .82, s * .8));
+          g.add(box(segW, .72, 1.9, MAT.earth, lx,
+            groundAt(lx, -s * 1.9) + .3, -s * 1.9));
+        }
+        // Fascine bundles along the crest.
+        const nF = Math.max(2, Math.floor(f.w / 7));
+        for (let i = 0; i < nF; i++) {
+          const lx = -f.w/2 + (i + .5) * f.w / nF;
+          const lz = s * 0.6;
+          const fas = new THREE.Mesh(
+            new THREE.CylinderGeometry(.32, .32, 3.4, 7), MAT.woodDark);
+          fas.rotation.z = Math.PI/2;
+          fas.position.set(lx, groundAt(lx, lz) + 1.95, lz);
+          fas.castShadow = true; fas.receiveShadow = true; g.add(fas);
+        }
+      } else if (f.kind === 'gabion') {
+        // Row of earth-filled wicker baskets on a low bank, gaps at
+        // the gun positions so barrels poke through.
+        const nSeg = Math.max(2, Math.ceil(f.w / 4));
+        for (let i = 0; i < nSeg; i++) {
+          const lx = -f.w/2 + (i + .5) * f.w / nSeg;
+          g.add(box(f.w / nSeg + .35, .85, 2.8, MAT.earth, lx,
+            groundAt(lx, s * .4) + .3, s * .4));
+        }
+        const nG = Math.max(3, Math.round(f.w / 2.35));
+        for (let i = 0; i < nG; i++) {
+          const lx = -f.w/2 + (i + .5) * f.w / nG;
+          // Embrasure gaps every ~9m (gun spacing).
+          const rel = ((lx + 4.5) % 9 + 9) % 9;
+          if (rel < 1.5) continue;
+          const lz = s * 0.4;
+          const gab = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.02, 1.14, 2.15, 9), MAT.wood);
+          gab.position.set(lx, groundAt(lx, lz) + 1.02, lz);
+          gab.castShadow = true; gab.receiveShadow = true; g.add(gab);
+          const cap = new THREE.Mesh(
+            new THREE.CylinderGeometry(.92, .92, .22, 9), MAT.earth);
+          cap.position.set(lx, groundAt(lx, lz) + 2.12, lz);
+          cap.receiveShadow = true; g.add(cap);
+        }
+      } else {
+        // Cheval de frise: horizontal beam on trestles, crossed
+        // spikes angled toward the enemy front (local s z).
+        const beamY = 1.05;
+        const beam = box(f.w, .34, .34, MAT.woodDark, 0, beamY, 0);
+        g.add(beam);
+        const nS = Math.max(4, Math.floor(f.w / 1.55));
+        for (let i = 0; i < nS; i++) {
+          const lx = -f.w/2 + (i + .5) * f.w / nS;
+          for (const dir of [1, -1]) {
+            const spike = new THREE.Mesh(
+              new THREE.ConeGeometry(.13, 3.1, 6), MAT.woodDark);
+            // Tip toward front-up for dir=1, rear-up for the cross.
+            spike.rotation.x = dir * s * 1.08;
+            spike.position.set(lx, groundAt(lx, 0) + beamY,
+              dir * s * 0.55);
+            spike.castShadow = true; g.add(spike);
+          }
+          if (i % 4 === 0) {
+            for (const dir of [1, -1]) {
+              const leg = box(.22, 1.5, .22, MAT.wood, lx, .62, dir * .55);
+              leg.rotation.x = dir * .62;
+              g.add(leg);
+            }
+          }
+        }
+      }
+      break;
+    }
     case 'woods': break; // trees instanced separately
   }
-  return { def: f, group: g, hp: f.hp ?? (f.kind==='gate' ? 520 : f.kind==='wall' ? 900 : f.kind==='building' ? 500 : f.kind==='tent' ? 60 : 140),
-           destroyed: false, burned: false };
+  const hp = f.hp ?? EW.maxHp[f.kind] ?? (f.kind==='gate' ? 520 : f.kind==='wall' ? 900 : f.kind==='building' ? 500 : f.kind==='tent' ? 60 : f.kind==='earthwork' ? 1400 : f.kind==='gabion' ? 520 : f.kind==='cheval' ? 260 : 140);
+  return { def: f, group: g, hp, maxHp: hp, destroyed: false, burned: false };
 }
 
 /** Species/shape per G.trees index (Lane C): render.ts falling-tree
@@ -1648,10 +1689,28 @@ export function buildSoldierMeshes(group: THREE.Group, total: number) {
   // objective marker
   const o = G.scenario.objective;
   if (o.x !== undefined && o.z !== undefined) {
-    G.objectiveMarker = new THREE.Mesh(new THREE.RingGeometry((o.r||24)-1.6, o.r||24, 48),
-      new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false }));
-    G.objectiveMarker.rotation.x = -Math.PI/2;
-    G.objectiveMarker.position.set(o.x, groundH(o.x,o.z)+.4, o.z);
+    // Segmented ring, clipped/faded where it crosses a fortification
+    // (Ian: giant ring drawn through the fort). Points inside a work
+    // sink below the parapet and darken, same rule as range rings.
+    const seg = 128, rOut = o.r || 24, rIn = rOut - 1.6;
+    const pos: number[] = [], col: number[] = [], idx: number[] = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = i / seg * Math.PI * 2;
+      for (const r of [rIn, rOut]) {
+        const x = o.x + Math.cos(a) * r, z = o.z + Math.sin(a) * r;
+        const fade = ringFadeAt(G.scenario.features, x, z);
+        pos.push(x, groundH(x, z) + (fade < 0.5 ? -1.4 : 0.4), z);
+        col.push(fade, fade, fade);
+      }
+      if (i < seg) { const b = i * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+    }
+    const og = new THREE.BufferGeometry();
+    og.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    og.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    og.setIndex(idx);
+    G.objectiveMarker = new THREE.Mesh(og,
+      new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: .55,
+        side: THREE.DoubleSide, depthWrite: false, vertexColors: true }));
     group.add(G.objectiveMarker);
   } else G.objectiveMarker = null;
 }

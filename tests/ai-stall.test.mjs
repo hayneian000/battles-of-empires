@@ -110,7 +110,8 @@ test('anti-stall wiring: AI-only, gate-aware, sally via stairs', () => {
   // player units get no movement/formation/ammo automation from this lane
   assert.match(aiSrc, /if \(!aiControlled\(u\)/);
   assert.match(aiSrc, /applyPressure\(u, enemy, level\)/);
-  assert.match(aiSrc, /leaveWallTo\(u, tx, tz\)/);
+  // earthworks lane: leaveWorksTo = wall stairs or earthwork rear slope
+  assert.match(aiSrc, /leaveWorksTo\(u, tx, tz\)/);
   assert.match(aiSrc, /gateBetween\(u, tx, tz\)/);
   assert.match(aiSrc, /export function resetAIState\(\)/);
   // stall clock is casualty-driven, not contact-flag driven

@@ -9,3 +9,6 @@ docs/qa/contact-sheet/
 docs/qa/contact-sheet-before/
 docs/qa/*results*.json
 *.webm
+docs/qa/charge-lab-videos/*.mp4
+docs/qa/charge-lab-videos/*.jpg
+docs/qa/charge-lab*/frames-*/

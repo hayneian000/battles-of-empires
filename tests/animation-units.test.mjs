@@ -24,10 +24,12 @@ function parsePoseFreq() {
   return out;
 }
 function parseCycleW() {
-  const m = /const cycleW = pose === 'rout' \? ([\d.]+) : pose === 'melee' \? ([\d.]+) : pose === 'thrust' \? ([\d.]+)\s*\n?\s*: pose === 'reload' \? ([\d.]+) : pose === 'charge' \? ([\d.]+) : pose === 'march' \? ([\d.]+) : 0;/
+  const m = /const cycleW = pose === 'rout' \? ([\d.]+) : pose === 'melee' \? ([\d.]+) : pose === 'thrust' \? ([\d.]+)\s*\n?\s*: pose === 'charge' \? ([\d.]+) : pose === 'march' \? ([\d.]+) : 0;/
     .exec(H.renderSrc);
   assert.ok(m, 'cycleW mapping in render.ts - update parser + thresholds together');
-  return { rout: +m[1], melee: +m[2], thrust: +m[3], reload: +m[4], charge: +m[5], march: +m[6] };
+  // reload left the free-running cycle table in Lane H: its phase is
+  // progress on the unit's actual reload timer (reload-animation.test.mjs)
+  return { rout: +m[1], melee: +m[2], thrust: +m[3], charge: +m[4], march: +m[5] };
 }
 const POSE_FREQ = parsePoseFreq();
 const CYCLE_W = parseCycleW();
@@ -39,14 +41,14 @@ test('pose vocabulary + cycle frequencies agree across art.ts and render.ts', ()
   assert.deepEqual([...m[1].matchAll(/'(\w+)'/g)].map(x => x[1]), POSES);
   // render bucket clock must tick at the same w the geometry was baked at,
   // or phase groups drift against the stride (chorus-line / moonwalk)
-  for (const pose of ['march', 'rout', 'melee', 'thrust', 'reload'])
+  for (const pose of ['march', 'rout', 'melee', 'thrust'])
     assert.equal(CYCLE_W[pose], POSE_FREQ[pose], `${pose} cycleW ${CYCLE_W[pose]} != POSE_FREQ ${POSE_FREQ[pose]}`);
   assert.equal(CYCLE_W.charge, GALLOP_FREQ, 'charge cycleW must equal gallop freq');
   // static poses have no cycle: geometry phase forced 0 in soldierGeometry
   for (const pose of ['stand', 'aim', 'fire', 'point', 'fall', 'seated'])
     assert.equal(POSE_FREQ[pose], undefined, `${pose} must stay static (no POSE_FREQ)`);
-  assert.ok(/const effPhase = gallop \|\| freq \? \(\(phase % 1\) \+ 1\) % 1 : 0;/.test(H.artSrc),
-    'soldierGeometry static-pose phase=0 contract');
+  assert.ok(/else effPhase = gallop \|\| freq \? \(\(phase % 1\) \+ 1\) % 1 : 0;/.test(H.artSrc),
+    'soldierGeometry static-pose phase=0 contract (reload/fire quantize timer progress instead)');
   console.log(`[anim-freq] ${JSON.stringify(CYCLE_W)} gallop=${GALLOP_FREQ} phaseGroups=${PHASE_GROUPS}`);
 });
 
@@ -124,10 +126,12 @@ test('poseFor: missile fire/aim/reload windows and mounted thresholds', () => {
   H.unitsG.battleTime = 50;
   assert.equal(unitsFns.poseFor({ ...base, volleyAt: 49.8 }), 'fire', 'fire window <.45s after volley');
   assert.equal(unitsFns.poseFor({ ...base, volleyAt: 49.4, reload: .5 }), 'aim', 'aim when reload<1.2');
-  assert.equal(unitsFns.poseFor({ ...base, volleyAt: 47, reload: 3 }), 'reload', 'reload window <6s');
-  assert.equal(unitsFns.poseFor({ ...base, volleyAt: 40, reload: 3 }), 'stand', 'stand after reload window');
-  assert.equal(unitsFns.poseFor({ ...base, volleyAt: 47, reload: 3, ammo: 0 }), 'reload',
-    'characterized: reload window ignores ammo (aim checks it, reload does not)');
+  assert.equal(unitsFns.poseFor({ ...base, volleyAt: 47, reload: 3, reloadTotal: 6 }), 'reload',
+    'reload drill while the timer runs (Lane H: whole timer, not 6 s)');
+  assert.equal(unitsFns.poseFor({ ...base, volleyAt: 40, reload: 3 }), 'stand',
+    'no reloadTotal (never fired) = loaded, no drill');
+  assert.equal(unitsFns.poseFor({ ...base, volleyAt: 47, reload: 3, reloadTotal: 6, ammo: 0 }), 'reload',
+    'characterized: reload drill ignores ammo (aim checks it, reload does not)');
   assert.equal(unitsFns.poseFor({ ...base, speedNow: 1, volleyAt: 49.8 }), 'march',
     'moving overrides fire pose');
   const cav = H.makeUnit('knight', { seed: 2 });
@@ -277,13 +281,15 @@ test('dead frozen: no pose cycle, facing captured at death, body does not move',
   // POSE_FREQ entry, checked above), sim deadT caps at 1 and only fling
   // integrates position, movement separation excludes corpses (pure core
   // kind filter) and slot steering only iterates alive men.
-  assert.ok(/function deadFacingOf\(m: Soldier\): number \{\s*\n\s*if \(m\.deadFacing === undefined\) m\.deadFacing = m\.unit\.facing;/
-    .test(H.renderSrc), 'deadFacing captured once at death');
+  // Per-man since square-facing lane: rear-face corpses freeze facing
+  // out of their face (m.facing), not the unit facing.
+  assert.ok(/function deadFacingOf\(m: Soldier\): number \{[\s\S]{0,220}?if \(m\.deadFacing === undefined\) m\.deadFacing = m\.facing \?\? soldierFacing\(m\.unit, m\);/
+    .test(H.renderSrc), 'deadFacing captured once at death, per-man');
   assert.ok(/if \(m\.deadT < 1\) m\.deadT = Math\.min\(1, m\.deadT \+ dt\*2\.4\);/.test(H.simSrc),
     'deadT tip-over caps at 1');
   assert.ok(/const aliveMenList = u\.men\.filter\(m => m\.alive\);/.test(H.movementSrc),
     'slot steering iterates alive men only');
-  assert.ok(/const live = bodies\.filter\(b => b\.kind !== 'corpse'\);/.test(H.movementSrc),
+  assert.ok(/if \(b\.kind === 'corpse'\) continue;/.test(H.movementSrc),
     'separation solver excludes corpses');
   // behavioural: dead men in a moving unit stay exactly where they fell
   H.moveG.features = [];

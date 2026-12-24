@@ -24,7 +24,7 @@ export default defineBattle({
     objective: { type: 'rout',
       textA: 'Advance the schiltrons east in echelon and break the English army against the burns and the marsh. Stirling Castle surrenders if not relieved today; make sure it is not relieved.',
       textB: 'Relieve Stirling: break the schiltrons or get a formed body west past the New Park to the castle road. Deploy the Welsh archers behind a guard, and do not charge spear hedges piecemeal.' },
-    signature: 'The moving schiltron: spear blocks that keep cohesion while advancing downhill, pits beside the road, water on three sides of the English camp.',
+    signature: 'The moving schiltron: twelve-foot pike blocks that keep cohesion while advancing downhill, pits beside the road, water on three sides of the English camp.',
     aiNotes: 'Scots advance schiltrons east in echelon, Keith held south-west for the archers; English AI charges cavalry first and deploys archers late and unguarded, as history did.',
     features: [
       { kind: 'woods', x: -165, z: 0, w: 90, d: 190, label: 'New Park / Dryfield' },
@@ -130,7 +130,7 @@ export default defineBattle({
       uncertainty: 'The Day 2 site is genuinely disputed: Historic Environment Scotland lists eight proposed sites and currently judges the Carse of Balquhiderock the stronger case, with the Dryfield terrace the main alternative; almost no battle archaeology has been recovered. This map follows the Carse reconstruction. The camp followers taken for a fresh army, the \u2018sma\u2019 folk\u2019, come from Barbour decades later and are semi-legendary.',
       commanders: { a: 'Robert the Bruce, king of Scots', b: 'Edward II of England' },
       unitNotes: {
-        schiltronSpearman: 'Dense spear blocks drilled to advance in echelon; cavalry cannot break them frontally, archery can.',
+        schiltronSpearman: 'Dense twelve-foot pike blocks drilled to advance in echelon; cavalry cannot break the points frontally, archery and flank attacks can.',
         scotsLightHorse: 'Keith\u2019s roughly 500 horse, held for the archers and used exactly once, decisively.',
         englishKnight1314: 'Superb shock cavalry under quarrelling earls, spent piecemeal against spears, pits and marsh.',
         englishArcher1314: 'Welsh bowmen, the Falkirk-winning arm, deployed late and unguarded and ridden down.',

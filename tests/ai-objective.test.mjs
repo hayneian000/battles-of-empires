@@ -156,7 +156,7 @@ test('adjudication: generic collapse cannot pre-empt the objective', () => {
   // checkObjectives, so an escape/raid/withdraw reached this tick wins.
   const fn = objSrc.slice(objSrc.indexOf('export function checkObjectives'));
   const switchAt = fn.indexOf('switch (o.type)');
-  const collapseAt = fn.indexOf('// generic collapse (after');
+  const collapseAt = fn.indexOf('// Army-rout collapse adjudication (after');
   assert.ok(switchAt > 0 && collapseAt > switchAt,
-    'objective switch precedes generic collapse');
+    'objective switch precedes army-rout collapse adjudication');
 });

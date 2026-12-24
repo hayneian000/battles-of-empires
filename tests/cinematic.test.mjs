@@ -80,8 +80,14 @@ test('agincourt gate: deployment shape and uncertainty text', () => {
   const by = (def) => ag.units.filter(u => u.def === def);
   const henry = by('henryV')[0], maa = by('englishManAtArms1415');
   assert.ok(Math.abs(henry.x) < 5 && henry.z < 84, 'Henry centre, in/just behind the line');
-  assert.ok(maa.every(u => Math.abs(u.x) <= 24), 'men-at-arms centre');
-  assert.ok(by('longbowman').every(u => Math.abs(u.x) >= 24), 'longbow wings on flanks');
+  assert.ok(maa.every(u => Math.abs(u.x) <= 28), 'men-at-arms centre');
+  // Wedges between the battles (|x|=14), larger wings on the flanks.
+  const wedges = by('longbowman').filter(u => /wedge/.test(u.tag || ''));
+  const wingArchers = by('longbowman').filter(u => /wing/.test(u.tag || ''));
+  assert.equal(wedges.length, 2, 'archer wedge between each pair of battles');
+  assert.ok(wedges.every(u => Math.abs(u.x) === 14 && u.z < maa[0].z), 'wedges forward, between battles');
+  assert.ok(wingArchers.length === 6 && wingArchers.every(u => Math.abs(u.x) >= 42),
+    'longbow wings on flanks into the wood edges');
   for (const s of [-1, 1]) assert.ok(
     Math.min(...by('longbowman').filter(u => Math.sign(u.x) === s).map(u => u.z)) < maa[0].z,
     'each longbow wing front forward of the centre');
@@ -91,8 +97,8 @@ test('agincourt gate: deployment shape and uncertainty text', () => {
   const vanZ = Math.min(...by('frenchManAtArms1415').map(u => u.z));
   assert.ok(horns.length === 2 && horns.every(u => u.z > vanZ - 20 && Math.abs(u.x) > 60),
     'mounted horns forward on both flanks');
-  assert.ok(by('crossbowman').every(u => u.z < -90) && by('bombardCrewWest')[0].z < -90,
-    'crossbows and guns pushed behind');
+  assert.ok(by('crossbowman').every(u => u.z < -90 && u.x < 0) && by('bombardCrewWest')[0].z < -90,
+    'crossbows west rear only, guns behind them');
   assert.ok(ag.zones.some(z => z.kind === 'marsh' || z.kind === 'mud'), 'mud corridor zones');
   assert.match(MEDIEVAL_HISTORY.agincourt.forces, /Curry/);
   assert.match(MEDIEVAL_HISTORY.agincourt.uncertainty, /contested/);

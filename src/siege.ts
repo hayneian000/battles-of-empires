@@ -8,8 +8,9 @@ import { orderAttack, orderMove } from './orders';
 import { MAT } from './scene';
 import { WALL_H } from './sim';
 import { groundH } from './terrain';
-import { aliveMen, isPlayer } from './units';
+import { aliveMen, formationSlots, isPlayer, slotWorld } from './units';
 import { STAIR_WIDTH, type StairNode, type WallSegment, wallRoute } from './walls';
+import { earthRoute, earthworkRuns, localToWorld, type EWSegment } from './earthworks';
 import * as THREE from 'three';
 
 export function updateSiegeSystems(dt: number) {
@@ -208,4 +209,155 @@ export function leaveWallTo(u: Unit, x: number, z: number) {
     { x, z, onWall: false },
   ];
   u.wallSeg = null; u.hasDest = false; u.order = 'move'; u.target = null;
+}
+
+// ---------------------------------------------------------- earthworks
+// Mannable parapet segments (earthworks.ts): infantry order to a
+// segment, path in from the rear slope (access foot -> firing step),
+// fire over the crest with parapet cover, leave/redeploy along the
+// step or down the rear slope. Same wallPath/onWall machinery as the
+// wall walk; worksH carries the step height instead of WALL_H.
+
+export function earthOccupant(segId: string, except?: Unit): Unit | null {
+  return G.units.find(u => u !== except && u.wallSeg === segId && u.onWall &&
+    u.state !== 'destroyed' && u.state !== 'escaped' && aliveMen(u) > 0) ?? null;
+}
+export function earthSegmentOf(u: Unit): EWSegment | null {
+  return G.earthSegments.find(s => s.id === u.wallSeg) ?? null;
+}
+
+export function orderToEarthwork(u: Unit, seg: EWSegment, quiet = false): boolean {
+  const say = (msg: string) => { if (!quiet && isPlayer(u)) emitToast(msg, 'bad'); };
+  if (u.def.mounted && !u.dismounted) { say(`${u.name}: cavalry cannot man the parapet. Dismount first.`); return false; }
+  if (u.def.artillery) { say(`${u.name}: guns fight from the embrasure platforms, not the firing step.`); return false; }
+  const feat = G.features[seg.featureIdx];
+  if (feat?.destroyed) { say(`${seg.label} is breached - the parapet will not hold a firing line.`); return false; }
+  const occ = earthOccupant(seg.id, u);
+  if (occ && occ.side === u.side) {
+    say(`Parapet segment full: ${occ.name} holds it (capacity ~${seg.capacityMen} men).`); return false;
+  }
+  if (occ && occ.side !== u.side) { orderAttack(u, occ, true, quiet); return true; }
+  if (aliveMen(u) > seg.capacityMen * 1.7) {
+    say(`${u.name} is too large for one parapet segment (capacity ~${seg.capacityMen} men).`); return false;
+  }
+  const segById = new Map(G.earthSegments.map(s2 => [s2.id, s2]));
+  const path: { x: number; z: number; onWall: boolean; h?: number }[] = [];
+  const cur = earthSegmentOf(u);
+  if (u.onWall && cur && cur.featureIdx === seg.featureIdx) {
+    // redeploy along the firing step
+    const route = earthRoute(G.earthSegments, cur.id, seg.id);
+    if (!route.length) { say('No firing-step route to that segment.'); return false; }
+    for (const id of route.slice(1)) {
+      const s2 = segById.get(id)!;
+      path.push({ x: s2.cx, z: s2.cz, onWall: true, h: s2.stepH });
+    }
+  } else {
+    // approach from the rear slope: access foot, climb to the step.
+    // Attackers coming from the front are routed to the rear access
+    // by the ground pather first leg (waypoint movement is straight,
+    // so give the entrance-side access of the same work when the
+    // unit is on the enemy side of the crest).
+    const dot = (u.x - seg.crestX) * seg.outwardX + (u.z - seg.crestZ) * seg.outwardZ;
+    if (dot > 6) {
+      const rear = G.earthSegments
+        .filter(s2 => s2.featureIdx === seg.featureIdx && s2.side === 'rear')
+        .sort((a, b) => Math.hypot(a.accessX - u.x, a.accessZ - u.z)
+                      - Math.hypot(b.accessX - u.x, b.accessZ - u.z))[0];
+      if (rear) path.push({ x: rear.accessX, z: rear.accessZ, onWall: false, h: 0 });
+    }
+    path.push({ x: seg.accessX, z: seg.accessZ, onWall: false, h: 0 });
+    path.push({ x: seg.cx, z: seg.cz, onWall: true, h: seg.stepH });
+  }
+  u.wallPath = path; u.wallSeg = seg.id; u.worksH = seg.stepH;
+  u.hasDest = false; u.order = 'move'; u.target = null;
+  u.destFacing = seg.outwardFacing;
+  if (!quiet && isPlayer(u)) {
+    emit({ type: 'marker', x: seg.crestX, z: seg.crestZ, color: 0xffd98a });
+    emitToast(`${u.name} to the ${seg.label} parapet (capacity ~${seg.capacityMen} men, firing step, parapet cover vs frontal fire).`, 'good');
+  }
+  return true;
+}
+
+/** Leave a manned work (wall or earthwork) for a ground destination:
+ *  down the rear slope / stairs, then march. */
+export function leaveWorksTo(u: Unit, x: number, z: number) {
+  const seg = earthSegmentOf(u);
+  if (seg) {
+    u.wallPath = [
+      { x: seg.accessX, z: seg.accessZ, onWall: false, h: 0 },
+      { x, z, onWall: false, h: 0 },
+    ];
+    u.wallSeg = null; u.hasDest = false; u.order = 'move'; u.target = null;
+    return;
+  }
+  leaveWallTo(u, x, z);
+}
+
+/** Spawn garrison: defend/hold infantry authored inside a work start
+ *  on its firing step (defenders at the parapet, not standing away
+ *  from it in the interior). Called once from battle setup. */
+export function assignEarthworkGarrison() {
+  // Guns authored inside a work sit on its embrasure platform (crew at
+  // the gun, lane through the parapet), not deep in the interior.
+  for (const u of G.units) {
+    if (!u.def.artillery) continue;
+    if (u.plan !== 'defend' && u.plan !== 'hold' && u.plan !== 'wall') continue;
+    for (const [fi, f] of G.scenario.features.entries()) {
+      if (f.kind !== 'redoubt' && f.kind !== 'trench') continue;
+      if (Math.abs(u.x - f.x) > f.w / 2 + 5 || Math.abs(u.z - f.z) > f.d / 2 + 5) continue;
+      const front = earthworkRuns(f, fi)[0];
+      if (!front?.embrasures.length) continue;
+      const emb = front.embrasures[0];
+      const pc = localToWorld(f, front.cx + front.dx * emb - front.nx * 7.5,
+                                 front.cz + front.dz * emb - front.nz * 7.5);
+      u.x = pc.x; u.z = pc.z; u.destX = u.x; u.destZ = u.z;
+      const wn = localToWorld(f, front.nx, front.nz), wo = localToWorld(f, 0, 0);
+      u.facing = Math.atan2(wn.x - wo.x, -(wn.z - wo.z)); u.destFacing = u.facing;
+      const slots = formationSlots(u);
+      u.men.forEach((m, i) => {
+        const s = slots[i] || { x: 0, z: 0 }; m.slotX = s.x; m.slotZ = s.z;
+        const w = slotWorld(u, s); m.x = w.x; m.z = w.z;
+        m.y = groundH(w.x, w.z) + u.worksH;
+      });
+      break;
+    }
+  }
+  for (const u of G.units) {
+    if (u.onWall || u.def.mounted || u.def.artillery || u.def.general) continue;
+    if (u.plan !== 'defend' && u.plan !== 'hold' && u.plan !== 'wall') continue;
+    // nearest segment whose work contains the spawn (expanded rect)
+    let best: EWSegment | null = null, bd = 1e9;
+    for (const seg of G.earthSegments) {
+      const f = G.scenario.features[seg.featureIdx];
+      if (Math.abs(u.x - f.x) > f.w / 2 + 5 || Math.abs(u.z - f.z) > f.d / 2 + 5) continue;
+      if (earthOccupant(seg.id, u)) continue;
+      // prefer front/trench segments, then flank, rear last (Grivita 1
+      // garrison spawns tie front/flank distance and took the flanks,
+      // leaving the assault face thin). Also prefer the redoubt's own
+      // parapet over an overlapping gun-pit/trench segment, and a
+      // segment facing the way the garrison spawns facing: overlapping
+      // traverse/communication segments face sideways, and manning one
+      // left the forward-trench garrison at 0.27 cover vs the assault
+      // (Dec 24 2026 probe).
+      const faceDot = seg.outwardX * Math.sin(u.facing)
+        + seg.outwardZ * -Math.cos(u.facing);
+      const d = Math.hypot(seg.cx - u.x, seg.cz - u.z)
+        + (seg.side === 'rear' ? 60 : seg.side === 'flank' ? 18 : 0)
+        + (seg.kind === 'redoubt' ? -15 : 0)
+        + (1 - faceDot) * 30;
+      if (d < bd) { bd = d; best = seg; }
+    }
+    if (!best) continue;
+    u.x = best.cx; u.z = best.cz; u.destX = u.x; u.destZ = u.z;
+    u.facing = best.outwardFacing; u.destFacing = best.outwardFacing;
+    u.onWall = true; u.wallBlend = 1; u.wallSeg = best.id; u.worksH = best.stepH;
+    // Dress the men along the firing step at once (paused t=0 shots
+    // showed an empty parapet: all men stacked at the segment centre).
+    const slots = formationSlots(u);
+    u.men.forEach((m, i) => {
+      const s = slots[i] || { x: 0, z: 0 }; m.slotX = s.x; m.slotZ = s.z;
+      const w = slotWorld(u, s); m.x = w.x; m.z = w.z;
+      m.y = groundH(w.x, w.z) + u.worksH;
+    });
+  }
 }

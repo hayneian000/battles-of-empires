@@ -39,7 +39,7 @@ const FEATURE_KINDS = new Set(['wall', 'fence', 'woods', 'building', 'tent',
 const HATS = new Set(['helmet', 'shako', 'turban', 'cap', 'furcap',
   'tricorn', 'hood', 'janissary', 'none']);
 const SHIELDS = new Set(['scutum', 'round', 'kite', 'pavise', 'none']);
-const WEAPON_VISUALS = new Set(['spear', 'sword', 'falx', 'bow', 'crossbow',
+const WEAPON_VISUALS = new Set(['spear', 'pike', 'sword', 'falx', 'bow', 'crossbow',
   'musket', 'rifle', 'lance', 'axe', 'club', 'handgun']);
 
 test('longbow weapon matches the design stats', () => {
@@ -228,8 +228,8 @@ test('agincourt gate: funnel, villages, wider French, Henry in line (spec s1)', 
   assert.ok(!sc.river, 'no river on the Agincourt field');
   assert.ok(sc.road.some(r => r.x1 === 0 && r.x2 === 0), 'Calais road N-S through defile');
   // French vanguard wider than the English line; horns forward at edges.
-  const vanguard = sc.units.filter(u => u.def === 'frenchManAtArms1415' && u.z === -58);
-  const englishLine = sc.units.filter(u => u.side === 'a' && u.z >= 60 && u.z <= 72);
+  const vanguard = sc.units.filter(u => u.def === 'frenchManAtArms1415' && u.z === -56);
+  const englishLine = sc.units.filter(u => u.side === 'a' && u.z >= 45 && u.z <= 72);
   assert.ok(spanX(vanguard) > spanX(englishLine),
     `vanguard span ${spanX(vanguard)} wider than English ${spanX(englishLine)}`);
   const horns = sc.units.filter(u => /Mounted Horn/.test(u.name || ''));
@@ -246,6 +246,55 @@ test('agincourt gate: funnel, villages, wider French, Henry in line (spec s1)', 
   const stakes = sc.features.filter(f => f.kind === 'stakes');
   assert.equal(stakes.length, 2);
   assert.ok(stakes.every(f => f.z < 62 && Math.abs(f.x) >= 40), 'stakes before archer wings only');
+  // Ian's maps (Dec 23): three battles in one line with archer wedges
+  // between them, larger angled wings into the wood edges, no rear
+  // archer echelon. Order west->east by x, compass not page-left.
+  const named = re => sc.units.find(u => re.test(u.name || ''));
+  const camoys = named(/Camoys.*Battle/), henryBattle = named(/Henry.*Battle/), york = named(/York.*Battle/);
+  const wedgeW = sc.units.find(u => u.tag === 'agincourt-archer-wedge-west');
+  const wedgeE = sc.units.find(u => u.tag === 'agincourt-archer-wedge-east');
+  assert.ok(camoys.x < wedgeW.x && wedgeW.x < henryBattle.x && henryBattle.x < wedgeE.x && wedgeE.x < york.x,
+    'west->east: Camoys, wedge, Henry, wedge, York');
+  assert.ok(camoys.z === henryBattle.z && henryBattle.z === york.z, 'three battles in one line');
+  assert.ok(wedgeW.z < camoys.z && wedgeE.z < york.z, 'wedges angled forward of the battle line');
+  assert.ok(wedgeW.facing > 0.1 && wedgeE.facing < -0.1, 'wedges angled toward the centre');
+  const wings = sc.units.filter(u => /agincourt-archer-wing/.test(u.tag || ''));
+  assert.equal(wings.length, 6, 'three wing units per flank');
+  assert.ok(wings.every(u => u.scale > wedgeW.scale), 'flank wings larger than the wedges');
+  assert.ok(Math.max(...wings.map(u => Math.abs(u.x))) >= 68, 'wings reach into the wood edges');
+  assert.ok(wings.filter(u => u.x < 0).every(u => u.facing > 0.1)
+    && wings.filter(u => u.x > 0).every(u => u.facing < -0.1), 'wings angled forward/outward');
+  const archersAll = sc.units.filter(u => u.def === 'longbowman');
+  assert.ok(archersAll.every(u => u.z <= 66), 'no rear archer echelon behind the battles');
+  assert.ok(stakes.find(f => f.x < 0).rot < 0 && stakes.find(f => f.x > 0).rot > 0,
+    'stake lines angled with the wings, outer ends forward');
+  // French successive lines: front Orleans/d'Albret/Boucicault,
+  // Alencon main behind, crossbows west rear only, guns behind them.
+  const orleans = named(/Orl/), boucicault = named(/Boucicault/), dalbret = named(/d.Albret/);
+  assert.ok(orleans.x < 0 && boucicault.x > 0 && Math.abs(dalbret.x) < 5, 'front line Orleans W, dAlbret centre, Boucicault E');
+  assert.ok(orleans.z === boucicault.z && dalbret.z < orleans.z, 'dAlbret with the front line');
+  const main = sc.units.filter(u => /Alen/.test(u.name || ''));
+  assert.ok(main.length >= 3 && main.every(u => u.z < orleans.z - 20), 'Alencon main battle behind the front');
+  const crossbows = sc.units.filter(u => u.def === 'crossbowman');
+  assert.ok(crossbows.length >= 1 && crossbows.every(u => u.x < 0 && u.z < main[0].z),
+    'crossbowmen west rear only, behind the main battle');
+  const guns = sc.units.find(u => u.def === 'bombardCrewWest');
+  assert.ok(guns.z < Math.min(...crossbows.map(u => u.z)), 'guns behind the crossbowmen');
+  const rearguard = sc.units.filter(u => u.def === 'frenchInfantry');
+  assert.ok(rearguard.every(u => u.z < main[0].z), 'rearguard/valets behind the main battle');
+  // Horns: Rambures west, Cligny de Brabant east, tagged for the AI
+  // lane; the old Richemont/Vendome horn names are gone.
+  const hornW = sc.units.find(u => u.tag === 'agincourt-horn-west');
+  const hornE = sc.units.find(u => u.tag === 'agincourt-horn-east');
+  assert.ok(/Rambures/.test(hornW.name) && hornW.x < -80, 'Rambures mounted horn west');
+  assert.ok(/Cligny de Brabant/.test(hornE.name) && hornE.x > 80, 'Cligny de Brabant mounted horn east');
+  assert.ok(!sc.units.some(u => /Richemont|Vend/.test(u.name || '')), 'no Richemont/Vendome horns');
+  // Baggage + Maisoncelles south-west, baggage west of the village.
+  const baggage = sc.features.find(f => f.label === 'English baggage');
+  const maison = village('Maisoncelle');
+  assert.ok(baggage.x < 0 && baggage.z > 120 && maison.x < 0 && maison.z > 120,
+    'baggage and Maisoncelles south-west');
+  assert.ok(baggage.x < maison.x, 'baggage west of Maisoncelles');
   // Archer-heavy English, French more men overall.
   const menOf = (side, defs) => sc.units.filter(u => u.side === side && defs.includes(u.def))
     .reduce((a, u) => a + (MEDIEVAL_UNITS[u.def] || UNITS[u.def]).men, 0);
@@ -253,6 +302,11 @@ test('agincourt gate: funnel, villages, wider French, Henry in line (spec s1)', 
   const menAtArms = menOf('a', ['englishManAtArms1415', 'henryV']);
   console.log(`[agincourt gate] archers=${archers} men-at-arms=${menAtArms} ratio=${(archers / menAtArms).toFixed(1)}:1`);
   assert.ok(archers / menAtArms >= 3.5, 'archer-heavy English composition');
+  // Layout rework preserved the Dec 22 balance totals exactly.
+  const totalMen = side => sc.units.filter(u => u.side === side)
+    .reduce((a, u) => a + Math.round((MEDIEVAL_UNITS[u.def] || UNITS[u.def]).men * (u.scale || 1)), 0);
+  assert.equal(totalMen('a'), 614, 'English men preserved');
+  assert.equal(totalMen('b'), 791, 'French men preserved');
 });
 
 test('hastings spec: no crest fence, archers behind wall, named divisions (spec s2)', () => {

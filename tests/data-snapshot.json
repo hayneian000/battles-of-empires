@@ -97,15 +97,15 @@
       "zones": 6
     },
     "plevna": {
-      "scenario": "a98927724eea03cc",
-      "history": "5f102bd9e6cbc912",
+      "scenario": "1bf4c9271bbe7f2c",
+      "history": "8745af66495d3e77",
       "intro": null,
       "men": {
-        "a": 797,
-        "b": 503
+        "a": 820,
+        "b": 513
       },
-      "spawns": 26,
-      "features": 15,
+      "spawns": 29,
+      "features": 41,
       "zones": 4
     },
     "hastings": {
@@ -121,8 +121,8 @@
       "zones": 10
     },
     "bannockburn": {
-      "scenario": "587d90b14737dae3",
-      "history": "bea964b713ff10ef",
+      "scenario": "8a56b1d65777bddb",
+      "history": "00265197bbd6d3a9",
       "intro": null,
       "men": {
         "a": 489,
@@ -157,8 +157,8 @@
       "zones": 5
     },
     "agincourt": {
-      "scenario": "0ea3edc21cb1d945",
-      "history": "ff7749829466d837",
+      "scenario": "a0216a628150741b",
+      "history": "1d6fb7709e4370ef",
       "intro": "4f87137b0042e0f3",
       "men": {
         "a": 614,
@@ -171,7 +171,7 @@
   },
   "siege": "7731a49113accd79",
   "custom": "5e82f0846536a983",
-  "units": "6e62b4f503e99d01",
+  "units": "cad5d62975439fbf",
   "unitKeys": [
     "legionary",
     "auxilia",

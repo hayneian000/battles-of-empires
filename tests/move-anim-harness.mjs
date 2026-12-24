@@ -32,7 +32,9 @@ import { WESTERN_MEDIEVAL_UNITS as MEDIEVAL_UNITS } from '../src/data/units/west
 import { WESTERN_MEDIEVAL_WEAPONS as MEDIEVAL_WEAPONS } from '../src/data/weapons/western-medieval.ts';
 import { UNITS } from '../src/data/units/index.ts';
 import { WEAPONS, ARTILLERY } from '../src/data/weapons/index.ts';
-import { mulberry32 } from '../src/ballistics.ts';
+import { chargeTurnCap, mulberry32 } from '../src/ballistics.ts';
+import { foldSlotsToWidth } from '../src/pathfind.ts';
+export { foldSlotsToWidth };
 
 export { mulberry32 };
 export const srcOf = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -99,10 +101,18 @@ export const PHASE_GROUPS = (() => {
   return Number(m[1]);
 })();
 export const unitsFns = evalExtracted(
-  ['aliveMen', 'formationSlots', 'computeFormationSlots', 'slotWorld',
+  // Troop-density pure block + scaledRanks: computeFormationSlots reads
+  // the density snapshot (battleMenScale/Footprint, stubbed to standard
+  // 1x deep here so these suites keep testing authored geometry).
+  ['const unitWidthCache = new WeakMap();', // engine-core width cache
+   unitsSrc.slice(unitsSrc.indexOf('// === PURE TROOP DENSITY BEGIN ==='),
+     unitsSrc.indexOf('// === PURE TROOP DENSITY END ===')),
+   extractFnText(unitsSrc, 'scaledRanks', 'units.ts'),
+   ...['aliveMen', 'formationSlots', 'computeFormationSlots', 'slotWorld',
    'unitWidth', 'assignPhaseGroups', 'poseFor']
-    .map(n => extractFnText(unitsSrc, n, 'units.ts')),
-  { G: unitsG, clamp, ARTILLERY, PHASE_GROUPS, groundH: () => 0 });
+    .map(n => extractFnText(unitsSrc, n, 'units.ts'))],
+  { G: unitsG, clamp, ARTILLERY, PHASE_GROUPS, groundH: () => 0,
+    battleMenScale: 1, battleMenFootprint: 'deep' });
 
 // movement.ts pure collision core (real solver/seek/fold/pressure).
 export const pure = (() => {
@@ -145,7 +155,12 @@ export const featureFns = evalExtracted([
   // Terrain Lane F disorder inputs: flat open ground in the harness
   // (terrain cohesion itself is pinned in terrain-combat.test.mjs).
   terrainField: () => ({}),
-  sampleAt: () => ({ surface: 0, canopy: 0, wetness: 0, waterDepth: 0, roadClass: null }),
+  sampleAt: () => ({ surface: 0, canopy: 0, wetness: 0, waterDepth: 0, roadClass: null, hedge: 0 }),
+  // Pike disorder inputs (lane D): pure model pinned in pikes.test.mjs;
+  // harness ground is flat open, so the pike term contributes 0 here.
+  isPikeWeapon: (w) => w === 'pike',
+  pikeGroundFromSurface: () => 'open',
+  pikeDisorderTarget: () => 0,
   Surface: { Marsh: 4, Mud: 3 },
   isCrossingSurface: () => false,
   slopeAlong: () => 0 },
@@ -159,8 +174,8 @@ function parseNum(re, label) {
   return Number(m[1]);
 }
 export const STEER = {
-  turnMounted: parseNum(/const turnRate = u\.def\.mounted \? ([\d.]+) : [\d.]+;/, 'turnRate mounted'),
-  turnFoot: parseNum(/const turnRate = u\.def\.mounted \? [\d.]+ : ([\d.]+);/, 'turnRate foot'),
+  turnMounted: parseNum(/: u\.def\.mounted \? ([\d.]+)/, 'turnRate mounted (routing/dismounted fallback; gait cap is chargeTurnCap)'),
+  turnFoot: parseNum(/isPikeWeapon\(u\.def\.weapon\) \? pikeTurnRate\(u\.formation\) : ([\d.]+);/, 'turnRate foot'),
   alignedArc: parseNum(/const aligned = Math\.abs\(angDiff\(wantFacing, u\.facing\)\) < ([\d.]+);/, 'aligned arc'),
   runMounted: parseNum(/wantRun \? \(u\.def\.mounted \? ([\d.]+) : [\d.]+\)/, 'run mult mounted'),
   runFoot: parseNum(/wantRun \? \(u\.def\.mounted \? [\d.]+ : ([\d.]+)\)/, 'run mult foot'),
@@ -173,7 +188,7 @@ export const STEER = {
   slotDeadband: parseNum(/const deadband = idleFormed \? [\d.]+ : ([\d.]+);/, 'slot deadband'),
   idleDeadband: parseNum(/const deadband = idleFormed \? ([\d.]+) : [\d.]+;/, 'idle dressed tolerance'),
   nearEnemyCap: parseNum(/maxStep = Math\.min\(maxStep \* \.5, ([\d.]+) \* dt\);/, 'near-enemy slot cap'),
-  engagedMountedCap: parseNum(/if \(u\.engaged && u\.def\.mounted\) speed = Math\.min\(speed, ([\d.]+)\);/, 'engaged mounted cap'),
+  engagedMountedCap: parseNum(/\(u\.chargeCd > 0 \|\| unitContactInfo\(u\)\.contactMen > 0\)\)\s*\n\s*speed = Math\.min\(speed, ([\d.]+)\);/, 'engaged mounted cap (post-impact only)'),
   seekRadiusFoot: parseNum(/near\.dist < \(u\.def\.mounted \? [\d.]+ : ([\d.]+)\)/, 'seek radius foot'),
   seekRadiusMounted: parseNum(/near\.dist < \(u\.def\.mounted \? ([\d.]+) : [\d.]+\)/, 'seek radius mounted'),
   chargeSeekCutoff: parseNum(/!\(u\.def\.mounted && u\.speedNow > ([\d.]+)\)/, 'charge seek cutoff'),
@@ -185,26 +200,31 @@ export const STEER = {
 export function assertSteeringContracts() {
   const lines = [
     [/const wantFacing = Math\.atan2\(tx-u\.x, -\(tz-u\.z\)\);/, 'centre wantFacing atan2(tx-x, -(tz-z))'],
-    [/u\.facing \+= clamp\(angDiff\(wantFacing, u\.facing\), -dt\*turnRate, dt\*turnRate\);/, 'centre turn toward wantFacing'],
+    [/u\.facing = turnFacingToward\(u\.facing, wantFacing, dt, effTurnRate\);/, 'centre turn toward wantFacing (width-capped rate, no snap)'],
+    [/formationTurnRate\(turnRate, unitWidth\(u\),/, 'wheel rate capped by formation width'],
+    [/assignSlotsOptimal\(/, 'slot assignment is global-greedy + swap improvement'],
+    [/foldSlotsToWidth\(rawSlots, narrowHalf!/, 'narrowed march folds slots to lane width'],
     [/u\.x \+= \(tx-u\.x\)\/d \* step; u\.z \+= \(tz-u\.z\)\/d \* step;/, 'centre steps toward target'],
     [/const dx = w\.x-m\.x, dz = w\.z-m\.z, d = Math\.hypot\(dx,dz\);/, 'man slot delta toward slot'],
     [/if \(!slotBlocked && d > deadband\) \{[\s\S]{0,220}?m\.x \+= dx\/d\*st; m\.z \+= dz\/d\*st;/, 'man steps toward slot (not away)'],
     [/const cosF = Math\.cos\(-u\.facing\), sinF = Math\.sin\(-u\.facing\);/, 'slot assignment inverse rotation'],
-    [/speed \*= pressureSpeedFactor\(unitContactInfo\(u\)\.pressure, speed\);/, 'pressure drag wiring'],
+    [/let pf = pressureSpeedFactor\(unitContactInfo\(u\)\.pressure, speed\);/, 'pressure drag wiring'],
     [/G\.sepAcc \+= dt; if \(G\.sepAcc >= \.1\) \{ applySeparation\(G\.sepAcc\); G\.sepAcc = 0; \}/, 'separation 10Hz schedule (sim.ts)'],
   ];
   for (const [re, label] of lines) {
     const hay = label.includes('sim.ts') ? simSrc : movementSrc;
     assert.ok(re.test(hay), `steering contract broken: ${label}`);
   }
+  assert.ok(!/u\.facing = u\.destFacing/.test(movementSrc),
+    'arrival must never snap facing to destFacing (square twist)');
   // slotWorld facing convention (extracted real code, but pin the signs):
   // local +x right (cos,sin), local +z rear (-sin,cos) - depth behind centre.
   assert.ok(/return \{ x: u\.x \+ lx\*cos - lz\*sin, z: u\.z \+ lx\*sin \+ lz\*cos \};/.test(unitsSrc),
     'slotWorld rotation signs (facing 0 = north/-z, local +z = rear)');
   // friendly avoidance wiring: real pure step, idle anchors (circles fix)
-  assert.ok(/friendlyAvoidanceStep\(friendlyBody\(a\), friendlyBody\(b\), minD, dt\)/.test(movementSrc),
+  assert.ok(/friendlyAvoidanceStep\(fillFriendly\(sepFriendlyA, a\), fillFriendly\(sepFriendlyB, b\), minD, dt\)/.test(movementSrc),
     'applySeparation routes through friendlyAvoidanceStep');
-  assert.ok(/mobility: routing \? 0 : active \? 1 : \.08/.test(movementSrc),
+  assert.ok(/out\.mobility = routing \? 0 : active \? 1 : \.08;/.test(movementSrc),
     'friendlyBody mobility: routing 0 / active 1 / idle .08');
 }
 
@@ -230,6 +250,7 @@ export function makeUnit(defKey, opts = {}) {
     dismounted: false, banner: null, guns: [],
     // harness-only knobs (terrain/pressure are inputs, not mirrored state)
     _terrainFactor: opts.terrainFactor ?? 1, _pressure: 0, _assignKey: null,
+    _narrowHalf: opts.narrowHalf ?? null, _turnEpoch: 0, _turnFacing: opts.facing ?? 0,
   };
   for (let i = 0; i < count; i++) u.men.push({
     unit: u, x: u.x, y: 0, z: u.z, alive: true, deadT: 0,
@@ -251,8 +272,11 @@ export function dressMen(u) {
     m.x = w.x; m.z = w.z; m._x0 = w.x; m._z0 = w.z;
     m._path = 0; m._turn = 0; m._lastHeading = null; m._maxStep = 0;
   });
-  u._assignKey = u.slotsKey + '|' + u.men.filter(m => m.alive).length;
+  u._assignKey = u.slotsKey + '|' + u.men.filter(m => m.alive).length +
+    '|' + (u._narrowHalf ? u._narrowHalf.toFixed(1) : '-') + '|' + (u._turnEpoch ?? 0);
   u._assignFormation = u.formation;
+  u._turnFacing = u.facing;
+  u._assignEpoch = u._turnEpoch ?? 0;
 }
 export function resetMetrics(u) {
   for (const m of u.men) {
@@ -285,14 +309,18 @@ export function stepUnit(u, dt, opts = {}) {
   } else if (u.hasDest) {
     const d = Math.hypot(u.destX - u.x, u.destZ - u.z);
     if (d < STEER.arrivalRadius) {
-      u.hasDest = false; u.order = 'idle';
-      if (u.destFacing !== null) u.facing = u.destFacing;
+      u.hasDest = false; u.order = 'idle'; // destFacing dressed by idle turn, no snap
     } else { tx = u.destX; tz = u.destZ; wantMove = true; }
   }
   if (wantMove) {
     const wantFacing = Math.atan2(tx - u.x, -(tz - u.z));
-    const turnRate = u.def.mounted ? STEER.turnMounted : STEER.turnFoot;
-    u.facing += clamp(angDiff(wantFacing, u.facing), -dt * turnRate, dt * turnRate);
+    const turnRate = u.def.mounted && !u.dismounted && u.state !== 'routing'
+      ? chargeTurnCap(u.speedNow, true)
+      : u.def.mounted ? STEER.turnMounted : STEER.turnFoot;
+    const braced = ['square', 'schiltron', 'shieldwall', 'testudo'].includes(u.formation);
+    const effTurnRate = u.state === 'routing' ? turnRate
+      : pure.formationTurnRate(turnRate, unitsFns.unitWidth(u), braced);
+    u.facing = pure.turnFacingToward(u.facing, wantFacing, dt, effTurnRate);
     const aligned = Math.abs(angDiff(wantFacing, u.facing)) < STEER.alignedArc;
     let speed = u.def.speed * (wantRun ? (u.def.mounted ? STEER.runMounted : STEER.runFoot) : 1);
     if (u.formation === 'square' || u.formation === 'shieldwall' || u.formation === 'testudo') speed *= .52;
@@ -309,23 +337,42 @@ export function stepUnit(u, dt, opts = {}) {
     const step = Math.min(d, speed * dt);
     if (d > .01) { u.x += (tx - u.x) / d * step; u.z += (tz - u.z) / d * step; }
     u.speedNow = lerp(u.speedNow, speed, STEER.speedNowLerp);
+    u._lastMoveAt = moveG.battleTime;
     u.fatigue = clamp(u.fatigue + dt * (wantRun ? (u.def.mounted ? 1.05 : .8) : .16), 0, 100);
     u._lastSpeedCap = speed;
   } else {
     u.speedNow = lerp(u.speedNow, 0, .2);
     u.fatigue = clamp(u.fatigue - dt * (u.engaged ? .12 : 1.05), 0, 100);
-    if (u.destFacing !== null && !u.hasDest)
-      u.facing += clamp(angDiff(u.destFacing, u.facing), -dt * 1.2, dt * 1.2);
+    if (u.destFacing !== null && !u.hasDest) {
+      const braced = ['square', 'schiltron', 'shieldwall', 'testudo'].includes(u.formation);
+      u.facing = pure.turnFacingToward(u.facing, u.destFacing, dt,
+        pure.formationTurnRate(1.2, unitsFns.unitWidth(u), braced));
+    }
     u._lastSpeedCap = 0;
   }
   u.x = clamp(u.x, -232, 232); u.z = clamp(u.z, -172, 172);
   if (moveG.features.length && !u.onWall)
     featureFns.resolveFeatureCollision(u, 2.2, true, false);
-  // stable slot assignment mirror (nearest free slot, centre-out order)
-  const slots = unitsFns.formationSlots(u);
-  const assignKey = u.slotsKey + '|' + alive.length;
+  // narrowed-march fold mirror (real foldSlotsToWidth from pathfind.ts)
+  const rawSlots = unitsFns.formationSlots(u);
+  const foldable = u._narrowHalf !== null && u._narrowHalf !== undefined &&
+    !u.def.artillery && u.formation !== 'square' && u.formation !== 'schiltron';
+  const slots = foldable
+    ? foldSlotsToWidth(rawSlots, u._narrowHalf,
+        u.def.mounted ? 1.7 : .82, u.def.mounted ? 2.6 : 1.15)
+    : rawSlots;
+  // wheel/about-face re-dress epoch mirror
+  if (u._turnFacing === undefined) { u._turnFacing = u.facing; u._turnEpoch = 0; }
+  if ((wantMove || u.destFacing !== null) && !u.engaged &&
+      Math.abs(angDiff(u.facing, u._turnFacing)) > 1.15) {
+    u._turnEpoch++; u._turnFacing = u.facing;
+  }
+  const assignKey = u.slotsKey + '|' + alive.length +
+    '|' + (foldable ? u._narrowHalf.toFixed(1) : '-') + '|' + u._turnEpoch;
   if (u._assignKey !== assignKey) {
     u._assignKey = assignKey;
+    const prevEpoch = u._assignEpoch;
+    u._assignEpoch = u._turnEpoch;
     const cosF = Math.cos(-u.facing), sinF = Math.sin(-u.facing);
     const localOf = (m) => {
       const dx = m.x - u.x, dz = m.z - u.z;
@@ -333,6 +380,7 @@ export function stepUnit(u, dt, opts = {}) {
     };
     if (u.formation === 'square' || u.formation === 'schiltron') {
       const keepSlots = u._assignFormation === u.formation &&
+        prevEpoch === u._turnEpoch &&
         alive.every(m => m.slotIdx >= 0 && m.slotIdx < slots.length) &&
         new Set(alive.map(m => m.slotIdx)).size === alive.length;
       if (!keepSlots) {
@@ -355,18 +403,8 @@ export function stepUnit(u, dt, opts = {}) {
         men.forEach((e, k) => { e.m.slotIdx = pick(k, bestRot).i; });
       }
     } else {
-      const free = new Set(slots.map((_, i) => i));
-      const order = [...alive].sort((a, b) =>
-        Math.hypot(a.x - u.x, a.z - u.z) - Math.hypot(b.x - u.x, b.z - u.z));
-      for (const m of order) {
-        const { lx, lz } = localOf(m);
-        let best = -1, bestD = 1e9;
-        for (const i of free) {
-          const d = (slots[i].x - lx) ** 2 + (slots[i].z - lz) ** 2;
-          if (d < bestD) { bestD = d; best = i; }
-        }
-        if (best >= 0) { m.slotIdx = best; free.delete(best); }
-      }
+      const assigned = pure.assignSlotsOptimal(alive.map(m => localOf(m)), slots);
+      alive.forEach((m, i) => { if (assigned[i] >= 0) m.slotIdx = assigned[i]; });
     }
   }
   u._assignFormation = u.formation;
@@ -402,6 +440,7 @@ export function stepUnit(u, dt, opts = {}) {
     const w = unitsFns.slotWorld(u, { x: lx, z: lz });
     const dx = w.x - m.x, dz = w.z - m.z, d = Math.hypot(dx, dz);
     let maxStep = (u.def.speed * (wantRun ? STEER.slotRunMult : STEER.slotWalkMult) + d * STEER.slotCatchup) * dt * speedFactor;
+    if (!wantMove && !routing && moveG.battleTime - (u._lastMoveAt ?? -99) < 8) maxStep *= 1.6; // halted dressing mirror
     if (opts.nearEnemyDist !== undefined && opts.nearEnemyDist < 3.5 && !routing)
       maxStep = Math.min(maxStep * .5, STEER.nearEnemyCap * dt);
     m._capSpeed = maxStep / dt;

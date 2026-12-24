@@ -101,6 +101,216 @@ export function volleyHits(range: number, shooters: number, quality: number, rng
   return hits;
 }
 
+
+// ============================================================ pikes
+// Long-spear / pike blocks (docs/changelog/pikes.md audit). Only
+// Bannockburn's schiltrons carry weapon:'pike' in the shipped data:
+// ~12 ft (3.66 m) spears in dense blocks drilled to advance. The
+// reusable model below is formation + cohesion driven, so a future
+// justified pike unit (Swiss/Landsknecht era) reuses it by weapon
+// alone. A pike is not a better spear everywhere: its points only
+// tell frontally, in order, on ground where the block can dress.
+// Flank/rear, missiles, rough ground, woods, fast movement and
+// turning all strip the advantage - that tradeoff is the mechanic.
+export const PIKE_LENGTH_M = 3.66; // 12 ft schiltron spear
+export const PIKE_REACH_M = 2.35;  // fighting spacing (movement weaponReach)
+export const PIKE_POINT_RANKS = 4; // ranks whose points reach past the front
+
+export type PikeGround = 'open' | 'rough' | 'woods' | 'marsh' | 'mud' | 'crossing';
+
+export function isPikeWeapon(weapon: string | undefined): boolean {
+  return weapon === 'pike';
+}
+
+/** Map a terrain-bake surface code (terrain-field Surface) + canopy
+ *  to the ground class pike cohesion cares about. Codes: 2 plough,
+ *  3 mud, 4 marsh, 6 scree, 7 rock, 8 snow, 11 ford, 13/14 water. */
+export function pikeGroundFromSurface(surface: number, canopy = 0, hedge = 0): PikeGround {
+  if (canopy > 0.3) return 'woods';
+  if (hedge > 0) return 'rough';
+  if (surface === 3) return 'mud';
+  if (surface === 4) return 'marsh';
+  if (surface === 11 || surface === 13 || surface === 14) return 'crossing';
+  if (surface === 2 || surface === 6 || surface === 7 || surface === 8) return 'rough';
+  return 'open';
+}
+
+const PIKE_GROUND_COHESION: Record<PikeGround, number> = {
+  open: 1, rough: 0.72, woods: 0.52, marsh: 0.62, mud: 0.7, crossing: 0.45,
+};
+const PIKE_GROUND_SPEED: Record<PikeGround, number> = {
+  open: 1, rough: 0.8, woods: 0.64, marsh: 0.72, mud: 0.82, crossing: 0.58,
+};
+
+/**
+ * Pike-block cohesion 0..1: how dressed the points are right now.
+ * Schiltron/line present points; column carries pikes upright and
+ * loose order cannot dress them at all. A drilled block advancing
+ * at a walk keeps most of its cohesion (the Bannockburn point);
+ * running, turning, rough/wooded/wet ground and recent casualties
+ * disorder it. Combat tracks turn rate and passes it in.
+ */
+export function pikeCohesion(opts: {
+  formation: string; speed?: number; turnRate?: number;
+  ground?: PikeGround; recentCasualtyFrac?: number;
+}): number {
+  let c = opts.formation === 'schiltron' ? 1
+    : opts.formation === 'line' ? 0.92
+    : opts.formation === 'shieldwall' ? 0.7
+    : opts.formation === 'column' ? 0.42
+    : opts.formation === 'loose' ? 0.22 : 0.5;
+  const speed = opts.speed ?? 0;
+  if (speed > 0.55) c *= Math.max(0.42, 1 - 0.24 * (speed - 0.55));
+  const turn = Math.abs(opts.turnRate ?? 0);
+  if (turn > 0.05) c *= Math.max(0.45, 1 - 0.5 * turn);
+  c *= PIKE_GROUND_COHESION[opts.ground ?? 'open'];
+  c *= 1 - Math.min(0.4, (opts.recentCasualtyFrac ?? 0) * 1.6);
+  return Math.min(1, Math.max(0.06, c));
+}
+
+/** Frontalness of an attack angle (0 = dead ahead, PI = rear) for
+ *  pike points: full in the front arc, a fraction on the flank
+ *  (files can half-face), almost nothing from behind. */
+export function pikeAngleFactor(angle: number): number {
+  const a = Math.abs(angle);
+  if (a < 0.7) return 1;
+  if (a < 1.25) return 0.4;
+  if (a < 2.35) return 0.12;
+  return 0.05;
+}
+
+/**
+ * Brace strength 0..1 against a charge arriving at `angle` to the
+ * block's facing. Stationary or walking-advance blocks brace;
+ * a block caught running/turning does not. This is the number
+ * chargeImpact / stall / burst-through consume.
+ */
+export function pikeBraceStrength(opts: {
+  angle: number; cohesion: number; speed?: number;
+}): number {
+  const speed = opts.speed ?? 0;
+  const speedF = speed < 0.55 ? 1 : speed < 1.3 ? 0.82 : 0.42;
+  return Math.min(1, Math.max(0,
+    opts.cohesion * pikeAngleFactor(opts.angle) * speedF));
+}
+
+/**
+ * Pike melee power multiplier (replaces the spear x1.6/x0.9 rule
+ * for pike units; do not stack both). Vs cavalry frontally in
+ * order the points out-reach lance and horse: ~2.05. Vs infantry
+ * the kill rate is unremarkable (~1.02 frontal - the push, below,
+ * is the infantry weapon); flanked/rear or disordered, a pike is
+ * a clumsy long pole and fights worse than a spear.
+ */
+export function pikeMeleeFactor(opts: {
+  enemyMounted: boolean; angle: number; cohesion: number;
+}): number {
+  const presented = opts.cohesion * pikeAngleFactor(opts.angle);
+  return opts.enemyMounted
+    ? 0.72 + 1.33 * presented
+    : 0.55 + 0.47 * presented;
+}
+
+/** Cavalry grinding into presented pike points frontally cannot
+ *  get at the men: power multiplier for the mounted attacker.
+ *  Flank/rear or a disordered block gives the horse its fight back. */
+export function pikeCavGrindFactor(opts: { angle: number; cohesion: number }): number {
+  const presented = opts.cohesion * pikeAngleFactor(opts.angle);
+  return 1 - 0.48 * presented;
+}
+
+/**
+ * Push of pike in infantry melee: a dressed block shoves. Frontal
+ * cohesive x1.35 on the push distance; flanked or disordered the
+ * long shafts lever against their owners and push collapses.
+ */
+export function pikePushFactor(opts: { angle: number; cohesion: number }): number {
+  const presented = opts.cohesion * pikeAngleFactor(opts.angle);
+  return 0.6 + 0.75 * presented;
+}
+
+/**
+ * Missile vulnerability: dense pike blocks are big, slow, lightly
+ * shielded targets (Falkirk). Kill-chance multiplier for shot
+ * landing in the block; loose order sheds it, a moving block
+ * keeps most of it. Cover/terrain still apply before this.
+ */
+export function pikeMissileFactor(opts: { formation: string; speed?: number }): number {
+  if (opts.formation === 'loose') return 1;
+  const dense = opts.formation === 'schiltron' || opts.formation === 'line' ? 1.22
+    : opts.formation === 'column' ? 1.15 : 1.08;
+  return (opts.speed ?? 0) > 0.55 ? dense - 0.08 : dense;
+}
+
+/** Advance-speed factor by formation (multiplies def.speed before
+ *  the run multiplier in movement). Schiltron keeps its existing
+ *  x0.45; a pike line advances at a deliberate walk; column marches
+ *  with pikes upright near normal speed. */
+export function pikeAdvanceFactor(formation: string): number {
+  switch (formation) {
+    case 'schiltron': return 0.45;
+    case 'line': return 0.58;
+    case 'shieldwall': return 0.52;
+    case 'column': return 0.95;
+    case 'loose': return 0.8;
+    default: return 0.7;
+  }
+}
+
+/** Absolute speed cap (m/s) for a pike block: no running with
+ *  levelled points. Column (pikes upright) may hurry. */
+export function pikeSpeedCap(formation: string): number {
+  switch (formation) {
+    case 'schiltron': return 1.25;
+    case 'line': return 1.35;
+    case 'shieldwall': return 1.2;
+    case 'column': return 2.3;
+    case 'loose': return 1.9;
+    default: return 1.6;
+  }
+}
+
+/** Extra speed factor on ground that breaks dressing, on top of
+ *  the generic terrain factor every unit pays. */
+export function pikeGroundSpeedFactor(ground: PikeGround): number {
+  return PIKE_GROUND_SPEED[ground];
+}
+
+/** Turn rate (rad/s) for a pike block vs 1.05 for ordinary foot:
+ *  wheeling 12 ft shafts takes time, and cohesion (above) drops
+ *  while it happens. Column turns fastest, points upright. */
+export function pikeTurnRate(formation: string): number {
+  switch (formation) {
+    case 'schiltron': return 0.34;
+    case 'line': return 0.42;
+    case 'shieldwall': return 0.4;
+    case 'column': return 0.8;
+    case 'loose': return 0.9;
+    default: return 0.55;
+  }
+}
+
+/** Seconds to wheel through `angle` radians at the pike turn rate. */
+export function pikeTurnTime(formation: string, angle: number): number {
+  return Math.abs(angle) / pikeTurnRate(formation);
+}
+
+/**
+ * Disorder target for a pike block (movement's visual disorder +
+ * the cohesion read): moving fast, turning, bad ground, flank
+ * contact and fresh casualties all disorder pikes more than
+ * ordinary foot. 0 = dressed hedge, 1 = mob with long poles.
+ */
+export function pikeDisorderTarget(opts: {
+  formation: string; speed?: number; turnRate?: number;
+  ground?: PikeGround; flankContact?: boolean; recentCasualtyFrac?: number;
+}): number {
+  let d = 1 - pikeCohesion(opts);
+  if (opts.flankContact) d = Math.max(d, 0.62);
+  if ((opts.recentCasualtyFrac ?? 0) > 0.04) d = Math.max(d, 0.5);
+  return Math.min(1, Math.max(0, d));
+}
+
 /**
  * Effective depth (ranks) of a formation, mirroring the slot layout in
  * units.computeFormationSlots: an explicit width drag sets the file count
@@ -110,7 +320,7 @@ export function volleyHits(range: number, shooters: number, quality: number, rng
  */
 export function formationRanks(opts: {
   men: number; formation: string; width?: number;
-  mounted?: boolean; missileFoot?: boolean;
+  mounted?: boolean; missileFoot?: boolean; weapon?: string;
 }): number {
   const men = Math.max(1, opts.men);
   switch (opts.formation) {
@@ -125,7 +335,8 @@ export function formationRanks(opts: {
         const files = Math.min(60, Math.max(6, Math.round(opts.width / spacing)));
         return Math.max(1, Math.ceil(men / files));
       }
-      return opts.missileFoot || opts.mounted ? 2 : 3;
+      // Pike line dresses 4 ranks deep (points of ranks 1-4 reach).
+      return opts.missileFoot || opts.mounted ? 2 : isPikeWeapon(opts.weapon) ? 4 : 3;
     }
   }
 }
@@ -173,14 +384,15 @@ export function meleePushFactor(opts: {
  */
 export function chargeStallAllowance(opts: {
   defenderRanks: number; squareLike: boolean; burstThrough: boolean;
+  pikeBraceStrength?: number;
 }): number {
   if (opts.burstThrough) return Infinity;
-  if (opts.squareLike) return 0.3;
+  // Presented pike points stall the horse at the points, not in the ranks.
+  const pike = opts.pikeBraceStrength ?? 0;
+  if (opts.squareLike) return Math.max(0.08, 0.3 * (1 - 0.75 * pike));
   const r = opts.defenderRanks;
-  if (r <= 2) return 4;
-  if (r <= 3) return 2.5;
-  if (r <= 4) return 1.5;
-  return 0.8;
+  const base = r <= 2 ? 4 : r <= 3 ? 2.5 : r <= 4 ? 1.5 : 0.8;
+  return Math.max(0.1, base * (1 - 0.82 * pike));
 }
 
 /**
@@ -233,29 +445,39 @@ export function laneCasualtyPool(
 export function chargeImpact(opts: {
   cavMen: number; speed: number; defenderMen: number;
   square: boolean; flank: boolean; volleyAtPointBlank: boolean; defenderQuality: number;
+  rear?: boolean; cohesion?: number; // 0..1 formed-ness of the charge
   defenderRanks?: number; // depth matters (charge-depth test Dec 21 2026)
   burstFactor?: number;   // run-up gate, chargeBurstFactor (default full)
   bracedSpears?: boolean; // stationary spears facing the charge
   defenderAntiCav?: boolean; // spear-armed defender (braced or not)
+  defenderPike?: boolean; // long-pike defender (see pikeBraceStrength)
+  pikeBraceStrength?: number; // 0..1 presented-points brace, frontal cohesive = 1
 }): { casualties: number; moraleShock: number; cavCasualties: number } {
   const momentum = opts.cavMen * Math.max(0, opts.speed - 2.5);
   const ranks = opts.defenderRanks ?? 3;
-  let factor = chargeDepthFactor(ranks) * (opts.burstFactor ?? 1);
+  let factor = chargeDepthFactor(ranks) * (opts.burstFactor ?? 1) * (0.55 + 0.45 * Math.min(1, Math.max(0, opts.cohesion ?? 1)));
   if (opts.square) factor *= 0.12;
-  if (opts.flank && !opts.square) factor *= 1.7;
+  if (opts.rear && !opts.square) factor *= 2.3;
+  else if (opts.flank && !opts.square) factor *= 1.7;
+  // A pike block hit in flank/rear is worse off than spearmen: the
+  // long shafts cannot be brought round and foul each other.
+  if (opts.defenderPike && opts.flank)
+    factor *= 1 + 0.25 * (1 - Math.min(1, Math.max(0, opts.pikeBraceStrength ?? 0)));
   if (opts.volleyAtPointBlank) factor *= 0.45;
   factor /= Math.max(0.55, opts.defenderQuality);
   // Braced spears blunt casualties/shock hard but not to zero: the
   // cataphract eval has spears losing ~6% at impact, shock <=10.
-  const casFactor = factor * (opts.bracedSpears ? 0.35 : 1);
+  const pikeBrace = opts.defenderPike ? Math.min(1, Math.max(0, opts.pikeBraceStrength ?? 0)) : 0;
+  const casFactor = factor * Math.min(opts.bracedSpears ? 0.35 : 1, 1 - 0.78 * pikeBrace);
   const casualties = Math.min(opts.defenderMen * 0.30, momentum * 0.055 * casFactor);
   // Frontal shock cap: steady elite foot with a general nearby holds
   // after a mauling (cataphract swords, morale drop 20-30, no rout).
   // Flank/rear shock keeps the higher cap and can rout steady troops.
-  const shockCap = opts.flank ? 45 : 34;
+  const shockCap = opts.rear ? 52 : opts.flank ? 45 : 34;
   const moraleShock = Math.min(shockCap,
     (momentum / Math.max(20, opts.defenderMen)) * 9 * factor *
-    (opts.bracedSpears ? 0.3 : 1));
+    (opts.rear ? 1.35 : opts.flank ? 1.15 : 1) *
+    Math.min(opts.bracedSpears ? 0.22 : 1, 1 - 0.90 * pikeBrace));
   // Cavalry cost flips by defender weapon (cataphract eval): shock
   // cavalry rides through swords nearly free (<=3% impact), impales
   // itself on spears, and pays 16% vs square. Depth adds a little.
@@ -263,7 +485,11 @@ export function chargeImpact(opts: {
   // soften this side. Braced add-on is applied by the caller.
   const qualityFactor = Math.min(1.25, Math.max(0.8, opts.defenderQuality));
   const depthAdd = Math.min(0.04, Math.max(0, ranks - 2) * 0.01);
-  const cavRate = opts.square ? 0.16
+  // Frontal cohesive pikes cost the horse most of all (points at
+  // chest height before the lance arrives); flanked pikes cost no
+  // more than spears - the brace strength carries the angle.
+  const cavRate = pikeBrace > 0.45 ? 0.11 + 0.07 * pikeBrace
+    : opts.square ? 0.16
     : opts.volleyAtPointBlank ? 0.14
     : opts.defenderAntiCav ? 0.05 + depthAdd
     : 0.018 + depthAdd * 0.5;
@@ -281,9 +507,12 @@ export type ContactRole = 'fight' | 'support' | 'ready';
  * reassignment promotes them). Loose order dissolves: two ranks fight.
  * Square/schiltron men are all on the perimeter: all fight/brace.
  */
-export function contactRole(opts: { rank: number; formation: string }): ContactRole {
+export function contactRole(opts: { rank: number; formation: string; weapon?: string }): ContactRole {
   if (opts.formation === 'square' || opts.formation === 'schiltron') return 'fight';
   if (opts.formation === 'loose') return opts.rank <= 1 ? 'fight' : 'ready';
+  // Pike ranks 2-4 present points over/through the front rank.
+  if (isPikeWeapon(opts.weapon) && opts.rank < PIKE_POINT_RANKS)
+    return opts.rank <= 0 ? 'fight' : 'support';
   if (opts.rank <= 0) return 'fight';
   if (opts.rank === 1) return 'support';
   return 'ready';
@@ -324,14 +553,14 @@ export function meleePoseFor(opts: {
     // Second rank: spears and shieldwall/testudo thrust over the front
     // rank; sword+shield punches/thrusts from behind the scutum; the
     // rest stand weapon-forward ready to step in.
-    if (weapon === 'spear' || weapon === 'lance') return 'thrust';
+    if (weapon === 'spear' || weapon === 'lance' || weapon === 'pike') return 'thrust';
     if (opts.formation === 'shieldwall' || opts.formation === 'testudo') return 'thrust';
     if (weapon === 'sword' && opts.shield) return 'thrust';
     return bladed ? 'aim' : 'point';
   }
   // fight rank
   if (opts.block) return bladed ? 'aim' : 'point'; // guard / parry
-  if (weapon === 'spear' || weapon === 'lance')
+  if (weapon === 'spear' || weapon === 'lance' || weapon === 'pike')
     return opts.braced && opts.enemyMounted ? 'point' : 'thrust'; // brace vs horse, thrust vs foot
   if (weapon === 'sword' && opts.shield) return 'thrust';        // gladius from behind scutum
   if (weapon === 'sword') return opts.variant ? 'thrust' : 'melee'; // cut / thrust set
@@ -361,14 +590,15 @@ export function knockdownPitch(t: number): number {
  * threatened face only.
  */
 export function meleeContactMen(opts: {
-  men: number; ranks: number; formation: string;
+  men: number; ranks: number; formation: string; weapon?: string;
 }): number {
   const men = Math.max(0, opts.men);
   if (!men) return 0;
   if (opts.formation === 'square' || opts.formation === 'schiltron')
     return Math.min(men, Math.ceil(men / 4) * 1.35);
   const files = men / Math.max(1, opts.ranks);
-  const reach = opts.formation === 'loose' ? 1.7 : 1.35;
+  // Pike points from ranks 1-4 reach: more weapons bear per file.
+  const reach = opts.formation === 'loose' ? 1.7 : isPikeWeapon(opts.weapon) ? 1.9 : 1.35;
   return Math.min(men, Math.max(4, files * reach));
 }
 
@@ -458,4 +688,247 @@ export function squareFaceIndex(bearing: number, facing: number): number {
   if (Math.abs(d) < Math.PI / 4) return 0;
   if (Math.abs(d) > 3 * Math.PI / 4) return 2;
   return d > 0 ? 1 : 3;
+}
+
+/**
+ * Named rout explanation (lane O): rank the adverse moraleTarget
+ * contributions with the SAME weights moraleTarget applies, so the
+ * toast/journal/panel name the factors that actually broke the unit
+ * instead of a bare "is routing". Top two, deterministic order
+ * (weight desc, then declaration order). Positive factors never named.
+ */
+export function routReasons(opts: {
+  lossFraction: number; recentCasualties: number; men: number;
+  flankThreat: boolean; rearThreat: boolean; nearbyRouting: number;
+  generalDead: boolean; fatigue: number; terrainMorale?: number;
+}): string[] {
+  const cands: { label: string; weight: number }[] = [
+    { label: 'hit in the rear', weight: opts.rearThreat ? 24 : 0 },
+    { label: 'flanked', weight: opts.flankThreat && !opts.rearThreat ? 14 : 0 },
+    { label: 'heavy losses', weight: opts.lossFraction * 55 },
+    { label: 'sudden casualties',
+      weight: Math.min(35, (opts.recentCasualties / Math.max(10, opts.men)) * 160) },
+    { label: 'friends routing nearby',
+      weight: Math.min(24, opts.nearbyRouting * 9) },
+    { label: 'general fallen', weight: opts.generalDead ? 16 : 0 },
+    { label: 'exhausted', weight: opts.fatigue * 0.18 },
+    { label: 'bad ground', weight: Math.max(0, -(opts.terrainMorale ?? 0)) },
+  ];
+  return cands.filter(c => c.weight >= 6)
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 2).map(c => c.label);
+}
+
+/** Why a broken unit rallied (or cannot yet): mirrors morale.ts rally
+ *  gate (42s broken, morale > 42, enemy clear or general near,
+ *  shattered never). One short named read for toast/panel/journal. */
+export function rallyRead(opts: {
+  shattered: boolean; routForS: number; morale: number;
+  enemyNear: boolean; generalNear: boolean;
+}): { canRally: boolean; text: string } {
+  if (opts.shattered)
+    return { canRally: false, text: 'shattered, will not rally' };
+  // Thresholds mirror command.ts rallyReady: under the general's
+  // eye a router rallies sooner (24s) and at lower morale (34) than
+  // alone (42s / 42). Keep the two in step.
+  const neededSeconds = opts.generalNear ? 24 : 42;
+  const moraleNeeded = opts.generalNear ? 34 : 42;
+  const wait = Math.max(0, Math.ceil(neededSeconds - opts.routForS));
+  if (wait > 0)
+    return { canRally: false, text: `broken, rally possible in ${wait}s if left alone` };
+  if (opts.morale <= moraleNeeded)
+    return { canRally: false, text: 'broken, morale still too low to rally' };
+  if (opts.enemyNear && !opts.generalNear)
+    return { canRally: false, text: 'broken, enemy too close to rally' };
+  return { canRally: true,
+    text: opts.generalNear ? 'rallies around the general'
+      : 'rallies once clear of the enemy' };
+}
+
+// ============================================================ synced reactive combat
+// Ian, Dec 23 2026 (matched-combat article): NOT historical two-sided
+// locked animations. Warhammer-style synced reactive model: ONE strike
+// animation, MULTIPLE defender reactions (block / flinch / stagger /
+// knockdown / death), paired by proximity and a shared cycle clock so
+// the reaction lands on the strike frame. Matched (sync-kill) animation
+// is reserved for major kills only - general/hero deaths and charge
+// impacts - never routine grind casualties, and it never locks movement.
+export type StrikeReaction = 'block' | 'flinch' | 'stagger' | 'knockdown' | 'death';
+export interface StrikeCycle {
+  phase: number;        // 0..1 through windup -> strike -> recover
+  cycle: number;        // integer cycle index (reaction seed)
+  striking: boolean;    // weapon is in its contact window now
+  reaction: StrikeReaction;
+  reactionPhase: number; // 0..1 through the reaction, 0 before strike lands
+}
+/** Deterministic 0..1 hash for pair/cycle seeds (no sim RNG: render only). */
+export function strikeHash(seed: number): number {
+  const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+/**
+ * Reaction to one strike. Shield/braced/spear-hedge defenders block far
+ * more; a mounted charge strike knocks men down instead of being blocked;
+ * death is only chosen when the sim already killed the man (lethal=true) -
+ * animation never decides casualties.
+ */
+export function strikeReaction(opts: {
+  seed: number; shield?: boolean; braced?: boolean; attackerMounted?: boolean;
+  attackerCharging?: boolean; lethal?: boolean; majorKill?: boolean;
+}): StrikeReaction {
+  if (opts.lethal) return 'death';
+  const h = strikeHash(opts.seed);
+  const blockP = opts.attackerCharging ? 0.08
+    : 0.22 + (opts.shield ? 0.3 : 0) + (opts.braced ? 0.22 : 0);
+  if (h < blockP) return 'block';
+  const knockP = opts.attackerCharging ? 0.42 : opts.attackerMounted ? 0.18 : 0.05;
+  if (h < blockP + knockP) return 'knockdown';
+  if (h < blockP + knockP + 0.22) return 'stagger';
+  return 'flinch';
+}
+/**
+ * Shared strike clock for an attacker/defender pair. contactAt anchors the
+ * first cycle so contact itself is a strike (phase starts in the strike
+ * window - charges animate THROUGH contact with an immediate block/attack,
+ * no idle beat), then cycles at a per-pair period with jitter.
+ */
+export function strikeCycle(opts: {
+  pairSeed: number; time: number; contactAt: number;
+  shield?: boolean; braced?: boolean; attackerMounted?: boolean;
+  attackerCharging?: boolean; lethal?: boolean;
+}): StrikeCycle {
+  const period = 1.55 + strikeHash(opts.pairSeed * 3.7) * 0.9; // 1.55-2.45 s
+  const age = Math.max(0, opts.time - opts.contactAt);
+  // Start at phase 0.42 (strike window opens 0.38) so first contact strikes.
+  const total = age / period + 0.42;
+  const cycle = Math.floor(total);
+  const phase = total - cycle;
+  const striking = phase >= 0.38 && phase <= 0.58;
+  const reactionPhase = phase < 0.42 ? 0
+    : Math.min(1, (phase - 0.42) / 0.38);
+  return {
+    phase, cycle, striking, reactionPhase,
+    reaction: strikeReaction({
+      seed: opts.pairSeed * 91.7 + cycle * 17.3,
+      shield: opts.shield, braced: opts.braced,
+      attackerMounted: opts.attackerMounted,
+      attackerCharging: opts.attackerCharging && cycle === 0,
+      lethal: opts.lethal,
+    }),
+  };
+}
+/** Matched sync-kill animation gate: major kills only. */
+export function matchedKillAnimation(opts: {
+  victimGeneral?: boolean; chargeImpact?: boolean; casualtyJump?: number;
+}): boolean {
+  return !!opts.victimGeneral || (!!opts.chargeImpact && (opts.casualtyJump ?? 0) >= 6);
+}
+
+
+// ============================================================ charge spec
+// Ian, Dec 23 2026 (chat spec): 60 cav vs 120 foot - rear routs in ~10 s,
+// flank heavy often routs, front steady costly+uncertain, square cavalry
+// loses. Gaits/cohesion/turn cap/15 m lock/swept collision/momentum
+// spend/knockdowns/ripple morale/pre-break/refusal/bonus fade/withdrawal
+// reform/run-up feel. Pure model; movement/combat integrate it.
+export type ChargeGait = 'walk' | 'trot' | 'canter' | 'gallop' | 'charge';
+export function chargeGait(speed: number, distToTarget: number,
+                           locked: boolean): ChargeGait {
+  if (locked || (speed > 5.2 && distToTarget < 45)) return 'charge';
+  if (speed > 5.2) return 'gallop';
+  if (speed > 3.6) return 'canter';
+  if (speed > 1.9) return 'trot';
+  return 'walk';
+}
+/** Heading rate cap (rad/s): a galloping squadron cannot pivot. */
+export function chargeTurnCap(speed: number, mounted: boolean): number {
+  if (!mounted) return 1.05;
+  if (speed > 5.2) return 0.34;
+  if (speed > 3.6) return 0.55;
+  if (speed > 1.9) return 0.9;
+  return 1.5;
+}
+/** Cohesion 0..1 from disorder accumulated by fast turning / ground. */
+export function chargeCohesion(disorder: number): number {
+  return Math.min(1, Math.max(0.25, 1 - disorder));
+}
+/** Swept segment vs oriented box (defender footprint): a fast unit
+ *  cannot tunnel through a thin line between ticks. Local frame:
+ *  box centre cx/cz, facing, half width/depth. Returns entry t 0..1. */
+export function sweptChargeEntry(x0: number, z0: number, x1: number, z1: number,
+    cx: number, cz: number, facing: number, halfW: number, halfD: number): number {
+  const sin = Math.sin(facing), cos = Math.cos(facing);
+  const loc = (x: number, z: number) => {
+    const dx = x - cx, dz = z - cz;
+    return { lx: dx * cos - dz * sin, lz: dx * sin + dz * cos };
+  };
+  const a = loc(x0, z0), b = loc(x1, z1);
+  let t0 = 0, t1 = 1;
+  for (const [p, q, h] of [[a.lx, b.lx, halfW], [a.lz, b.lz, halfD]] as const) {
+    const d = q - p;
+    if (Math.abs(d) < 1e-9) { if (Math.abs(p) > h) return -1; continue; }
+    let ta = (-h - p) / d, tb = (h - p) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    if (t0 > t1) return -1;
+  }
+  return t0;
+}
+/** Momentum spend: each rank/knockdown/casualty consumes momentum;
+ *  what remains decides penetration ranks and residual speed. */
+export function momentumSpend(opts: {
+  momentum: number; defenderRanks: number; squareLike: boolean;
+  bracedSpears?: boolean; casualties: number; knockdowns: number;
+}): { penetrationRanks: number; residual: number; spent: number } {
+  const perRank = opts.squareLike ? 900 : opts.bracedSpears ? 520
+    : 150 + opts.defenderRanks * 55;
+  let remaining = opts.momentum - opts.casualties * 6 - opts.knockdowns * 3;
+  let ranks = 0;
+  while (remaining > perRank && ranks < opts.defenderRanks + 1) {
+    remaining -= perRank; ranks++;
+  }
+  return { penetrationRanks: ranks, residual: Math.max(0, remaining),
+           spent: opts.momentum - Math.max(0, remaining) };
+}
+/** Knockdowns at impact: men thrown down beyond the dead (they get up;
+ *  render reaction + temporary contact loss). Square/spears: few. */
+export function chargeKnockdowns(opts: {
+  casualties: number; defenderMen: number; squareLike: boolean;
+  bracedSpears?: boolean; flank?: boolean; rear?: boolean;
+}): number {
+  const rate = opts.squareLike ? 0.15 : opts.bracedSpears ? 0.3
+    : opts.rear ? 1.5 : opts.flank ? 1.2 : 0.9;
+  return Math.min(opts.defenderMen * 0.22, opts.casualties * rate);
+}
+/** Ripple morale: neighbours of a charged unit take scaled shock;
+ *  wavering neighbours can pre-break before the cavalry reaches them. */
+export function moraleRippleShock(opts: {
+  shock: number; distance: number; defenderRouted: boolean;
+}): number {
+  if (opts.distance > 90) return 0;
+  const fall = Math.max(0, 1 - opts.distance / 90);
+  return opts.shock * 0.38 * fall * fall * (opts.defenderRouted ? 1.6 : 1);
+}
+/** Horse refusal: steady square / braced hedge / stakes check the
+ *  charge unless the defender is wavering or the cavalry is elite-led.
+ *  Deterministic in seed so lab cells are reproducible. */
+export function chargeRefusal(opts: {
+  squareLike: boolean; bracedSpears?: boolean; stakes?: boolean;
+  defenderMorale: number; cavQuality: number; seed: number;
+}): boolean {
+  if (opts.defenderMorale < 42) return false; // wavering: horses go in
+  let p = opts.squareLike ? 0.55 : opts.bracedSpears ? 0.35 : opts.stakes ? 0.45 : 0;
+  p *= Math.min(1.15, Math.max(0.55, 1.25 - opts.cavQuality * 0.35));
+  p *= Math.min(1.2, Math.max(0.6, opts.defenderMorale / 75));
+  return strikeHash(opts.seed * 13.7) < p;
+}
+/** Bonus fade / withdrawal reform: after contact the charge bonus is
+ *  spent; it only returns after pulling clear and re-forming, then a
+ *  fresh run-up (chargeBurstFactor) rebuilds it. */
+export function chargeBonusFade(opts: {
+  secondsSinceContact: number; distanceClear: number; reformed: boolean;
+}): number {
+  if (opts.secondsSinceContact < 4) return 0.25;
+  if (!opts.reformed || opts.distanceClear < 25) return 0.45;
+  return Math.min(1, 0.45 + (opts.secondsSinceContact - 4) / 14);
 }

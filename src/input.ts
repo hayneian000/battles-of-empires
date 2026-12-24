@@ -2,17 +2,23 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { $, G, angDiff, clamp, type Unit } from './core';
 import { classifyRelease, panDelta, pinchRatio, rightDragMode, tiltDelta, twistDelta, type PointerTrack, wheelZoomFactor, worldPerPixel } from './gestures';
-import { addMarker, clearSelection, handleOrderButton, selectUnits, toast } from './hud';
+import { addMarker, attackOrderIsMelee, clearSelection, handleOrderButton, selectUnits, toast } from './hud';
 import { togglePause } from './menu';
-import { lastPathFor, orderAttack, orderMove, previewMoveOrder } from './orders';
+import { attackAckText, blockedReasonAt, lastPathFor, moveAckText, orderAttack, orderMove, previewMoveOrder } from './orders';
+import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import type { PathResult } from './pathfind';
 import { type Side } from './data/types';
 import { applyCamera, camera, renderer, scene } from './scene';
-import { leaveWallTo, orderToWall } from './siege';
+import { leaveWorksTo, orderToEarthwork, orderToWall } from './siege';
+import { earthSegmentAt } from './earthworks';
 import { WALL_H } from './sim';
 import { groundH, inRiver } from './terrain';
 import { aliveMen, computeFormationSlots, isPlayer, unitVisible, unitWidth } from './units';
 import { segmentAt } from './walls';
+import {
+  canPlaceUnit, cycleSelectedFormation, deploymentActive,
+  finishDeployment, placeUnit, refreshDeployPanel, rotateSelected,
+} from './deployment';
 import * as THREE from 'three';
 
 window.addEventListener('keydown', (ev) => {
@@ -21,6 +27,14 @@ window.addEventListener('keydown', (ev) => {
   if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
   if (k === ' ' && tag === 'BUTTON') ev.preventDefault(); // no double-trigger
   G.keys.add(k);
+  if (G.phase === 'deployment') {
+    if (k === '[') rotateSelected(-Math.PI / 12);
+    else if (k === ']') rotateSelected(Math.PI / 12);
+    else if (k === 'g') cycleSelectedFormation();
+    else if (k === 'enter') finishDeployment();
+    else if (k === 'escape' && G.selected.length) selectUnits([]);
+    return;
+  }
   if (G.phase !== 'battle') return;
   if (k === ' ') { ev.preventDefault(); togglePause(); }
   else if (k === 'r') handleOrderButton('run');
@@ -89,17 +103,79 @@ export function unitAtGround(x: number, z: number, side: Side | null): Unit | nu
   return best;
 }
 
+// Formation-drag preview pool (engine-core lane): updateFormationPreview
+// runs per pointermove during a drag and used to destroy + recreate the
+// whole group - geometries, materials, an InstancedMesh sized to the
+// slot count, route line buffers - every move. Now one persistent
+// group: footprint planes pooled per selected unit (unit plane scaled),
+// dots instanced mesh and route buffers grow-only, shared materials
+// recoloured. clearFormationPreview hides instead of disposing;
+// battle.ts may detach the group on battle start, update re-attaches.
+interface PreviewPool {
+  group: THREE.Group;
+  footprints: THREE.Mesh[];
+  footprintMat: THREE.MeshBasicMaterial;
+  dots: THREE.InstancedMesh;
+  dotsMat: THREE.MeshBasicMaterial;
+  arrowHolder: THREE.Group;
+  arrowMat: THREE.MeshBasicMaterial;
+  routeLine: THREE.LineSegments;
+  routePos: THREE.BufferAttribute;
+  routeCol: THREE.BufferAttribute;
+  routeCap: number; // segments
+}
+let previewPool: PreviewPool | null = null;
+const previewList: Unit[] = [];
+let previewSlots = new Float64Array(2048); // x,z pairs
+const previewM4 = new THREE.Matrix4();
+const previewQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI/2, 0, 0));
+const previewV = new THREE.Vector3();
+const previewS = new THREE.Vector3(1, 1, 1);
+const previewColor = new THREE.Color();
+
+function ensurePreviewPool(): PreviewPool {
+  if (previewPool) return previewPool;
+  const group = new THREE.Group();
+  group.name = 'formationPreview';
+  const footprintMat = new THREE.MeshBasicMaterial({ color: 0x7dd87d,
+    transparent: true, opacity: .18, side: THREE.DoubleSide, depthWrite: false });
+  const dotsMat = new THREE.MeshBasicMaterial({ color: 0xbff0bf,
+    transparent: true, opacity: .85, side: THREE.DoubleSide, depthWrite: false });
+  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(.42, 8), dotsMat, 1024);
+  dots.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  dots.frustumCulled = false;
+  group.add(dots);
+  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, depthWrite: false });
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.6, 5, 4), arrowMat);
+  arrow.rotation.x = Math.PI/2;
+  arrow.position.set(0, .6, -6);
+  const arrowHolder = new THREE.Group();
+  arrowHolder.add(arrow);
+  group.add(arrowHolder);
+  const routeCap = 256;
+  const routeGeo = new THREE.BufferGeometry();
+  const routePos = new THREE.BufferAttribute(new Float32Array(routeCap * 2 * 3), 3);
+  const routeCol = new THREE.BufferAttribute(new Float32Array(routeCap * 2 * 3), 3);
+  routePos.setUsage(THREE.DynamicDrawUsage);
+  routeCol.setUsage(THREE.DynamicDrawUsage);
+  routeGeo.setAttribute('position', routePos);
+  routeGeo.setAttribute('color', routeCol);
+  routeGeo.setDrawRange(0, 0);
+  const routeLine = new THREE.LineSegments(routeGeo, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, opacity: .95, depthTest: false }));
+  routeLine.renderOrder = 6;
+  routeLine.name = 'pathPreview';
+  routeLine.frustumCulled = false;
+  group.add(routeLine);
+  previewPool = { group, footprints: [], footprintMat, dots, dotsMat,
+    arrowHolder, arrowMat, routeLine, routePos, routeCol, routeCap };
+  return previewPool;
+}
+
 export function clearFormationPreview() {
   G.previewState = null;
-  if (G.previewGroup) {
-    G.previewGroup.traverse(o => {
-      const mesh = o as THREE.Mesh;
-      mesh.geometry?.dispose?.();
-      const mat = mesh.material as THREE.Material | undefined;
-      mat?.dispose?.();
-    });
-    scene.remove(G.previewGroup); G.previewGroup = null;
-  }
+  if (previewPool) previewPool.group.visible = false;
+  G.previewGroup = previewPool ? previewPool.group : null;
   $('formationDragLabel').classList.add('hidden');
 }
 
@@ -123,108 +199,137 @@ let previewRouteCache: {
 } | null = null;
 
 export function updateFormationPreview(cx: number, cz: number, facing: number, width: number, direct = false) {
-  const list = G.selected.filter(u => isPlayer(u));
+  const list = previewList; list.length = 0;
+  for (const u of G.selected) if (isPlayer(u)) list.push(u);
   if (!list.length || !G.worldGroup) return;
-  clearFormationPreview();
-  G.previewGroup = new THREE.Group();
+  const pool = ensurePreviewPool();
+  G.previewGroup = pool.group;
+  if (pool.group.parent !== scene) scene.add(pool.group);
+  pool.group.visible = true;
   const sin = Math.sin(facing), cos = Math.cos(facing);
   // slotWorld convention: local +x right, local +z rear (behind facing)
-  const toWorld = (lx: number, lz: number, ox: number, oz: number) =>
-    ({ x: cx+ox + lx*cos - lz*sin, z: cz+oz + lx*sin + lz*cos });
-  let valid = true, ranks = 0;
-  const allSlots: {x:number;z:number}[] = [];
-  const baseCx = list.reduce((a,u)=>a+u.x,0)/list.length;
-  const baseCz = list.reduce((a,u)=>a+u.z,0)/list.length;
-  for (const u of list) {
+  let valid = true, ranks = 0, slotCount = 0;
+  let baseCx = 0, baseCz = 0;
+  for (const u of list) { baseCx += u.x; baseCz += u.z; }
+  baseCx /= list.length; baseCz /= list.length;
+  for (let ui = 0; ui < list.length; ui++) {
+    const u = list[ui];
     const ox = list.length > 1 ? u.x-baseCx : 0, oz = list.length > 1 ? u.z-baseCz : 0;
     const savedWidth = u.width; u.width = width;
     const slots = computeFormationSlots(u);
     u.width = savedWidth;
+    if (previewSlots.length < (slotCount + slots.length) * 2) {
+      const grown = new Float64Array(Math.max(previewSlots.length * 2,
+        (slotCount + slots.length) * 2));
+      grown.set(previewSlots); previewSlots = grown;
+    }
     let maxZ = 0, maxX = 0;
     for (const sl of slots) {
-      const w = toWorld(sl.x, sl.z, ox, oz);
-      allSlots.push(w); maxZ = Math.max(maxZ, sl.z); maxX = Math.max(maxX, Math.abs(sl.x));
+      previewSlots[slotCount * 2] = cx+ox + sl.x*cos - sl.z*sin;
+      previewSlots[slotCount * 2 + 1] = cz+oz + sl.x*sin + sl.z*cos;
+      slotCount++;
+      maxZ = Math.max(maxZ, sl.z); maxX = Math.max(maxX, Math.abs(sl.x));
     }
     ranks = Math.max(ranks, Math.round(maxZ/1.15)+1);
-    const c = toWorld(0, maxZ/2, ox, oz);
-    const fp = new THREE.Mesh(new THREE.PlaneGeometry(maxX*2+2, maxZ+3),
-      new THREE.MeshBasicMaterial({ color: 0x7dd87d, transparent: true, opacity: .18,
-        side: THREE.DoubleSide, depthWrite: false }));
-    fp.rotation.x = -Math.PI/2; fp.rotation.z = facing;
-    fp.position.set(c.x, groundH(c.x,c.z)+.3, c.z);
-    fp.name = 'footprint';
-    G.previewGroup.add(fp);
+    const cwx = cx+ox + 0*cos - (maxZ/2)*sin, cwz = cz+oz + 0*sin + (maxZ/2)*cos;
+    let fp = pool.footprints[ui];
+    if (!fp) {
+      fp = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), pool.footprintMat);
+      fp.name = 'footprint';
+      pool.footprints[ui] = fp;
+      pool.group.add(fp);
+    }
+    fp.visible = true;
+    fp.scale.set(maxX*2+2, maxZ+3, 1);
+    fp.rotation.set(-Math.PI/2, 0, facing);
+    fp.position.set(cwx, groundH(cwx,cwz)+.3, cwz);
     for (let i = 0; i < slots.length; i += 4) {
-      const w = toWorld(slots[i].x, slots[i].z, ox, oz);
-      if (previewBlocked(w.x, w.z)) valid = false;
+      const wx = cx+ox + slots[i].x*cos - slots[i].z*sin;
+      const wz = cz+oz + slots[i].x*sin + slots[i].z*cos;
+      if (previewBlocked(wx, wz)) valid = false;
     }
   }
+  for (let ui = list.length; ui < pool.footprints.length; ui++)
+    pool.footprints[ui].visible = false;
   if (previewBlocked(cx, cz)) valid = false;
-  const dots = new THREE.InstancedMesh(new THREE.CircleGeometry(.42, 8),
-    new THREE.MeshBasicMaterial({ color: valid ? 0xbff0bf : 0xff9d7a,
-      transparent: true, opacity: .85, side: THREE.DoubleSide, depthWrite: false }),
-    allSlots.length);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion()
-    .setFromEuler(new THREE.Euler(-Math.PI/2, 0, 0));
-  allSlots.forEach((w, i) => {
-    m4.compose(new THREE.Vector3(w.x, groundH(w.x,w.z)+.45, w.z), q, new THREE.Vector3(1,1,1));
-    dots.setMatrixAt(i, m4);
-  });
-  G.previewGroup.add(dots);
-  G.previewGroup.traverse(o => { if (o.name === 'footprint')
-    (o as THREE.Mesh).material = new THREE.MeshBasicMaterial({
-      color: valid ? 0x7dd87d : 0xe4572e, transparent: true, opacity: .18,
-      side: THREE.DoubleSide, depthWrite: false }); });
-  const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.6, 5, 4),
-    new THREE.MeshBasicMaterial({ color: valid ? 0xffd98a : 0xe4572e, depthWrite: false }));
-  arrow.rotation.x = Math.PI/2;
-  const holder = new THREE.Group();
-  arrow.position.set(0, .6, -6);
-  holder.add(arrow);
-  holder.position.set(cx, groundH(cx,cz)+.4, cz);
-  holder.rotation.y = -facing;
-  G.previewGroup.add(holder);
+  if (pool.dots.instanceMatrix.count < slotCount) {
+    // grow-only: recreate the instanced mesh at double capacity
+    const cap = Math.max(slotCount, pool.dots.instanceMatrix.count * 2);
+    const old = pool.dots;
+    pool.dots = new THREE.InstancedMesh(old.geometry, pool.dotsMat, cap);
+    pool.dots.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    pool.dots.frustumCulled = false;
+    pool.group.remove(old);
+    pool.group.add(pool.dots);
+  }
+  pool.dotsMat.color.set(valid ? 0xbff0bf : 0xff9d7a);
+  for (let i = 0; i < slotCount; i++) {
+    const wx = previewSlots[i * 2], wz = previewSlots[i * 2 + 1];
+    previewM4.compose(previewV.set(wx, groundH(wx,wz)+.45, wz), previewQ, previewS);
+    pool.dots.setMatrixAt(i, previewM4);
+  }
+  pool.dots.count = slotCount;
+  pool.dots.visible = slotCount > 0;
+  pool.dots.instanceMatrix.needsUpdate = true;
+  pool.footprintMat.color.set(valid ? 0x7dd87d : 0xe4572e);
+  pool.arrowMat.color.set(valid ? 0xffd98a : 0xe4572e);
+  pool.arrowHolder.position.set(cx, groundH(cx,cz)+.4, cz);
+  pool.arrowHolder.rotation.y = -facing;
   // Route preview (lead unit to drag centre; offsets for the rest).
   const lead = list[0];
   // Provisional route (search still resolving in bounded slices):
   // re-query each pointermove so the routed line replaces the
   // straight leg as soon as it lands (perf lane queue).
-  if (!previewRouteCache || previewRouteCache.result.provisional
+  if (G.phase !== 'deployment' && (!previewRouteCache || previewRouteCache.result.provisional
       || previewRouteCache.unitId !== lead.id
       || previewRouteCache.direct !== direct
       || Math.hypot(previewRouteCache.cx - cx, previewRouteCache.cz - cz) > 5
       || Math.hypot(previewRouteCache.sx - lead.x, previewRouteCache.sz - lead.z) > 5
-      || Math.abs(previewRouteCache.width - width) > 4) {
+      || Math.abs(previewRouteCache.width - width) > 4)) {
     previewRouteCache = {
       cx, cz, sx: lead.x, sz: lead.z, width, direct, unitId: lead.id,
       result: previewMoveOrder(lead, cx, cz, width, { direct }),
     };
   }
-  const route = previewRouteCache.result;
-  if (route.segments.length) {
-    const pos: number[] = [], col: number[] = [];
-    const c = new THREE.Color();
-    for (const seg of route.segments) {
-      c.setHex(seg.color);
-      pos.push(seg.from.x, groundH(seg.from.x, seg.from.z) + .55, seg.from.z,
-               seg.to.x, groundH(seg.to.x, seg.to.z) + .55, seg.to.z);
-      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
-      vertexColors: true, transparent: true, opacity: .95, depthTest: false,
-    }));
-    line.renderOrder = 6;
-    line.name = 'pathPreview';
-    G.previewGroup.add(line);
+  const route = G.phase === 'deployment'
+    ? { segments: [], status: 'ok', tooltip: 'deployment' } as unknown as PathResult
+    : (previewRouteCache?.result ?? { segments: [], status: 'ok', tooltip: '' } as unknown as PathResult);
+  if (route.segments.length > pool.routeCap) {
+    pool.routeCap = Math.max(route.segments.length, pool.routeCap * 2);
+    pool.routePos = new THREE.BufferAttribute(new Float32Array(pool.routeCap * 2 * 3), 3);
+    pool.routeCol = new THREE.BufferAttribute(new Float32Array(pool.routeCap * 2 * 3), 3);
+    pool.routePos.setUsage(THREE.DynamicDrawUsage);
+    pool.routeCol.setUsage(THREE.DynamicDrawUsage);
+    pool.routeLine.geometry.setAttribute('position', pool.routePos);
+    pool.routeLine.geometry.setAttribute('color', pool.routeCol);
   }
+  const posArr = pool.routePos.array as Float32Array;
+  const colArr = pool.routeCol.array as Float32Array;
+  for (let i = 0; i < route.segments.length; i++) {
+    const seg = route.segments[i];
+    previewColor.setHex(seg.color);
+    posArr[i*6] = seg.from.x; posArr[i*6+1] = groundH(seg.from.x, seg.from.z) + .55;
+    posArr[i*6+2] = seg.from.z; posArr[i*6+3] = seg.to.x;
+    posArr[i*6+4] = groundH(seg.to.x, seg.to.z) + .55; posArr[i*6+5] = seg.to.z;
+    colArr[i*6] = previewColor.r; colArr[i*6+1] = previewColor.g; colArr[i*6+2] = previewColor.b;
+    colArr[i*6+3] = previewColor.r; colArr[i*6+4] = previewColor.g; colArr[i*6+5] = previewColor.b;
+  }
+  pool.routeLine.geometry.setDrawRange(0, route.segments.length * 2);
+  pool.routeLine.visible = route.segments.length > 0;
+  pool.routePos.needsUpdate = true;
+  pool.routeCol.needsUpdate = true;
   if (route.status === 'unreachable') valid = false;
-  scene.add(G.previewGroup);
   G.previewState = { cx, cz, facing, width, ranks, valid };
   const label = $('formationDragLabel');
-  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${ranks} ranks · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${valid ? '' : ' · BLOCKED'} · ${direct ? 'Shift direct: ' : ''}${route.tooltip}`;
+  // Named blocked reason (lane O): centre cause, else partly blocked
+  // footprint, else the route's own unreachable reason in the tooltip.
+  const blockedWhy = valid ? null
+    : blockedReasonAt(cx, cz,
+        G.features.map(f => ({ kind: f.def.kind, x: f.def.x, z: f.def.z,
+          w: f.def.w, d: f.def.d, destroyed: f.destroyed })),
+        inRiver(cx, cz))
+      ?? (route.status === 'unreachable' ? 'no route' : 'partly blocked');
+  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${ranks} ranks · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${blockedWhy ? ' · BLOCKED: ' + blockedWhy : ''} · ${direct ? 'Shift direct: ' : ''}${route.tooltip}`;
   label.classList.toggle('invalid', !valid);
   label.classList.remove('hidden');
 }
@@ -239,6 +344,10 @@ export function dragFormation(start: {x:number;z:number}, gp: {x:number;z:number
 }
 
 export function issueOrderAt(x: number, z: number, facing: number | null = null, width = 0, opts: { direct?: boolean } = {}) {
+  if (deploymentActive()) {
+    deployPlaceGroup(x, z, facing, width);
+    return;
+  }
   $('hint').classList.add('hidden'); // first order: hint has done its job
   const list = G.selected.filter(u => isPlayer(u));
   if (!list.length) { toast('Select one of your units first (left-click or tap a unit card).', 'bad'); return; }
@@ -246,15 +355,36 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
   if (seg && list.some(u => !u.def.mounted && !u.def.artillery)) {
     let any = false;
     for (const u of list) if (orderToWall(u, seg)) any = true;
-    if (any) { G.orderLog.push({kind:'wall', unit:list[0].name, t:G.battleTime}); G.audio.drum(); }
+    if (any) { G.orderLog.push({kind:'wall', unit:list[0].name, t:G.battleTime}); G.audio.drum();
+      showInfo(list.length > 1 ? `${list.length} units: manning the wall.`
+        : `${list[0].name}: manning the wall.`); }
+    return;
+  }
+  // Earthwork parapet: click the crest to man the firing step.
+  const eseg = facing === null ? earthSegmentAt(G.earthSegments, x, z, 9) : null;
+  if (eseg && list.some(u => !u.def.mounted && !u.def.artillery)) {
+    let any = false;
+    for (const u of list) if (orderToEarthwork(u, eseg)) any = true;
+    if (any) { G.orderLog.push({kind:'earthwork', unit:list[0].name, t:G.battleTime}); G.audio.drum();
+      // Order ack mirrors the wall-manning ack (lane O x earthworks).
+      showInfo(list.length > 1 ? `${list.length} units: manning the parapet.`
+        : `${list[0].name}: manning the parapet.`); }
     return;
   }
   const enemy = unitAtGround(x, z, G.playerSide==='a' ? 'b' : 'a');
   if (enemy && facing === null) {
     let any = false;
-    for (const u of list) if (orderAttack(u, enemy, u.meleeMode || !u.def.missile && !u.def.artillery)) any = true;
+    // Ranged troops follow their melee-mode stance (ON closes to
+    // bayonet, OFF stops in range and shoots); melee troops close;
+    // artillery advances into gun range - it never charges. The ack
+    // reads the lead unit's stance, same helper as the orders.
+    const melee = attackOrderIsMelee(list[0]);
+    for (const u of list) if (orderAttack(u, enemy, attackOrderIsMelee(u))) any = true;
     if (any) { G.orderLog.push({kind:'attack', unit:list[0].name, t:G.battleTime}); addMarker(enemy.x, enemy.z, 0xe4572e); G.audio.drum();
-      toast(`Attacking ${enemy.name}.`); }
+      const range = list[0].def.artillery ? ARTILLERY[list[0].def.artillery].range
+        : list[0].def.missile ? WEAPONS[list[0].def.missile].range : null;
+      toast(attackAckText(list[0].name, list.length, enemy.name,
+        Math.hypot(enemy.x-list[0].x, enemy.z-list[0].z), melee, range)); }
     return;
   }
   // formation move: keep relative offsets for multiple units
@@ -263,7 +393,7 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
   let any = false;
   for (const u of list) {
     const ox = list.length > 1 ? u.x-cx : 0, oz = list.length > 1 ? u.z-cz : 0;
-    if (u.onWall && facing === null) { leaveWallTo(u, x+ox, z+oz); any = true; }
+    if (u.onWall && facing === null) { leaveWorksTo(u, x+ox, z+oz); any = true; }
     else if (orderMove(u, x+ox, z+oz, facing, width, false, opts)) any = true;
   }
   if (any) {
@@ -275,7 +405,35 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
       addMarker(lp.result.destination.x, lp.result.destination.z, 0xe8b34b);
     else addMarker(x, z);
     G.audio.drum();
+    // Order ack (lane O): destination distance, path cost/reason or
+    // blocked reason, facing - one wrapping info-bar line.
+    showInfo(moveAckText(list[0].name, list.length, lp?.result ?? null, facing));
   }
+}
+
+/** Deployment placement for the current selection: preserve group
+ *  offsets around the target centre, optionally set facing/width
+ *  (formation drag). All-or-nothing validity; reason shown on fail. */
+export function deployPlaceGroup(x: number, z: number,
+                                 facing: number | null = null, width = 0): boolean {
+  const list = G.selected.filter(u => isPlayer(u) && !u.onWall);
+  if (!list.length) {
+    showInfo('Select one of your units first, then tap ground inside the gold zone to place it.');
+    return false;
+  }
+  const cx = list.reduce((s2, u) => s2 + u.x, 0) / list.length;
+  const cz = list.reduce((s2, u) => s2 + u.z, 0) / list.length;
+  const cand = list.map(u => ({
+    u, x: x + (u.x - cx), z: z + (u.z - cz),
+    facing: facing ?? u.facing, width: width > 0 ? width : u.width,
+  }));
+  for (const c of cand) {
+    const chk = canPlaceUnit(c.u, c.x, c.z, c.facing, c.width, c.u.formation, list);
+    if (!chk.ok) { showInfo(chk.reason); return false; }
+  }
+  for (const c of cand) placeUnit(c.u, c.x, c.z, c.facing, c.width);
+  refreshDeployPanel(true);
+  return true;
 }
 
 export interface PointerState extends PointerTrack {
@@ -283,6 +441,14 @@ export interface PointerState extends PointerTrack {
   forming?: boolean; startGround?: {x:number;z:number} | null;
   tilting?: boolean; // press decided this drag tilts/rotates the camera
   tilted?: boolean;  // crossed the tilt threshold: release must not order
+  deployDrag?: { // deployment: dragging own unit(s) inside the zone
+    units: { u: Unit; dx: number; dz: number }[];
+    moved: boolean;
+    /** Press began on the sole selected unit: a no-move release is
+     *  tap-again-to-deselect. Without this the press selects and the
+     *  release tap handler immediately deselects. */
+    wasSoleSelected: boolean;
+  } | null;
 }
 
 export function showInfo(text: string) {
@@ -296,7 +462,7 @@ export function unitAtScreen(clientX: number, clientY: number, side: Side, radiu
   let best: Unit | null = null, bd = radiusPx;
   for (const u of G.units) {
     if (u.side !== side || u.state === 'destroyed' || u.state === 'escaped' || !unitVisible(u)) continue;
-    const v = new THREE.Vector3(u.x, groundH(u.x,u.z) + (u.onWall ? WALL_H : 0) + 2.2, u.z).project(camera);
+    const v = new THREE.Vector3(u.x, groundH(u.x,u.z) + u.worksH + 2.2, u.z).project(camera);
     if (v.z > 1) continue;
     const sx = (v.x*.5+.5)*window.innerWidth, sy = (-v.y*.5+.5)*window.innerHeight;
     const d = Math.hypot(sx-clientX, sy-clientY) - Math.min(20, unitWidth(u)*.3);
@@ -306,6 +472,23 @@ export function unitAtScreen(clientX: number, clientY: number, side: Side, radiu
 }
 
 export function handleTap(clientX: number, clientY: number) {
+  if (deploymentActive()) {
+    const mine = unitAtScreen(clientX, clientY, G.playerSide, 70);
+    if (mine) {
+      if (G.selected.length === 1 && G.selected[0] === mine.u)
+        clearSelection(`${mine.u.name} deselected.`);
+      else {
+        selectUnits([mine.u]);
+        showInfo(`${mine.u.name}: drag to move, tap ground in the gold zone to place, [ ] or panel buttons to rotate.`);
+      }
+      refreshDeployPanel(true);
+      return;
+    }
+    const gp = groundPoint(clientX, clientY);
+    if (gp && G.selected.length) deployPlaceGroup(gp.x, gp.z);
+    else if (gp) showInfo('Tap one of your units or a card below to select it first.');
+    return;
+  }
   // No double-tap: it fought tap-again-to-deselect and tap-tap orders.
   // Focus is the ◎ button; zoom is pinch or + / -.
   const foeSide: Side = G.playerSide === 'a' ? 'b' : 'a';
@@ -392,7 +575,24 @@ export function wireInput() {
       G.twistAcc = 0; G.dragStart = null; clearFormationPreview();
       $('dragBox').classList.add('hidden');
     }
-    if (G.phase !== 'battle') return;
+    if (G.phase !== 'battle' && G.phase !== 'deployment') return;
+    if (G.phase === 'deployment' && G.pointers.size === 1 && !G.boxMode &&
+        ((ev.pointerType === 'mouse' && ev.button === 0 && !ev.altKey && !ev.shiftKey) ||
+         ev.pointerType === 'touch')) {
+      const hit = unitAtScreen(ev.clientX, ev.clientY, G.playerSide, 64);
+      const gp0 = hit ? groundPoint(ev.clientX, ev.clientY) : null;
+      if (hit && gp0 && !hit.u.onWall) {
+        const group = G.selected.includes(hit.u) && G.selected.length > 1
+          ? G.selected.filter(u => isPlayer(u) && !u.onWall) : [hit.u];
+        p.deployDrag = {
+          units: group.map(u => ({ u, dx: u.x - gp0.x, dz: u.z - gp0.z })),
+          moved: false,
+          wasSoleSelected: G.selected.length === 1 && G.selected[0] === hit.u,
+        };
+        if (!G.selected.includes(hit.u)) selectUnits([hit.u]);
+        refreshDeployPanel(true);
+      }
+    }
     if ((ev.pointerType === 'mouse' && ev.button === 0 && !ev.altKey) ||
         (ev.pointerType === 'touch' && G.boxMode && G.pointers.size === 1)) {
       G.dragStart = { x: ev.clientX, y: ev.clientY };
@@ -436,7 +636,26 @@ export function wireInput() {
       G.pinchDist = d; G.pinchAngle = ang; G.pinchMid = mid;
       return;
     }
-    if (G.phase !== 'battle') { p.x = ev.clientX; p.y = ev.clientY; return; }
+    if (G.phase !== 'battle' && G.phase !== 'deployment') { p.x = ev.clientX; p.y = ev.clientY; return; }
+    if (p.deployDrag && G.phase === 'deployment') {
+      if (p.maxDist > 9) {
+        const gp = groundPoint(ev.clientX, ev.clientY);
+        if (gp) {
+          const cand = p.deployDrag.units.map(({ u, dx, dz }: { u: Unit; dx: number; dz: number }) =>
+            ({ u, x: gp.x + dx, z: gp.z + dz }));
+          const list = cand.map((c: { u: Unit }) => c.u);
+          // All-or-nothing: the group sticks at the last legal spot
+          // instead of scattering across an invalid one.
+          if (cand.every((c: { u: Unit; x: number; z: number }) => canPlaceUnit(c.u, c.x, c.z, c.u.facing,
+              c.u.width, c.u.formation, list).ok)) {
+            for (const c of cand as { u: Unit; x: number; z: number }[]) placeUnit(c.u, c.x, c.z);
+            p.deployDrag.moved = true;
+          }
+        }
+      }
+      p.x = ev.clientX; p.y = ev.clientY;
+      return;
+    }
     const isBoxDrag = G.dragStart && ((p.type === 'mouse' && p.button === 0) ||
       (p.type === 'touch' && G.boxMode));
     if (isBoxDrag) {
@@ -514,7 +733,7 @@ export function wireInput() {
       q.startX = q.x; q.startY = q.y; q.startT = performance.now();
       q.maxDist = 0; q.panning = true; q.tainted = true;
     }
-    if (!p || cancelled || G.phase !== 'battle') { G.dragStart = null; G.rightDragStart = null; clearFormationPreview(); return; }
+    if (!p || cancelled || (G.phase !== 'battle' && G.phase !== 'deployment')) { G.dragStart = null; G.rightDragStart = null; clearFormationPreview(); return; }
     if (p.type === 'touch') {
       if (p.forming && p.startGround) {
         const gp = groundPoint(ev.clientX, ev.clientY);
@@ -522,8 +741,11 @@ export function wireInput() {
         clearFormationPreview();
         if (!cancelled && gp && Math.hypot(ev.clientX-p.startX, ev.clientY-p.startY) > 26) {
           const d = dragFormation(p.startGround, gp);
-          issueOrderAt(d.cx, d.cz, d.facing, d.width);
-          toast(`Forming ${Math.round(d.width)}m wide${wasValid === false ? ' (partly blocked ground)' : ''}.`);
+          if (deploymentActive()) deployPlaceGroup(d.cx, d.cz, d.facing, d.width);
+          else {
+            issueOrderAt(d.cx, d.cz, d.facing, d.width);
+            toast(`Forming ${Math.round(d.width)}m wide${wasValid === false ? ' (partly blocked ground)' : ''}.`);
+          }
         }
         G.dragStart = null; return;
       }
@@ -532,11 +754,28 @@ export function wireInput() {
           Math.max(G.dragStart.x,ev.clientX), Math.max(G.dragStart.y,ev.clientY));
         G.dragStart = null; return;
       }
+      if (p.deployDrag) {
+        // Press already selected the unit; release must not run the
+        // tap handler (it would toggle the fresh selection off).
+        if (!p.deployDrag.moved && p.deployDrag.wasSoleSelected &&
+            classifyRelease(p, performance.now()) === 'tap')
+          clearSelection(`${p.deployDrag.units[0].u.name} deselected.`);
+        else if (!p.deployDrag.moved)
+          showInfo(`${p.deployDrag.units[0].u.name}: drag to move, tap ground in the gold zone to place, panel buttons to rotate.`);
+        refreshDeployPanel(true); G.dragStart = null; return;
+      }
       if (classifyRelease(p, performance.now()) === 'tap') handleTap(ev.clientX, ev.clientY);
       G.dragStart = null; return;
     }
     const gp = groundPoint(ev.clientX, ev.clientY);
-    if (p.button === 0 && !p.alt) {
+    if (p.button === 0 && p.deployDrag) {
+      // As touch: press selected, a plain click keeps the selection
+      // (or deselects if it was already the sole selection).
+      if (!p.deployDrag.moved && p.deployDrag.wasSoleSelected && p.maxDist <= 9)
+        clearSelection(`${p.deployDrag.units[0].u.name} deselected.`);
+      refreshDeployPanel(true);
+      G.dragStart = null;
+    } else if (p.button === 0 && !p.alt) {
       if (p.maxDist > 9 && G.dragStart) {
         boxSelect(Math.min(G.dragStart.x,ev.clientX), Math.min(G.dragStart.y,ev.clientY),
           Math.max(G.dragStart.x,ev.clientX), Math.max(G.dragStart.y,ev.clientY));
@@ -560,16 +799,22 @@ export function wireInput() {
           Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy) > 26) {
         const d = dragFormation(G.rightDragStart, gp);
         clearFormationPreview();
-        issueOrderAt(d.cx, d.cz, d.facing, d.width,
-          { direct: ev.shiftKey || p.shift });
-        toast(`Forming line ${Math.round(d.width)}m wide, facing ${Math.round(((d.facing*180/Math.PI)%360+360)%360)}°.`);
+        if (deploymentActive()) {
+          if (deployPlaceGroup(d.cx, d.cz, d.facing, d.width))
+            toast(`Deployed ${Math.round(d.width)}m wide, facing ${Math.round(((d.facing*180/Math.PI)%360+360)%360)}°.`);
+        } else {
+          issueOrderAt(d.cx, d.cz, d.facing, d.width,
+            { direct: ev.shiftKey || p.shift });
+          toast(`Forming line ${Math.round(d.width)}m wide, facing ${Math.round(((d.facing*180/Math.PI)%360+360)%360)}°.`);
+        }
       } else if (G.previewCancelled) {
         clearFormationPreview();
         toast('Formation drag cancelled.');
       } else {
+        if (deploymentActive()) deployPlaceGroup(gp.x, gp.z);
         // Shift+right-click: direct order, straight line regardless of
         // terrain cost (spec s3.6 direct modifier; default least-cost).
-        issueOrderAt(gp.x, gp.z, null, 0, { direct: ev.shiftKey || p.shift });
+        else issueOrderAt(gp.x, gp.z, null, 0, { direct: ev.shiftKey || p.shift });
       }
       G.rightDragStart = null;
     }

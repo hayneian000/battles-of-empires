@@ -22,9 +22,12 @@
 // seasonal/vault/tracks in this lane. Weather input only seeds wetness /
 // snow surface; gameplay weather is a later lane.
 
-// No imports: node --test loads this file directly and extensionless
-// relative imports do not resolve there (heightmap.ts is import-free for
-// the same reason).
+// Imports only the pure earthworks model (with .ts extension so node
+// --test resolves it): parapet/ditch/banquette bands stamp cover,
+// crossing and per-class parapet impassability from the same geometry
+// the art builder draws (earthworks.ts).
+
+import { alignEarthworkGuns, bandAtFeature, coveredApproach, type EWSpawnLike } from './earthworks.ts';
 
 // ---------------------------------------------------------------- types
 
@@ -177,6 +180,8 @@ export interface TerrainBakeInput {
   river?: BakeRiverSeg[];
   road?: BakeRoadSeg[];
   features?: BakeFeature[];
+  /** Artillery spawns: embrasure alignment for earthwork bands. */
+  gunSpawns?: EWSpawnLike[];
   /** Scenario weather string; only wetness/snow seeding in this lane. */
   weather?: string;
   bounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -301,7 +306,7 @@ const clamp01 = (v: number) => clamp(v, 0, 1);
 /** coverHeight (m) by feature kind; mirrors combat.ts physics heights. */
 const FEATURE_COVER_H: Record<string, number> = {
   wall: 5.2, building: 6, tower: 11, gate: 6, tent: 4, fence: 1.4,
-  stakes: 1.2, trench: 1.8, hedge: HEDGE.coverH, redoubt: 3, supply: 2.4, rockpile: 1.5,
+  stakes: 1.2, hedge: HEDGE.coverH, supply: 2.4, rockpile: 1.5, // trench/redoubt: band stamps below
   bridge: 0.6, campfire: 0.4,
 };
 /** Features no class may enter (gate stays passable: it is the way in). */
@@ -731,6 +736,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   const microScale = input.microScale ?? 1;
   const zones = input.zones ?? [], river = input.river ?? [];
   const road = input.road ?? [], features = input.features ?? [];
+  if (input.gunSpawns) alignEarthworkGuns(features, input.gunSpawns);
   const winter = input.weather === 'winter';
   const rainWet = input.weather === 'overcast' ? 0.15 : 0;
 
@@ -870,7 +876,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   });
 
   // Feature bounding circles for a cheap per-cell reject.
-  const featR = features.map(f => Math.hypot(f.w, f.d) / 2 + 8);
+  const featR = features.map(f => Math.hypot(f.w, f.d) / 2 + (f.kind === 'trench' || f.kind === 'redoubt' ? 20 : 8));
   const n = nx * nz;
   const scratch = acquireScratch(n);
   const macro = scratch.macro;
@@ -882,6 +888,7 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
   const blocking = scratch.blocking;
   const crossing = scratch.crossing; // fence/stakes/trench cost factor
   const hedge = new Uint8Array(n); // hedge bank cells (spec s3.4)
+  const parapet = new Uint8Array(n); // earthwork parapet: 1 foot-only climb/lane, 2 solid
   const hedgeConceal = scratch.hedgeConceal; // 0.5 halo behind/inside hedge
   // Lane D returned grids share one fresh backing allocation; the
   // 9 scratch grids live in the pooled buffer (zeroed on acquire).
@@ -1150,12 +1157,29 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
           supp = 1; // no micro-relief inside the bank
           continue;
         }
+        if (f.kind === 'trench' || f.kind === 'redoubt') {
+          // Band stamps (earthworks.ts): coverHeight only on the
+          // parapet band at crest height, ditch/banquette crossing,
+          // parapet impassable to mounted/guns/wagons (foot climbs
+          // front/flank slow; rear parapet solid, entrance is the gap).
+          // Interior stamps no cover/crossing - no invisible cover;
+          // only micro-relief is suppressed (trampled work floor).
+          if (edge >= 0) supp = 1;
+          const band = bandAtFeature(f, fi, x, z);
+          if (band.run) {
+            cover = Math.max(cover, band.coverH);
+            cross = Math.max(cross, band.cross);
+            if (band.parapet || band.ditch) supp = 1;
+            if (band.parapet)
+              parapet[i] = Math.max(parapet[i], band.solid ? 2 : 1);
+          }
+          continue;
+        }
         if (edge < 0) continue;
         const ch = featCover[fi];
         if (ch !== undefined) cover = Math.max(cover, ch);
         if (featBlock[fi]) block = 1;
         if (f.kind === 'fence' || f.kind === 'stakes') cross = Math.max(cross, 2);
-        if (f.kind === 'trench' || f.kind === 'redoubt') { cross = Math.max(cross, 1.6); supp = 1; }
         if (f.kind === 'building' || f.kind === 'wall' || f.kind === 'tower') supp = 1;
       }
       surface[i] = surf; canopy[i] = can; woodsConceal[i] = wcon;
@@ -1165,6 +1189,26 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       hedge[i] = hedgeCell; hedgeConceal[i] = hedgeCon;
     }
   }
+
+  // Covered approaches (communication trenches): crossing charge along
+  // the zigzag so pathing/movement slow in the sunken lane the art draws.
+  features.forEach((f, fi) => {
+    if (f.kind !== 'redoubt') return;
+    const pts = coveredApproach(features, fi);
+    for (let pi = 1; pi < pts.length; pi++) {
+      const a = pts[pi - 1], bpt = pts[pi];
+      const len = Math.hypot(bpt.x - a.x, bpt.z - a.z);
+      for (let d = 0; d <= len; d += cell / 2) {
+        const x = a.x + (bpt.x - a.x) * (d / (len || 1));
+        const z = a.z + (bpt.z - a.z) * (d / (len || 1));
+        const ix = Math.round((x - b.minX) / cell), iz = Math.round((z - b.minZ) / cell);
+        if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) continue;
+        const i = iz * nx + ix;
+        crossing[i] = Math.max(crossing[i], 1.3);
+        suppress[i] = 1;
+      }
+    }
+  });
 
   // Height = macro + micro, micro scaled down on steep macro ground so
   // gorge walls / redoubt faces keep their authored read. Noise lattices
@@ -1310,8 +1354,13 @@ export function bakeTerrainField(input: TerrainBakeInput): TerrainField {
       // Damp halo outside the marsh surface still slows feet/horses.
       const haloK = surf === Surface.Grass && wetness[i] > 0.45
         ? 1 + 0.3 * (wetness[i] - 0.45) : 1;
-      if (blocking[i]) {
+      if (blocking[i] || parapet[i] === 2) {
         mcF[i] = mcM[i] = mcA[i] = mcW[i] = IMPASSABLE;
+      } else if (parapet[i] === 1) {
+        // Solid parapet: cavalry/guns/wagons cannot cross; foot climbs
+        // the assault slope at crossing cost (slow, exposed - combat).
+        mcF[i] = b0 * k * bankK * haloK / (1 - 0.35 * can);
+        mcM[i] = mcA[i] = mcW[i] = IMPASSABLE;
       } else {
         mcF[i] = b0 * k * bankK * haloK / (1 - 0.35 * can);
         mcM[i] = b1 * k * bankK * haloK / (1 - 0.55 * can);

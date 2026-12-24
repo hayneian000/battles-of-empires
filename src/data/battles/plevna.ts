@@ -26,18 +26,65 @@ export default defineBattle({
     // offset to fire into No.1, village south-east, Pleven direction
     // south-west, bare downs (NO flank woods), rough hollows = dead
     // ground only, no concealment.
+    // Engineered works (lane K, Dec 23 2026; research + citations in
+    // docs/changelog/plevna-works.md). Authored attacker-south, so the
+    // Ottoman tiers run from z=-2 (rifle pits, nearest the assault) to
+    // z=-118 (support trench); flipNS mirrors them north-up. Tiers per
+    // redoubt: rifle-pit outposts, abatis/stakes belt, forward trench,
+    // redoubt parapet, support trench - three-plus tiers of fire
+    // (Britannica 1911: two trench lines in front "in some cases").
+    // NO barbed wire: military wire entanglements postdate 1877
+    // (Spanish-American/Boer wars); the obstacle belt is abatis and
+    // angled stakes only. Segment gaps are the assault/sortie lanes:
+    // stakes gaps and trench gaps are offset so a lane through one
+    // belt is enfiladed from the next, but pathing has a real gap to
+    // find instead of grinding every unit through crossing cost
+    // (path-timing lever: assault waves stay coherent).
+    // Covered communications: rot=PI/2 trench runs (w = length along
+    // local x, rotated to run north-south) link forward trench,
+    // redoubt flanks and support trench, so reserves move under cover
+    // (contemporary accounts: redoubts "connected by deep trenches or
+    // covered ways"). Traverses are short rot=PI/2 spurs across the
+    // forward/support lines against enfilade. Gun pits are trench
+    // segments at the redoubt bastion corners, manned by the guns.
     features:[
       {kind:'redoubt',x:-40,z:-88,w:84,d:40,label:'Grivița 1'},
       {kind:'redoubt',x:62,z:-40,w:72,d:36,label:'Grivița 2 (missed by reconnaissance)'},
-      {kind:'trench',x:-110,z:-64,w:60,d:7,label:'Forward trench'},{kind:'trench',x:20,z:-66,w:70,d:7},
-      {kind:'trench',x:-46,z:-120,w:90,d:7,label:'Support trench'},{kind:'trench',x:66,z:-74,w:76,d:7},
+      // Grivita 1 tiers, attacker side first.
+      {kind:'trench',x:-104,z:-28,w:36,d:6,label:'Rifle pits (outpost line)'},
+      {kind:'trench',x:-52,z:-28,w:36,d:6},{kind:'trench',x:0,z:-28,w:36,d:6},
+      {kind:'stakes',x:-100,z:-40,w:48,d:6,label:'Abatis and stakes'},
+      {kind:'stakes',x:-36,z:-40,w:56,d:6},{kind:'stakes',x:12,z:-40,w:16,d:6},
+      {kind:'trench',x:-116,z:-54,w:25,d:7,label:'Forward trench'},
+      {kind:'trench',x:-68,z:-54,w:42,d:7},{kind:'trench',x:-8,z:-54,w:49,d:7},
+      {kind:'trench',x:-68,z:-54,w:16,d:5,rot:Math.PI/2,label:'Traverse'},
+      {kind:'trench',x:-8,z:-54,w:16,d:5,rot:Math.PI/2,label:'Traverse'},
+      {kind:'trench',x:-84,z:-86,w:64,d:6,rot:Math.PI/2,label:'Covered communication trench'},
+      {kind:'trench',x:4,z:-86,w:64,d:6,rot:Math.PI/2,label:'Covered communication trench'},
+      {kind:'trench',x:-70,z:-76,w:22,d:8,label:'Gun emplacement (west bastion)'},
+      {kind:'trench',x:-10,z:-76,w:22,d:8,label:'Gun emplacement (east bastion)'},
+      {kind:'trench',x:-97,z:-118,w:54,d:7,label:'Support trench'},
+      {kind:'trench',x:-21,z:-118,w:70,d:7},
+      {kind:'trench',x:-97,z:-118,w:16,d:5,rot:Math.PI/2,label:'Traverse'},
+      {kind:'trench',x:-21,z:-118,w:16,d:5,rot:Math.PI/2,label:'Traverse'},
+      // Grivita 2 tiers (forward-offset work: pits, stakes, parapet,
+      // support; flank trenches tie it to Grivita 1 and the east).
+      {kind:'trench',x:30,z:-2,w:32,d:6,label:'Rifle pits (outpost line)'},
+      {kind:'trench',x:78,z:-2,w:32,d:6},
+      {kind:'stakes',x:38,z:-12,w:40,d:6,label:'Abatis and stakes'},
+      {kind:'stakes',x:88,z:-12,w:36,d:6},
+      {kind:'trench',x:14,z:-34,w:36,d:6,label:'Flank trench to Grivița 1'},
+      {kind:'trench',x:110,z:-34,w:28,d:6,label:'Flank trench'},
+      {kind:'trench',x:36,z:-30,w:20,d:8,label:'Gun emplacement (west bastion)'},
+      {kind:'trench',x:88,z:-30,w:20,d:8,label:'Gun emplacement (east bastion)'},
+      {kind:'trench',x:30,z:-50,w:32,d:6,rot:Math.PI/2,label:'Covered communication trench'},
+      {kind:'trench',x:98,z:-53,w:26,d:6,rot:Math.PI/2,label:'Covered communication trench'},
+      {kind:'trench',x:48,z:-66,w:36,d:7,label:'Support trench'},
+      {kind:'trench',x:94,z:-66,w:32,d:7},
+      {kind:'trench',x:48,z:-66,w:16,d:5,rot:Math.PI/2,label:'Traverse'},
+      // Romanian start line (assault trenches) + village + hedges.
       {kind:'trench',x:-60,z:66,w:96,d:7,label:'Romanian start trench'},{kind:'trench',x:64,z:66,w:92,d:7},
-      {kind:'stakes',x:-40,z:-48,w:100,d:5,label:'Abatis and stakes'},
-      {kind:'stakes',x:62,z:-14,w:80,d:5,label:'Abatis and stakes'},
       {kind:'building',x:96,z:-132,w:26,d:17,label:'Grivița village'},{kind:'building',x:126,z:-142,w:20,d:14},
-      // Field/garden hedges (spec s3.4, authored attacker-south,
-      // flipNS mirrors): west field boundary and Grivitsa garden
-      // hedge south of the village, gap at the Pleven road.
       {kind:'hedge',x:-146,z:-6,w:44,d:5,label:'Field hedge'},
       {kind:'hedge',x:84,z:-116,w:40,d:5,label:'Village garden hedge'},
       {kind:'fence',x:-170,z:-128,w:36,d:2,label:'Road to Pleven (9 km)'},
@@ -52,8 +99,8 @@ export default defineBattle({
       // Split assault: 4th Division main effort on Grivita 1 (west),
       // 3rd Division group against Grivita 2 (east) - the attack that
       // historically failed. Vanatori forward as the skirmish layer.
-      ...line('romanianInf1877','a',[-72,-24,8],84,N,'assault',{scale:1.35,name:'4th Division'}),
-      ...line('romanianInf1877','a',[56,96],80,N,'assault',{scale:1.25,name:'3rd Division (vs Grivița 2)'}),
+      ...line('romanianInf1877','a',[-72,-24,8],84,N,'assault',{scale:1.42,name:'4th Division'}),
+      ...line('romanianInf1877','a',[56,96],80,N,'assault',{scale:1.32,name:'3rd Division (vs Grivița 2)'}),
       {def:'romanianHunter1877',side:'a',x:-44,z:66,facing:N,plan:'assault',scale:1.2,name:'Vânători'},
       {def:'romanianHunter1877',side:'a',x:44,z:60,facing:N,plan:'assault',scale:1.2,name:'Vânători'},
       {def:'russianInf1877',side:'a',x:-112,z:92,facing:N,plan:'advance',scale:1.15,name:'Russian support battalions'},
@@ -63,19 +110,32 @@ export default defineBattle({
       // No cavalry in the assault line: distant screen only.
       {def:'cavalry1877',side:'a',x:150,z:110,facing:N,plan:'reserve',scale:0.8,name:'Călărași screen (distant)'},
       {def:'commander1877Ro',side:'a',x:0,z:126,facing:N,plan:'reserve',name:'Romanian Command',tag:'general'},
-      // Both redoubts garrisoned; No.2 enfilades No.1's interior.
-      ...line('ottomanInf1877','b',[-64,-40,-16],-86,S,'defend',{scale:0.68,name:'Grivița 1 garrison'}),
-      ...line('ottomanInf1877','b',[48,76],-40,S,'defend',{scale:0.68,name:'Grivița 2 garrison'}),
-      {def:'ottomanInf1877',side:'b',x:-110,z:-64,facing:S,plan:'defend',scale:0.64,name:'Forward trench'},
-      {def:'ottomanInf1877',side:'b',x:20,z:-66,facing:S,plan:'defend',scale:0.64,name:'Forward trench'},
-      {def:'artillery1877Ot',side:'b',x:-40,z:-104,facing:S,plan:'hold',name:'Grivița 1 guns'},
-      {def:'artillery1877Ot',side:'b',x:62,z:-56,facing:S,plan:'hold',name:'Grivița 2 guns'},
+      // Garrisons ON the firing step, not the redoubt centre (Ian,
+      // Dec 23: defenders at the parapet). Authored z is 3-4m behind
+      // the front parapet line (Grivita 1 front face z=-68, garrison
+      // z=-75; Grivita 2 front z=-22, garrison z=-29), so the front
+      // rank stands at the crest and the work's cover applies.
+      // Every tier is manned: rifle-pit pickets, forward-trench
+      // segments, redoubt parapets, support trench. No.2 enfilades
+      // No.1's interior.
+      {def:'ottomanInf1877',side:'b',x:-52,z:-31,facing:S,plan:'defend',scale:0.3,name:'Rifle-pit pickets'},
+      {def:'ottomanInf1877',side:'b',x:-68,z:-57,facing:S,plan:'defend',scale:0.36,name:'Forward trench garrison'},
+      {def:'ottomanInf1877',side:'b',x:-8,z:-57,facing:S,plan:'defend',scale:0.36,name:'Forward trench garrison'},
+      {def:'ottomanInf1877',side:'b',x:14,z:-37,facing:S,plan:'defend',scale:0.36,name:'Flank trench garrison'},
+      ...line('ottomanInf1877','b',[-64,-40,-16],-75,S,'defend',{scale:0.62,name:'Grivița 1 garrison'}),
+      ...line('ottomanInf1877','b',[48,76],-29,S,'defend',{scale:0.62,name:'Grivița 2 garrison'}),
+      {def:'ottomanInf1877',side:'b',x:-40,z:-121,facing:S,plan:'defend',scale:0.5,name:'Support trench garrison'},
+      // Guns in the bastion gun pits, at the parapet corners.
+      {def:'artillery1877Ot',side:'b',x:-70,z:-78,facing:S,plan:'hold',name:'Grivița 1 guns (west bastion)'},
+      {def:'artillery1877Ot',side:'b',x:88,z:-32,facing:S,plan:'hold',name:'Grivița 2 guns (east bastion)'},
       // Reserves + local commander from the Pleven direction (final
-      // south-west). Osman commanded from the general reserve east of
-      // Pleven, not inside the redoubt.
-      {def:'ottomanReserve1877',side:'b',x:-110,z:-128,facing:S,plan:'counterattack',scale:0.9,name:'Reserve from Pleven'},
-      {def:'ottomanReserve1877',side:'b',x:-84,z:-138,facing:S,plan:'counterattack',scale:0.9,name:'Reserve from Pleven'},
-      {def:'ottomanCavalry1877',side:'b',x:-140,z:-110,facing:S,plan:'counterattack',scale:0.9,name:'Mounted reserve from Pleven'},
+      // south-west), behind the support trench: the counterattack
+      // echelon that historically came three times and failed to
+      // retake Grivita 1. Osman commanded from the general reserve
+      // east of Pleven, not inside the redoubt.
+      {def:'ottomanReserve1877',side:'b',x:-110,z:-128,facing:S,plan:'counterattack',scale:0.85,name:'Reserve from Pleven'},
+      {def:'ottomanReserve1877',side:'b',x:-84,z:-138,facing:S,plan:'counterattack',scale:0.85,name:'Reserve from Pleven'},
+      {def:'ottomanCavalry1877',side:'b',x:-140,z:-110,facing:S,plan:'counterattack',scale:0.85,name:'Mounted reserve from Pleven'},
       {def:'commander1877Ot',side:'b',x:-96,z:-120,facing:S,plan:'reserve',name:'Redoubt sector commander',tag:'general'},
     ],
   },
@@ -108,8 +168,8 @@ export default defineBattle({
       },
       dateLine: "11 September 1877 (30 August Old Style), bombardment then assault from early afternoon, redoubt taken about 6 p.m.",
       placeLine: "Grivița redoubts north of Pleven, Bulgaria, village of Grivitsa about 9 km east of Pleven, 43.42 N, 24.62 E for Pleven, about 208 m up at Grivitsa",
-      geography: "Plevna sits in a valley among hills and ridges, with Grivița village, 9 km east of Pleven, and its two redoubts on the bare downs north and east of the town. Britannica 1911 called those hills perfectly bare: no flank woods, no covered approaches, only hollows that break up an assault. The redoubts were thick-walled earthworks, trenches about 4 ft deep, parapets some 14 ft thick, in places two trench lines in front giving three tiers of fire, sited for mutual crossfire on rising ground. Open, muddy slopes in front gave attackers no cover, and the assault climbs.",
-      deployment: "Romanians attack from the east and north-east in reality, southward on this rotated map: 4th Division main effort on Grivița 1, 3rd Division group against Grivița 2 and the north-eastern outworks, vânători forward as the skirmish layer, Russian support battalions behind the 4th Division, artillery in the start trenches, cavalry only as a distant screen. Both redoubts are garrisoned, Grivița 2 positioned to fire into No. 1; reserves and the local sector commander come from the Pleven direction. Skobelev's simultaneous attack on the southern Green Hills is off-map context.",
-      compression: "The game compresses a perimeter-wide assault by about 95,000 men and a five-month siege into the Grivița sector on one afternoon, roughly 690 attackers against 610 defenders at game scale. The second redoubt, the repeated assaults, breech-loading rifles on both sides, and the rifle-versus-earthwork problem are real; exact trench lines, redoubt separation, and battalion positions are simplified, and the compass is rotated for play as the briefing states.",
+      geography: "Plevna sits in a valley among hills and ridges, with Grivița village, 9 km east of Pleven, and its two redoubts on the bare downs north and east of the town. Britannica 1911 called those hills perfectly bare: no flank woods, no covered approaches, only hollows that break up an assault. The redoubts were thick-walled earthworks, trenches about 4 ft deep, parapets some 14 ft thick, in places two trench lines in front giving three tiers of fire, sited for mutual crossfire on rising ground. The works here are tiered that way: rifle-pit outposts, an abatis and angled-stakes belt (no barbed wire in 1877; military wire entanglements belong to the wars of 1898-1905), a forward trench with traverses against enfilade, the redoubt parapets with bastion gun pits, a support trench behind, and covered communication trenches linking the tiers so reserves could move up under cover. Open, muddy slopes in front gave attackers no cover, and the assault climbs.",
+      deployment: "Romanians attack from the east and north-east in reality, southward on this rotated map: 4th Division main effort on Grivița 1, 3rd Division group against Grivița 2 and the north-eastern outworks, vânători forward as the skirmish layer, Russian support battalions behind the 4th Division, artillery in the start trenches, cavalry only as a distant screen. Both redoubts are garrisoned on their firing steps, with pickets in the rifle pits, men in the forward and support trenches, and guns in the bastion pits; Grivița 2 is positioned to fire into No. 1. Reserves and the local sector commander come from the Pleven direction, behind the support trench, as the counterattack echelon. Skobelev's simultaneous attack on the southern Green Hills is off-map context.",
+      compression: "The game compresses a perimeter-wide assault by about 95,000 men and a five-month siege into the Grivița sector on one afternoon, roughly 820 attackers against 510 defenders at game scale, the defenders' earthworks making up the difference. The second redoubt, the repeated assaults, breech-loading rifles on both sides, and the rifle-versus-earthwork problem are real; exact trench lines, redoubt separation, and battalion positions are simplified, and the compass is rotated for play as the briefing states.",
     },
 });

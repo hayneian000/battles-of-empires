@@ -11,6 +11,7 @@ import { ALL_SCENARIOS } from './data/index';
 import { applyCamera, buildFeature, buildSoldierMeshes, buildTerrain, buildTrees, camera, renderer, resize, scene } from './scene';
 import { stepSim } from './sim';
 import { attachUnitVisuals, createUnits } from './units';
+import { refreshDeployPanel } from './deployment';
 import * as THREE from 'three';
 import './debug'; // side effect: installs window.__game QA API
 
@@ -23,7 +24,7 @@ export function loop(now: number) {
   if (G.fpsTime >= .5) { G.fps = Math.round(G.fpsCount/G.fpsTime); G.fpsCount = 0; G.fpsTime = 0;
     $('fps').textContent = `${G.fps} fps`; }
   // camera keys
-  if (G.phase === 'battle' || G.phase === 'results') {
+  if (G.phase === 'battle' || G.phase === 'results' || G.phase === 'deployment') {
     const panSpeed = G.cam.dist * .85 * frameDt;
     const sin = Math.sin(G.cam.yaw), cos = Math.cos(G.cam.yaw);
     let mx = 0, mz = 0;
@@ -53,7 +54,13 @@ export function loop(now: number) {
   if (G.worldGroup && !menuPhase) { renderMen(); updateBoxOverlay(); G.smokeBank?.update(G.battleTime); }
   if (menuPhase && (G.frameCount++ % 6 !== 0)) return; // scenic backdrop at ~20fps, keep UI responsive
   G.hudTimer -= frameDt;
-  if (G.hudTimer <= 0 && (G.phase==='battle' || G.phase==='results')) { G.hudTimer = .3; updateHUD(); updateSelPanel(); }
+  if (G.hudTimer <= 0 && (G.phase==='battle' || G.phase==='results' || G.phase==='deployment')) {
+    G.hudTimer = .3; updateHUD(); updateSelPanel();
+  }
+  // Deployment panel is sig-gated and cheap; refresh every frame so
+  // selection changes show dig buttons immediately even when the
+  // HUD timer (frameDt-capped) crawls on a slow device.
+  if (G.phase === 'deployment') refreshDeployPanel();
   renderer.render(scene, camera);
 }
 

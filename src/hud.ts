@@ -1,21 +1,31 @@
 // hud.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { meleeMoraleRead } from './ballistics';
+import { rallyRead } from './ballistics'; // lane O rally blocker read
+import { isFallingBack, stanceOf, toggleStance } from './behavior';
 import { onGameEvent, requestTakeControl, type SoundCue } from './contracts/events';
-import { coverDetailFor, nearestEnemy, releaseRocks, setFormation } from './combat';
+import {
+  ammoChoice, collapseThreshold, commandState, generalRadius,
+  peekCommandState, GENERAL_DEATH_TARGET_PENALTY, GENERAL_MORALE_BONUS,
+  RALLY_MORALE_NEAR_GENERAL, RALLY_SECONDS_ALONE, RALLY_SECONDS_NEAR_GENERAL,
+} from './command';
+import {
+  coverDetailFor, maxAmmo, nearestEnemy, ownWagon, pickArtilleryTarget,
+  releaseRocks, setFormation, wagonStandPoint,
+} from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
-import { ARTILLERY, WEAPONS } from './data/weapons/index';
+import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { FLAG_INFO } from './flags';
 import { HISTORY } from './data/index';
 import { showInfo } from './input';
-import { generalOf, sideStrength, terrainMoraleFor } from './morale';
+import { generalOf, rallyReasonFor, routReasonFor, sideStrength, terrainMoraleFor } from './morale';
 import { objectiveText } from './objectives';
-import { haltUnit, orderAttack, orderMove } from './orders';
+import { haltUnit, lastPathFor, orderAttack, orderMove } from './orders';
 import { type Side } from './data/types';
 import { camera, sideFlagKey } from './scene';
 import { groundH, slopeAlong, terrainField } from './terrain';
 import { groundLabel, sampleAt } from './terrain-combat';
-import { aliveMen, isPlayer, unitVisible, unitWidth } from './units';
+import { aliveMen, isPlayer, unitGhost, unitVisible, unitWidth } from './units';
 import * as THREE from 'three';
 
 
@@ -238,10 +248,13 @@ export interface ObserverSample { t: number; aFight: number; bFight: number;
   aMorale: number; bMorale: number }
 export interface ObserverEvent { t: number; kind: string; side: string; text: string }
 export interface ObserverUnitSnap { id: number; name: string; side: string;
-  state: string; shattered: boolean; generalDead: boolean; general: boolean }
+  state: string; shattered: boolean; generalDead: boolean; general: boolean;
+  routReason?: string; rallyReason?: string;
+  nearGeneral: boolean; ammoMode: string }
 export interface ObserverWorldSnap { engagedAny: boolean; ambush: boolean;
   gatehouse: boolean; gateDestroyed: boolean; objectivePhase: number;
-  supplies: number; sultan: boolean; winner: string; alarmBand: number }
+  supplies: number; sultan: boolean; winner: string; alarmBand: number;
+  winReason: string }
 
 export function weightedMorale(pairs: { men: number; morale: number }[]): number {
   let men = 0, sum = 0;
@@ -263,7 +276,7 @@ export function diffObserverEvents(
     if (!p) continue;
     if (u.generalDead && !p.generalDead)
       out.push({ t, kind: 'general', side: u.side,
-        text: `${u.name} is down - the ${u.side === 'a' ? factionA : factionB} general has fallen.` });
+        text: `${u.name} is down - the ${u.side === 'a' ? factionA : factionB} general has fallen (-16 morale nearby, -6 far off, no rally bonus).` });
     else if (u.state === 'destroyed' && p.state !== 'destroyed')
       out.push({ t, kind: 'banner', side: u.side,
         text: `${u.name} is destroyed - its banner falls.` });
@@ -271,9 +284,16 @@ export function diffObserverEvents(
       out.push({ t, kind: 'escaped', side: u.side, text: `${u.name} escapes the field.` });
     else if (u.state === 'routing' && p.state !== 'routing')
       out.push({ t, kind: 'rout', side: u.side,
-        text: `${u.name} breaks and routs${u.general ? ' - the general flees!' : ''}.` });
+        text: `${u.name} breaks and routs${u.routReason ? ' - ' + u.routReason : ''}${u.general ? ' - the general flees!' : ''}.` });
     else if (p.state === 'routing' && (u.state === 'wavering' || u.state === 'steady'))
-      out.push({ t, kind: 'rally', side: u.side, text: `${u.name} rallies.` });
+      out.push({ t, kind: 'rally', side: u.side,
+        text: u.nearGeneral ? `${u.name} rallies under the general's eye.`
+          : u.rallyReason ? `${u.name} ${u.rallyReason}.` : `${u.name} rallies.` });
+    if (u.ammoMode && u.ammoMode !== p.ammoMode)
+      out.push({ t, kind: 'ammo', side: u.side,
+        text: u.ammoMode === 'resupply'
+          ? `${u.name} falls back to the wagons to resupply.`
+          : `${u.name}, out of ammunition, withdraws on the general.` });
     if (u.shattered && !p.shattered && u.state === 'routing')
       out.push({ t, kind: 'shattered', side: u.side,
         text: `${u.name} is shattered and will not rally.` });
@@ -300,7 +320,8 @@ export function diffObserverEvents(
         text: currWorld.alarmBand >= 2 ? 'The camp is fully alarmed.' : 'Alarm spreads through the camp.' });
     if (currWorld.winner && !prevWorld.winner)
       out.push({ t, kind: 'winner', side: currWorld.winner,
-        text: `${currWorld.winner === 'a' ? factionA : factionB} wins the battle.` });
+        text: currWorld.winReason
+          || `${currWorld.winner === 'a' ? factionA : factionB} wins the battle.` });
   }
   return out;
 }
@@ -357,11 +378,22 @@ function observerWorldSnap(): ObserverWorldSnap {
     gateDestroyed: !!gate?.destroyed, objectivePhase: G.objectivePhase,
     supplies: G.suppliesBurned, sultan: G.sultanTentStruck,
     winner: G.winner || '', alarmBand: G.alarm >= 100 ? 2 : G.alarm >= 50 ? 1 : 0,
+    winReason: G.winReason || '',
   };
 }
 function observerUnitSnaps(): ObserverUnitSnap[] {
-  return G.units.map(u => ({ id: u.id, name: u.name, side: u.side, state: u.state,
-    shattered: u.shattered, generalDead: u.generalDead, general: !!u.def.general }));
+  return G.units.map(u => {
+    const gen = generalOf(u.side);
+    return { id: u.id, name: u.name, side: u.side, state: u.state,
+      shattered: u.shattered, generalDead: u.generalDead,
+      general: !!u.def.general,
+      routReason: routReasonFor(u), rallyReason: rallyReasonFor(u),
+      nearGeneral: !!gen && gen !== u && !gen.generalDead
+        && gen.state !== 'routing'
+        && Math.hypot(gen.x - u.x, gen.z - u.z)
+          < generalRadius(traitMods(u.side).auraRadius || 1),
+      ammoMode: peekCommandState(u)?.ammoMode || '' };
+  });
 }
 function sideMorale(side: Side): number {
   return weightedMorale(G.units
@@ -559,6 +591,87 @@ if (typeof window !== 'undefined') {
   }, true);
 }
 
+// === PURE MELEE MODE CORE BEGIN ===
+// Melee mode semantics (lane G): a stance for missile troops only -
+// line/grenadier/rifle/Janissary/archer/dragoon and every other def
+// with a missile weapon. Artillery and pure melee troops have no
+// melee mode: toggling a mixed selection touches only the eligible
+// ranged units and explains the exclusion instead of silently
+// flagging guns (which used to turn their attack order into a melee
+// charge). While ON, fire-at-will is suppressed in every order
+// (idle, moving, attack) - combat.ts mirrors meleeModeSuppressesFire
+// inline because it cannot import hud; keep the two in sync.
+// Pure so tests/melee-mode.test.mjs can extract and exercise it
+// exactly as the game runs it (hud.ts itself cannot be imported).
+export interface MeleeModeUnitLike {
+  def: { missile?: string; artillery?: string };
+  meleeMode: boolean; fireAtWill: boolean;
+}
+export function isMeleeModeEligible(u: MeleeModeUnitLike): boolean {
+  return !!u.def.missile && !u.def.artillery;
+}
+export function isFireAtWillEligible(u: MeleeModeUnitLike): boolean {
+  return !!u.def.missile || !!u.def.artillery;
+}
+/** Attack order closes to melee (bayonet) vs stops to shoot: ranged
+ *  troops follow their melee-mode stance, pure melee troops always
+ *  close, artillery never charges - it advances into gun range. */
+export function attackOrderIsMelee(u: MeleeModeUnitLike): boolean {
+  if (isMeleeModeEligible(u)) return u.meleeMode;
+  return !u.def.artillery;
+}
+/** Fire-at-will suppression: a melee order, or melee mode itself in
+ *  any order (idle/moving included), means no shooting. Turning
+ *  melee mode OFF resumes fire-at-will (reload keeps ticking). */
+export function meleeModeSuppressesFire(
+    u: MeleeModeUnitLike & { order: string }): boolean {
+  return u.order === 'melee' || (isMeleeModeEligible(u) && u.meleeMode);
+}
+export interface ToggleSummary {
+  eligible: number; on: number; excluded: number;
+  state: 'none' | 'on' | 'off' | 'mixed';
+  /** Value the next toggle applies to every eligible unit: mixed
+   *  first unifies ON, all-on turns OFF, all-off turns ON. */
+  next: boolean;
+}
+export function toggleSummary<T extends MeleeModeUnitLike>(
+    list: T[], eligible: (u: T) => boolean, get: (u: T) => boolean): ToggleSummary {
+  const units = list.filter(eligible);
+  const on = units.filter(get).length;
+  const state = !units.length ? 'none'
+    : on === units.length ? 'on' : on === 0 ? 'off' : 'mixed';
+  return { eligible: units.length, on, excluded: list.length - units.length,
+           state, next: state !== 'on' };
+}
+export function meleeModeSummary(list: MeleeModeUnitLike[]): ToggleSummary {
+  return toggleSummary(list, isMeleeModeEligible, u => u.meleeMode);
+}
+export function fireAtWillSummary(list: MeleeModeUnitLike[]): ToggleSummary {
+  return toggleSummary(list, isFireAtWillEligible, u => u.fireAtWill);
+}
+/** Unambiguous panel label: names the stance and its current state
+ *  (the old "⚔ Melee / ⚔ Fire" read as either state or action), with
+ *  the on/total count whenever more than one ranged unit is picked. */
+export function meleeModeLabel(s: ToggleSummary): string {
+  if (s.state === 'none') return '\u2694 Melee mode: n/a';
+  if (s.state === 'mixed') return `\u2694 Melee mode: MIXED (${s.on}/${s.eligible} on)`;
+  const count = s.eligible > 1 ? ` (${s.on}/${s.eligible})` : '';
+  return s.state === 'on' ? `\u2694 Melee mode: ON${count}`
+                          : `\u2694 Melee mode: OFF (fire mode)${count}`;
+}
+export function fireAtWillLabel(s: ToggleSummary): string {
+  if (s.state === 'mixed') return `Fire at will: MIXED (${s.on}/${s.eligible} on)`;
+  const count = s.eligible > 1 ? ` (${s.on}/${s.eligible})` : '';
+  return s.state === 'on' ? `Fire at will: ON${count}` : `Hold fire${count}`;
+}
+/** Persistent card badge: shown whenever melee mode is ON, whatever
+ *  the unit is doing (marching/wavering/in melee all used to hide
+ *  the old state-word-only tell). Null = fire mode / not eligible. */
+export function meleeModeBadge(u: MeleeModeUnitLike): string | null {
+  return isMeleeModeEligible(u) && u.meleeMode ? '\u2694 MELEE MODE' : null;
+}
+// === PURE MELEE MODE CORE END ===
+
 // ============================================================ UI
 // Morale ladder (Attila A8): one vocabulary everywhere - the
 // meleeMoraleRead label (Eager >=58, Steady 38-57, Wavering <38,
@@ -584,27 +697,115 @@ export function isCharging(u: Unit): boolean {
 
 export function unitStateWord(u: Unit): string {
   if (isCharging(u)) return 'Charging';
-  if (u.state==='routing') return u.shattered ? 'Shattered' :
-    `Broken - rally in ${Math.max(0, Math.ceil(42-(G.battleTime-u.routSince)))}s`;
+  if (u.state==='routing') {
+    if (u.shattered) return 'Shattered';
+    const gen = generalOf(u.side);
+    const nearGen = !!gen && gen !== u && !gen.generalDead
+      && gen.state !== 'routing'
+      && Math.hypot(gen.x-u.x, gen.z-u.z)
+        < generalRadius(traitMods(u.side).auraRadius || 1);
+    const needed = nearGen ? RALLY_SECONDS_NEAR_GENERAL : RALLY_SECONDS_ALONE;
+    return `Broken - rally in ${Math.max(0, Math.ceil(needed-(G.battleTime-u.routSince)))}s`;
+  }
   if (u.engaged) return 'In melee';
+  const cs = peekCommandState(u);
+  if (cs?.ammoMode === 'resupply')
+    return Math.hypot(cs.wagonX - u.x, cs.wagonZ - u.z) > 24
+      ? `To the wagons (${cs.wagonLabel || 'supply'})`
+      : 'Resupplying at the wagons';
+  if (cs?.ammoMode === 'withdraw')
+    return u.hasDest ? 'Falling back (out of ammo)' : 'Withdrawn (out of ammo)';
+  if (cs?.holdReason) return `Holding fire - ${cs.holdReason}`;
   if (u.hidden && !u.revealed) return 'Hidden';
   if (!u.awake) return 'Asleep';
   // Wavering outranks activity words: a morale-27 unit is Wavering,
   // not Ready/Reloading/Marching (the read line names the factor).
   if (u.state==='wavering' || u.morale < 38) return 'Wavering';
+  // Default-behavior words (docs/DEFAULT_BEHAVIOR.md): what the unit
+  // is doing without orders must be readable at a glance.
+  if (isFallingBack(u, G.battleTime)) return 'Falling back';
+  if (u.order==='melee' && u.target
+      && Math.hypot(u.target.x-u.x, u.target.z-u.z) >= (u.def.mounted?58:30))
+    return `Chasing ${u.target.name}`;
   if (u.speedNow > .4) return u.run ? 'Running' : 'Marching';
-  if (u.def.artillery) return u.artilleryMode==='canister' ? 'Canister loaded' : 'Round shot loaded';
-  if (u.def.missile && u.ammo<=0) return 'Out of ammo';
-  if (u.def.missile && G.battleTime-u.volleyAt < 3) return 'Firing!';
-  if (u.def.missile && u.reload > 1 && u.ammo < WEAPONS[u.def.missile].ammo) return `Reloading ${Math.ceil(u.reload)}s`;
-  if (u.def.missile && WEAPONS[u.def.missile].smoke > 0) {
+  // Melee mode outranks every firing word: fire-at-will is suppressed
+  // while it is ON, so Firing/Reloading/Holding volley would all lie.
+  // (Idle melee-mode stance words live in the idle block below; a
+  // moving/attacking melee-mode unit reads this, per lane G.)
+  if (isMeleeModeEligible(u) && u.meleeMode && !(u.order==='idle' && !u.hasDest)) return 'Melee mode - no fire';
+  // Artillery: hold-fire and the real auto target outrank the loaded
+  // ammo word (ammo choice itself is manual; panel line names it).
+  if (u.def.artillery) {
+    if (!u.fireAtWill) return 'Holding fire';
+    if (u.ammo <= 0) return 'Out of ammo';
+    const t = pickArtilleryTarget(u);
+    if (t) return G.battleTime-u.lastFiredAt < 4
+      ? `Firing at ${t.name}` : `Engaging ${t.name}`;
+    return 'No target in range';
+  }
+  if (u.def.missile && u.ammo<=0 && !u.meleeMode) return 'Out of ammo';
+  if (!u.fireAtWill && u.def.missile && !u.meleeMode) return 'Holding fire';
+  if (u.def.missile && !u.meleeMode && G.battleTime-u.volleyAt < 3) return 'Firing!';
+  if (u.def.missile && !u.meleeMode && u.reload > 1 && u.ammo < WEAPONS[u.def.missile].ammo) return `Reloading ${Math.ceil(u.reload)}s`;
+  if (u.def.missile && !u.meleeMode && WEAPONS[u.def.missile].smoke > 0) {
     const foe = nearestEnemy(u, WEAPONS[u.def.missile].range * 1.2, true);
-    if (foe && Math.hypot(foe.x-u.x, foe.z-u.z) > WEAPONS[u.def.missile].range * .82)
+    if (foe && Math.hypot(foe.x-u.x, foe.z-u.z) > WEAPONS[u.def.missile].range * .82
+        && Math.hypot(foe.x-u.x, foe.z-u.z) <= WEAPONS[u.def.missile].range)
       return 'Holding volley';
   }
-  if (!u.fireAtWill && (u.def.missile || u.def.artillery)) return 'Holding fire';
+  if (u.order==='idle' && !u.hasDest) {
+    if (bracedFormation(u.formation)) return 'Braced';
+    if (u.def.missile && !u.meleeMode) {
+      const foe = nearestEnemy(u, WEAPONS[u.def.missile].range, true);
+      if (foe) return 'Return fire';
+      return u.formation==='loose' && u.autoRetreat && !u.def.mounted
+        ? 'Skirmishing' : 'Guarding';
+    }
+    if (u.meleeMode && u.def.missile)
+      return stanceOf(u)==='chase' ? 'Melee mode · chase' : 'Melee mode';
+    return stanceOf(u)==='chase' ? 'Chase stance' : 'Guarding';
+  }
   if (u.meleeMode && u.def.missile) return 'Melee mode';
   return 'Ready';
+}
+
+/** One-glyph icon for a state word (panel + card prefix). Words
+ *  without a behavior meaning (morale/march) get none. */
+export function behaviorIcon(word: string): string {
+  if (word.startsWith('Falling back')) return '↩ ';
+  if (word.startsWith('Chasing') || word.startsWith('Chase')) return '➤ ';
+  if (word.startsWith('Guarding') || word.startsWith('Braced')
+      || word.startsWith('No target')) return '◆ ';
+  if (word.startsWith('Return fire') || word.startsWith('Firing')
+      || word.startsWith('Engaging') || word.startsWith('Skirmishing')) return '◎ ';
+  if (word.startsWith('Holding fire') || word.startsWith('Holding volley')) return '✋ ';
+  if (word.startsWith('Charging') || word.startsWith('In melee')) return '⚔ ';
+  return '';
+}
+
+/** Panel behavior line: icon + state word + the toggles that govern
+ *  the default, so the matrix is visible where orders are given.
+ *  Formation/ammo are named manual - default behavior never sets them. */
+export function behaviorLine(u: Unit): string {
+  const word = unitStateWord(u);
+  // Enemy/AI units follow plans, not player defaults/toggles: word only.
+  if (!isPlayer(u)) return `${behaviorIcon(word)}${word}`;
+  const parts = [`${behaviorIcon(word)}${word}`];
+  if (u.def.artillery) {
+    parts.push(u.artilleryMode==='canister' ? 'canister (manual)' : 'round shot (manual)');
+    parts.push(u.fireAtWill ? 'fire at will' : 'holding fire');
+  } else if (u.def.missile && !u.meleeMode) {
+    parts.push(u.fireAtWill ? 'fire at will' : 'holding fire');
+    if (!u.def.mounted)
+      parts.push(u.autoRetreat
+        ? (u.formation==='loose' ? 'skirmish retreat on' : 'skirmish retreat on (loose only)')
+        : 'skirmish retreat off');
+  } else {
+    parts.push(stanceOf(u)==='chase' ? 'stance: chase' : 'stance: guard');
+    if (u.meleeMode && u.def.missile) parts.push('melee mode');
+  }
+  parts.push(`formation: ${formationLabel(u.formation)} (manual)`);
+  return parts.join(' · ');
 }
 
 // ---- morale read (A8): named dominant factor + combat read ----
@@ -664,9 +865,12 @@ export function moraleRead(u: Unit): MoraleRead | null {
     state: u.state, morale: u.morale,
     lossFraction: 1 - alive / Math.max(1, u.initial),
     fatigue: u.fatigue, charging,
-    // same aura radius as morale.ts; the general is not "nearby" himself
-    generalNear: !!gen && gen !== u && !gen.generalDead &&
-      Math.hypot(gen.x-u.x, gen.z-u.z) < 78 * (traitMods(u.side).auraRadius || 1),
+    // same aura radius as morale.ts (command.ts); the general is
+    // not "nearby" himself, and a routing general steadies nobody
+    generalNear: !!gen && gen !== u && !gen.generalDead
+      && gen.state !== 'routing' &&
+      Math.hypot(gen.x-u.x, gen.z-u.z)
+        < generalRadius(traitMods(u.side).auraRadius || 1),
     flanked: flankedNow(u),
     recentCasualties: exchange.cas, recentKills: exchange.kills,
   });
@@ -678,7 +882,12 @@ export function moraleRead(u: Unit): MoraleRead | null {
   // combat word only once blows are actually exchanged: a charge
   // not yet landed and a rout not being pursued have no exchange
   const inCombat = u.engaged || exchange.kills + exchange.cas > 0;
-  return { label, factor: read.factor, combat: read.combat, inCombat, exchange };
+  // Routing read names why they broke (stored at the transition),
+  // not a generic melee factor (lane O).
+  const routWhy = u.state === 'routing' ? routReasonFor(u) : '';
+  const factor = routWhy
+    ? routWhy.charAt(0).toUpperCase() + routWhy.slice(1) : read.factor;
+  return { label, factor, combat: read.combat, inCombat, exchange };
 }
 
 // The helper's fallback factor assumes melee; out of melee there is
@@ -720,9 +929,9 @@ export function cardReadText(u: Unit, r: MoraleRead | null): string {
   if (r.label === 'Wavering')
     return short ? `${r.label}: ${short}` : r.label;
   const act = unitStateWord(u);
-  if (short && (act === 'Ready' || act === 'Holding fire' || act === 'Melee mode'))
+  if (short && (act === 'Ready' || act === 'Holding fire' || act === 'Melee mode - no fire'))
     return `${r.label}: ${short}`;
-  return `${r.label} · ${act}`;
+  return `${r.label} · ${behaviorIcon(act)}${act}`;
 }
 
 // Colour class: severity (routing/wavering) outranks the combat word
@@ -734,39 +943,513 @@ export function readClass(r: MoraleRead | null): string {
   return r.inCombat ? `read-${r.combat}` : '';
 }
 
+// ---- bottom unit-card tray (lane E): tall portrait cards in a framed
+// tray, after the Attila bottom screen Ian supplied. ALL art here is
+// original procedural SVG drawn from unit-def data (coat/legs/hat/
+// shield/weapon/horse colours, faction colour, era) - no copied
+// assets, textures, icons or external images.
+
+// === PURE CARD TRAY CORE BEGIN ===
+// Pure so tests/ui-card-tray.test.mjs can extract and exercise it
+// exactly as the game runs it (hud.ts cannot be imported by node).
+export type CardRole = 'general' | 'artillery' | 'cavalry' | 'missile' | 'spear' | 'melee';
+export type TrayFilter = 'all' | 'melee' | 'missile' | 'cav';
+export interface CardDefLike {
+  general?: boolean; artillery?: string; mounted?: boolean;
+  missile?: string; weapon?: string;
+}
+
+/** Role tile / portrait kind. General and guns outrank mounted, so a
+ *  mounted general reads as general and horse artillery as artillery. */
+export function cardRole(def: CardDefLike): CardRole {
+  if (def.general) return 'general';
+  if (def.artillery) return 'artillery';
+  if (def.mounted) return 'cavalry';
+  if (def.missile) return 'missile';
+  if (def.weapon === 'spear' || def.weapon === 'lance') return 'spear';
+  return 'melee';
+}
+
+/** Army-tab bucket. Disjoint and total: mounted (horse archers,
+ *  dragoons, mounted general included) is cav; foot missile and
+ *  artillery are missile; everything else is melee. */
+export function trayBucket(def: CardDefLike): 'melee' | 'missile' | 'cav' {
+  if (def.mounted) return 'cav';
+  if (def.artillery || def.missile) return 'missile';
+  return 'melee';
+}
+export function trayFilterMatch(filter: TrayFilter, def: CardDefLike): boolean {
+  return filter === 'all' || trayBucket(def) === filter;
+}
+
+/** Card state class: shattered (dim) outranks routing (white flash),
+ *  which outranks wavering (amber). Morale <38 is wavering even if
+ *  the sim state has not flipped yet (same ladder as moraleWord). */
+export function cardStateClass(state: string, shattered: boolean, morale: number): string {
+  if (state === 'destroyed' || state === 'escaped') return 'dead';
+  if (state === 'routing') return shattered ? 'shattered' : 'routing';
+  if (state === 'wavering' || morale < 38) return 'wavering';
+  return '';
+}
+
+/** Control-group keys that actually hold units, numeric order.
+ *  Empty groups never render a chip (no fake tabs). */
+export function trayGroupKeys(groups: Record<string, unknown[]>): string[] {
+  return Object.keys(groups)
+    .filter(k => Array.isArray(groups[k]) && groups[k].length > 0)
+    .sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+}
+
+export type EraBucket = 'ancient' | 'medieval' | 'gunpowder' | 'rifle';
+export function eraBucket(year: string): EraBucket {
+  const m = /(\d{3,4})/.exec(year || '');
+  const y = m ? parseInt(m[1], 10) : 1750; // generic/siege: gunpowder dress
+  if (y < 600) return 'ancient';
+  if (y < 1500) return 'medieval';
+  if (y < 1850) return 'gunpowder';
+  return 'rifle';
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+function col(v: string | undefined, fallback: string): string {
+  return v && HEX.test(v) ? v : fallback;
+}
+/** Darken a #rrggbb colour by factor f (0..1) for silhouette shading. */
+function shade(v: string, f: number): string {
+  const n = parseInt(v.slice(1), 16);
+  const r = Math.round(((n >> 16) & 255) * f);
+  const g = Math.round(((n >> 8) & 255) * f);
+  const b = Math.round((n & 255) * f);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
+
+export interface PortraitOpts {
+  role: CardRole; weapon: string; hat: string; shield: string;
+  coat: string; legs: string; hatColor: string; shieldColor: string;
+  horse: string; faction: string; era: EraBucket;
+}
+
+/** Original soldier portrait, 64x84 viewBox. Filled silhouettes:
+ *  foot figure with era dress + shield + weapon, mounted figure on
+ *  a horse, gun crew beside a cannon, general under a pennant. */
+export function portraitSvg(o: PortraitOpts): string {
+  const coat = col(o.coat, '#5d4a32'), coatD = shade(coat, .68);
+  const legs = col(o.legs, '#3a3428'), hatC = col(o.hatColor, '#2e2a24');
+  const shieldC = col(o.shieldColor, '#7a5a34'), shieldD = shade(shieldC, .7);
+  const horse = col(o.horse, '#4a3626'), horseD = shade(horse, .66);
+  const faction = col(o.faction, '#8a6d2f');
+  const skin = '#c9a07a', steel = '#b9bcc2', wood = '#6b4a2a', dark = '#241d14';
+  const bg = `<rect width="64" height="84" fill="#d9cdae"/>` +
+    `<path d="M4 84 V26 Q32 2 60 26 V84 Z" fill="${faction}" opacity=".16"/>` +
+    `<ellipse cx="32" cy="79" rx="24" ry="4" fill="#8a7a58" opacity=".55"/>`;
+
+  const hat = (cx: number, cy: number): string => {
+    switch (o.hat) {
+      case 'helmet': return `<path d="M${cx - 6} ${cy} a6 6 0 0 1 12 0 Z" fill="${hatC}"/>` +
+        `<rect x="${cx - 7}" y="${cy}" width="14" height="2" rx="1" fill="${shade(hatC, .75)}"/>` +
+        (o.era === 'ancient'
+          ? `<path d="M${cx - 6} ${cy - 6} Q${cx} ${cy - 13} ${cx + 6} ${cy - 6} L${cx + 4} ${cy - 4} Q${cx} ${cy - 9} ${cx - 4} ${cy - 4} Z" fill="${faction}"/>` : '');
+      case 'shako': return `<path d="M${cx - 5} ${cy + 1} L${cx - 4} ${cy - 9} H${cx + 4} L${cx + 5} ${cy + 1} Z" fill="${hatC}"/>` +
+        `<rect x="${cx - 6}" y="${cy + 1}" width="12" height="2" rx="1" fill="${dark}"/>` +
+        `<circle cx="${cx}" cy="${cy - 5}" r="1.8" fill="${faction}"/>`;
+      case 'turban': return `<ellipse cx="${cx}" cy="${cy - 3}" rx="7" ry="5" fill="${hatC}"/>` +
+        `<path d="M${cx - 7} ${cy - 2} Q${cx} ${cy + 2} ${cx + 7} ${cy - 2}" stroke="${shade(hatC, .7)}" stroke-width="1.6" fill="none"/>`;
+      case 'janissary': return `<path d="M${cx - 5} ${cy + 2} L${cx - 3} ${cy - 8} Q${cx + 5} ${cy - 11} ${cx + 6} ${cy - 2} L${cx + 5} ${cy + 10} L${cx + 1} ${cy + 10} L${cx + 1} ${cy + 1} Z" fill="${hatC}"/>`;
+      case 'tricorn': return `<path d="M${cx - 9} ${cy + 1} Q${cx} ${cy - 7} ${cx + 9} ${cy + 1} Q${cx} ${cy + 4} ${cx - 9} ${cy + 1} Z" fill="${hatC}"/>`;
+      case 'furcap': return `<path d="M${cx - 6} ${cy + 1} a6 6 0 0 1 12 0 Z" fill="${hatC}"/>` +
+        `<rect x="${cx - 6}" y="${cy}" width="12" height="3" rx="1.5" fill="${shade(hatC, .65)}"/>`;
+      case 'hood': return `<path d="M${cx - 7} ${cy + 8} Q${cx - 8} ${cy - 7} ${cx} ${cy - 8} Q${cx + 8} ${cy - 7} ${cx + 7} ${cy + 8} L${cx + 4} ${cy + 8} Q${cx + 5} ${cy - 4} ${cx} ${cy - 4} Q${cx - 5} ${cy - 4} ${cx - 4} ${cy + 8} Z" fill="${hatC}"/>`;
+      case 'cap': return `<path d="M${cx - 6} ${cy} a6 5 0 0 1 12 0 Z" fill="${hatC}"/>` +
+        `<rect x="${cx - 2}" y="${cy}" width="9" height="2" rx="1" fill="${shade(hatC, .75)}"/>`;
+      default: return `<path d="M${cx - 5} ${cy} a5 5 0 0 1 10 0 Z" fill="${dark}"/>`;
+    }
+  };
+  const head = (cx: number, cy: number) =>
+    `<circle cx="${cx}" cy="${cy + 3}" r="5" fill="${skin}"/>` + hat(cx, cy);
+  const shield = (x: number, y: number): string => {
+    switch (o.shield) {
+      case 'scutum': return `<path d="M${x} ${y} h15 v26 q0 6 -7.5 6 q-7.5 0 -7.5 -6 Z" fill="${shieldC}"/>` +
+        `<path d="M${x + 7.5} ${y + 2} v28" stroke="${shieldD}" stroke-width="2"/>` +
+        `<circle cx="${x + 7.5}" cy="${y + 14}" r="3" fill="${steel}"/>`;
+      case 'round': return `<circle cx="${x + 8}" cy="${y + 13}" r="12" fill="${shieldC}"/>` +
+        `<path d="M${x + 8} ${y + 1} a12 12 0 0 1 0 24 Z" fill="${faction}" opacity=".55"/>` +
+        `<circle cx="${x + 8}" cy="${y + 13}" r="3.2" fill="${steel}"/>`;
+      case 'kite': return `<path d="M${x} ${y} h16 v16 q0 12 -8 18 q-8 -6 -8 -18 Z" fill="${shieldC}"/>` +
+        `<path d="M${x + 8} ${y + 3} v26 M${x + 3} ${y + 10} h10" stroke="${faction}" stroke-width="3"/>`;
+      case 'pavise': return `<path d="M${x} ${y} h16 v30 h-16 Z" fill="${shieldC}"/>` +
+        `<path d="M${x + 8} ${y} v30" stroke="${shieldD}" stroke-width="2"/>` +
+        `<circle cx="${x + 8}" cy="${y + 10}" r="3" fill="${faction}"/>`;
+      default: return '';
+    }
+  };
+  const weapon = (x: number, y: number): string => {
+    switch (o.weapon) {
+      case 'spear': case 'lance':
+        return `<path d="M${x} ${y + 34} L${x + 2} ${y - 16}" stroke="${wood}" stroke-width="2.4"/>` +
+          `<path d="M${x + 2} ${y - 22} l3 7 h-6 Z" fill="${steel}"/>`;
+      case 'bow':
+        return `<path d="M${x + 6} ${y - 14} Q${x + 14} ${y + 4} ${x + 6} ${y + 22}" stroke="${wood}" stroke-width="2.6" fill="none"/>` +
+          `<path d="M${x + 6} ${y - 14} L${x + 6} ${y + 22}" stroke="${dark}" stroke-width="1"/>` +
+          `<path d="M${x - 4} ${y + 4} H${x + 12}" stroke="${wood}" stroke-width="1.8"/>` +
+          `<path d="M${x + 12} ${y + 4} l-4 -2 v4 Z" fill="${steel}"/>`;
+      case 'crossbow':
+        return `<path d="M${x - 2} ${y + 16} L${x + 10} ${y - 6}" stroke="${wood}" stroke-width="3"/>` +
+          `<path d="M${x - 4} ${y - 8} Q${x + 6} ${y - 2} ${x + 14} ${y - 12}" stroke="${dark}" stroke-width="2.4" fill="none"/>`;
+      case 'musket': case 'rifle':
+        return `<path d="M${x - 3} ${y + 26} L${x + 11} ${y - 16}" stroke="${wood}" stroke-width="3.4"/>` +
+          `<path d="M${x + 8} ${y - 8} L${x + 13} ${y - 21}" stroke="${steel}" stroke-width="1.8"/>`;
+      case 'axe':
+        return `<path d="M${x} ${y + 26} L${x + 6} ${y - 12}" stroke="${wood}" stroke-width="2.6"/>` +
+          `<path d="M${x + 6} ${y - 14} q9 2 8 10 q-6 3 -9 -2 Z" fill="${steel}"/>`;
+      case 'falx':
+        return `<path d="M${x} ${y + 26} L${x + 4} ${y - 4}" stroke="${wood}" stroke-width="2.6"/>` +
+          `<path d="M${x + 4} ${y - 4} Q${x + 14} ${y - 12} ${x + 13} ${y - 22} Q${x + 7} ${y - 14} ${x + 2} ${y - 8} Z" fill="${steel}"/>`;
+      case 'club':
+        return `<path d="M${x} ${y + 24} L${x + 7} ${y - 8}" stroke="${wood}" stroke-width="4" stroke-linecap="round"/>`;
+      case 'handgun':
+        return `<path d="M${x - 2} ${y + 20} L${x + 8} ${y - 8}" stroke="${wood}" stroke-width="3"/>` +
+          `<rect x="${x + 5}" y="${y - 13}" width="4" height="8" rx="1.5" fill="${dark}" transform="rotate(20 ${x + 7} ${y - 9})"/>`;
+      default: // sword
+        return `<path d="M${x} ${y + 18} L${x + 11} ${y - 14}" stroke="${steel}" stroke-width="3"/>` +
+          `<path d="M${x - 2} ${y + 14} l7 4" stroke="#8a6d2f" stroke-width="2.6"/>`;
+    }
+  };
+  const eraDress = (cx: number, y: number): string => {
+    if (o.era === 'medieval')
+      return `<path d="M${cx - 2} ${y} h4 v20 h-4 Z" fill="${faction}" opacity=".8"/>`;
+    if (o.era === 'gunpowder')
+      return `<path d="M${cx - 8} ${y + 2} L${cx + 8} ${y + 16} l-2.4 3 L${cx - 10} ${y + 5} Z" fill="#e8e2d2"/>`;
+    if (o.era === 'rifle')
+      return `<rect x="${cx - 11}" y="${y + 2}" width="5" height="13" rx="2" fill="${coatD}"/>` +
+        `<path d="M${cx - 8} ${y + 16} h16" stroke="${dark}" stroke-width="2.4"/>`;
+    return `<path d="M${cx - 8} ${y + 14} h16" stroke="#8a6d2f" stroke-width="2.6"/>`;
+  };
+  const footFigure = (cx: number, top: number, s: number): string => {
+    const y = top;
+    return `<g transform="translate(${cx - 32 * s} ${y - 8 * s}) scale(${s})">` +
+      `<path d="M25 52 h6 l1 24 h-6 Z M34 52 h6 l2 24 h-6 Z" fill="${legs}"/>` +
+      `<path d="M24 76 h9 v3 h-9 Z M35 76 h9 v3 h-9 Z" fill="${dark}"/>` +
+      `<path d="M23 26 Q32 21 41 26 L43 54 Q32 58 21 54 Z" fill="${coat}"/>` +
+      eraDress(32, 27) +
+      `<path d="M24 28 L15 44 l4 3 L27 34 Z" fill="${coatD}"/>` +
+      `<path d="M40 28 L49 40 l-4 4 L37 34 Z" fill="${coatD}"/>` +
+      head(32, 15) + shield(6, 34) + weapon(46, 30) + `</g>`;
+  };
+
+  let body = '';
+  if (o.role === 'cavalry' || o.role === 'general') {
+    body = (o.role === 'general'
+      ? `<path d="M14 78 V8" stroke="${wood}" stroke-width="2.6"/>` +
+        `<path d="M14 8 h20 l-5 6 5 6 H14 Z" fill="${faction}"/>` +
+        `<circle cx="21" cy="14" r="2.6" fill="#e3c26a"/>` : '') +
+      `<path d="M12 52 Q10 40 22 38 L42 36 Q54 34 56 26 L60 18 Q63 16 62 22 L58 34 Q58 44 50 48 L48 66 h-5 l-2 -14 H26 l-2 14 h-5 l1 -14 Q13 52 12 52 Z" fill="${horse}"/>` +
+      `<path d="M56 26 Q52 18 57 12 L60 18 Q58 26 58 34 Z" fill="${horseD}"/>` +
+      `<path d="M13 44 Q6 54 8 68 L13 66 Q12 54 16 46 Z" fill="${horseD}"/>` +
+      `<rect x="27" y="34" width="17" height="8" rx="2" fill="${faction}"/>` +
+      `<circle cx="59" cy="21" r="1.4" fill="${dark}"/>` +
+      `<path d="M30 36 L28 52 h5 l3 -12 Z M40 36 L44 50 h5 l-4 -14 Z" fill="${legs}"/>` +
+      `<path d="M28 14 Q36 10 43 14 L44 36 Q36 39 27 36 Z" fill="${coat}"/>` +
+      eraDress(35, 16) +
+      `<path d="M42 16 L51 27 l-4 4 L39 22 Z" fill="${coatD}"/>` +
+      head(35, 4) + shield(12, 20) + weapon(48, 16) +
+      (o.role === 'general'
+        ? `<path d="M54 2 l1.5 3 3.3 .5 -2.4 2.3 .6 3.3 -3 -1.6 -3 1.6 .6 -3.3 -2.4 -2.3 3.3 -.5 Z" fill="#e3c26a"/>` : '');
+  } else if (o.role === 'artillery') {
+    body = footFigure(20, 6, .92) +
+      `<circle cx="46" cy="66" r="11" fill="none" stroke="${wood}" stroke-width="3.4"/>` +
+      `<circle cx="46" cy="66" r="2.6" fill="${dark}"/>` +
+      `<path d="M46 55 v22 M35 66 h22 M38 58 l16 16 M54 58 L38 74" stroke="${wood}" stroke-width="2"/>` +
+      `<path d="M34 62 L58 44 l4 6 L40 68 Z" fill="${dark}"/>` +
+      `<circle cx="60" cy="46" r="3.4" fill="${dark}"/>` +
+      `<path d="M40 66 L26 78 h5 L46 68 Z" fill="${wood}"/>`;
+  } else {
+    body = footFigure(32, 4, 1);
+  }
+  return `<svg viewBox="0 0 64 84" aria-hidden="true" focusable="false">${bg}${body}</svg>`;
+}
+
+/** Original role-tile icon (sword / bow / spear / horse / cannon /
+ *  star), 24x24, stroked in currentColor. */
+export function roleIconSvg(role: CardRole): string {
+  const p: Record<CardRole, string> = {
+    melee: '<path d="M5 19 L17 7 M14 4 l6 6 -3 1 -4 -4 Z M4 15 l5 5 M3 21 l2 -2"/>',
+    spear: '<path d="M12 21 V8 M12 2 l3.5 6 h-7 Z M8 21 h8"/>',
+    missile: '<path d="M7 3 Q17 12 7 21 M7 3 V21 M4 12 H19 M19 12 l-4 -2.4 v4.8 Z"/>',
+    cavalry: '<path d="M6 21 V12 Q6 6 12 5 L17 3 l1 4 Q21 9 19 13 L14 14 V21 M6 15 h8"/>',
+    artillery: '<circle cx="9" cy="16" r="5"/><path d="M9 16 L20 7 l2 3 L12 18 M9 11 v10 M4 16 h10"/>',
+    general: '<path d="M12 3 l2.7 5.6 6.1.9 -4.4 4.3 1 6.1 -5.4 -2.9 -5.4 2.9 1 -6.1 -4.4 -4.3 6.1 -.9 Z"/>',
+  };
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" ` +
+    `stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${p[role]}</svg>`;
+}
+
+/** Original medallion glyph by scenario banner key. */
+export function bannerGlyphSvg(key: string): string {
+  const p: Record<string, string> = {
+    eagle: '<path d="M12 20 V9 M12 10 Q5 4 2 5 Q4 11 10 12 M12 10 Q19 4 22 5 Q20 11 14 12 M9 20 h6 M12 6 a2.4 2.4 0 1 0 .1 0"/>',
+    aurochs: '<path d="M4 5 Q2 12 8 13 M20 5 Q22 12 16 13 M8 10 h8 l-1.4 9 h-5.2 Z M10 15 h.1 M14 15 h.1"/>',
+    crescent: '<path d="M17 4 a9 9 0 1 0 3 13 A11 11 0 0 1 17 4 Z M18 6 l.8 1.8 2 .3 -1.4 1.4 .3 2 -1.7 -1 -1.7 1 .3 -2 -1.4 -1.4 2 -.3 Z"/>',
+    cross: '<path d="M12 3 v18 M6 9 h12"/>',
+    dragon: '<path d="M5 20 Q14 18 12 12 Q10 6 17 4 M17 4 l3 -1 -1 3 M12 12 Q7 10 6 5 Q11 7 13 10"/>',
+    sun: '<circle cx="12" cy="12" r="4.4"/><path d="M12 2 v4 M12 18 v4 M2 12 h4 M18 12 h4 M5 5 l2.8 2.8 M16.2 16.2 L19 19 M19 5 l-2.8 2.8 M7.8 16.2 L5 19"/>',
+    lion: '<path d="M4 17 Q3 10 9 9 L15 7 a3.4 3.4 0 1 1 3 5 L14 14 v4 M7 18 v-5 M12 18 v-4 M4 12 Q2 8 5 6"/>',
+  };
+  const body = p[key] || p.sun;
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" ` +
+    `stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
+// === PURE CARD TRAY CORE END ===
+
 export function cardUnits(): Unit[] {
   // Watching AI vs AI: cards for BOTH armies (inspect any unit);
   // normal play: player side only, as before.
   return G.aiVsAi ? [...G.units] : G.units.filter(x => x.side === G.playerSide);
 }
 
+let trayFilter: TrayFilter = 'all';
+let trayCollapsed = false;
+let trayGroupSig = '';
+
+const hexCol = (n: number) => `#${(n >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
+
+function trayGeneral(): Unit | null {
+  const side = G.aiVsAi ? (G.selected[0]?.side ?? 'a') : G.playerSide;
+  return generalOf(side);
+}
+
+/** Sync tray chrome that changes outside the card tick: pause/speed
+ *  round buttons (proxies for the existing topbar controls, which
+ *  menu.ts wires), deselect X, collapse chevron, general medallion
+ *  state, and control-group chips (rebuilt only when groups change). */
+export function syncTrayChrome() {
+  const tray = document.getElementById('unitCards');
+  if (!tray || !tray.querySelector('.tray-frame')) return;
+  const pause = tray.querySelector('.tray-pause') as HTMLButtonElement | null;
+  if (pause) {
+    const icon = G.paused ? '\u25B6' : '\u275A\u275A';
+    if (pause.textContent !== icon) pause.textContent = icon;
+    pause.classList.toggle('on', G.paused);
+    pause.setAttribute('aria-label', G.paused ? 'Resume battle' : 'Pause battle');
+  }
+  const speed = tray.querySelector('.tray-speed') as HTMLButtonElement | null;
+  if (speed) {
+    const label = `${G.speedMul}x`;
+    if (speed.textContent !== label) speed.textContent = label;
+    speed.classList.toggle('on', G.speedMul !== 1);
+  }
+  const clear = tray.querySelector('.tray-clear') as HTMLButtonElement | null;
+  if (clear) clear.disabled = G.selected.length === 0;
+  const selName = tray.querySelector('.tray-selname');
+  if (selName) {
+    const u = G.selected[0];
+    const text = u ? `${u.name}${G.selected.length > 1 ? ` +${G.selected.length - 1}` : ''}` : 'No unit selected';
+    if (selName.textContent !== text) selName.textContent = text;
+  }
+  const medallion = tray.querySelector('.tray-medallion') as HTMLButtonElement | null;
+  if (medallion) {
+    const gen = trayGeneral();
+    const dead = !gen || gen.generalDead || gen.state === 'destroyed' || gen.state === 'escaped';
+    medallion.classList.toggle('dead', dead);
+    medallion.classList.toggle('routing', !!gen && gen.state === 'routing' && !dead);
+    medallion.classList.toggle('sel', !!gen && G.selected.includes(gen));
+    const faction = gen && gen.side === 'b' ? G.scenario.factionB : G.scenario.factionA;
+    medallion.setAttribute('aria-label', dead
+      ? `${faction} general has fallen`
+      : `Select general: ${gen!.name} (${faction})`);
+    medallion.title = medallion.getAttribute('aria-label')!;
+  }
+  // Control-group chips: only groups that exist, rebuilt on change.
+  const sig = trayGroupKeys(G.groups)
+    .map(k => `${k}:${G.groups[k].map(u => u.id).join(',')}`).join('|');
+  if (sig !== trayGroupSig) {
+    trayGroupSig = sig;
+    const holder = tray.querySelector('.tray-groups');
+    if (holder) {
+      holder.innerHTML = '';
+      for (const k of trayGroupKeys(G.groups)) {
+        const chip = document.createElement('button');
+        chip.className = 'tray-tab tray-group';
+        chip.textContent = `G${k}`;
+        chip.title = `Recall control group ${k} (${G.groups[k].length} units, key ${k})`;
+        chip.setAttribute('aria-label', chip.title);
+        chip.addEventListener('click', () => {
+          pokeHud();
+          const list = G.groups[k] || [];
+          if (list.length) { selectUnits(list); centerOnUnit(list[0]); }
+        });
+        holder.appendChild(chip);
+      }
+    }
+  }
+}
+
+function applyTrayFilter() {
+  const tray = $('unitCards');
+  let visible = 0;
+  tray.querySelectorAll('.unit-card').forEach(card => {
+    const u = (card as any)._unit as Unit;
+    const show = trayFilterMatch(trayFilter, u.def);
+    if (show) visible++;
+    card.classList.toggle('tray-hide', !show);
+  });
+  const empty = tray.querySelector('.tray-empty') as HTMLElement | null;
+  if (empty) {
+    empty.classList.toggle('hidden', visible > 0);
+    empty.textContent = `No ${trayFilter} units in this army.`;
+  }
+  tray.querySelectorAll('.tray-tab[data-filter]').forEach(tab => {
+    const on = (tab as HTMLElement).dataset.filter === trayFilter;
+    tab.classList.toggle('on', on);
+    tab.setAttribute('aria-selected', String(on));
+  });
+}
+
 export function buildUnitCards() {
   const wrap = $('unitCards'); wrap.innerHTML = '';
-  let downX = 0, downY = 0, suppressClick = false;
-  wrap.onpointerdown = (ev) => { downX = ev.clientX; downY = ev.clientY; suppressClick = false; };
-  wrap.onpointermove = (ev) => {
-    if (Math.hypot(ev.clientX-downX, ev.clientY-downY) > 10) suppressClick = true;
+  trayFilter = 'all'; trayGroupSig = '\u0000'; // force chip rebuild
+  wrap.classList.toggle('tray-collapsed', trayCollapsed);
+  document.body.classList.toggle('tray-collapsed', trayCollapsed);
+  const units = cardUnits();
+  const counts: Record<TrayFilter, number> = { all: units.length, melee: 0, missile: 0, cav: 0 };
+  for (const u of units) counts[trayBucket(u.def)]++;
+  const side = G.aiVsAi ? 'a' : G.playerSide;
+  const factionCol = FLAG_INFO[sideFlagKey(side)].primary;
+  const banner = side === 'a' ? G.scenario.bannerA : G.scenario.bannerB;
+  const tab = (f: TrayFilter, label: string) =>
+    `<button class="tray-tab${f === 'all' ? ' on' : ''}" data-filter="${f}" role="tab" ` +
+    `aria-selected="${f === 'all'}" title="Show ${label.toLowerCase()} units (${counts[f]})">` +
+    `${label}<span class="tray-tab-n">${counts[f]}</span></button>`;
+  wrap.innerHTML =
+    `<div class="tray-frame">` +
+    `<div class="tray-scroll" role="listbox" aria-label="Your units">` +
+      `<div class="tray-empty hidden"></div></div>` +
+    `<div class="tray-foot">` +
+      `<div class="tray-foot-l">` +
+        `<button class="tray-round tray-pause" title="Pause / resume (Space). Pause sheet holds sound, quality, help, boxes, restart and exit">&#10073;&#10073;</button>` +
+        `<button class="tray-round tray-speed" title="Battle speed: 0.5x, 1x, 2x, 3x">1x</button>` +
+        `<button class="tray-round tray-collapse" aria-expanded="${!trayCollapsed}" ` +
+          `aria-label="${trayCollapsed ? 'Expand unit tray' : 'Collapse unit tray'}" ` +
+          `title="${trayCollapsed ? 'Expand unit tray' : 'Collapse unit tray'}">${trayCollapsed ? '&#9650;' : '&#9660;'}</button>` +
+      `</div>` +
+      `<button class="tray-medallion" style="background:${factionCol}">${bannerGlyphSvg(banner)}</button>` +
+      `<div class="tray-foot-r">` +
+        `<span class="tray-selname" aria-hidden="true"></span>` +
+        `<div class="tray-tabs" role="tablist" aria-label="Filter units by arm">` +
+          tab('all', 'All') + tab('melee', 'Melee') + tab('missile', 'Missile') + tab('cav', 'Cav') +
+          `<span class="tray-groups"></span>` +
+        `</div>` +
+        `<button class="tray-round tray-clear" aria-label="Deselect unit" title="Deselect (Esc)" disabled>&#10005;</button>` +
+      `</div>` +
+    `</div></div>`;
+  const scroll = wrap.querySelector('.tray-scroll') as HTMLElement;
+  // Drag-scroll must not end in a card/tab tap: suppress the click in
+  // the CAPTURE phase (a bubble handler runs after the card's own
+  // click, too late). Applies to the card scroller and the tab strip.
+  const guardDragScroll = (el: HTMLElement) => {
+    let downX = 0, downY = 0, suppressClick = false;
+    el.addEventListener('pointerdown', (ev) => {
+      downX = ev.clientX; downY = ev.clientY; suppressClick = false;
+    });
+    el.addEventListener('pointermove', (ev) => {
+      if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 10) suppressClick = true;
+    });
+    el.addEventListener('click', (ev) => {
+      if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); suppressClick = false; }
+    }, true);
   };
-  wrap.onclick = (ev) => { if (suppressClick) { ev.stopPropagation(); ev.preventDefault(); suppressClick = false; } };
-  for (const u of cardUnits()) {
+  guardDragScroll(scroll);
+  guardDragScroll(wrap.querySelector('.tray-tabs') as HTMLElement);
+  const era = eraBucket(G.scenario.year);
+  for (const u of units) {
+    const role = cardRole(u.def);
     const b = document.createElement('button');
-    b.className = 'unit-card'; b.dataset.unitId = String(u.id);
-    b.style.borderTop = `3px solid ${FLAG_INFO[sideFlagKey(u.side)].primary}`;
-    b.setAttribute('data-tip', `${u.name} (${u.side==='a'?G.scenario.factionA:G.scenario.factionB}): ${u.def.note}`);
-    b.innerHTML = `<div class="uc-name">${u.name}</div><div class="uc-men"></div>
-      <div class="bar hp"><i></i></div><div class="bar mo"><i></i></div><div class="uc-state"></div>`;
+    b.className = 'unit-card'; b.dataset.unitId = String(u.id); b.dataset.role = role;
+    b.setAttribute('role', 'option');
+    b.style.setProperty('--faction', FLAG_INFO[sideFlagKey(u.side)].primary);
+    b.title = `${u.name} (${u.side === 'a' ? G.scenario.factionA : G.scenario.factionB}): ${u.def.note}` +
+      (u.def.general
+        ? ` Rally radius ${Math.round(generalRadius(traitMods(u.side).auraRadius || 1))}m: +${GENERAL_MORALE_BONUS} morale inside, routing units rally in ~${RALLY_SECONDS_NEAR_GENERAL}s (vs ${RALLY_SECONDS_ALONE}s alone). If he falls: -16 morale nearby, -6 far off, -${GENERAL_DEATH_TARGET_PENALTY} ongoing, no rally bonus.`
+        : '');
+    b.setAttribute('aria-label', b.title);
+    // Melee-mode badge (lane G) rides the tray card as an overlay on
+    // the portrait (index.html tray block): absolute, so toggling it
+    // never shifts card height, the portrait, name, state or role
+    // tile at any breakpoint, and it stays visible in landscape
+    // where the name is hidden. Native title, not data-tip: the
+    // tray scroller would clip a ::after tooltip.
+    b.innerHTML =
+      `<span class="uc-count uc-men"></span>` +
+      `<span class="bar hp" title="Men remaining"><i></i></span>` +
+      `<span class="bar mo" title="Morale"><i></i></span>` +
+      `<span class="uc-portrait">${portraitSvg({
+        role, weapon: u.def.weapon, hat: u.def.hat, shield: u.def.shieldType,
+        coat: hexCol(u.def.coat), legs: hexCol(u.def.legs),
+        hatColor: hexCol(u.def.hatColor), shieldColor: hexCol(u.def.shieldColor),
+        horse: hexCol(u.def.horseColor ?? 0x4a3626),
+        faction: FLAG_INFO[sideFlagKey(u.side)].primary, era,
+      })}</span>` +
+      `<span class="uc-name">${escapeHtml(u.name)}</span>` +
+      `<span class="uc-mode hidden"></span>` +
+      `<span class="uc-state"></span>` +
+      `<span class="uc-role" title="${role}">${roleIconSvg(role)}</span>`;
     // cache child refs once; the 0.3s tick diffs text/width/class only
+    (b as any)._unit = u;
+    (b as any)._mode = b.querySelector('.uc-mode');
     (b as any)._men = b.querySelector('.uc-men');
     (b as any)._hp = b.querySelector('.bar.hp>i');
     (b as any)._mo = b.querySelector('.bar.mo>i');
     (b as any)._state = b.querySelector('.uc-state');
     b.addEventListener('click', () => {
-      if (G.selected.length === 1 && G.selected[0] === u) clearSelection(`${u.name} deselected.`);
+      if (G.selected.length === 1 && G.selected[0] === u)
+        clearSelection(`${u.name} deselected.`);
       else { selectUnits([u]); centerOnUnit(u); }
     });
-    wrap.appendChild(b);
+    scroll.appendChild(b);
   }
+  wrap.querySelectorAll('.tray-tab[data-filter]').forEach(tabEl => {
+    tabEl.addEventListener('click', () => {
+      pokeHud();
+      trayFilter = (tabEl as HTMLElement).dataset.filter as TrayFilter;
+      applyTrayFilter();
+    });
+  });
+  // Round pause/speed proxy the existing topbar controls (menu.ts
+  // owns togglePause/cycleSpeed and their state); never duplicate
+  // the speed/pause logic here.
+  (wrap.querySelector('.tray-pause') as HTMLButtonElement)
+    .addEventListener('click', () => { pokeHud(); $('pauseBtn').click(); syncTrayChrome(); });
+  (wrap.querySelector('.tray-speed') as HTMLButtonElement)
+    .addEventListener('click', () => { pokeHud(); $('speedBtn').click(); syncTrayChrome(); });
+  (wrap.querySelector('.tray-clear') as HTMLButtonElement)
+    .addEventListener('click', () => { if (G.selected.length) clearSelection(); });
+  (wrap.querySelector('.tray-collapse') as HTMLButtonElement)
+    .addEventListener('click', (ev) => {
+      pokeHud();
+      trayCollapsed = !trayCollapsed;
+      wrap.classList.toggle('tray-collapsed', trayCollapsed);
+      document.body.classList.toggle('tray-collapsed', trayCollapsed);
+      const btn = ev.currentTarget as HTMLButtonElement;
+      btn.innerHTML = trayCollapsed ? '&#9650;' : '&#9660;';
+      btn.setAttribute('aria-expanded', String(!trayCollapsed));
+      btn.setAttribute('aria-label', trayCollapsed ? 'Expand unit tray' : 'Collapse unit tray');
+      btn.title = btn.getAttribute('aria-label')!;
+    });
+  (wrap.querySelector('.tray-medallion') as HTMLButtonElement)
+    .addEventListener('click', () => {
+      const gen = trayGeneral();
+      if (!gen || gen.generalDead || gen.state === 'destroyed' || gen.state === 'escaped') {
+        showInfo('Your general has fallen. His troops fight on without him.');
+        return;
+      }
+      if (G.selected.length === 1 && G.selected[0] === gen)
+        clearSelection(`${gen.name} deselected.`);
+      else { selectUnits([gen]); centerOnUnit(gen); }
+    });
+  applyTrayFilter();
+  syncTrayChrome();
+  updateHUD(true);
 }
+
 
 export function clearSelection(msg = 'Selection cleared. Tap a unit or card to select.') {
   G.selected = []; G.selSig = '';
@@ -780,14 +1463,19 @@ export function selectUnits(list: Unit[]) {
   G.selected = list.filter(u => u.state!=='destroyed' && u.state!=='escaped');
   const cb = document.getElementById('clearSelBtn');
   if (cb) cb.classList.toggle('hidden', G.selected.length === 0);
+  // A battlefield/group selection the tray filter hides would leave
+  // the selected card invisible: fall back to All so it can glow.
+  if (G.selected[0] && !trayFilterMatch(trayFilter, G.selected[0].def)) {
+    trayFilter = 'all'; applyTrayFilter();
+  }
   updateSelPanel(); updateHUD(true);
   const u = G.selected[0];
   if (u) {
-    // only scroll the strip if the card is actually off-screen, and never
+    // only scroll the tray if the card is actually off-screen, and never
     // smooth-scroll under the player's finger
     const card = document.querySelector(`.unit-card[data-unit-id="${u.id}"]`) as HTMLElement | null;
-    const wrap = $('unitCards');
-    if (card) {
+    const wrap = document.querySelector('.tray-scroll') as HTMLElement | null;
+    if (card && wrap && !trayCollapsed) {
       const cr = card.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
       if (cr.left < wr.left || cr.right > wr.right)
         wrap.scrollLeft += (cr.left + cr.width/2) - (wr.left + wr.width/2);
@@ -822,12 +1510,40 @@ export function updateHUD(force = false) {
           Math.hypot(e.x-u.x,e.z-u.z) < (ARTILLERY[u.def.artillery!].canisterRange || 0)));
       if (gun) advise(`Advisor: enemy inside canister range of ${gun.name}. Switch to canister?`,
         () => { gun.artilleryMode = 'canister'; selectUnits([gun]); G.selSig=''; updateSelPanel(); });
-      const dry = G.units.find(u => isPlayer(u) && u.def.missile && u.ammo <= 0 && u.state !== 'routing');
-      if (dry) advise(`Advisor: ${dry.name} is out of ammo. Pull back to the wagons or charge?`,
-        () => selectUnits([dry]));
+      const dry = G.units.find(u => isPlayer(u)
+        && (u.def.missile || u.def.artillery) && u.ammo <= 0
+        && u.state !== 'routing' && !peekCommandState(u)?.ammoMode);
+      if (dry) {
+        const foe = nearestEnemy(dry, 900, false);
+        const wagon = ownWagon(dry);
+        const read = ammoChoice({
+          ammo: dry.ammo, maxAmmo: maxAmmo(dry),
+          weaponAmmo: dry.def.missile ? WEAPONS[dry.def.missile].ammo : 40,
+          artillery: !!dry.def.artillery,
+          mounted: !!dry.def.mounted && !dry.dismounted,
+          melee: dry.def.melee, plan: dry.plan,
+          objectiveType: G.scenario.objective.type,
+          enemyDist: foe ? Math.hypot(foe.x - dry.x, foe.z - dry.z) : 999,
+          enemyWavering: foe?.state === 'wavering' || foe?.state === 'routing',
+          engaged: dry.engaged, wagonDist: wagon ? wagon.dist : null,
+          morale: dry.morale, onWall: dry.onWall,
+        });
+        const verb = read.choice === 'resupply'
+          ? `fall back to ${wagon?.label.toLowerCase() || 'the wagons'} and resupply`
+          : read.choice === 'melee' ? 'fight in melee with sidearms'
+          : read.choice === 'withdraw' ? 'withdraw on the general'
+          : 'hold their ground and fight in place if reached';
+        advise(`Advisor: ${dry.name} is out of ammo (${read.reason}). ${verb[0].toUpperCase()}${verb.slice(1)}?`,
+          () => {
+            selectUnits([dry]);
+            if (read.choice === 'resupply') handleOrderButton('resupply');
+            else if (read.choice === 'melee') handleOrderButton('ammomelee');
+            else if (read.choice === 'withdraw') handleOrderButton('ammowithdraw');
+          });
+      }
     }
   }
-  if (G.phase !== 'battle' && G.phase !== 'results') return;
+  if (G.phase !== 'battle' && G.phase !== 'results' && G.phase !== 'deployment') return;
   sampleObserver();
   const mine = sideStrength(G.playerSide), foe = sideStrength(G.playerSide==='a'?'b':'a');
   const tot = Math.max(1, mine.fighting + foe.fighting);
@@ -842,7 +1558,17 @@ export function updateHUD(force = false) {
   } else {
     setText('balPlayerText', `You: ${mine.fighting} fighting${mine.routing?` (${mine.routing} routing)`:''}`);
     setText('balEnemyText', `Enemy: ${foe.fighting} fighting${foe.routing?` (${foe.routing} routing)`:''}`);
-    setText('balMid', mine.fighting > foe.fighting*1.15 ? 'You are winning' :
+    const foeFrac = foe.fighting / Math.max(1, G.initialMen[G.playerSide==='a'?'b':'a']);
+    const myFrac = mine.fighting / Math.max(1, G.initialMen[G.playerSide]);
+    const foeBreak = collapseThreshold(G.scenario.objective.type,
+      G.playerSide === 'a' ? 'b' : 'a');
+    const myBreak = collapseThreshold(G.scenario.objective.type, G.playerSide);
+    setText('balMid',
+      G.battleTime > 45 && foeFrac < foeBreak + .1
+        ? `Enemy near breaking (${Math.round(foeFrac*100)}% fighting, breaks at ${Math.round(foeBreak*100)}%)`
+      : G.battleTime > 45 && myFrac < myBreak + .1
+        ? `Your army near breaking (${Math.round(myFrac*100)}% fighting, breaks at ${Math.round(myBreak*100)}%)`
+      : mine.fighting > foe.fighting*1.15 ? 'You are winning' :
       foe.fighting > mine.fighting*1.15 ? 'Enemy ahead' : 'Evenly matched');
   }
   setText('clock', fmtTime(Math.max(0, G.battleTime)));
@@ -866,28 +1592,47 @@ export function updateHUD(force = false) {
   // warm the exchange history for every unit, so selecting any unit
   // (enemy included) mid-fight shows a real combat read immediately
   for (const u of G.units) recentExchange(u);
-  // cards
-  const cards = $('unitCards').children;
-  const mineUnits = cardUnits();
-  for (let i = 0; i < cards.length && i < mineUnits.length; i++) {
-    const u = mineUnits[i], card = cards[i] as HTMLElement;
+  // cards (tray: each card carries its unit; filter hides, never reorders)
+  syncTrayChrome();
+  const cards = $('unitCards').querySelectorAll('.unit-card');
+  cards.forEach(cardEl => {
+    const card = cardEl as HTMLElement;
+    const u = (card as any)._unit as Unit;
+    if (!u) return;
     const alive = aliveMen(u);
     const read = moraleRead(u);
     const readText = cardReadText(u, read), rClass = readClass(read);
-    const sig = `${alive}|${Math.round(u.morale)}|${G.selected.includes(u)?1:0}|${readText}|${rClass}`;
-    if ((card as any)._sig === sig) continue;
+    const stateCls = cardStateClass(u.state, u.shattered, u.morale);
+    // Persistent melee-mode badge: independent of the morale/activity
+    // read, so marching/wavering/in-melee ranged troops still show it.
+    const badge = meleeModeBadge(u);
+    const sig = `${alive}|${Math.round(u.morale)}|${G.selected.includes(u)?1:0}|${readText}|${rClass}|${stateCls}|${badge || ''}`;
+    if ((card as any)._sig === sig) return;
     (card as any)._sig = sig;
     card.classList.toggle('sel', G.selected.includes(u));
-    card.classList.toggle('routing', u.state==='routing');
-    card.classList.toggle('dead', alive===0);
-    (card as any)._men.textContent = `${alive}/${u.initial} men`;
-    (card as any)._hp.style.width = `${alive/u.initial*100}%`;
+    card.setAttribute('aria-selected', String(G.selected.includes(u)));
+    card.classList.toggle('routing', stateCls === 'routing');
+    card.classList.toggle('shattered', stateCls === 'shattered');
+    card.classList.toggle('wavering', stateCls === 'wavering');
+    card.classList.toggle('dead', stateCls === 'dead' || alive === 0);
+    card.classList.toggle('melee-mode', !!badge);
+    const modeEl = (card as any)._mode as HTMLElement;
+    if (modeEl.textContent !== (badge || '')) modeEl.textContent = badge || '';
+    modeEl.classList.toggle('hidden', !badge);
+    const tip = `${u.name} (${u.side === 'a' ? G.scenario.factionA : G.scenario.factionB}): ${u.def.note}` +
+      (badge ? ' Melee mode ON: no fire at will; attack orders close to melee instead of stopping to shoot (M toggles).' : '');
+    if (card.title !== tip) card.title = tip;
+    (card as any)._men.textContent = String(alive);
+    card.setAttribute('aria-label',
+      `${u.name}: ${alive} of ${u.initial} men, morale ${Math.round(u.morale)}, ${readText}` +
+      (badge ? ', melee mode on, no fire' : ''));
+    (card as any)._hp.style.width = `${alive/Math.max(1,u.initial)*100}%`;
     (card as any)._mo.style.width = `${clamp(u.morale,0,100)}%`;
     const stateEl = (card as any)._state as HTMLElement;
     if (stateEl.textContent !== readText) stateEl.textContent = readText;
     const cls = 'uc-state' + (rClass ? ' ' + rClass : '');
     if (stateEl.className !== cls) stateEl.className = cls;
-  }
+  });
   if (force) updateSelPanel();
   if (force || (++G.minimapTick % 3 === 0)) drawMinimap();
 }
@@ -921,6 +1666,12 @@ function setNodeText(el: Element | null, v: string) {
 }
 
 function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
+  // Toggle labels read the WHOLE selection, not selected[0]: a mixed
+  // pick (ranged + guns/melee, or ranged in different stances) must
+  // say MIXED with counts instead of showing the first unit's state.
+  const sel = G.selected.length ? G.selected : [u];
+  const meleeSum = meleeModeSummary(sel);
+  const fireSum = fireAtWillSummary(sel);
   const alive = aliveMen(u);
   const w = u.def.missile ? WEAPONS[u.def.missile] : null;
   const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
@@ -931,6 +1682,7 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
   setNodeText(q('morale'), String(Math.round(u.morale)));
   setNodeText(q('moraleWord'), moraleWord(u));
   setNodeText(q('state'), unitStateWord(u));
+  setNodeText(q('behavior'), behaviorLine(u));
   const pr = read ? panelReadText(u, read) : { main: '', combat: '' };
   const main = q('readMain'), comb = q('readCombat');
   setNodeText(main, pr.main);
@@ -946,9 +1698,40 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
     ` \u00b7 kills ${u.kills} / lost ${u.casualties}`);
   setNodeText(q('fatigue'), String(Math.round(u.fatigue)));
   setNodeText(q('formation'), formationLabel(u.formation));
+  const cs = peekCommandState(u);
+  const fireTarget = cs?.fireTargetId != null
+    ? G.units.find(e => e.id === cs.fireTargetId) : null;
+  const targetRead = cs?.holdReason
+    ? ` \u00b7 holding fire - ${cs.holdReason}`
+    : fireTarget && u.ammo > 0
+      ? ` \u00b7 shooting at ${fireTarget.name}${cs?.orderedTargetId === fireTarget.id ? ' (ordered, held)' : ''}`
+      : '';
+  const ammoRead = cs?.ammoMode === 'resupply'
+    ? ` \u00b7 resupplying at ${cs.wagonLabel.toLowerCase()}`
+    : cs?.ammoMode === 'withdraw' ? ' \u00b7 withdrawing dry' : '';
   if (w) setNodeText(q('weapon'),
-    `${w.name}: range ${w.range}m \u00b7 ammo ${Math.ceil(u.ammo)} volleys \u00b7 ${u.fireDrill} fire`);
-  if (art) setNodeText(q('artillery'), `${art.name}: range ${art.range}m \u00b7 ammo ${u.ammo}`);
+    `${w.name}: range ${w.range}m \u00b7 ammo ${Math.ceil(u.ammo)}/${maxAmmo(u)} volleys \u00b7 ${u.fireDrill} fire${targetRead}${ammoRead}`);
+  if (art) setNodeText(q('artillery'),
+    `${art.name}: range ${art.range}m \u00b7 ammo ${Math.floor(u.ammo)}/${maxAmmo(u)}${targetRead}${ammoRead}`);
+  // General radius read: his own tooltip line, or where this unit
+  // stands relative to his radius (same numbers morale.ts uses).
+  {
+    const gen = generalOf(u.side);
+    const radius = Math.round(generalRadius(traitMods(u.side).auraRadius || 1,
+      gen?.state === 'routing'));
+    setNodeText(q('general'), u.def.general
+      ? (u.generalDead
+        ? `General fallen: -${GENERAL_DEATH_TARGET_PENALTY} morale ongoing, no rally bonus.`
+        : `Rally radius ${radius}m: +${GENERAL_MORALE_BONUS} morale inside, routers rally in ~${RALLY_SECONDS_NEAR_GENERAL}s at morale ${RALLY_MORALE_NEAR_GENERAL}+ (vs ${RALLY_SECONDS_ALONE}s alone). If he falls: -16 nearby, -6 far off.`)
+      : !gen ? ''
+      : gen.generalDead
+        ? `General fallen (-${GENERAL_DEATH_TARGET_PENALTY} morale, no rally bonus).`
+        : gen.state === 'routing'
+          ? `General routing: rally radius halved to ${radius}m, no rally bonus.`
+          : Math.hypot(gen.x - u.x, gen.z - u.z) < radius
+            ? `Inside the general's radius (${Math.round(Math.hypot(gen.x - u.x, gen.z - u.z))}/${radius}m, +${GENERAL_MORALE_BONUS} morale).`
+            : `Outside the general's radius (${Math.round(Math.hypot(gen.x - u.x, gen.z - u.z))}/${radius}m).`);
+  }
   // Named cover readout (spec s3.5): ground the unit stands on plus
   // exposure-model cover vs the nearest enemy, source named. Same
   // coverDetailFor the volley math consumes - no display-only number.
@@ -964,25 +1747,79 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
       (foe ? ` \u00b7 ${coverDetailFor(u, foe.x, foe.z).coverLabel}` : '') +
       (tm.label ? ` \u00b7 ${tm.label} (${tm.delta > 0 ? '+' : ''}${tm.delta})` : ''));
   }
+  const gen = generalOf(u.side);
+  const rally = u.state === 'routing' ? rallyRead({
+    shattered: u.shattered, routForS: G.battleTime - u.routSince,
+    morale: u.morale, enemyNear: !!nearestEnemy(u, 78),
+    generalNear: !!gen && gen !== u && !gen.generalDead
+      && gen.state !== 'routing'
+      && Math.hypot(gen.x-u.x, gen.z-u.z)
+        < generalRadius(traitMods(u.side).auraRadius || 1) }) : null;
+  const lp = lastPathFor(u);
+  const orderRead = u.order === 'move' && u.waypoint
+    ? ` \u00b7 order: moving, ${Math.round(Math.hypot(u.waypoint.x-u.x, u.waypoint.z-u.z))}m to go`
+      + (lp?.result.reason && lp.result.reason !== 'routing'
+          ? ` (${lp.result.reason})` : '')
+      + (u.destFacing !== null
+          ? `, facing ${Math.round(((u.destFacing*180/Math.PI)%360+360)%360)}\u00b0` : '')
+    : (u.order === 'attack' || u.order === 'melee') && u.target
+      ? ` \u00b7 order: ${u.order === 'melee' ? 'charging' : 'attacking'} ${u.target.name}`
+      : '';
   setNodeText(q('factors'),
     `Morale factors: losses ${Math.round((1-alive/Math.max(1,u.initial))*100)}% \u00b7 fatigue ${Math.round(u.fatigue)}` +
     (u.engaged ? ' \u00b7 in melee' : '') +
     (read && read.inCombat
       ? ` \u00b7 exchange +${read.exchange.kills}/-${read.exchange.cas} (${EXCHANGE_WINDOW}s)` : '') +
-    (u.state === 'routing'
-      ? (u.shattered ? ' \u00b7 shattered, will not rally'
-                     : ' \u00b7 broken, may rally if left alone ~45s') : ''));
-  const setBtn = (act: string, label: string, on: boolean) => {
+    (rally ? ` \u00b7 ${rally.text}` : '') + orderRead);
+  // Selection stance line (always in the stats skeleton): what the
+  // toggle will touch and what it excludes, before any click.
+  setNodeText(q('mode'),
+    meleeSum.state === 'none'
+      ? (sel.some(x => x.def.artillery)
+          ? 'Melee mode: n/a - artillery has no melee mode (guns keep firing; M does not affect them)'
+          : 'Melee mode: n/a - melee troops already close to fight')
+      : `${meleeModeLabel(meleeSum)}${meleeSum.state === 'on' || meleeSum.state === 'mixed'
+            ? ' - no fire at will while ON' : ' - attack orders stop in range and shoot'}` +
+        (meleeSum.excluded
+          ? ` \u00b7 ${meleeSum.excluded} selected unit(s) unaffected (artillery/melee troops)` : ''));
+  const setBtn = (act: string, label: string, on: boolean, mixed = false) => {
     const b = panel.querySelector(`button[data-act="${act}"]`) as HTMLElement | null;
-    if (b) { if (b.textContent !== label) b.textContent = label; b.classList.toggle('on', on); }
+    if (b) { if (b.textContent !== label) b.textContent = label;
+      b.classList.toggle('on', on); b.classList.toggle('mixed', mixed); }
   };
   setBtn('run', u.run ? 'Run: ON (default)' : 'Run: OFF (walk)', u.run);
-  if (w) setBtn('meleemode', u.meleeMode ? '\u2694 Melee' : '\u2694 Fire', u.meleeMode);
-  setBtn('fire', u.fireAtWill ? 'Fire at will: ON' : 'Hold fire', u.fireAtWill);
-  if (w) setBtn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF', u.autoRetreat);
-  if (w) setBtn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire', u.fireDrill==='platoon');
-  if (art) setBtn('ammo', u.artilleryMode==='canister' ? 'Canister' : 'Round shot',
-    u.artilleryMode==='canister');
+  setBtn('meleemode', meleeSum.state === 'none'
+      ? (sel.some(x => x.def.artillery) ? '\u2694 Melee mode: n/a (artillery)'
+                                        : '\u2694 Melee mode: n/a (melee troops)')
+      : meleeModeLabel(meleeSum),
+    meleeSum.state === 'on', meleeSum.state === 'mixed');
+  if (fireSum.eligible)
+    setBtn('fire', fireAtWillLabel(fireSum), fireSum.state === 'on',
+      fireSum.state === 'mixed');
+  const skirmishSum = toggleSummary(sel, isMeleeModeEligible, x => x.autoRetreat);
+  if (skirmishSum.eligible)
+    setBtn('skirmish', skirmishSum.state === 'mixed'
+        ? `Auto-retreat: MIXED (${skirmishSum.on}/${skirmishSum.eligible} on)`
+        : skirmishSum.state === 'on' ? 'Auto-retreat: ON' : 'Auto-retreat: OFF',
+      skirmishSum.state === 'on', skirmishSum.state === 'mixed');
+  const drillSum = toggleSummary(sel,
+    x => isMeleeModeEligible(x) && WEAPONS[x.def.missile!].smoke > 0,
+    x => x.fireDrill === 'platoon');
+  if (drillSum.eligible)
+    setBtn('drill', drillSum.state === 'mixed'
+        ? `Fire drill: MIXED (${drillSum.on}/${drillSum.eligible} platoon)`
+        : drillSum.state === 'on' ? 'Platoon fire' : 'Volley fire',
+      drillSum.state === 'on', drillSum.state === 'mixed');
+  const ammoSum = toggleSummary(sel,
+    x => !!x.def.artillery && !!ARTILLERY[x.def.artillery].canisterRange,
+    x => x.artilleryMode === 'canister');
+  if (ammoSum.eligible)
+    setBtn('ammo', ammoSum.state === 'mixed'
+        ? `Ammo: MIXED (${ammoSum.on}/${ammoSum.eligible} canister)`
+        : ammoSum.state === 'on' ? 'Canister' : 'Round shot',
+      ammoSum.state === 'on', ammoSum.state === 'mixed');
+  setBtn('stance', stanceOf(u)==='chase' ? '➤ Stance: Chase' : '◆ Stance: Guard',
+    stanceOf(u)==='chase');
   const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
   if (formSel && document.activeElement !== formSel && formSel.value !== u.formation)
     formSel.value = u.formation;
@@ -995,6 +1832,17 @@ export function updateSelPanel() {
   const w = u.def.missile ? WEAPONS[u.def.missile] : null;
   const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
   const extra = G.selected.length > 1 ? ` +${G.selected.length-1} more selected` : '';
+  // Controls follow the whole selection, not selected[0]: picking a
+  // gun or a melee unit first must not hide the ranged controls for
+  // the line/grenadiers/archers picked with it (lane G finding).
+  const sel = G.selected;
+  const meleeSum = meleeModeSummary(sel);
+  const fireSum = fireAtWillSummary(sel);
+  const anyArtillery = sel.some(x => x.def.artillery);
+  const anyCanister = sel.some(x => x.def.artillery &&
+    ARTILLERY[x.def.artillery].canisterRange);
+  const anySmoke = sel.some(x => isMeleeModeEligible(x) &&
+    WEAPONS[x.def.missile!].smoke > 0);
   // Inspect-only: watching AI vs AI, or a unit that is not yours.
   // Panel shows stats/plan and (while watching) take-control; it
   // never renders order controls or the formation dropdown.
@@ -1007,9 +1855,15 @@ export function updateSelPanel() {
   // changes. Stats/labels update in place below, so a finger resting on a
   // button or the formation dropdown is never orphaned mid-press (the old
   // code rebuilt innerHTML whenever morale/state changed).
+  const ammoLow = (w || art) && u.ammo <= Math.max(2, maxAmmo(u) * .25);
+  const wagon = (w || art) ? ownWagon(u) : null;
   const structSig = [G.selected.map(x=>x.id).join(','), G.selExpanded?1:0,
-    u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, G.scenario.id,
-    formHint, inspectOnly?'inspect':'orders', G.aiVsAi?'ai':''].join('|');
+    u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, u.def.mounted?1:0, G.scenario.id,
+    meleeSum.eligible, fireSum.eligible, anyArtillery?1:0, anyCanister?1:0,
+    anySmoke?1:0,
+    formHint, inspectOnly?'inspect':'orders', G.aiVsAi?'ai':'',
+    ammoLow ? 'ammolow' : '', wagon ? wagon.label : 'nowagon',
+    peekCommandState(u)?.ammoMode || ''].join('|');
   // Stats skeleton: fixed data-ss spans filled by diffSelPanel.
   // Rebuilt only with the panel structure (selection/expand/controls),
   // never per tick.
@@ -1017,15 +1871,18 @@ export function updateSelPanel() {
   const statsSkeleton = G.selExpanded ? `
       <div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> (<span data-ss="moraleWord"></span>)</div>
       ${readLine}
+      <div data-ss="behavior"></div>
       <div>Fatigue <b data-ss="fatigue"></b> \u00b7 Formation <b data-ss="formation"></b> \u00b7 <span data-ss="state"></span></div>
       ${w ? '<div data-ss="weapon"></div>' : ''}
       ${art ? '<div data-ss="artillery"></div>' : ''}
+      <div data-ss="mode"></div>
+      <div data-ss="general"></div>
       <div data-ss="ground"></div>
       <div data-ss="factors"></div>
       ${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}
       <div style="font-style:italic">${u.def.note}</div>`
     : `<div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> \u00b7 <span data-ss="state"></span></div>
-      ${readLine}<div data-ss="ground"></div>${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}`;
+      ${readLine}<div data-ss="behavior"></div><div data-ss="mode"></div><div data-ss="general"></div><div data-ss="ground"></div>${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}`;
   if (structSig === G.panelStructSig && !panel.classList.contains('hidden')) {
     diffSelPanel(panel, u, extra);
     return;
@@ -1053,14 +1910,48 @@ export function updateSelPanel() {
   } else {
   btns += btn('run', u.run?'Run: ON (default)':'Run: OFF (walk)', runTip, u.run);
   btns += btn('halt', 'Halt', 'Halt and face the nearest enemy');
-  if (w && !art) btns += btn('meleemode', u.meleeMode?'\u2694 Melee':'\u2694 Fire',
-    'Melee mode (M): attack order closes to melee and auto-charges instead of stopping to fire. Fire mode: attack advances into range and shoots. Dragoons default to melee', u.meleeMode);
-  if (w || art) btns += btn('fire', u.fireAtWill?'Fire at will: ON':'Hold fire',
-    `Fire at will is ON by default (H toggles hold fire). ${w ? `${w.name}: range ${w.range}m, reload ${w.reload}s. ` : ''}Volleys hold to effective range automatically; holding fire for point-blank can break a charge`, u.fireAtWill);
-  if (G.selExpanded && w) btns += btn('skirmish', u.autoRetreat ? 'Auto-retreat: ON' : 'Auto-retreat: OFF',
-    'Skirmisher auto-retreat: loose missile troops fall back from melee threat. Toggle per unit', u.autoRetreat);
-  if (G.selExpanded && w && w.smoke > 0) btns += btn('drill', u.fireDrill==='platoon' ? 'Platoon fire' : 'Volley fire',
-    'Fire drill: Volley = 68% of men every ~26s. Platoon = half the shooters every ~9s, steady ripple, less shock', u.fireDrill==='platoon');
+  // Melee mode button is ALWAYS present so its absence never reads
+  // as a bug: with no ranged unit selected it explains itself (and
+  // clicking / pressing M toasts the same, changing nothing).
+  if (meleeSum.eligible) btns += btn('meleemode', meleeModeLabel(meleeSum),
+    `Melee mode (M) for the ${meleeSum.eligible} ranged unit(s) selected` +
+    (meleeSum.excluded ? `; ${meleeSum.excluded} artillery/melee unit(s) are unaffected` : '') +
+    `. ON: no fire at will in any order (idle, moving or attacking) and attack orders close to bayonet/melee instead of stopping to shoot. OFF (fire mode): attack orders advance into range and shoot, fire at will resumes. ` +
+    (meleeSum.state === 'mixed' ? 'Mixed selection: next toggle turns melee mode ON for all ranged units, then OFF. ' : '') +
+    'Dragoons start ON; every other ranged unit starts OFF', meleeSum.state === 'on');
+  else btns += btn('meleemode',
+    anyArtillery ? '\u2694 Melee mode: n/a (artillery)' : '\u2694 Melee mode: n/a (melee troops)',
+    anyArtillery
+      ? 'Artillery has no melee mode: guns never charge and M does not affect them. Use Fire at will / Hold fire (H) and Round shot / Canister (C); pick ranged troops (line, grenadiers, rifles, Janissaries, archers, dragoons) for melee mode'
+      : 'Melee troops have no melee mode: they already close to fight on an attack order. Melee mode (M) is the ranged-troop stance (line, grenadiers, rifles, Janissaries, archers, dragoons): stop shooting and close with the bayonet');
+  if (fireSum.eligible) btns += btn('fire', fireAtWillLabel(fireSum),
+    `Fire at will is ON by default (H toggles hold fire) for the ${fireSum.eligible} shooting unit(s) selected. ${w ? `${w.name}: range ${w.range}m, reload ${w.reload}s. ` : ''}Volleys hold to effective range automatically; holding fire for point-blank can break a charge. Ranged units in melee mode do not fire even with fire at will ON - turn melee mode OFF (M) and they resume`, fireSum.state === 'on');
+  if (G.selExpanded && meleeSum.eligible) btns += btn('skirmish', 'Auto-retreat: ON',
+    'Skirmisher auto-retreat: loose missile troops fall back from melee threat. Applies to the ranged units selected', false);
+  if (G.selExpanded && anySmoke) btns += btn('drill', 'Volley fire',
+    'Fire drill: Volley = 68% of men every ~26s. Platoon = half the shooters every ~9s, steady ripple, less shock. Applies to the gunpowder ranged units selected', false);
+  // Stance toggle (default behavior): pure melee units get it in the
+  // compact row; missile units in the expanded row (governs melee
+  // mode). Artillery has no stance (traverse + manual ammo instead).
+  if (!w && !art) btns += btn('stance', stanceOf(u)==='chase' ? '➤ Stance: Chase' : '◆ Stance: Guard',
+    'Guard (default): hold this ground, face flank threats, fight contact, no pursuit. Chase: idle unit auto-attacks the nearest enemy within 72m and pursues routers. Explicit orders always win', stanceOf(u)==='chase');
+  if (G.selExpanded && w && !art) btns += btn('stance', stanceOf(u)==='chase' ? '➤ Stance: Chase' : '◆ Stance: Guard',
+    'Stance for melee mode: Guard (default) holds ground and faces flank threats; Chase auto-attacks the nearest enemy within 72m when idle', stanceOf(u)==='chase');
+  // Ammunition choices, contextual when low/dry (manual for the
+  // player; the AI makes the same choice itself - command.ts).
+  if ((w || art) && ammoLow) {
+    btns += btn('resupply',
+      wagon ? `Resupply: ${wagon.label}` : 'Resupply: no wagons',
+      wagon
+        ? `Fall back to ${wagon.label.toLowerCase()} (${Math.round(wagon.dist)}m) and refill to ${maxAmmo(u)} volleys over time beside the wagons. Halt or a fresh order cancels`
+        : 'No intact wagons or baggage of yours on this field: fight in melee or withdraw instead',
+      peekCommandState(u)?.ammoMode === 'resupply', !wagon);
+    btns += btn('ammomelee', 'Fight in melee',
+      'Close with sidearms (bayonets, hatchets, swords) instead of shooting dry');
+    btns += btn('ammowithdraw', 'Withdraw dry',
+      'Fall back on the general in good order; rally radius steadies them there',
+      peekCommandState(u)?.ammoMode === 'withdraw');
+  }
   // no Charge button: attack order auto-charges at proper distance
   // formation is a manual dropdown (Ian decision), never auto-changed
   formSelect = u.def.formations.length > 1
@@ -1079,9 +1970,12 @@ export function updateSelPanel() {
       }).join('') +
       `</select></label>`
     : '';
-  if (art && art.canisterRange)
-    btns += btn('ammo', u.artilleryMode==='canister'?'Canister':'Round shot',
-      `Switch ammunition (C). Round shot bounces through ranks at range; canister is a giant shotgun under ${art.canisterRange}m`, u.artilleryMode==='canister');
+  if (anyCanister) {
+    const canisterRange = Math.max(...sel.filter(x => x.def.artillery)
+      .map(x => ARTILLERY[x.def.artillery!].canisterRange || 0));
+    btns += btn('ammo', 'Round shot',
+      `Switch ammunition (C) for the artillery selected. Round shot bounces through ranks at range; canister is a giant shotgun under ${canisterRange}m`, false);
+  }
   if (G.scenario.id==='posada' && G.playerSide==='a' && G.features.some(f=>f.def.tag==='rocks'&&!f.destroyed))
     btns += btn('rocks', 'Release rocks!', 'Drop rockfalls and logs into the pass now, wherever the column is');
   if (G.scenario.id==='vaslui' && G.playerSide==='a')
@@ -1137,36 +2031,90 @@ export function handleOrderButton(act: string) {
             : 'Walking - deliberate pace. Persists per unit until you toggle run back on (R).'); }
   else if (act === 'halt') { list.forEach(haltUnit); toast('Halted.'); }
   else if (act === 'fire') {
-    const v = !list[0].fireAtWill; list.forEach(u => u.fireAtWill = v);
-    toast(v ? 'Fire at will ON.' : 'Hold fire. Save it for point-blank.');
+    // Scoped to shooting units (ranged + artillery); mixed first
+    // unifies ON. Melee troops' fireAtWill flag is never touched.
+    const sum = fireAtWillSummary(list);
+    if (!sum.eligible) {
+      toast('Hold fire (H) applies to ranged troops and artillery - none selected.', 'bad');
+    } else {
+      const v = sum.next;
+      for (const u of list) if (isFireAtWillEligible(u)) u.fireAtWill = v;
+      toast(v ? `Fire at will ON for ${sum.eligible} shooting unit(s). Ranged units in melee mode still hold until melee mode is OFF (M).`
+              : `Hold fire: ${sum.eligible} shooting unit(s) save it for point-blank.`);
+    }
   }
   else if (act === 'skirmish') {
-    const v = !list[0].autoRetreat;
-    list.forEach(u => u.autoRetreat = v);
-    toast(v ? 'Skirmisher auto-retreat ON.' : 'Skirmisher auto-retreat OFF: they will stand.');
+    const sum = toggleSummary(list, isMeleeModeEligible, u => u.autoRetreat);
+    if (!sum.eligible) toast('Auto-retreat applies to ranged troops - none selected.', 'bad');
+    else {
+      const v = sum.next;
+      for (const u of list) if (isMeleeModeEligible(u)) u.autoRetreat = v;
+      toast(v ? `Skirmisher auto-retreat ON (${sum.eligible} ranged unit(s)).`
+              : `Skirmisher auto-retreat OFF (${sum.eligible} ranged unit(s)): they will stand.`);
+    }
+  }
+  else if (act === 'stance') {
+    const v = stanceOf(list[0]) === 'guard' ? 'chase' : 'guard';
+    list.forEach(u => { if (stanceOf(u) !== v) toggleStance(u); });
+    toast(v === 'chase'
+      ? 'Chase stance: idle units auto-attack enemies within 72m and pursue routers.'
+      : 'Guard stance: hold ground, face flank threats, no pursuit without orders.');
     G.selSig=''; updateSelPanel();
   }
   else if (act === 'drill') {
-    const v = list[0].fireDrill === 'platoon' ? 'volley' : 'platoon';
-    list.forEach(u => u.fireDrill = v);
-    toast(v === 'platoon' ? 'Platoon fire: steady ripple, half the men every ~9s.' : 'Volley fire: full crash every ~26s.');
+    const eligible = (u: Unit) => isMeleeModeEligible(u) && WEAPONS[u.def.missile!].smoke > 0;
+    const sum = toggleSummary(list, eligible, u => u.fireDrill === 'platoon');
+    if (!sum.eligible) toast('Fire drill applies to gunpowder ranged troops - none selected.', 'bad');
+    else {
+      const v = sum.next ? 'platoon' : 'volley';
+      for (const u of list) if (eligible(u)) u.fireDrill = v;
+      toast(v === 'platoon' ? `Platoon fire (${sum.eligible} unit(s)): steady ripple, half the men every ~9s.`
+                            : `Volley fire (${sum.eligible} unit(s)): full crash every ~26s.`);
+    }
   }
   else if (act === 'meleemode') {
-    const v = !list[0].meleeMode;
-    for (const u of list) {
-      u.meleeMode = v;
-      // retarget current attack order immediately
-      if (u.target && (u.order === 'attack' || u.order === 'melee'))
-        u.order = v || !u.def.missile ? 'melee' : 'attack';
+    // Only ranged units toggle. Artillery/melee troops in the pick
+    // keep their stance, orders and fire exactly as they were; with
+    // no ranged unit selected, M explains itself and changes nothing
+    // (it used to flag guns and turn their attack into a charge).
+    const sum = meleeModeSummary(list);
+    if (!sum.eligible) {
+      toast(list.some(u => u.def.artillery)
+        ? 'Artillery has no melee mode: guns never charge and M does not affect them. Use Hold fire (H) / Canister (C), or pick ranged troops for melee mode.'
+        : 'Melee troops have no melee mode: they already close to fight. M is for ranged troops (line, grenadiers, rifles, Janissaries, archers, dragoons).', 'bad');
+    } else {
+      const v = sum.next; // mixed -> all ON first, all ON -> OFF
+      for (const u of list) {
+        if (!isMeleeModeEligible(u)) continue;
+        u.meleeMode = v;
+        // Retarget a live attack order at once: ON closes to bayonet
+        // instead of stopping in range to shoot; OFF stops in range
+        // and fire-at-will resumes (reload kept ticking while ON).
+        if (u.target && (u.order === 'attack' || u.order === 'melee'))
+          u.order = v ? 'melee' : 'attack';
+      }
+      const excluded = sum.excluded
+        ? ` ${sum.excluded} artillery/melee unit(s) unaffected.` : '';
+      toast(v ? `Melee mode ON for ${sum.eligible} ranged unit(s): no fire at will while ON; attack orders close to bayonet/melee, no stopping to fire.${excluded}`
+              : `Melee mode OFF (fire mode) for ${sum.eligible} ranged unit(s): fire at will resumes; attack orders advance into range and shoot.${excluded}`);
     }
-    toast(v ? 'Melee mode: attack orders close and charge, no stopping to fire.'
-            : 'Fire mode: attack orders advance into range and shoot.');
     updateSelPanel();
   }
   else if (act === 'melee') {
-    let any = false;
-    for (const u of list) { u.meleeMode = true; const e = nearestEnemy(u, 900, false); if (e && orderAttack(u, e, true)) any = true; }
-    if (any) { toast('Charge!'); G.audio.drum(); }
+    // V = charge nearest: ranged troops enter melee mode and close,
+    // melee troops charge as always, artillery is excluded and
+    // explained - guns are never ordered into a melee charge.
+    let any = false, guns = 0;
+    for (const u of list) {
+      if (u.def.artillery) { guns++; continue; }
+      if (isMeleeModeEligible(u)) u.meleeMode = true;
+      const e = nearestEnemy(u, 900, false);
+      if (e && orderAttack(u, e, true)) any = true;
+    }
+    if (any) { toast(guns ? `Charge! ${guns} artillery unit(s) excluded - guns do not charge.` : 'Charge!');
+      G.audio.drum(); }
+    else if (guns) toast('Artillery cannot charge: guns have no melee mode. Order them to attack and they advance into gun range and shoot.', 'bad');
+    updateSelPanel();
   }
   else if (act.startsWith('form:')) {
     const f = act.slice(5);
@@ -1176,8 +2124,16 @@ export function handleOrderButton(act: string) {
       `${list[0].name} cannot form ${formationLabel(f).toLowerCase()}.`, any?'':'bad');
   }
   else if (act === 'ammo') {
-    for (const u of list) if (u.def.artillery) u.artilleryMode = u.artilleryMode==='canister' ? 'round' : 'canister';
-    toast(list[0].artilleryMode==='canister' ? 'Canister loaded. Wait until they are close.' : 'Round shot loaded.');
+    const eligible = (u: Unit) => !!u.def.artillery &&
+      !!ARTILLERY[u.def.artillery].canisterRange;
+    const sum = toggleSummary(list, eligible, u => u.artilleryMode === 'canister');
+    if (!sum.eligible) toast('Canister (C) applies to artillery with canister shot - none selected.', 'bad');
+    else {
+      const v = sum.next ? 'canister' : 'round';
+      for (const u of list) if (eligible(u)) u.artilleryMode = v;
+      toast(v === 'canister' ? `Canister loaded (${sum.eligible} gun unit(s)). Wait until they are close.`
+                             : `Round shot loaded (${sum.eligible} gun unit(s)).`);
+    }
   }
   else if (act === 'rocks') {
     let n = 0;
@@ -1188,6 +2144,53 @@ export function handleOrderButton(act: string) {
     G.decoyActiveUntil = G.battleTime + 95;
     G.audio.bugle(true); G.audio.drum();
     toast('Trumpets sound in the fog. The Ottoman advance bends toward the noise.', 'good');
+  }
+  else if (act === 'resupply') {
+    let any = false;
+    for (const u of list) {
+      if (!u.def.missile && !u.def.artillery) continue;
+      const wagon = ownWagon(u);
+      if (!wagon) continue;
+      const stand = wagonStandPoint(u, wagon);
+      orderMove(u, stand.x, stand.z, null, 0, true);
+      const cs = commandState(u);
+      cs.ammoMode = 'resupply'; cs.ammoModeSince = G.battleTime;
+      cs.wagonX = wagon.x; cs.wagonZ = wagon.z; cs.wagonLabel = wagon.label;
+      cs.resupplyAnnounced = false;
+      u.run = true; any = true;
+    }
+    toast(any ? 'Back to the wagons to resupply. They refill beside the park; keep the enemy off them.'
+              : 'No intact wagons of yours on this field.', any ? '' : 'bad');
+    G.selSig=''; updateSelPanel();
+  }
+  else if (act === 'ammomelee') {
+    let any = false;
+    for (const u of list) {
+      // Guns never charge and melee troops already fight hand to
+      // hand: only ranged troops take melee mode (lane G boundary).
+      if (!isMeleeModeEligible(u)) continue;
+      u.meleeMode = true;
+      const e = nearestEnemy(u, 900, false);
+      if (e && orderAttack(u, e, true)) { u.run = true; any = true; }
+    }
+    toast(any ? 'Sidearms out - fight in melee.' : 'No enemy to close with.', any ? '' : 'bad');
+  }
+  else if (act === 'ammowithdraw') {
+    for (const u of list) {
+      if (!u.def.missile && !u.def.artillery) continue;
+      const gen = generalOf(u.side);
+      const foe = nearestEnemy(u, 900, false);
+      const away = foe ? (Math.sign(u.z - foe.z) || 1) : (u.side === 'a' ? 1 : -1);
+      const dest = gen && !gen.generalDead
+        ? { x: gen.x + (u.id % 5 - 2) * 10, z: gen.z + away * 16 }
+        : { x: u.x * .6, z: away * 148 };
+      orderMove(u, dest.x, dest.z, null, 0, true);
+      const cs = commandState(u);
+      cs.ammoMode = 'withdraw'; cs.ammoModeSince = G.battleTime;
+      u.run = true;
+    }
+    toast('Withdrawing dry on the general.');
+    G.selSig=''; updateSelPanel();
   }
   else if (act === 'withdraw') {
     const wz = G.scenario.id==='calugareni' ? -158 : 158;
@@ -1213,7 +2216,7 @@ export function drawMinimap() {
   for (const f of G.features) {
     if (f.destroyed) continue;
     g.fillStyle = f.def.kind==='wall'||f.def.kind==='building' ? '#b8b0a0' :
-      f.def.kind==='tent' ? '#d8cdb0' : f.def.kind==='trench'||f.def.kind==='redoubt' ? '#7a6242' : 'rgba(0,0,0,0)';
+      f.def.kind==='tent' ? '#d8cdb0' : f.def.kind==='trench'||f.def.kind==='redoubt'||f.def.kind==='earthwork'||f.def.kind==='gabion' ? '#7a6242' : f.def.kind==='cheval' ? '#a8845a' : 'rgba(0,0,0,0)';
     if (g.fillStyle !== 'rgba(0, 0, 0, 0)') g.fillRect(mx(f.def.x-f.def.w/2), mz(f.def.z-f.def.d/2), f.def.w/460*W, Math.max(2,f.def.d/340*H));
   }
   const o = G.scenario.objective;
@@ -1222,7 +2225,18 @@ export function drawMinimap() {
     g.beginPath(); g.arc(mx(o.x), mz(o.z), (o.r||24)/460*W, 0, 7); g.stroke();
   }
   for (const u of G.units) {
-    if (u.state==='destroyed' || u.state==='escaped' || !unitVisible(u)) continue;
+    if (u.state==='destroyed' || u.state==='escaped') continue;
+    if (!unitVisible(u)) {
+      // Last-known ghost: fading hollow square at the frozen position.
+      const ghost = unitGhost(u);
+      if (ghost) {
+        g.globalAlpha = ghost.alpha;
+        g.strokeStyle = FLAG_INFO[sideFlagKey(u.side)].primary; g.lineWidth = 1.4;
+        g.strokeRect(mx(ghost.x)-3, mz(ghost.z)-3, 6, 6);
+        g.globalAlpha = 1;
+      }
+      continue;
+    }
     g.fillStyle = FLAG_INFO[sideFlagKey(u.side)].primary;
     if (u.state==='routing') g.fillStyle = '#e8e2d2';
     const s = u.side===G.playerSide ? 7 : 5;

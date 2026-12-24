@@ -1,16 +1,24 @@
 // combat.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import {
-  chargeBurstFactor, chargeBurstThrough, chargeImpact, chargeStallAllowance,
-  flankPressureRate, formationRanks, gaussian, hedgePowerFactor, laneCasualtyPool, meleeContactMen, meleePushFactor, resolveMusketShot, squareFaceIndex,
+  chargeBonusFade, chargeBurstFactor, chargeBurstThrough, chargeImpact,
+  chargeKnockdowns, chargeRefusal, chargeStallAllowance,
+  flankPressureRate, formationRanks, gaussian, hedgePowerFactor, isPikeWeapon, laneCasualtyPool, meleeContactMen, meleePushFactor, momentumSpend, moraleRippleShock, pikeBraceStrength, pikeCavGrindFactor, pikeCohesion, pikeGroundFromSurface, pikeMeleeFactor, pikeMissileFactor, pikePushFactor, resolveMusketShot, squareFaceIndex, sweptChargeEntry,
 } from './ballistics';
-import { G, angDiff, clamp, traitMods, type FeatureRT, type Gun, type PhysBody, type Soldier, type Unit } from './core';
+import {
+  commandState, fireTargetScore, friendlyFireHold, generalDeathShock,
+  generalRadius, peekCommandState, pickFireTarget, resupplyRatePerS,
+  segmentDistance, supplyOwnerSide,
+  type FireCandidate,
+} from './command';
+import { G, angDiff, clamp, traitMods, type FeatureRT, type Gun, type Particle, type PhysBody, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { emitSound, emitToast } from './contracts/events';
-import { unitContactInfo } from './movement';
+import { chargeCohesionOf, unitContactInfo } from './movement';
 import { MAT, box, treePlan } from './scene';
-import { WALL_H } from './sim';
+import { EW, bandAt, damageStage, earthworkRay, earthworkRuns, featureShotDamage, localToWorld, manningCover, shotStrikesWork } from './earthworks';
+import { setEarthworkDamage } from './art/earthworks-art';
 import { HEDGE, Surface, distToSegment, groundH, slopeAlong, terrainField } from './terrain';
 import {
   chargeBurstAllowed, chargeGroundFactor, chargeSlopeFactor, hedgeChargeBlocked,
@@ -19,9 +27,15 @@ import {
   missileQualityHeightFactor, missileRangeFactor, sampleAt,
   surfaceMeleeFactor, type ExposureRead,
 } from './terrain-combat';
-import { aliveMen, formationSlots, isConcealed, spottingRangeFor, unitWidth, visibilityRange } from './units';
+import { aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isConcealed, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, spottingRangeFor, unitWidth, visibilityRange } from './units';
+import {
+  DEPLOYABLES, bestDeployableCover, deployableChargeEffect,
+  isDeployableKind, pointInRect, workRect,
+} from './deployment-core';
 import * as THREE from 'three';
 
+// Earthwork parapet colliders by feature index (disabled on breach).
+const earthColliders = new Map<number, any[]>();
 // ---- physics world ----
 export function buildPhysics() {
   if (!G.RAPIER) { G.rapierWorld = null; return; }
@@ -43,19 +57,76 @@ export function buildPhysics() {
   const groundBody = G.rapierWorld.createRigidBody(G.RAPIER.RigidBodyDesc.fixed());
   G.rapierWorld.createCollider(
     G.RAPIER.ColliderDesc.trimesh(verts, new Uint32Array(idx)).setRestitution(.45).setFriction(.65), groundBody);
-  // feature colliders
-  for (const f of G.scenario.features) {
+  // Feature colliders from the LIVE feature list (authored works
+  // plus deployment-placed earthworks/gabionades/chevaux, which are
+  // not in scenario.features). Bodies are kept on the FeatureRT so
+  // destruction can remove the collider: rubble must not keep
+  // stopping round shot invisibly. Authored features keep their
+  // scenario order at the head of G.features, so fi still matches
+  // the earthworks run/segment indexing.
+  earthColliders.clear();
+  for (let fi = 0; fi < G.features.length; fi++) {
+    const rt = G.features[fi];
+    const f = rt.def;
+    if (rt.destroyed) { rt.physBody = undefined; continue; }
     const y = groundH(f.x, f.z);
+    if (f.kind === 'trench' || f.kind === 'redoubt' || f.kind === 'stakes') {
+      // Parapet-band colliders at visual crest height (earthworks.ts):
+      // round shot is absorbed by gabion/earth, passes embrasure lanes
+      // and the rear entrance, and no invisible box covers the interior.
+      const colliders: any[] = [];
+      if (f.kind === 'stakes') {
+        const body = G.rapierWorld.createRigidBody(G.RAPIER.RigidBodyDesc.fixed()
+          .setTranslation(f.x, y + 0.8, f.z)
+          .setRotation({ x: 0, y: Math.sin((f.rot||0)/2), z: 0, w: Math.cos((f.rot||0)/2) }));
+        colliders.push(G.rapierWorld.createCollider(
+          G.RAPIER.ColliderDesc.cuboid(Math.max(.4, f.w/2), 0.8, Math.max(.4, f.d/2))
+            .setRestitution(.2).setFriction(.8), body));
+      } else for (const run of earthworkRuns(f, fi)) {
+        // split the run at embrasure/entrance gaps
+        const gaps = [...run.embrasures.map(e => [e - EW.embrasureW/2, e + EW.embrasureW/2] as const),
+          ...(run.entrance !== null ? [[run.entrance - EW.entranceW/2, run.entrance + EW.entranceW/2] as const] : [])]
+          .sort((a, b) => a[0] - b[0]);
+        const spans: [number, number][] = [];
+        let cur = -run.length / 2;
+        for (const [g0, g1] of gaps) { if (g0 > cur) spans.push([cur, g0]); cur = Math.max(cur, g1); }
+        if (cur < run.length / 2) spans.push([cur, run.length / 2]);
+        for (const [a0, a1] of spans) {
+          if (a1 - a0 < 1) continue;
+          const mid = (a0 + a1) / 2;
+          const c = localToWorld(f, run.cx + run.dx * mid + run.nx * 0.2,
+                                   run.cz + run.dz * mid + run.nz * 0.2);
+          const gy = groundH(c.x, c.z);
+          // world dir of the run for the collider yaw
+          const d0 = localToWorld(f, run.dx, run.dz), o0 = localToWorld(f, 0, 0);
+          const yaw = Math.atan2(-(d0.z - o0.z), d0.x - o0.x);
+          const body = G.rapierWorld.createRigidBody(G.RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(c.x, gy + run.crestH / 2, c.z)
+            .setRotation({ x: 0, y: Math.sin(yaw/2), z: 0, w: Math.cos(yaw/2) }));
+          colliders.push(G.rapierWorld.createCollider(
+            G.RAPIER.ColliderDesc.cuboid((a1 - a0) / 2, run.crestH / 2, 1.9)
+              .setRestitution(.15).setFriction(.85), body));
+        }
+      }
+      earthColliders.set(fi, colliders);
+      continue;
+    }
     let h = 0;
     if (f.kind==='wall') h = 5.2; else if (f.kind==='building') h = 6; else if (f.kind==='tower') h = 11;
     else if (f.kind==='gate') h = 6; else if (f.kind==='tent') h = 4; else if (f.kind==='fence') h = 1.4;
     else if (f.kind==='hedge') h = HEDGE.coverH;
-    else if (f.kind==='redoubt') h = 3; else if (f.kind==='trench') h = 1.8; else if (f.kind==='supply') h = 2.4;
-    if (!h) continue;
+    else if (f.kind==='supply') h = 2.4;
+    else if (isDeployableKind(f.kind)) h = DEPLOYABLES[f.kind].colliderH;
+    if (!h) { rt.physBody = undefined; continue; }
+    // Deployable depth is the parapet profile, not a solid block:
+    // collide as the crest band so shot into the ditch/front slope
+    // still meets earth but the firing step behind stays open.
+    const depth = isDeployableKind(f.kind) ? Math.min(f.d, 3.4) : f.d;
     const body = G.rapierWorld.createRigidBody(G.RAPIER.RigidBodyDesc.fixed().setTranslation(f.x, y+h/2, f.z)
       .setRotation({ x: 0, y: Math.sin((f.rot||0)/2), z: 0, w: Math.cos((f.rot||0)/2) }));
     G.rapierWorld.createCollider(
-      G.RAPIER.ColliderDesc.cuboid(Math.max(.4,f.w/2), h/2, Math.max(.4,f.d/2)).setRestitution(.35).setFriction(.7), body);
+      G.RAPIER.ColliderDesc.cuboid(Math.max(.4,f.w/2), h/2, Math.max(.4,depth/2)).setRestitution(.35).setFriction(.7), body);
+    rt.physBody = body;
   }
   // tree trunk colliders (subset for perf; radius by species, Lane C:
   // oak .35 stops round shot, coppice stems .16 mostly do not)
@@ -71,7 +142,7 @@ export function buildPhysics() {
 export function killSoldier(m: Soldier, shooter: Unit | null, fling = 0) {
   if (!m.alive) return;
   m.alive = false; m.deadT = 0.0001;
-  m.deadFacing = m.unit.facing; // frozen: body/horse never rotate with the unit again
+  m.deadFacing = m.facing ?? soldierFacing(m.unit, m); // frozen per-man (rear face falls facing out)
   if (fling > 0) {
     const a = G.rng()*Math.PI*2;
     m.flingX = Math.cos(a)*fling; m.flingZ = Math.sin(a)*fling; m.flingY = fling*.55;
@@ -82,9 +153,14 @@ export function killSoldier(m: Soldier, shooter: Unit | null, fling = 0) {
   if (u.def.general && aliveMen(u) <= Math.max(2, u.initial*0.25) && !u.generalDead) {
     u.generalDead = true;
     const mine = u.side === G.playerSide;
-    emitToast(`${u.name} has fallen! ${mine ? 'Your' : 'The enemy'} army is shaken.`, mine ? 'bad' : 'good');
+    emitToast(`${u.name} has fallen! ${mine ? 'Your' : 'The enemy'} army is shaken (-16 morale nearby, -6 far off, no rally bonus).`, mine ? 'bad' : 'good');
     emitSound({ kind: 'bugle', good: !mine });
-    for (const f of G.units) if (f.side === u.side && f.state !== 'destroyed') f.morale -= 13;
+    // Distance-scaled shock (command.ts): men who saw him fall break
+    // harder than the far wing hearing the rumour. The ongoing -16
+    // morale-target penalty lives in ballistics.moraleTarget.
+    const radius = generalRadius(traitMods(u.side).auraRadius || 1);
+    for (const f of G.units) if (f.side === u.side && f !== u && f.state !== 'destroyed')
+      f.morale += generalDeathShock(Math.hypot(f.x - u.x, f.z - u.z), radius);
     if (G.scenario.id === 'targoviste' && u.side === 'b') { G.sultanTentStruck = true; G.raidScore += 3; }
   }
   if (aliveMen(u) === 0) { u.state = 'destroyed'; if (u.banner) u.banner.visible = false; }
@@ -100,7 +176,9 @@ export function effectiveFormation(u: Unit): string {
 export function setFormation(u: Unit, f: string) {
   if (u.formation === f) return;
   u.formation = f;
-  u.formationReadyAt = G.battleTime + (f==='square' ? 7 : f==='schiltron' ? 6 : f==='testudo' || f==='shieldwall' ? 5 : 2.5);
+  // Dressing 12 ft pikes into a new shape is slow work (+2.5 s).
+  u.formationReadyAt = G.battleTime + (f==='square' ? 7 : f==='schiltron' ? 6 : f==='testudo' || f==='shieldwall' ? 5 : 2.5)
+    + (isPikeWeapon(u.def.weapon) ? 2.5 : 0);
   u.slotsKey = '';
 }
 
@@ -115,6 +193,7 @@ const FEATURE_COVER_NAME: Record<string, string> = {
   redoubt: 'Redoubt', fence: 'Fence', stakes: 'Stakes', tent: 'Camp',
   hedge: 'Hedge',
   supply: 'Supply wagons',
+  earthwork: 'Earthwork', gabion: 'Gabionade', cheval: 'Cheval de frise',
 };
 
 /** Exposure-model cover (Terrain Lane F, spec s3.5): ray-march
@@ -140,7 +219,6 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
     }
     let c = 0;
     if (d.kind === 'wall' || d.kind === 'building' || d.kind === 'tower') c = .62;
-    else if (d.kind === 'trench' || d.kind === 'redoubt') c = nearTarget ? .68 : .25;
     else if (d.kind === 'fence' || d.kind === 'stakes') c = .34;
     else if (d.kind === 'tent' || d.kind === 'supply') c = .3;
     // woods: no flat feature cover - canopy integral in exposureRead
@@ -171,17 +249,63 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
   }
   const shooterUnit = G.units.find(u2 =>
     Math.abs(u2.x-fromX) < 1 && Math.abs(u2.z-fromZ) < 1);
-  if (target.onWall && !shooterUnit?.onWall && frontal
+  // Earthwork parapet (earthworks.ts raycast): manning the firing
+  // step = frontal parapet cover; behind the parapet without manning
+  // = direct shot absorbed by gabion/earth; embrasure lane = partial;
+  // climbing the assault slope = exposed. Arced fire goes over.
+  const destroyedIdx = new Set(destroyed.map(f => G.features.indexOf(f)));
+  const targetBand = bandAt(G.scenario.features, target.x, target.z, destroyedIdx);
+  const climbing = targetBand.parapet && !target.onWall;
+  const eseg = target.onWall
+    ? G.earthSegments.find(s2 => s2.id === target.wallSeg) : undefined;
+  if (eseg) {
+    const mc = manningCover(eseg, fromX, fromZ);
+    if (mc > featureCover) { featureCover = mc; featureName = 'Parapet (firing step)'; }
+  } else if (target.onWall && !shooterUnit?.onWall && frontal
       && featureCover < .55) {
     featureCover = .55; featureName = 'Parapet';
   }
+  if (arc < 0.6 && !climbing) {
+    const eyeY = groundH(fromX, fromZ) + 2.0 + (shooterUnit?.worksH ?? 0);
+    const chestY = groundH(target.x, target.z) + 1.45 + target.worksH;
+    const ray = earthworkRay(G.scenario.features, fromX, fromZ, eyeY,
+      target.x, target.z, chestY, groundH);
+    // destroyed works do not absorb
+    const rayFeat = ray.blocked || ray.kind === 'embrasure'
+      ? G.scenario.features.findIndex((f2, i2) => !destroyedIdx.has(i2)
+          && Math.abs(ray.x - f2.x) < f2.w / 2 + 14 && Math.abs(ray.z - f2.z) < f2.d / 2 + 14)
+      : -1;
+    if (rayFeat >= 0 && ray.blocked && !eseg && featureCover < EW.absorbedCover) {
+      featureCover = EW.absorbedCover; featureName = 'Parapet - shot absorbed';
+    } else if (rayFeat >= 0 && ray.kind === 'embrasure' && eseg
+        && featureCover > EW.embrasureCover) {
+      featureCover = EW.embrasureCover; featureName = 'Embrasure lane';
+    }
+  }
+  if (climbing) { featureCover = 0; featureName = 'Climbing parapet - exposed'; }
+  // Placed field works (deployment phase): strong vs DIRECT fire,
+  // exactly nothing vs arcing fire - applied after exposureRead so
+  // its arcing x0.45 works scaling can never leak arrow cover in.
+  // Directional geometry lives in deployment-core (unit-tested).
+  const workCover = bestDeployableCover(
+    G.features.filter(f => isDeployableKind(f.def.kind))
+      .map(f => ({ ...f.def, destroyed: f.destroyed })),
+    target.x, target.z, fromX, fromZ, arc);
   const read = exposureRead(terrainField(), target.x, target.z, fromX, fromZ, {
     frontage: Math.min(64, unitWidth(target)),
     facing: target.facing,
-    eyeH: 1.7 + (shooterUnit?.onWall ? WALL_H : 0),
-    targetH: 1.7 + (target.onWall ? WALL_H : 0),
+    // Same sight heights as spotting (units.sightHeightFor): firing
+    // step/wall walk raise eye+target over the crest (worksH stand
+    // height + 2.0 eye, earthworks model), ducking behind a parapet
+    // lowers the target - LOS and shooting cannot disagree.
+    eyeH: shooterUnit ? sightHeightFor(shooterUnit, 1.7) : 1.7,
+    targetH: sightHeightFor(target, 1.7),
     arc, featureCover, featureName, formationCover, formationName,
-    square: effectiveFormation(target) === 'square',
+    // Dense pike schiltron is a square-like missile target: works/
+    // woods cover capped, Falkirk-style (pikeMissileFactor adds the
+    // per-hit density term in fireVolley).
+    square: effectiveFormation(target) === 'square'
+      || (isPikeWeapon(target.def.weapon) && effectiveFormation(target) === 'schiltron'),
     // Destroyed works leave rubble, not cover: their bake coverHeight
     // stamp must not keep stopping shot (ghost fence/wall).
     ignoreCoverAt: destroyed.length ? (x, z) => destroyed.some(f => {
@@ -189,10 +313,32 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
       const dx = x - d.x, dz = z - d.z;
       const lx = dx * Math.cos(-rot) - dz * Math.sin(-rot);
       const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
-      return Math.abs(lx) < d.w/2 + 1 && Math.abs(lz) < d.d/2 + 1;
+      const pad = d.kind === 'trench' || d.kind === 'redoubt' ? 13 : 1;
+      return Math.abs(lx) < d.w/2 + pad && Math.abs(lz) < d.d/2 + pad;
     }) : undefined,
   });
-  return { ...read, otherCover: Math.max(featureCover, formationCover) };
+  const otherCover = Math.max(featureCover, formationCover, workCover.cover);
+  if (arc < 0.4 && duckedBehindParapet(target)) {
+    // Behind the parapet reloading: exposure partial credit must not
+    // let flat fire shoot invisible men through the work. Arcing
+    // fire still drops in; guns need a recently-fired known position
+    // (terrainExposure cap feeds their dead-ground gate in updateFire).
+    return { ...read, otherCover, canTargetFlat: false, deadGround: true,
+      terrainExposure: Math.min(read.terrainExposure, 0.05) };
+  }
+  if (workCover.cover > read.cover) {
+    const name = FEATURE_COVER_NAME[workCover.kind!] ?? 'Field works';
+    return {
+      ...read,
+      exposure: 1 - workCover.cover,
+      cover: workCover.cover,
+      featureCover: workCover.cover,
+      coverName: name,
+      coverLabel: `Cover ${Math.round(workCover.cover * 100)}% \u00b7 ${name}`,
+      otherCover,
+    };
+  }
+  return { ...read, otherCover };
 }
 
 export function coverFor(target: Unit, fromX: number, fromZ: number,
@@ -244,12 +390,247 @@ export function nearestEnemy(u: Unit, maxDist: number, visibleOnly = true): Unit
   return best;
 }
 
+// Engine-core object pools: particles / scheduled hits / gun queue /
+// phys bodies are spawned and retired constantly in a firefight.
+// Grow-only free lists; sim.ts returns retired objects via the
+// recycle* functions. Values and RNG draw order at spawn are
+// unchanged, so battle outcomes are identical - only GC churn drops.
+const particlePool: Particle[] = [];
+export function recycleParticle(p: Particle) {
+  if (particlePool.length < 9000) particlePool.push(p);
+}
+export function pushParticle(x:number,y:number,z:number,vx:number,vy:number,vz:number,
+                             life:number,maxLife:number,size:number,kind:number) {
+  const p = particlePool.pop() || { x:0,y:0,z:0,vx:0,vy:0,vz:0,life:0,maxLife:0,size:0,kind:0 };
+  p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz;
+  p.life = life; p.maxLife = maxLife; p.size = size; p.kind = kind;
+  G.particles.push(p);
+}
+type ScheduledHit = typeof G.scheduledHits[number];
+const scheduledHitPool: ScheduledHit[] = [];
+export function recycleScheduledHit(h: ScheduledHit) {
+  if (scheduledHitPool.length < 4096) scheduledHitPool.push(h);
+}
+function pushScheduledHit(at:number, soldier:Soldier, shooter:Unit, killChance:number) {
+  const h = scheduledHitPool.pop() || { at:0, soldier, shooter, killChance:0 };
+  h.at = at; h.soldier = soldier; h.shooter = shooter; h.killChance = killChance;
+  G.scheduledHits.push(h);
+}
+type GunQueueEntry = typeof G.gunQueue[number];
+const gunQueuePool: GunQueueEntry[] = [];
+export function recycleGunQueueEntry(q: GunQueueEntry) {
+  if (gunQueuePool.length < 512) gunQueuePool.push(q);
+}
+function pushGunQueue(at:number, unit:Unit, gun:Gun, target:Unit) {
+  const q = gunQueuePool.pop() || { at:0, unit, gun, target };
+  q.at = at; q.unit = unit; q.gun = gun; q.target = target;
+  G.gunQueue.push(q);
+}
+export function combatPoolStats() {
+  return { particles: particlePool.length, scheduledHits: scheduledHitPool.length,
+    gunQueue: gunQueuePool.length };
+}
+
+// ============================================================ fire control
+// Lane Q target discipline (command.ts pure rules): ordered targets
+// are held, incumbents are held through a dwell/margin so volleys do
+// not flip-flop between wings, routers are deprioritised while formed
+// enemies stand, and a volley into friends is held with the reason
+// named in the state word. Applies to player and AI shooters alike.
+export function maxAmmo(u: Unit): number {
+  if (u.def.missile)
+    return Math.round(WEAPONS[u.def.missile].ammo * (traitMods(u.side).ammoMult || 1));
+  return u.def.artillery ? 40 : 0;
+}
+
+function spawnCentroid(side: string): { x: number; z: number } {
+  const spawns = G.scenario.units.filter(sp => sp.side === side);
+  if (!spawns.length) return { x: 0, z: side === 'a' ? 120 : -120 };
+  return {
+    x: spawns.reduce((a, sp) => a + sp.x, 0) / spawns.length,
+    z: spawns.reduce((a, sp) => a + sp.z, 0) / spawns.length,
+  };
+}
+
+export interface WagonRead {
+  x: number; z: number; label: string; dist: number;
+}
+
+/** Nearest intact wagon park / baggage owned by u's side (ownership
+ *  by spawn centroid: the baggage sits behind its own army, so
+ *  raiders cannot resupply in the camp they are burning). Null when
+ *  the scenario fields no own wagons or they are burned/destroyed. */
+export function ownWagon(u: Unit): WagonRead | null {
+  const ca = spawnCentroid('a'), cb = spawnCentroid('b');
+  let best: WagonRead | null = null;
+  for (const f of G.features) {
+    if (f.def.kind !== 'supply' || f.destroyed || f.burned) continue;
+    if (supplyOwnerSide(f.def.x, f.def.z, ca, cb) !== u.side) continue;
+    const dist = Math.hypot(f.def.x - u.x, f.def.z - u.z);
+    if (!best || dist < best.dist)
+      best = {
+        x: f.def.x, z: f.def.z, dist,
+        label: f.def.label || 'Supply wagons',
+      };
+  }
+  return best;
+}
+
+/** Standing point beside the wagons: offset toward the unit's
+ *  approach so it halts next to the park, not inside the blocking
+ *  feature footprint. */
+export function wagonStandPoint(u: Unit, w: WagonRead): { x: number; z: number } {
+  const dx = u.x - w.x, dz = u.z - w.z, d = Math.hypot(dx, dz) || 1;
+  return { x: w.x + dx / d * 17, z: w.z + dz / d * 17 };
+}
+
+export function fireCandidates(u: Unit, rangeM: number, arc: number,
+    opts: { minDist?: number; skipDeadGround?: boolean } = {}): FireCandidate[] {
+  const vis = visibilityRange();
+  const out: FireCandidate[] = [];
+  for (const e of G.units) {
+    if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
+    if (e.hidden && !e.revealed) continue;
+    const d = Math.hypot(e.x - u.x, e.z - u.z);
+    if (d > rangeM * 1.02 || d > vis || d < (opts.minDist ?? 0)) continue;
+    // Guns shoot at what they can see: dead-ground targets are
+    // skipped unless they fired recently (known position, s3.5).
+    if (opts.skipDeadGround
+        && cachedCoverDetailFor(u, e, 0).terrainExposure <= 0.08
+        && G.battleTime - e.lastFiredAt > 12) continue;
+    if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+    const engagedWithFriendly = G.units.some(f =>
+      f.side === u.side && f !== u && f.state !== 'destroyed'
+      && f.state !== 'escaped' && (f.engaged || e.engaged)
+      && Math.hypot(f.x - e.x, f.z - e.z) < 18);
+    out.push({
+      id: e.id, dist: d, men: aliveMen(e), state: e.state,
+      artillery: !!e.def.artillery, general: !!e.def.general,
+      mounted: !!e.def.mounted && !e.dismounted,
+      dense: effectiveFormation(e) === 'square'
+        || effectiveFormation(e) === 'schiltron',
+      engagedWithFriendly,
+      exposure: arc < 0.4 ? cachedCoverDetailFor(u, e, arc).exposure : 1,
+    });
+  }
+  return out;
+}
+
+/** Pick (or hold) u's fire target under the command.ts rules and
+ *  record it for dwell/hold readouts. Returns the unit or null. */
+export function chooseFireTarget(u: Unit, rangeM: number, arc: number,
+    candOpts: { minDist?: number; skipDeadGround?: boolean } = {}): Unit | null {
+  const cs = commandState(u);
+  // An ordered target inside the guns' minimum range is still the
+  // ordered target (point-blank canister); the minimum only keeps
+  // fire control from picking a too-close target on its own.
+  const effOpts = cs.orderedTargetId != null
+    ? { ...candOpts, minDist: 0 } : candOpts;
+  const pick = pickFireTarget(fireCandidates(u, rangeM, arc, effOpts), {
+    rangeM, now: G.battleTime,
+    incumbentId: cs.fireTargetId, incumbentSince: cs.fireTargetSince,
+    orderedId: cs.orderedTargetId, artilleryShooter: !!u.def.artillery,
+  });
+  if (pick.id !== cs.fireTargetId) {
+    cs.fireTargetId = pick.id;
+    cs.fireTargetSince = G.battleTime;
+  }
+  return pick.id == null ? null
+    : G.units.find(e => e.id === pick.id) || null;
+}
+
+/** AI assignment entry: same switch/hold rules, then the attack
+ *  order movement already understands. Not an explicit order, so
+ *  fire control may still switch it for a closing threat. */
+export function assignFireTarget(u: Unit): Unit | null {
+  const rangeM = u.def.artillery ? ARTILLERY[u.def.artillery].range
+    : u.def.missile ? WEAPONS[u.def.missile].range : 0;
+  if (!rangeM) return null;
+  const arc = u.def.missile ? WEAPONS[u.def.missile].arc : 0;
+  const t = chooseFireTarget(u, rangeM, arc);
+  if (t) { u.target = t; u.order = 'attack'; }
+  return t;
+}
+
+/** Friendly-fire hold read for a shot at target (command.ts rule). */
+export function friendlyFireCheck(u: Unit, target: Unit,
+    opts: { arc: number; smoke: number; artillery: boolean; canister: boolean }) {
+  let near = Infinity, corridor = Infinity;
+  for (const f of G.units) {
+    if (f.side !== u.side || f === u || f.state === 'destroyed'
+        || f.state === 'escaped') continue;
+    near = Math.min(near, Math.hypot(f.x - target.x, f.z - target.z));
+    const seg = segmentDistance(f.x, f.z, u.x, u.z, target.x, target.z);
+    if (seg.t > 0.08 && seg.t < 0.92) corridor = Math.min(corridor, seg.dist);
+  }
+  return friendlyFireHold({
+    ...opts, friendlyNearTargetM: near, friendlyInCorridorM: corridor,
+  });
+}
+
+/** When the held target is masked by friends, switch to the best
+ *  clear target instead of holding forever (ordered targets never
+ *  auto-switch: the player/AI said that one, fire holds and says
+ *  why). Returns the new target or null to keep holding. */
+export function clearAlternateTarget(u: Unit, rangeM: number, arc: number,
+    heldId: number,
+    checkOpts: { arc: number; smoke: number; artillery: boolean; canister: boolean },
+    candOpts: { minDist?: number; skipDeadGround?: boolean } = {}): Unit | null {
+  const cs = commandState(u);
+  if (cs.orderedTargetId === heldId) return null;
+  const cands = fireCandidates(u, rangeM, arc, candOpts)
+    .filter(c => c.id !== heldId && c.state !== 'routing')
+    .sort((a, b) => fireTargetScore(b, rangeM, !!u.def.artillery)
+      - fireTargetScore(a, rangeM, !!u.def.artillery));
+  for (const c of cands.slice(0, 6)) {
+    const t = G.units.find(e => e.id === c.id);
+    if (t && !friendlyFireCheck(u, t, checkOpts).hold) {
+      cs.fireTargetId = t.id; cs.fireTargetSince = G.battleTime;
+      return t;
+    }
+  }
+  return null;
+}
+
+/** Resupply tick, ridden by updateFire so it runs for every unit
+ *  every tick without a sim.ts tick-order change: a unit in resupply
+ *  mode beside its wagons, halted and not engaged, refills over
+ *  time. Returns true while the unit is busy resupplying (fire
+ *  control stands down; the men are handing up bundles). */
+export function updateResupply(u: Unit, dt: number): boolean {
+  const cs = commandState(u);
+  if (cs.ammoMode !== 'resupply') return false;
+  if (u.state === 'routing' || u.state === 'destroyed' || u.engaged) {
+    cs.ammoMode = null; return false;
+  }
+  const w = ownWagon(u);
+  if (!w) { cs.ammoMode = null; return false; } // wagons burned under it
+  cs.wagonX = w.x; cs.wagonZ = w.z; cs.wagonLabel = w.label;
+  if (w.dist > 24 || u.speedNow > 0.6) return true; // still travelling
+  const cap = maxAmmo(u);
+  if (u.ammo >= cap) {
+    cs.ammoMode = null;
+    if (!cs.resupplyAnnounced) {
+      cs.resupplyAnnounced = true;
+      const mine = u.side === G.playerSide && !G.aiVsAi;
+      emitToast(`${u.name} resupplied at ${w.label.toLowerCase()} (${Math.round(u.ammo)} volleys).`,
+        mine ? 'good' : '');
+    }
+    return false;
+  }
+  const smoke = u.def.missile ? WEAPONS[u.def.missile].smoke : 0;
+  u.ammo = Math.min(cap,
+    u.ammo + resupplyRatePerS({ artillery: !!u.def.artillery, smoke }) * dt);
+  u.reload = Math.max(u.reload, 1.2); // no volley mid-handover
+  return true;
+}
+
 export function spawnParticles(x:number,y:number,z:number,n:number,kind:number,spread=1,up=1.4,life=2.2) {
   for (let i = 0; i < n; i++) {
     if (G.particles.length > 8800) return;
-    G.particles.push({ x: x+(G.rng()-.5)*spread*2, y: y+(G.rng()-.5)*.5, z: z+(G.rng()-.5)*spread*2,
-      vx: (G.rng()-.5)*1.6 + .55, vy: G.rng()*up, vz: (G.rng()-.5)*1.6 + .22,
-      life: life*(0.6+G.rng()*.8), maxLife: life, size: 1, kind });
+    pushParticle(x+(G.rng()-.5)*spread*2, y+(G.rng()-.5)*.5, z+(G.rng()-.5)*spread*2,
+      (G.rng()-.5)*1.6 + .55, G.rng()*up, (G.rng()-.5)*1.6 + .22,
+      life*(0.6+G.rng()*.8), life, 1, kind);
   }
 }
 
@@ -258,27 +639,56 @@ export function spawnParticles(x:number,y:number,z:number,n:number,kind:number,s
 // allocated once, never per arrow.
 const trailClock = () => G.battleTime;
 
+// fireVolley scratch (not reentrant: volleys never nest). Arrays and
+// man-target objects are reused; contents/order/RNG identical.
+const volleyShooters: Soldier[] = [];
+const volleyTargets: Soldier[] = [];
+const volleyManTargets: { x:number; y:number; z:number; alive:boolean }[] = [];
+const smokeDir = new THREE.Vector3();
+const smokeMuzzle = new THREE.Vector3();
+const smokeMid = new THREE.Vector3();
+
 export function fireVolley(u: Unit, target: Unit) {
   const wkey = u.def.missile!;
   const w = WEAPONS[wkey];
-  const shooters = u.men.filter(m => m.alive);
-  let frac = u.formation === 'loose' ? .95 : u.formation==='square' ? .27 : u.formation==='column' ? .4 : u.def.mounted ? .8 : .68;
+  // Perimeter fire comes from the face that bears on the target (plus
+  // its diagonal corners), never sampled round the whole square: a
+  // rear-face volley is fired by rear-face men facing out the rear.
+  // Pooled shooter/target arrays (engine-core): no per-volley alloc.
+  const targetBearing = Math.atan2(target.x - u.x, -(target.z - u.z));
+  const shooters = volleyShooters; shooters.length = 0;
+  for (const m of faceMenToward(u, targetBearing)) shooters.push(m);
+  if (!shooters.length) return; // bearing face wiped out: no fire through the square
+  let aliveCount = 0;
+  for (const m of u.men) if (m.alive) aliveCount++;
+  let frac = u.formation === 'loose' ? .95 : isPerimeterFormation(u.formation) ? .27 : u.formation==='column' ? .4 : u.def.mounted ? .8 : .68;
   const platoon = u.fireDrill === 'platoon' && w.smoke > 0;
   if (platoon) frac *= .5; // platoons ripple: half the men, three times as often
-  const nShoot = Math.max(3, Math.floor(shooters.length * frac));
-  const targetsAll: Soldier[] = [];
+  const nShoot = Math.min(shooters.length, Math.max(3, Math.floor(aliveCount * frac)));
+  const targetsAll = volleyTargets; targetsAll.length = 0;
   for (const e of G.units) {
     if (e.state === 'destroyed') continue;
     if (e.side === u.side) {
       // friendly troops inside the beaten zone are at real risk
       if (e !== u && Math.hypot(e.x-target.x, e.z-target.z) < 12)
-        targetsAll.push(...e.men.filter(m => m.alive && G.rng() < .3));
+        for (const m of e.men) if (m.alive && G.rng() < .3) targetsAll.push(m);
       continue;
     }
-    if (Math.hypot(e.x-target.x, e.z-target.z) < 26) targetsAll.push(...e.men.filter(m => m.alive));
+    if (Math.hypot(e.x-target.x, e.z-target.z) < 26)
+      for (const m of e.men) if (m.alive) targetsAll.push(m);
   }
   if (!targetsAll.length) return;
-  const manTargets = targetsAll.map(m => ({ x: m.x, y: m.y, z: m.z, alive: true }));
+  const manTargets = volleyManTargets;
+  for (let i = 0; i < targetsAll.length; i++) {
+    const m = targetsAll[i];
+    let t = manTargets[i];
+    if (!t) { t = { x: 0, y: 0, z: 0, alive: true }; manTargets[i] = t; }
+    t.x = m.x; t.y = m.y; t.z = m.z; t.alive = true;
+  }
+  // Keep capacity: surplus targets marked dead (resolveMusketShot
+  // skips them) instead of truncating away the pooled objects.
+  for (let i = targetsAll.length; i < manTargets.length; i++)
+    manTargets[i].alive = false;
   // Exposure model (Lane F): casualties scale by ray-march exposure;
   // arcing fire arcs over crest/works but falls through crowns, and
   // dead-ground targets take arcing fire at half quality (s3.1).
@@ -286,12 +696,12 @@ export function fireVolley(u: Unit, target: Unit) {
   const cover = coverDetail.cover;
   const range = Math.hypot(u.x-target.x, u.z-target.z);
   let quality = u.def.quality / w.sigma * (traitMods(u.side).missileQuality || 1);
-  if (G.smokeBank) quality *= clamp(1 - G.smokeBank.densityAt(new THREE.Vector3((u.x+target.x)/2, groundH(u.x,u.z)+2, (u.z+target.z)/2), G.battleTime) * .16, .55, 1);
+  if (G.smokeBank) quality *= clamp(1 - G.smokeBank.densityAt(smokeMid.set((u.x+target.x)/2, groundH(u.x,u.z)+2, (u.z+target.z)/2), G.battleTime) * .16, .55, 1);
   if (u.side !== G.playerSide && !G.aiVsAi) quality *= G.difficulty==='hard' ? 1.15 : G.difficulty==='easy' ? .8 : 1;
   if (G.scenario.weather === 'fog') quality *= .68;
   if (G.scenario.weather === 'night') quality *= .6;
   if (u.speedNow > .6) quality *= .62;
-  const heightAdv = groundH(u.x,u.z) + (u.onWall?WALL_H:0) - groundH(target.x,target.z) - (target.onWall?WALL_H:0);
+  const heightAdv = groundH(u.x,u.z) + u.worksH - groundH(target.x,target.z) - target.worksH;
   quality *= missileQualityHeightFactor(heightAdv) * coverDetail.qualityFactor;
   const travel = range / w.speed;
   // Arrow-trail bundle density: every shooter looses a visible trail up to
@@ -312,20 +722,24 @@ export function fireVolley(u: Unit, target: Unit) {
       manTargets[idx].alive = false; hits++;
       const victim = targetsAll[idx];
       const toShooter = Math.atan2(u.x-victim.unit.x, -(u.z-victim.unit.z));
-      const frontal = Math.abs(angDiff(toShooter, victim.unit.facing)) < 1.1;
+      // Shield cover reads the victim's own facing: a square's rear
+      // face shields face the rear, so rear fire meets shields too.
+      const frontal = Math.abs(angDiff(toShooter, soldierFacing(victim.unit, victim))) < 1.1;
       let killChance = w.penetration * (1 - victim.unit.def.armor*.72) *
         (1 - victim.unit.def.shield * (frontal ? .52 : .14));
       if (effectiveFormation(victim.unit) === 'testudo' && frontal) killChance *= .6; // capped stack ~87% total, not 94%
+      if (isPikeWeapon(victim.unit.def.weapon))
+        killChance *= pikeMissileFactor({ formation: effectiveFormation(victim.unit), speed: victim.unit.speedNow });
       killChance = clamp(killChance * .78, .03, .92);
-      G.scheduledHits.push({ at: G.battleTime + travel*(0.85+G.rng()*.3) + (G.rng()<.06 ? 1.5+G.rng()*2.5 : G.rng()*.7), soldier: victim, shooter: u, killChance });
+      pushScheduledHit(G.battleTime + travel*(0.85+G.rng()*.3) + (G.rng()<.06 ? 1.5+G.rng()*2.5 : G.rng()*.7), victim, u, killChance);
     }
     // tracer / arrow visual
     if (w.smoke > 0) {
       if (s % 3 === 0) {
         const dx = aim.x-shooter.x, dz = aim.z-shooter.z;
-        G.particles.push({ x: shooter.x, y: shooter.y+1.5, z: shooter.z,
-          vx: dx/travel, vy: (aim.y+1-shooter.y-1.5)/travel, vz: dz/travel,
-          life: travel, maxLife: travel, size: .4, kind: 3 });
+        pushParticle(shooter.x, shooter.y+1.5, shooter.z,
+          dx/travel, (aim.y+1-shooter.y-1.5)/travel, dz/travel,
+          travel, travel, .4, 3);
       }
     } else if (s % trailStride === 0 && G.worldGroup) {
       // Dark arcing trail ribbon per arrow: dense bundle, origin and
@@ -342,11 +756,17 @@ export function fireVolley(u: Unit, target: Unit) {
   }
   u.ammo -= platoon ? 1/3 : 1;
   u.reload = w.reload * (traitMods(u.side).reloadMult || 1) * (platoon ? .34 : 1) * (1 + u.fatigue*.006) / clamp(u.def.quality,.7,1.3) * (0.92+G.rng()*.16);
+  u.reloadTotal = u.reload; // reload-animation progress denominator (Lane H)
   u.lastFiredAt = G.battleTime; u.volleyAt = G.battleTime;
   u.revealed = true;
   G.stats.shotsFired += nShoot;
   if (w.smoke > 0) {
-    const fx = u.x + Math.sin(u.facing)*4, fz = u.z - Math.cos(u.facing)*4;
+    // Muzzle flash at the firing face's centroid, not the unit front.
+    let fx = u.x, fz = u.z;
+    if (shooters.length) {
+      fx = shooters.reduce((a, m) => a + m.x, 0) / shooters.length;
+      fz = shooters.reduce((a, m) => a + m.z, 0) / shooters.length;
+    }
     if (G.smokeBank) {
       // Footage gap #8: one small puff per SHOOTER at his own muzzle, so
       // the bank's continuity comes from the front rank itself (and gaps
@@ -354,12 +774,15 @@ export function fireVolley(u: Unit, target: Unit) {
       // loop above; ~1 in 14 skipped as misfires (hash, no extra rng
       // draws, so sim randomness is unchanged). Platoon fire halves
       // nShoot, so its bank is half as dense and ripples, as it should.
-      const dir = new THREE.Vector3(Math.sin(u.facing), .04, -Math.cos(u.facing));
-      const fwdX = Math.sin(u.facing), fwdZ = -Math.cos(u.facing);
       for (let s = 0; s < nShoot; s++) {
         if ((s * 37 + u.id * 11) % 14 === 0) continue; // misfire: no puff
         const shooter = shooters[Math.floor(s * shooters.length / nShoot)];
-        const muzzle = new THREE.Vector3(
+        // Smoke leaves along the shooter's own outward facing
+        // (pooled vectors, engine-core).
+        const sf = soldierFacing(u, shooter);
+        const fwdX = Math.sin(sf), fwdZ = -Math.cos(sf);
+        const dir = smokeDir.set(fwdX, .04, fwdZ);
+        const muzzle = smokeMuzzle.set(
           shooter.x + fwdX * .95, shooter.y + 1.5, shooter.z + fwdZ * .95);
         if (u.def.missile === 'rifle1877') G.smokeBank.rifleShot1877(G.battleTime, muzzle, dir);
         else G.smokeBank.musketShot(G.battleTime, muzzle, dir);
@@ -376,10 +799,28 @@ export function fireVolley(u: Unit, target: Unit) {
   void hits;
 }
 
+// Projectile mesh pool (ball/pellet/bolt share geometry+material;
+// canister alone spawns 26 pellet meshes per shot) + PhysBody pool.
+const projectileMeshPool: Record<string, THREE.Mesh[]> = { ball: [], pellet: [], bolt: [] };
+function obtainProjectileMesh(kind: string, geo: THREE.BufferGeometry,
+                              mat: THREE.Material): THREE.Mesh {
+  const mesh = projectileMeshPool[kind]?.pop() || new THREE.Mesh(geo, mat);
+  mesh.scale.setScalar(1); mesh.rotation.set(0, 0, 0);
+  mesh.quaternion.identity(); mesh.visible = true;
+  return mesh;
+}
+function recycleProjectileMesh(kind: string, mesh: THREE.Object3D) {
+  const pool = projectileMeshPool[kind];
+  if (pool && pool.length < 256) pool.push(mesh as THREE.Mesh);
+  else if (kind === 'debris' || kind === 'rock' || kind === 'log')
+    (mesh as THREE.Mesh).geometry?.dispose(); // unique geometry per spawn
+}
+const physBodyPool: PhysBody[] = [];
+
 export function spawnPhysBody(kind: string, mesh: THREE.Object3D, x:number,y:number,z:number,
                        vx:number,vy:number,vz:number, radius:number, mass:number,
                        restitution:number, unit: Unit | null, angularDamping = .45): PhysBody | null {
-  if (!G.rapierWorld || !G.worldGroup) return null;
+  if (!G.rapierWorld || !G.worldGroup) { recycleProjectileMesh(kind, mesh); return null; }
   const body = G.rapierWorld.createRigidBody(
     G.RAPIER.RigidBodyDesc.dynamic().setTranslation(x,y,z).setLinvel(vx,vy,vz)
       .setCcdEnabled(true).setAngularDamping(angularDamping).setLinearDamping(kind==='pellet'?.02:.008));
@@ -390,7 +831,12 @@ export function spawnPhysBody(kind: string, mesh: THREE.Object3D, x:number,y:num
     .setRestitutionCombineRule(G.RAPIER.CoefficientCombineRule.Max), body);
   mesh.position.set(x,y,z);
   G.worldGroup.add(mesh);
-  const pb: PhysBody = { body, mesh, kind, unit, life: kind==='debris' ? 7 : 16, radius, pierced: 0, hitSet: new Set() };
+  const pb: PhysBody = physBodyPool.pop() ||
+    { body, mesh, kind, unit, life: 0, radius, pierced: 0, hitSet: new Set() };
+  pb.body = body; pb.mesh = mesh; pb.kind = kind; pb.unit = unit;
+  pb.life = kind==='debris' ? 7 : 16; pb.radius = radius; pb.pierced = 0;
+  pb.hitSet.clear();
+  if (pb.featHits) pb.featHits.clear(); else pb.featHits = new Set();
   G.physBodies.push(pb);
   return pb;
 }
@@ -415,7 +861,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
   const camD = Math.hypot(gx-G.cam.x, gz-G.cam.z);
   emitSound({ kind: 'cannon', volume: clamp(1.2 - camD/320, .1, 1) });
   if (G.smokeBank && !art.bolt) G.smokeBank.cannonShot(G.battleTime,
-    new THREE.Vector3(gx + dx/dh*2.4, gy, gz + dz/dh*2.4), new THREE.Vector3(dx/dh, .05, dz/dh));
+    smokeMuzzle.set(gx + dx/dh*2.4, gy, gz + dz/dh*2.4), smokeDir.set(dx/dh, .05, dz/dh));
   else spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 2, 0, 1.7, 1.9, 13);
   spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 6, 2, .8, .5, .2);
   if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + 14);
@@ -426,7 +872,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
       const px = -dz/dh, pz = dx/dh;
       const vx = (dx/dh + px*lat) * speed, vz = (dz/dh + pz*lat) * speed;
       const vy = (dy/dh + vert + .012) * speed;
-      const mesh = new THREE.Mesh(pelletGeo, MAT.iron);
+      const mesh = obtainProjectileMesh('pellet', pelletGeo, MAT.iron);
       spawnPhysBody('pellet', mesh, gx+dx/dh*2, gy, gz+dz/dh*2, vx, vy, vz, .09, .12, .18, u, .2);
     }
     return;
@@ -443,7 +889,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
   const vx = (dx/dh + px*latSpread) * vh, vz = (dz/dh + pz*latSpread) * vh;
   const vy = Math.sin(elev)*speed;
   if (art.bolt) {
-    const mesh = new THREE.Mesh(boltGeo, MAT.woodDark);
+    const mesh = obtainProjectileMesh('bolt', boltGeo, MAT.woodDark);
     mesh.castShadow = true;
     spawnPhysBody('bolt', mesh, gx+dx/dh*2, gy+.3, gz+dz/dh*2, vx, vy, vz, .16, 2.2, .12, u, .1);
     // one thick dark trail so the bolt reads map-wide, matching its
@@ -453,7 +899,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
       gx+dx/dh*2, gy+.3, gz+dz/dh*2, aimX, groundH(aimX,aimZ)+1, aimZ,
       Math.min(30, vy*vy/(2*g)), dh/Math.max(vh, 1), 0);
   } else {
-    const mesh = new THREE.Mesh(ballGeo, MAT.iron);
+    const mesh = obtainProjectileMesh('ball', ballGeo, MAT.iron);
     mesh.castShadow = true;
     const r = u.def.artillery === 'bombard' ? .34 : .21;
     mesh.scale.setScalar(r/.21);
@@ -531,15 +977,56 @@ export function updatePhysics(dt: number) {
           }
         }
       }
-      // feature damage / debris
+      // feature damage / debris: ONE strike per projectile per
+      // feature, and only on an actual strike. The old read charged
+      // damage every physics step inside the whole expanded rect,
+      // so a single round shot crossing a redoubt breached it (and
+      // every trench behind it) in the first salvo at Plevna,
+      // stripping parapet cover before the assault arrived.
       if (speed > 14 && (pb.kind==='ball' || pb.kind==='rock')) {
-        for (const f of G.features) {
+        for (let fi = 0; fi < G.features.length; fi++) {
+          const f = G.features[fi];
           if (f.destroyed || f.def.kind==='woods') continue;
-          if (Math.abs(t.x-f.def.x) < f.def.w/2+1 && Math.abs(t.z-f.def.z) < f.def.d/2+1 &&
-              t.y < groundH(f.def.x,f.def.z) + 7) {
-            f.hp -= speed * (pb.kind==='rock' ? 2.2 : 3.2);
-            if (f.hp <= 0 && (f.def.kind==='fence' || f.def.kind==='gate' || f.def.kind==='tent' || f.def.kind==='supply' || f.def.kind==='wall')) {
+          if (pb.featHits?.has(fi)) continue;
+          // Parapet works/stakes: strike = parapet band below crest
+          // (earthworks.shotStrikesWork); flying over the interior
+          // damages nothing. Placed works can face any compass
+          // point: oriented rect below collider height. Other
+          // features keep the rect read.
+          const strikes = (f.def.kind==='trench' || f.def.kind==='redoubt'
+              || f.def.kind==='stakes')
+            ? shotStrikesWork(f.def, fi, t.x, t.y, t.z, groundH)
+            : isDeployableKind(f.def.kind)
+              ? pointInRect(workRect(f.def), t.x, t.z, 1)
+                && t.y < groundH(t.x, t.z) + DEPLOYABLES[f.def.kind].colliderH + 0.5
+              : Math.abs(t.x-f.def.x) < f.def.w/2+1
+                && Math.abs(t.z-f.def.z) < f.def.d/2+1
+                && t.y < groundH(f.def.x,f.def.z) + 7;
+          if (strikes) {
+            pb.featHits?.add(fi);
+            const prevStage = damageStage(f.hp, f.maxHp);
+            f.hp -= featureShotDamage(f.def.kind, speed, pb.kind);
+            const isEW = f.def.kind==='trench' || f.def.kind==='redoubt' || f.def.kind==='stakes';
+            if (isEW && f.hp > 0 && damageStage(f.hp, f.maxHp) !== prevStage) {
+              setEarthworkDamage(f.group, 'damaged');
+              emitToast(`${f.def.label || 'Earthwork'} is battered - gabions slumping, crest shot away.`, '');
+              spawnDebris(t.x, t.y, t.z, 8, MAT.wood);
+            }
+            if (f.hp <= 0 && (isEW || f.def.kind==='fence' || f.def.kind==='gate' || f.def.kind==='tent' || f.def.kind==='supply' || f.def.kind==='wall' || isDeployableKind(f.def.kind))) {
               f.destroyed = true;
+              if (f.physBody && G.rapierWorld) {
+                G.rapierWorld.removeRigidBody(f.physBody);
+                f.physBody = undefined;
+              }
+              if (isDeployableKind(f.def.kind)) {
+                // Earth/gabions slump to a low rubble bank; a smashed
+                // cheval is gone. Cover reads destroyed and stops.
+                if (f.def.kind === 'cheval') f.group.visible = false;
+                else f.group.scale.y = .28;
+                const mineWork = f.def.side === G.playerSide && !G.aiVsAi;
+                emitToast(`${FEATURE_COVER_NAME[f.def.kind]} destroyed by artillery fire!`,
+                  mineWork ? 'bad' : 'good');
+              }
               if (f.def.kind === 'wall') { // passable rubble slope stays visible
                 f.group.scale.y = .22;
                 for (let ri = 0; ri < 9; ri++) {
@@ -548,10 +1035,24 @@ export function updatePhysics(dt: number) {
                   rock.rotation.set(G.rng()*3, G.rng()*3, G.rng()*3); rock.castShadow = true;
                   f.group.add(rock);
                 }
-              } else f.group.visible = false;
+              } else if (isEW) {
+                // Breached work: slumped parapet stays as rubble, cover
+                // and colliders go, garrison forced off the firing step.
+                setEarthworkDamage(f.group, 'breached');
+                const fi = G.features.indexOf(f);
+                for (const c of earthColliders.get(fi) ?? []) c.setEnabled?.(false);
+                for (const u2 of G.units) {
+                  const seg = G.earthSegments.find(s2 => s2.id === u2.wallSeg);
+                  if (seg && seg.featureIdx === fi && u2.onWall) {
+                    u2.onWall = false; u2.wallSeg = null; u2.worksH = 0; u2.wallPath = [];
+                  }
+                }
+                emitToast(`Breach! ${f.def.label || 'The earthwork'} parapet collapses - the work is open.`, 'good');
+              } else if (f.def.kind !== 'earthwork' && f.def.kind !== 'gabion')
+                f.group.visible = false; // earth/gabion rubble bank stays visible (slumped above)
               if (f.def.kind === 'wall') emitToast('Breach! A wall section collapses into rubble.', 'good');
               spawnDebris(f.def.x, groundH(f.def.x,f.def.z)+2, f.def.z, 10,
-                f.def.kind==='tent' ? MAT.tent : MAT.wood);
+                f.def.kind==='tent' ? MAT.tent : isDeployableKind(f.def.kind) && f.def.kind!=='cheval' ? MAT.earth : MAT.wood);
               if (f.def.kind === 'gate') emitToast('The gate is smashed open!', 'good');
             } else if (f.def.kind==='wall' && f.hp < 450) { f.group.scale.y = .72; if (G.rng() < .5) spawnDebris(t.x, t.y, t.z, 3, MAT.stone); }
             else if (G.rng() < .5) {
@@ -574,22 +1075,67 @@ export function updatePhysics(dt: number) {
         (speed < .35 && pb.life < 13 && pb.kind !== 'debris')) {
       G.worldGroup?.remove(pb.mesh);
       G.rapierWorld.removeRigidBody(pb.body);
-      G.physBodies.splice(i, 1);
+      recycleProjectileMesh(pb.kind, pb.mesh);
+      pb.life = -1e9; // retire sentinel for the compaction below
     }
   }
+  // One order-preserving compaction (debris spawned during the loop
+  // sits past the original length and is kept, as with splice).
+  let w = 0;
+  for (let r = 0; r < G.physBodies.length; r++) {
+    const pb = G.physBodies[r];
+    if (pb.life === -1e9) { if (physBodyPool.length < 512) physBodyPool.push(pb); continue; }
+    G.physBodies[w++] = pb;
+  }
+  G.physBodies.length = w;
 }
 
 // Per-face square reloads: each face loaded independently, circling
 // cavalry meets a fresh face, opposite faces engage simultaneously.
 const squareFaceReload = new WeakMap<Unit, number[]>();
 
+/** Artillery auto-target: ordered target held, incumbent held
+ *  through dwell/margin, counter-battery and dense square/schiltron
+ *  scoring, dead ground skipped (command.ts pickFireTarget via
+ *  chooseFireTarget). Default behavior (traverse, ai.ts) and the HUD
+ *  state word read this SAME picker updateFire shoots with - no
+ *  display-only target. Ammunition type is never chosen here
+ *  (manual for the player). */
+export function pickArtilleryTarget(u: Unit): Unit | null {
+  if (!u.def.artillery) return null;
+  const art = ARTILLERY[u.def.artillery];
+  return chooseFireTarget(u, art.range, 0,
+    { minDist: 26, skipDeadGround: true });
+}
+
 export function updateFire(u: Unit, dt: number) {
   u.chargeCd -= dt; // must tick in melee too, or a charge can never recharge
-  if (u.order === 'melee') { u.reload -= dt; return; } // melee mode: close, don't stop to fire
+  // Melee mode suppresses fire-at-will in EVERY order (idle and
+  // moving included), not just a melee attack order: bayonet stance
+  // means no shooting until it is toggled OFF, when fire resumes.
+  // Reload keeps ticking so OFF resumes at once if loaded. Mirrors
+  // hud.meleeModeSuppressesFire (combat cannot import hud).
+  if (u.order === 'melee' || (u.meleeMode && u.def.missile && !u.def.artillery)) {
+    commandState(u).holdReason = '';
+    // A dry melee-mode unit ordered to resupply still refills at the
+    // wagons (handing up bundles is not firing).
+    if (peekCommandState(u)?.ammoMode === 'resupply') updateResupply(u, dt);
+    u.reload -= dt; return;
+  }
   u.reload -= dt;
   if (u.state === 'routing' || u.state === 'destroyed' || !u.awake) return;
-  if (!u.fireAtWill || u.ammo <= 0) return;
-  if (effectiveFormation(u) === 'square' && u.def.missile && !u.def.artillery) {
+  // Resupply rides this tick (dry units included): beside the wagons
+  // the men hand up bundles instead of shooting.
+  if (updateResupply(u, dt)) return;
+  if (!u.fireAtWill || u.ammo <= 0) { commandState(u).holdReason = ''; return; }
+  // Parapet discipline: missile foot in a trench/redoubt fire only
+  // from the firing step (stepped up, visible over the crest).
+  // Ducked/reloading/moving troops behind the parapet hold fire -
+  // no shoot-through-invisible. Reload keeps ticking above, so the
+  // step-up lead (visibility.PARAPET) spots them before the volley.
+  if (u.def.missile && inParapetWorks(u)) commandState(u).holdReason = '';
+  if (u.def.missile && inParapetWorks(u) && !onFiringStep(u)) return;
+  if (isPerimeterFormation(effectiveFormation(u)) && u.def.missile && !u.def.artillery) {
     const w = WEAPONS[u.def.missile];
     let faces = squareFaceReload.get(u);
     if (!faces) { faces = [0, 0, 0, 0]; squareFaceReload.set(u, faces); }
@@ -608,7 +1154,11 @@ export function updateFire(u: Unit, dt: number) {
       if (w.arc < .4 && !cachedCoverDetailFor(u, e, w.arc).canTargetFlat) continue;
       best = e; bestD = d; bestFace = face;
     }
-    if (!best) return;
+    if (!best) { commandState(u).holdReason = ''; return; }
+    const sqHold = friendlyFireCheck(u, best,
+      { arc: w.arc, smoke: w.smoke, artillery: false, canister: false });
+    commandState(u).holdReason = sqHold.hold ? sqHold.reason : '';
+    if (sqHold.hold) return; // face stays loaded, friends clear first
     fireVolley(u, best); // frac .27 = one face of muskets
     faces[bestFace] = w.reload * (.92 + G.rng() * .16);
     u.reload = 0; // global reload does not gate other faces
@@ -618,38 +1168,39 @@ export function updateFire(u: Unit, dt: number) {
   let target: Unit | null = null;
   if (u.def.artillery) {
     const art = ARTILLERY[u.def.artillery];
-    if (u.target && u.target.state !== 'destroyed' &&
-        Math.hypot(u.target.x-u.x, u.target.z-u.z) < art.range) target = u.target;
-    else {
-      let bestScore = 0;
-      for (const e of G.units) {
-        if (e.side===u.side || e.state==='destroyed' || e.state==='escaped' || (e.hidden&&!e.revealed)) continue;
-        const d = Math.hypot(e.x-u.x, e.z-u.z);
-        if (isConcealed(e) && d > spottingRangeFor(e)) continue;
-        if (d > art.range || d < 26) continue;
-        // Guns shoot at what they can see: dead-ground targets are
-        // skipped unless they fired recently (known position, s3.5),
-        // exposed targets score up.
-        const exp = cachedCoverDetailFor(u, e, 0);
-        if (exp.terrainExposure <= 0.08
-            && G.battleTime - e.lastFiredAt > 12) continue;
-        const score = aliveMen(e) / (1 + d/160)
-          * (e.formation==='square' ? 1.5 : 1)
-          * (0.25 + 0.75 * exp.exposure);
-        if (score > bestScore) { bestScore = score; target = e; }
+    // Counter-battery / dense-target scoring with incumbent dwell:
+    // guns do not re-lay on a new target every reload for a marginal
+    // score edge. pickArtilleryTarget delegates to chooseFireTarget
+    // (command.ts rules), so behavior traverse and the HUD word name
+    // the same target the guns shoot.
+    target = pickArtilleryTarget(u);
+    if (target) {
+      const range = Math.hypot(target.x - u.x, target.z - u.z);
+      const canister = u.artilleryMode === 'canister' && art.canisterRange > 0
+        && range < art.canisterRange * 1.25;
+      const check = { arc: 0, smoke: 1, artillery: true, canister };
+      const hold = friendlyFireCheck(u, target, check);
+      if (hold.hold) {
+        const alt = clearAlternateTarget(u, art.range, 0, target.id, check,
+          { minDist: 26, skipDeadGround: true });
+        if (alt) target = alt;
+        else {
+          commandState(u).holdReason = hold.reason;
+          return; // loaded guns hold rather than shell our own men
+        }
       }
-    }
-    if (target && cachedCoverDetailFor(u, target, 0).terrainExposure <= 0.08
-        && G.battleTime - target.lastFiredAt > 12) target = null; // dead ground, unknown
+      commandState(u).holdReason = '';
+    } else commandState(u).holdReason = '';
     if (target && u.speedNow < .5 && G.battleTime - u.stillSince > 5) { // unlimber/settle time
       const t = target;
-      u.guns.forEach((gun, gi) => G.gunQueue.push({ at: G.battleTime + gi*.45, unit: u, gun, target: t }));
+      u.guns.forEach((gun, gi) => pushGunQueue(G.battleTime + gi*.45, u, gun, t));
       // Guns in dense wood / marsh serve slowly (s3.2/s3.3: cannot
       // unlimber properly); AI scoring keeps them out, player pays.
       const gunGround = sampleAt(terrainField(), u.x, u.z);
       const groundReload = gunGround.canopy > 0.4 ? 1.8
         : gunGround.surface === Surface.Marsh ? 1.5 : 1;
       u.ammo--; u.reload = art.reload * groundReload * (1+u.fatigue*.005) * (.92+G.rng()*.16);
+      u.reloadTotal = u.reload; u.volleyAt = G.battleTime; // crew cycle + recoil window (Lane H)
       u.lastFiredAt = G.battleTime;
     }
     return;
@@ -657,16 +1208,30 @@ export function updateFire(u: Unit, dt: number) {
   if (!u.def.missile) return;
   const w = WEAPONS[u.def.missile];
   const vis = visibilityRange();
-  if (u.target && (u.order==='attack') && u.target.state!=='destroyed') target = u.target;
-  else target = nearestEnemy(u, Math.min(w.range*1.2, vis));
-  if (!target) return;
-  const d = Math.hypot(target.x-u.x, target.z-u.z);
-  const heightRange = w.range * missileRangeFactor(groundH(u.x,u.z)+(u.onWall?WALL_H:0)-groundH(target.x,target.z)-(target.onWall?WALL_H:0));
+  // Switch/hold rules: ordered target held, incumbent held through
+  // dwell/margin, routers deprioritised, closing cavalry switches.
+  target = chooseFireTarget(u, w.range, w.arc);
+  if (!target) { commandState(u).holdReason = ''; return; }
+  let d = Math.hypot(target.x-u.x, target.z-u.z);
+  const heightRange = w.range * missileRangeFactor(groundH(u.x,u.z)+u.worksH-groundH(target.x,target.z)-target.worksH);
   if (d > heightRange || d > vis) return;
+  // Friendly-fire hold (flat fire strict, bows shoot over): switch to
+  // a clear target when free to, otherwise hold and name the reason.
+  const ffCheck = { arc: w.arc, smoke: w.smoke, artillery: false, canister: false };
+  const ffHold = friendlyFireCheck(u, target, ffCheck);
+  if (ffHold.hold) {
+    const alt = clearAlternateTarget(u, w.range, w.arc, target.id, ffCheck);
+    if (!alt) { commandState(u).holdReason = ffHold.reason; return; }
+    target = alt;
+    d = Math.hypot(target.x-u.x, target.z-u.z);
+    if (d > heightRange || d > vis) return;
+  }
+  commandState(u).holdReason = '';
   // hold volley to effective range (high-confidence automation; state word shows it)
-  if (w.smoke > 0 && d > heightRange * .82 && !(u.order === 'attack' && u.target === target)) return;
+  if (w.smoke > 0 && d > heightRange * .82
+      && commandState(u).orderedTargetId !== target.id) return;
   const ang = Math.abs(angDiff(Math.atan2(target.x-u.x, -(target.z-u.z)), u.facing));
-  if (ang > 1.15 && u.formation !== 'square') return;
+  if (ang > 1.15 && !isPerimeterFormation(u.formation)) return; // every perimeter face bears
   // Flat fire needs exposure > 0.15 (s3.5): a crest/deep-wood target
   // cannot be shot at until it shows; arcing fire still lands at
   // reduced quality via coverDetail.qualityFactor in fireVolley.
@@ -679,7 +1244,7 @@ export function updateFire(u: Unit, dt: number) {
 // Module-local (no core contract change): run-up distance for the burst
 // gate and the stall anchor set at impact. Keyed by unit object, so a
 // new battle's units start clean.
-interface ChargeTrack { target: Unit | null; runUp: number; lastX: number; lastZ: number }
+interface ChargeTrack { target: Unit | null; runUp: number; lastX: number; lastZ: number; lastContactAt: number; contactX: number; contactZ: number }
 const chargeTracks = new WeakMap<Unit, ChargeTrack>();
 interface StallAnchor {
   def: Unit; x: number; z: number; dirX: number; dirZ: number;
@@ -699,11 +1264,34 @@ export function ranksOf(u: Unit): number {
     men: aliveMen(u), formation: effectiveFormation(u), width: u.width,
     mounted: !!u.def.mounted,
     missileFoot: !u.def.mounted && !!u.def.missile && MISSILE_FOOT.includes(u.def.missile),
+    weapon: u.def.weapon,
   });
 }
 function isSquareLike(u: Unit): boolean {
   const f = effectiveFormation(u);
   return f === 'square' || f === 'shieldwall' || f === 'schiltron' || f === 'testudo';
+}
+// Pike cohesion state: turn rate is measured here (facing delta per
+// tick) because movement owns facing but combat owns what disorder
+// costs. Ground comes from the same bake sample charges read.
+interface PikeTrack { facing: number; at: number; cohesion: number }
+const pikeTracks = new WeakMap<Unit, PikeTrack>();
+function pikeCohesionOf(u: Unit): number {
+  if (!isPikeWeapon(u.def.weapon)) return 0;
+  const prev = pikeTracks.get(u);
+  if (prev && prev.at === G.battleTime) return prev.cohesion; // one read per tick
+  const ground = sampleAt(terrainField(), u.x, u.z);
+  const dt = prev ? Math.max(0.001, G.battleTime - prev.at) : 0;
+  const turnRate = prev && dt > 0 ? Math.abs(angDiff(u.facing, prev.facing)) / dt : 0;
+  const cohesion = pikeCohesion({
+    formation: effectiveFormation(u), speed: u.speedNow,
+    // Cap the measured rate: a spawn/formation snap is not a wheel.
+    turnRate: Math.min(1.2, turnRate),
+    ground: pikeGroundFromSurface(ground.surface, ground.canopy, ground.hedge),
+    recentCasualtyFrac: u.initial > 0 ? u.recentCas / u.initial : 0,
+  });
+  pikeTracks.set(u, { facing: u.facing, at: G.battleTime, cohesion });
+  return cohesion;
 }
 /** How far the formation's edge reaches from its centre toward (dx,dz). */
 function extentToward(u: Unit, dx: number, dz: number): number {
@@ -725,7 +1313,7 @@ function updateChargeTracking() {
   for (const u of G.units) {
     if (!u.def.mounted) continue;
     let t = chargeTracks.get(u);
-    if (!t) { t = { target: null, runUp: 0, lastX: u.x, lastZ: u.z }; chargeTracks.set(u, t); }
+    if (!t) { t = { target: null, runUp: 0, lastX: u.x, lastZ: u.z, lastContactAt: -999, contactX: u.x, contactZ: u.z }; chargeTracks.set(u, t); }
     const moved = Math.hypot(u.x - t.lastX, u.z - t.lastZ);
     t.lastX = u.x; t.lastZ = u.z;
     const charging = (u.order === 'attack' || u.order === 'melee') && !!u.target &&
@@ -776,12 +1364,22 @@ function enforceStalls(dt: number) {
   }
 }
 
+// Melee per-tick scratch (was 2 Maps + entry objects per tick).
+let meleeContacts = new Int32Array(0);
+let meleeNearestIdx = new Int32Array(0);
+let meleeNearestDist = new Float64Array(0);
+
 export function updateMeleeAndCharges(dt: number) {
   updateChargeTracking();
   enforceStalls(dt);
   for (const u of G.units) u.engaged = false;
-  const contactsNow = new Map<Unit, number>();
-  const nearestContact = new Map<Unit, { e: Unit; d: number }>();
+  if (meleeContacts.length < G.units.length) {
+    meleeContacts = new Int32Array(G.units.length);
+    meleeNearestIdx = new Int32Array(G.units.length);
+    meleeNearestDist = new Float64Array(G.units.length);
+  }
+  meleeContacts.fill(0, 0, G.units.length);
+  meleeNearestIdx.fill(-1, 0, G.units.length);
   let clashFighters = 0, clashDist = Infinity;
   for (let i = 0; i < G.units.length; i++) for (let j = i+1; j < G.units.length; j++) {
     const a = G.units[i], b = G.units[j];
@@ -795,16 +1393,22 @@ export function updateMeleeAndCharges(dt: number) {
     const edge = d - (Math.min(unitWidth(a), 26) + Math.min(unitWidth(b), 26)) * .28;
     let contact = d < 13 || edge < 5;
     if (!contact && d < 30) {
-      const aMen = a.men.filter(m => m.alive), bMen = b.men.filter(m => m.alive);
-      outer: for (let mi = 0; mi < aMen.length; mi += 2) { const m = aMen[mi];
-        for (let ni = 0; ni < bMen.length; ni += 2) { const n = bMen[ni];
-          if (Math.abs(m.x-n.x) < 3.4 && Math.abs(m.z-n.z) < 3.4) { contact = true; break outer; } } }
+      // Every 2nd alive man, same sample as filter-then-step-2, no alloc.
+      outer: for (let mi = 0, ai = 0; mi < a.men.length; mi++) {
+        const m = a.men[mi]; if (!m.alive) continue;
+        if (ai++ % 2) continue;
+        for (let ni = 0, bi = 0; ni < b.men.length; ni++) {
+          const n = b.men[ni]; if (!n.alive) continue;
+          if (bi++ % 2) continue;
+          if (Math.abs(m.x-n.x) < 3.4 && Math.abs(m.z-n.z) < 3.4) { contact = true; break outer; }
+        }
+      }
     }
     // charges: impact only at true front contact (formation edges meet),
     // not at the wide-line edge heuristic, which fired ~19 m out and then
     // snowploughed. +5.5 m matches movement's melee stop distance, so
     // the front-rank gap at impact is the same frontal, flank or square.
-    for (const [cav, def] of [[a,b],[b,a]] as [Unit,Unit][]) {
+    for (let dir = 0; dir < 2; dir++) { const cav = dir ? b : a, def = dir ? a : b;
       if (!cav.def.mounted || def.state === 'routing') continue;
       const dirX = (def.x-cav.x)/(d||1), dirZ = (def.z-cav.z)/(d||1);
       const frontGap = d - extentToward(cav, dirX, dirZ) - extentToward(def, -dirX, -dirZ);
@@ -824,7 +1428,39 @@ export function updateMeleeAndCharges(dt: number) {
       if (aiCav && hedgeBlock && frontGap < 12 && cav.speedNow > 2.6)
         cav.speedNow = 2.6;
       if (cav.speedNow <= 3.1 || cav.chargeCd > 0) continue;
-      if (frontGap > 5.5) continue;
+      if (frontGap > 5.5) {
+        // Swept collision: segment since last tick vs defender footprint,
+        // so a locked gallop cannot tunnel a thin line between ticks.
+        const tr = chargeTracks.get(cav);
+        const swept = tr ? sweptChargeEntry(tr.lastX, tr.lastZ, cav.x, cav.z,
+          def.x, def.z, def.facing, Math.min(30, unitWidth(def) / 2 + 3),
+          ranksOf(def) * 0.65 + 4) : -1;
+        if (swept < 0) continue;
+      }
+      // Refusal: horses check at a steady square/hedge/stakes face
+      // (wavering defenders get charged). Bonus fades, reform needed.
+      {
+        const ang0 = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
+        const braced0 = !def.def.mounted && ang0 < .7 &&
+          (def.def.weapon === 'spear' || isPikeWeapon(def.def.weapon) ||
+           isPerimeterFormation(effectiveFormation(def))) &&
+          (def.speedNow < .55 || effectiveFormation(def) === 'schiltron');
+        const stakes0 = G.features.some(f => !f.destroyed && f.def.kind === 'stakes' &&
+          Math.abs(def.x-f.def.x) < f.def.w/2+6 && Math.abs(def.z-f.def.z) < f.def.d/2+9) && ang0 < 1.0;
+        if (frontGap < 9 && chargeRefusal({
+          squareLike: isSquareLike(def), bracedSpears: braced0, stakes: stakes0,
+          defenderMorale: def.morale, cavQuality: cav.def.quality,
+          seed: cav.id * 31 + Math.floor(G.battleTime / 8),
+        })) {
+          cav.speedNow = Math.min(cav.speedNow, 2.4);
+          cav.chargeCd = Math.max(cav.chargeCd, 6);
+          const tr = chargeTracks.get(cav);
+          if (tr) { tr.runUp = 0; tr.lastContactAt = G.battleTime; tr.contactX = cav.x; tr.contactZ = cav.z; }
+          emitToast(`${cav.name} checks before ${def.name} - horses refuse the steady face`,
+            cav.side === G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+          continue;
+        }
+      }
       cav.chargeCd = 16; G.stats.charges++;
       if (isSquareLike(def)) {
         const sc = squareContacts.get(cav) || { count: 0, lastAt: 0 };
@@ -832,6 +1468,7 @@ export function updateMeleeAndCharges(dt: number) {
       }
       const ang = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
       const flank = ang > 1.25;
+      const rear = ang > 2.35;
       // Charge ground from the bake surface (Lane F): crossing kills
       // the bonus, marsh x0.35, mud blunts, canopy grades (Lane C).
       const cavGround = sampleAt(terrainField(), cav.x, cav.z);
@@ -842,7 +1479,12 @@ export function updateMeleeAndCharges(dt: number) {
         chargeGroundFactor(cavGround, cavGround.canopy),
         chargeGroundFactor(defGround, defGround.canopy));
       // braced spears: stationary spear infantry facing the charge
-      const bracedSpears = !def.def.mounted && def.def.weapon==='spear' && ang < .7 && (def.speedNow < .55 || effectiveFormation(def)==='schiltron');
+      const bracedSpears = !def.def.mounted && def.def.weapon==='spear' && (ang < .7 || isPerimeterFormation(effectiveFormation(def))) && (def.speedNow < .55 || effectiveFormation(def)==='schiltron'); // perimeter spears brace on every face
+      // Presented pike points: brace strength carries angle/cohesion/
+      // speed, so a flanked or disordered block gets no free denial.
+      const defPike = !def.def.mounted && isPikeWeapon(def.def.weapon);
+      const pikeBrace = defPike ? pikeBraceStrength({
+        angle: ang, cohesion: pikeCohesionOf(def), speed: def.speedNow }) : 0;
       // stakes in front of defender
       const onStakes = G.features.some(f => !f.destroyed && f.def.kind==='stakes' &&
         Math.abs(def.x-f.def.x) < f.def.w/2+6 && Math.abs(def.z-f.def.z) < f.def.d/2+9) && ang < 1.0;
@@ -857,11 +1499,23 @@ export function updateMeleeAndCharges(dt: number) {
       // at the caps at every depth: depth, flank and wedge were invisible.
       let chargeScale = clamp(.72 + .28*(cav.def.charge/1.25), .8, 1.25) * (traitMods(cav.side).chargeMult || 1);
       if (cav.formation === 'wedge') chargeScale *= 1.2;              // wedge mass
+      chargeScale *= clamp(1 - cav.fatigue * .0035, .68, 1); // tired horses: less shock than speed alone says
       chargeScale *= chargeSlopeFactor(heightDrop30, gradeAtContact); // downhill/uphill
       // Braced spears blunt via chargeImpact factors, not by zeroing
       // speed (that made defender casualties exactly 0).
       if (onStakes) chargeScale *= .1;
       if (hedgeBlock) chargeScale *= .1; // checked at the hedge: no impact
+      // Cavalry checks at a manned parapet like at stakes (cannot climb)
+      const defSeg = def.onWall ? G.earthSegments.find(s2 => s2.id === def.wallSeg) : undefined;
+      if (defSeg && ang < 1.0) chargeScale *= .08;
+      // Placed works: earthwork barely checks horse (x0.82), cheval
+      // de frise breaks the charge (x0.25), gabionade between.
+      // No melee protection once across - grind below is untouched.
+      const workCharge = deployableChargeEffect(
+        G.features.filter(f => isDeployableKind(f.def.kind))
+          .map(f => ({ ...f.def, destroyed: f.destroyed })),
+        def.x, def.z, cav.x, cav.z);
+      if (workCharge.kind) chargeScale *= workCharge.factor;
       const defRanks = ranksOf(def);
       const squareLike = isSquareLike(def);
       const track = chargeTracks.get(cav);
@@ -873,21 +1527,41 @@ export function updateMeleeAndCharges(dt: number) {
         defenderQuality: def.def.quality * (.85 + def.def.armor*.3),
         defenderRanks: defRanks,
         // No burst up >22% grade or through a crossing (s3.1/s3.3).
-        burstFactor: chargeBurstAllowed(gradeAtContact, crossing)
-          ? chargeBurstFactor(track && track.target === def ? track.runUp : 0) : 1,
-        bracedSpears, defenderAntiCav: def.def.weapon === 'spear',
+        burstFactor: (chargeBurstAllowed(gradeAtContact, crossing)
+          ? chargeBurstFactor(track && track.target === def ? track.runUp : 0) : 0.4)
+          * chargeBonusFade({
+              secondsSinceContact: track ? G.battleTime - track.lastContactAt : 999,
+              distanceClear: track ? Math.hypot(cav.x - track.contactX, cav.z - track.contactZ) : 999,
+              reformed: cav.speedNow < 2.2 || (track ? G.battleTime - track.lastContactAt > 10 : true),
+            }),
+        bracedSpears, defenderAntiCav: def.def.weapon === 'spear' || defPike,
+        defenderPike: defPike, pikeBraceStrength: pikeBrace,
+        rear, cohesion: chargeCohesionOf(cav),
       });
+      (cav as any)._lastCharge = { t: +G.battleTime.toFixed(2),
+        speedNow: +cav.speedNow.toFixed(2), chargeGround: +chargeGround.toFixed(2),
+        chargeScale: +chargeScale.toFixed(2), cohesion: +chargeCohesionOf(cav).toFixed(2),
+        runUp: track ? Math.round(track.runUp) : -1, bracedSpears, rear, flank,
+        cas: +impact.casualties.toFixed(1), shock: +impact.moraleShock.toFixed(1),
+        cavCas: +impact.cavCasualties.toFixed(1) };
       const defMenBefore = aliveMen(def);
       const defCas = Math.round(impact.casualties * (0.75+G.rng()*.5));
       let cavCas = Math.round(impact.cavCasualties * (0.75+G.rng()*.5));
       if (bracedSpears) cavCas += Math.round(aliveMen(cav)*.06); // + base anti-cav rate = ~11% impact
+      if (pikeBrace > .45) cavCas += Math.round(aliveMen(cav)*.04*pikeBrace); // horses on the points
       if (onStakes) cavCas += Math.round(aliveMen(cav)*.22);
-      if (bracedSpears || onStakes) emitToast(`${cav.name} breaks on ${onStakes?'the stakes':'braced spears'}: ${cavCas} horsemen down!`,
+      if (workCharge.kind) cavCas += Math.round(aliveMen(cav) * workCharge.cavCasFrac);
+      if (bracedSpears || onStakes || pikeBrace > .45) emitToast(`${cav.name} breaks on ${onStakes?'the stakes':pikeBrace > .45?'the pike points':'braced spears'}: ${cavCas} horsemen down!`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
       else if (hedgeBlock) emitToast(`${cav.name} checks at the hedge before ${def.name}`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+      else if (workCharge.kind === 'cheval') emitToast(`${cav.name} breaks on the cheval de frise: ${cavCas} horsemen down!`,
+        cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+      else if (workCharge.kind === 'earthwork') emitToast(`${cav.name} scrambles over the earthwork before ${def.name} - checked, not stopped.`,
+        cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
       const burst = chargeBurstThrough({
-        defenderRanks: defRanks, squareLike, flank, bracedSpears,
+        defenderRanks: defRanks, squareLike, flank,
+        bracedSpears: bracedSpears || pikeBrace > .45,
         impactCasualties: defCas, defenderMen: defMenBefore,
       });
       // Front ranks go down and are thrown along the charge direction,
@@ -896,9 +1570,25 @@ export function updateMeleeAndCharges(dt: number) {
       const fling = clamp(defMenBefore ? defCas/defMenBefore : 0, 0, .3) * 9;
       applyCasualties(def, defCas, cav, fling, dirX, dirZ,
         Math.min(14, unitWidth(cav)/2 + 2)); // lane-local: contacted files die
-      applyCasualties(cav, cavCas, def, bracedSpears || onStakes ? 1.4 : .5, -dirX, -dirZ);
+      applyCasualties(cav, cavCas, def, bracedSpears || onStakes || pikeBrace > .45 ? 1.4 : .5, -dirX, -dirZ);
       def.morale -= impact.moraleShock;
-      if (track) track.runUp = 0; // next full charge needs a fresh run-up
+      // Knockdowns: thrown-down men beyond the dead (render flinch wave
+      // via casualty jump; they rise - no extra casualties).
+      const knockdowns = Math.round(chargeKnockdowns({
+        casualties: defCas, defenderMen: defMenBefore, squareLike,
+        bracedSpears, flank, rear }));
+      // Ripple morale / pre-break: neighbours of the victim waver, and a
+      // wavering neighbour can break before cavalry ever reaches it.
+      for (const other of G.units) {
+        if (other === def || other.side !== def.side) continue;
+        if (other.state === 'routing' || other.state === 'destroyed' || other.state === 'escaped') continue;
+        const od = Math.hypot(other.x - def.x, other.z - def.z);
+        const ripple = moraleRippleShock({ shock: impact.moraleShock,
+          distance: od, defenderRouted: def.morale < 18 });
+        if (ripple > 0.5) other.morale -= ripple;
+      }
+      if (track) { track.runUp = 0; track.lastContactAt = G.battleTime;
+        track.contactX = cav.x; track.contactZ = cav.z; }
       if (burst) {
         // Thin line splits: ride through and reform behind it instead
         // of stopping to grind on the wreckage.
@@ -910,23 +1600,28 @@ export function updateMeleeAndCharges(dt: number) {
         cav.speedNow *= .3; cav.hasDest = false; cav.order = 'melee'; cav.target = def;
         stallAnchors.set(cav, {
           def, x: cav.x, z: cav.z, dirX, dirZ,
-          allowance: chargeStallAllowance({ defenderRanks: defRanks, squareLike, burstThrough: false }),
+          allowance: Math.max(chargeStallAllowance({ defenderRanks: defRanks, squareLike, burstThrough: false, pikeBraceStrength: pikeBrace }),
+            Math.min(6, momentumSpend({
+              momentum: aliveMen(cav) * Math.max(0, cav.speedNow - 2.5) * 3,
+              defenderRanks: defRanks, squareLike, bracedSpears,
+              casualties: defCas, knockdowns }).penetrationRanks * 1.15)),
           defX: def.x, defZ: def.z, since: G.battleTime, wrapSign: 0,
         });
       }
-      spawnParticles(def.x, groundH(def.x,def.z)+1, def.z, 16, 1, 5, 1.6, 1.8);
-      emitSound({ kind: 'thud', volume: .8 });
-      if (defCas >= 6) emitToast(`${cav.name} charges ${def.name}${flank?' in the flank':''}: ${defCas} down!`,
+      spawnParticles(def.x, groundH(def.x,def.z)+1, def.z, 16 + knockdowns, 1, 5 + knockdowns * .2, 1.6, 1.8); // dust burst (shake optional, not forced)
+      emitSound({ kind: 'thud', volume: Math.min(1, .55 + defCas / 40) });
+      if (defCas >= 6) emitToast(`${cav.name} charges ${def.name}${rear?' in the rear':flank?' in the flank':''}: ${defCas} down!`,
         def.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
       contact = true;
     }
     if (!contact) continue;
     a.engaged = b.engaged = true;
-    contactsNow.set(a, (contactsNow.get(a) || 0) + 1);
-    contactsNow.set(b, (contactsNow.get(b) || 0) + 1);
-    for (const [u, e] of [[a,b],[b,a]] as [Unit,Unit][]) {
-      const prev = nearestContact.get(u);
-      if (!prev || d < prev.d) nearestContact.set(u, { e, d });
+    meleeContacts[i]++; meleeContacts[j]++;
+    if (meleeNearestIdx[i] < 0 || d < meleeNearestDist[i]) {
+      meleeNearestIdx[i] = j; meleeNearestDist[i] = d;
+    }
+    if (meleeNearestIdx[j] < 0 || d < meleeNearestDist[j]) {
+      meleeNearestIdx[j] = i; meleeNearestDist[j] = d;
     }
     clashFighters += Math.min(aliveMen(a), aliveMen(b));
     clashDist = Math.min(clashDist,
@@ -934,7 +1629,7 @@ export function updateMeleeAndCharges(dt: number) {
     if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + dt*7);
     // Square/schiltron holds its ground even without a charge impact:
     // cavalry centre stops at the face, never snowploughs through.
-    for (const [cav, def] of [[a,b],[b,a]] as [Unit,Unit][]) {
+    for (let dir = 0; dir < 2; dir++) { const cav = dir ? b : a, def = dir ? a : b;
       const f = effectiveFormation(def);
       if (!cav.def.mounted || def.def.mounted || def.state === 'routing' || cav.state === 'routing') continue;
       if (f !== 'square' && f !== 'schiltron') continue;
@@ -948,7 +1643,7 @@ export function updateMeleeAndCharges(dt: number) {
       }
     }
     // melee grind
-    for (const [u, e] of [[a,b],[b,a]] as [Unit,Unit][]) {
+    for (let dir = 0; dir < 2; dir++) { const u = dir ? b : a, e = dir ? a : b;
       const men = aliveMen(u), emen = aliveMen(e);
       if (!men || !emen) continue;
       let power = u.def.melee * u.def.quality * (traitMods(u.side).meleeMult || 1) * (u.dismounted ? .9 : 1) * (1-u.fatigue*.004) * (u.state==='routing' ? .35 : 1);
@@ -963,7 +1658,9 @@ export function updateMeleeAndCharges(dt: number) {
       // (surrounded centroid sits mid-formation and reads no flank).
       const eInfo = unitContactInfo(e);
       const centOff = Math.hypot(eInfo.centroidX-e.x, eInfo.centroidZ-e.z);
-      const eAng = Math.abs(angDiff(
+      // A square/schiltron has no flank or rear to multiply against:
+      // every face is a front, whichever side the contact centroid is.
+      const eAng = isPerimeterFormation(effectiveFormation(e)) ? 0 : Math.abs(angDiff(
         centOff > 2 ? Math.atan2(eInfo.centroidX-e.x, -(eInfo.centroidZ-e.z))
                     : Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
       if (eAng > 2.35) power *= 1.7; else if (eAng > 1.25) power *= 1.35;
@@ -974,13 +1671,29 @@ export function updateMeleeAndCharges(dt: number) {
       const uInfo = unitContactInfo(u);
       const contactH = (info: typeof uInfo, unit: Unit) =>
         groundH(info.centroidX, info.centroidZ)
-        + (unit.onWall ? WALL_H : 0);
+        + unit.worksH;
       power *= meleeHeightFactor(contactH(uInfo, u) - contactH(eInfo, e));
       if (u.ladderT > 0) power *= .2; // climbers defenseless
-      // spears vs mounted / vs infantry
+      // Crest melee: defender on the firing step fights downhill over
+      // the parapet; attacker climbing the assault slope is exposed.
+      const uSeg = u.onWall ? G.earthSegments.find(s2 => s2.id === u.wallSeg) : undefined;
+      const eSeg = e.onWall ? G.earthSegments.find(s2 => s2.id === e.wallSeg) : undefined;
+      if (uSeg && eAng < 1.0) power *= 1.18;
+      if (eSeg && !uSeg && eAng < 1.0) power *= 0.78;
+      if (!u.onWall && bandAt(G.scenario.features, u.x, u.z).parapet) power *= 0.7;
+      // spears vs mounted / vs infantry; pikes use the cohesion/
+      // angle model instead (no stacking with the schiltron bonus:
+      // frontal cohesive ~2.05 vs horse, flanked/disordered < spear)
       if (!u.def.mounted && u.def.weapon==='spear') power *= e.def.mounted ? 1.6 : .9;
+      if (!u.def.mounted && isPikeWeapon(u.def.weapon))
+        power *= pikeMeleeFactor({ enemyMounted: !!e.def.mounted, angle: eAng, cohesion: pikeCohesionOf(u) });
+      // Mounted attacker grinding presented points cannot reach the men.
+      if (u.def.mounted && !e.def.mounted && isPikeWeapon(e.def.weapon)) {
+        const uAng = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
+        power *= pikeCavGrindFactor({ angle: uAng, cohesion: pikeCohesionOf(e) });
+      }
       if (u.formation==='loose') power *= .75;
-      if (effectiveFormation(u)==='schiltron' && e.def.mounted) power *= 1.25;
+      if (effectiveFormation(u)==='schiltron' && e.def.mounted && !isPikeWeapon(u.def.weapon)) power *= 1.25;
       // Crossing/marsh/mud melee from the bake surface (s3.3):
       // ford/wade x0.65, marsh/mud mounted worse than foot.
       power *= surfaceMeleeFactor(
@@ -992,7 +1705,7 @@ export function updateMeleeAndCharges(dt: number) {
       // formation estimate is only a floor while men are still closing
       // into reach (contact cache empty), at 30% rate.
       const estimate = meleeContactMen({
-        men, ranks: ranksOf(u), formation: effectiveFormation(u),
+        men, ranks: ranksOf(u), formation: effectiveFormation(u), weapon: u.def.weapon,
       });
       const contactShare = unitContactInfo(u).contactMen /
         Math.max(1, contactCounts.get(u) || 1);
@@ -1012,7 +1725,10 @@ export function updateMeleeAndCharges(dt: number) {
       const rate = fighters * .010 * power * density;
       // Stopped cavalry in deep/square foot grinds at a walk, it does
       // not keep galloping in place (pose + re-charge gate read this).
+      // Not before impact: contact heuristic fires ~18 m out, and this
+      // cap gutted every charge into 4+ ranks to a walk (lab Dec 23).
       if (u.def.mounted && !e.def.mounted && e.state !== 'routing' &&
+          (u.chargeCd > 0 || unitContactInfo(u).contactMen > 0) &&
           (isSquareLike(e) || ranksOf(e) >= 4) && u.speedNow > 1.2) u.speedNow = 1.2;
       u.casAcc += rate * dt * (0.8+G.rng()*.4);
       if (u.casAcc >= 1) {
@@ -1032,7 +1748,9 @@ export function updateMeleeAndCharges(dt: number) {
       // vs cavalry, 6 ranks x0.25, thin line shoved at full rate)
       const push = dt * .55 * clamp(men/Math.max(14,emen), .5, 1.7) * meleePushFactor({
         defenderRanks: ranksOf(e), squareLike: isSquareLike(e), pusherMounted: !!u.def.mounted,
-      }) * clamp(1 - unitContactInfo(e).pressure * .35, .25, 1); // solver pressure holds ground
+      }) * (!u.def.mounted && !e.def.mounted && isPikeWeapon(u.def.weapon)
+        ? pikePushFactor({ angle: eAng, cohesion: pikeCohesionOf(u) }) : 1)
+        * clamp(1 - unitContactInfo(e).pressure * .35, .25, 1); // solver pressure holds ground
       const dx = e.x-u.x, dz = e.z-u.z, dd = Math.hypot(dx,dz)||1;
       if (e.state !== 'routing' && !e.def.artillery) {
         // Deep water is a wall even to a melee shove (s3.3): a defender
@@ -1047,18 +1765,20 @@ export function updateMeleeAndCharges(dt: number) {
       }
     }
   }
-  for (const u of G.units) contactCounts.set(u, contactsNow.get(u) || 0);
+  for (let i = 0; i < G.units.length; i++) contactCounts.set(G.units[i], meleeContacts[i]);
   // Surrounded / contacted while idle: turn to face the nearest enemy
   // and fight back instead of standing in march order. Explicit move
   // orders are never overridden (pulling out of melee stays possible).
-  for (const u of G.units) {
+  for (let i = 0; i < G.units.length; i++) {
+    const u = G.units[i];
     if (!u.engaged || u.order !== 'idle' || u.def.artillery ||
         bracedFormation(u.formation) || // braced facing locked (square twist)
         u.state === 'routing' || u.state === 'destroyed') continue;
-    const near = nearestContact.get(u);
-    if (!near) continue;
-    u.target = near.e;
-    const want = Math.atan2(near.e.x-u.x, -(near.e.z-u.z));
+    const nearIdx = meleeNearestIdx[i];
+    if (nearIdx < 0) continue;
+    const near = G.units[nearIdx];
+    u.target = near;
+    const want = Math.atan2(near.x-u.x, -(near.z-u.z));
     u.facing += clamp(angDiff(want, u.facing), -dt*1.3, dt*1.3);
   }
   // AI cavalry breaks off a steady square after heavy loss or two
@@ -1088,18 +1808,32 @@ export function updateMeleeAndCharges(dt: number) {
   }
 }
 
+// applyCasualties scratch (not reentrant: kills never nest casualties).
+const casAlive: Soldier[] = [];
+const casPool: Soldier[] = [];
+const casRest: Soldier[] = [];
+let casInLane = new Uint8Array(0);
+
 export function applyCasualties(u: Unit, n: number, by: Unit | null,
                                 fling = 0, dirX = 0, dirZ = 0, laneHalfWidth = 0) {
-  const alive = u.men.filter(m => m.alive);
+  const alive = casAlive; alive.length = 0;
+  for (const m of u.men) if (m.alive) alive.push(m);
   if (laneHalfWidth > 0 && by && (dirX || dirZ)) {
     // Charge lane: casualties from contacted files only (>=80% in
     // lane), front-most first; expand only if lane runs out of men.
     const laneIdx = laneCasualtyPool(alive, by.x, by.z, dirX, dirZ, laneHalfWidth);
-    const inLane = new Set(laneIdx);
-    const ordered = [...laneIdx.map(i => alive[i]),
-      ...alive.filter((_, i) => !inLane.has(i))
-        .sort((p, q) => Math.hypot(p.x-by.x, p.z-by.z) - Math.hypot(q.x-by.x, q.z-by.z))];
-    const pool = ordered.slice(0, Math.max(n, Math.ceil(laneIdx.length * .8)));
+    if (casInLane.length < alive.length) casInLane = new Uint8Array(alive.length);
+    casInLane.fill(0, 0, alive.length);
+    for (const i of laneIdx) casInLane[i] = 1;
+    // ordered = lane men first, then the rest nearest-first (stable
+    // sort, same comparator as before); pool = first K of ordered.
+    const pool = casPool; pool.length = 0;
+    for (const i of laneIdx) pool.push(alive[i]);
+    const rest = casRest; rest.length = 0;
+    for (let i = 0; i < alive.length; i++) if (!casInLane[i]) rest.push(alive[i]);
+    rest.sort((p, q) => Math.hypot(p.x-by.x, p.z-by.z) - Math.hypot(q.x-by.x, q.z-by.z));
+    for (const m of rest) pool.push(m);
+    pool.length = Math.min(pool.length, Math.max(n, Math.ceil(laneIdx.length * .8)));
     let laneLeft = Math.min(laneIdx.length, pool.length);
     for (let i = 0; i < Math.min(n, pool.length); i++) {
       // 90% of picks from the lane segment while it has men left
@@ -1107,7 +1841,8 @@ export function applyCasualties(u: Unit, n: number, by: Unit | null,
         ? Math.floor(G.rng() * laneLeft)
         : Math.floor(G.rng() * pool.length);
       if (idx < laneLeft) laneLeft--;
-      const m = pool.splice(idx, 1)[0];
+      const m = pool[idx];
+      pool.copyWithin(idx, idx + 1); pool.length--;
       killSoldier(m, by);
       if (fling > 0) {
         const f = fling * (.6 + G.rng()*.7);
@@ -1121,10 +1856,13 @@ export function applyCasualties(u: Unit, n: number, by: Unit | null,
   // step up into the gaps via slot reassignment.
   if (by) alive.sort((p,q) => Math.hypot(p.x-by.x, p.z-by.z) - Math.hypot(q.x-by.x, q.z-by.z));
   else alive.sort((p,q) => (p.slotZ - q.slotZ));
-  const pool = alive.slice(0, Math.max(6, Math.ceil(alive.length * .55)));
+  const pool = casPool; pool.length = 0;
+  const poolN = Math.min(alive.length, Math.max(6, Math.ceil(alive.length * .55)));
+  for (let i = 0; i < poolN; i++) pool.push(alive[i]);
   for (let i = 0; i < Math.min(n, pool.length); i++) {
     const idx = Math.floor(G.rng() * pool.length);
-    const m = pool.splice(idx, 1)[0];
+    const m = pool[idx];
+    pool.copyWithin(idx, idx + 1); pool.length--;
     killSoldier(m, by);
     if (fling > 0 && (dirX || dirZ)) {
       const f = fling * (.6 + G.rng()*.7);
