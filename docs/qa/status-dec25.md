@@ -37,3 +37,21 @@ Playtest is the review branch locally, not the live URL.
   morale) after measurement; fix not built this phase.
 - Push agent/review-dec24 exact tree, verify commander blobs,
   main/live unchanged, stop for Ian playtest/new phase.
+
+## Final Dec 25 results
+- Targoviste burn 0.15: Wallachia 10/20, median 112.5s range 82-186,
+  cas median 120/93.5. Winners in 40-60 band, median 7.5s under
+  120s floor. Fight-through fixed (was 22s, 20/20).
+- Custom ammo: see docs/qa/custom-ammo-dec25.md. A15/B5 median
+  503s cutoff 3/20, dry median 480s, proposal commander
+  melee-on-empty, not built here.
+- Agincourt spot 5: England 3/5 median 363s cas 238/362 stuck 6/game.
+  Plevna spot 2: split, 374/497s cas about 465/368. Calugareni/siege
+  full and idle tables partial/owed (VM contention, labelled).
+- Tests: build clean, npm test 705/705 + perf 7/7 alone.
+- Browser: menu cards=5 exact kept five, archived seven hidden;
+  tables harness ran 60+ full games zero NaN/errors. Screenshot
+  capture timed out under SwiftShader in this VM; PR5 screenshots
+  are the visual record, phone D01-D04 defects remain known.
+- Ian Dec 25: publish to live after QA. Publishing exact tree to
+  main; commander blobs exact, PR5 not merged.

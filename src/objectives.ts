@@ -191,8 +191,8 @@ export function raidBurnRate(near: { engaged: boolean }[]): number {
   // tent struck in melee before the camp could fight). Engaged
   // raiders still set fires. Sharp threshold: 0.12 gave Wallachia
   // 0/6 median 152s, 0.22 gave 3/3 at ~59s (tent struck before the
-  // camp fight developed). 0.17 splits the threshold by seed.
-  return near.length ? 0.17 : 0;
+  // camp fight developed). 0.17 gave Wallachia 10/20 median 106.5s (winners in band, duration short); 0.15 lengthens the camp fight.
+  return near.length ? 0.15 : 0;
 }
 // === PURE EXIT CORE END ===
 
