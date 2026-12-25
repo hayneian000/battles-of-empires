@@ -196,7 +196,9 @@ export function applyCamera() {
   G.cam.x = clamp(G.cam.x, -205, 205);
   G.cam.z = clamp(G.cam.z, -148, 148);
   G.cam.dist = clamp(G.cam.dist, 20, 340);
-  G.cam.pitch = clamp(G.cam.pitch, 0.32, 1.25);
+  // 1.50 rad (86deg): near-vertical map view. Short of PI/2 so lookAt
+  // keeps a stable up vector and yaw still turns the view.
+  G.cam.pitch = clamp(G.cam.pitch, 0.32, 1.50);
   const cp = Math.cos(G.cam.pitch), sp = Math.sin(G.cam.pitch);
   const tx = G.cam.x, tz = G.cam.z, ty = groundH(G.cam.x, G.cam.z);
   camera.position.set(tx - Math.sin(G.cam.yaw) * cp * G.cam.dist, ty + sp * G.cam.dist, tz + Math.cos(G.cam.yaw) * cp * G.cam.dist);

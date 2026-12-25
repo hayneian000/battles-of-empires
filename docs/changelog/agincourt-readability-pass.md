@@ -1,6 +1,6 @@
 ## agent/agincourt-readability - both armies, the funnel woods and the mud read at deployment
 
-Presentation only, Agincourt only (`src/scene.ts`, new pure `src/art/agincourt-field.ts`).
+Presentation only; Agincourt only apart from the tilt limit (`src/scene.ts`, new pure `src/art/agincourt-field.ts`).
 
 - Framing: deployment camera fits both armies into the screen the HUD leaves
   open (measured from the live panels), inside the existing camera limits. The
@@ -16,5 +16,7 @@ Presentation only, Agincourt only (`src/scene.ts`, new pure `src/art/agincourt-f
 - Evidence: `stateHash` identical to base at 30s and 120s, seeds 7 and 42;
   Hastings frame pixel-identical; gate:fast green, 679/679 before and after.
 - Cost at the same camera: +1 draw call, +87k tris low / +347k high.
+- Camera: tilt limit raised from 1.25 to 1.50 rad in every battle (Ian approved),
+  so the funnel reads from above. Start frames keep their old limits.
 - Gaps: the Rambures horn is still hidden in the western wood (concealment
   rule); minimap still draws the woods as circles; French are small on phones.
