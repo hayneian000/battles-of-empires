@@ -98,11 +98,12 @@ export interface RoutExit {
  *  deploy east-west, so its routers leave by the x edges. A side
  *  with no spawns (degenerate) falls back to a-south / b-north. */
 export function routExitFor(
-  spawns: { side: string; x: number; z: number }[],
+  spawns: { side: string; x: number; z: number; tag?: string }[],
   side: 'a' | 'b',
 ): RoutExit {
   let ox = 0, oz = 0, on = 0, ex = 0, ez = 0, en = 0;
   for (const s of spawns) {
+    if (s.tag === 'exitSouth') continue; // second force exits opposite the main body (Targoviste Gales)
     if (s.side === side) { ox += s.x; oz += s.z; on++; }
     else { ex += s.x; ez += s.z; en++; }
   }

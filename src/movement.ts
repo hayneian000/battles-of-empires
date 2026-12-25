@@ -139,6 +139,65 @@ export function terrainFatigueRate(u: Unit, running: boolean): number {
     slopeAlong(u.x, u.z, u.facing), running);
 }
 
+// === PURE BARRICADE CORE BEGIN ===
+// Posada pass blockers (BOE-095, Ian Dec 25): felled-tree barricades
+// and abatis tagged 'barricade' in battle data are SOLID - unlike a
+// plain fence (crossing x0.5, 1-2s delay, king out intact in 47s)
+// they halt the column until foot troops at the face clear them by
+// work (feature HP). Mounted troops cannot clear felled trees: the
+// king and knights wait on their infantry, which is the historical
+// trap. Pure so tests/posada-barricades.test.mjs exercises it exact.
+export const BARRICADE_TAG = 'barricade';
+export function isBarricadeFeature(
+    f: { kind: string; tag?: string }): boolean {
+  return f.kind === 'fence' && f.tag === BARRICADE_TAG;
+}
+export interface BarricadeWorker {
+  men: number; mounted: boolean; missile: boolean; engaged?: boolean;
+}
+/** HP/s of clearing work. Frontage at the trees caps extra hands
+ *  (effective men ^0.72), missile foot works at half rate (bows and
+ *  crossbows are not axes), engaged workers at half again, mounted
+ *  troops not at all. One 60-man foot unit: ~10.5 HP/s. */
+export function barricadeClearRate(workers: BarricadeWorker[]): number {
+  let hands = 0;
+  for (const w of workers) {
+    if (w.mounted || w.men <= 0) continue;
+    hands += w.men * (w.missile ? 0.5 : 1) * (w.engaged ? 0.5 : 1);
+  }
+  return hands > 0 ? 0.55 * Math.pow(hands, 0.72) : 0;
+}
+export function barricadeWorkStep(
+    hp: number, workers: BarricadeWorker[], dt: number):
+    { hp: number; destroyed: boolean; rate: number } {
+  const rate = barricadeClearRate(workers);
+  const next = Math.max(0, hp - rate * Math.max(0, dt));
+  return { hp: next, destroyed: next <= 0, rate };
+}
+/** Unit centre close enough to the barricade face to be clearing it:
+ *  within the span (plus a small flank margin) and ~14m of the face,
+ *  so a formed unit halted by collision with its front ranks at the
+ *  trees counts, a unit still marching up the pass does not. */
+export function barricadeWorkerAt(
+    bar: { x: number; z: number; w: number; d: number },
+    x: number, z: number): boolean {
+  return Math.abs(x - bar.x) <= bar.w / 2 + 6
+    && Math.abs(z - bar.z) <= bar.d / 2 + 14;
+}
+/** Defile pace (Posada): a hungry column strung out on a bent track
+ *  under the heights does not march at open-ground speed, and the
+ *  king does not gallop it. Column/escape plans only; routers flee
+ *  at full pace, ambushers on their own paths are unslowed, other
+ *  battles untouched. */
+export function defileSpeedFactor(o: {
+    scenarioId: string; plan: string; routing: boolean }): number {
+  if (o.scenarioId !== 'posada' || o.routing) return 1;
+  if (o.plan === 'escape') return 0.38;
+  if (o.plan === 'column') return 0.5;
+  return 1;
+}
+// === PURE BARRICADE CORE END ===
+
 /** Deep-water wall for a moving point (unit centre or soldier):
  *  if the step lands on impassable ground for this class and the
  *  previous point was passable, slide along the bank (x-only, then
@@ -225,6 +284,7 @@ export const BLOCKING = new Set(['wall','building','tower','tent','supply','gate
 interface FeatureLists {
   blocking: FeatureRT[]; fenceStakes: FeatureRT[]; deployable: FeatureRT[];
   gates: FeatureRT[]; ladderWalls: FeatureRT[]; woods: FeatureRT[];
+  barricades: FeatureRT[];
 }
 const featureListCache = new WeakMap<FeatureRT[],
   { len: number; lists: FeatureLists }>();
@@ -234,12 +294,18 @@ function featureLists(): FeatureLists {
   if (hit && hit.len === feats.length) return hit.lists;
   const lists: FeatureLists = {
     blocking: [], fenceStakes: [], deployable: [],
-    gates: [], ladderWalls: [], woods: [],
+    gates: [], ladderWalls: [], woods: [], barricades: [],
   };
   for (const f of feats) {
     const kind = f.def.kind;
-    if (BLOCKING.has(kind)) lists.blocking.push(f);
-    if (kind === 'fence' || kind === 'stakes') lists.fenceStakes.push(f);
+    // Tagged barricades are solid until cleared (pure core above):
+    // they join the blocking collision set and leave the fence
+    // crossing-slow set. Plain fences keep the old behaviour.
+    if (isBarricadeFeature(f.def)) {
+      lists.blocking.push(f); lists.barricades.push(f);
+    } else if (BLOCKING.has(kind)) lists.blocking.push(f);
+    if ((kind === 'fence' && !isBarricadeFeature(f.def)) || kind === 'stakes')
+      lists.fenceStakes.push(f);
     if (isDeployableKind(kind)) lists.deployable.push(f);
     if (kind === 'gate') lists.gates.push(f);
     if (kind === 'wall' && !(f.def.label || '').includes('Stone wall'))
@@ -1654,6 +1720,49 @@ export function applySeparation(dt: number) {
       }
     }
   }
+  updateBarricades(dt);
+}
+
+// Barricade clearing work (pure core above): enemy foot halted at the
+// face drags felled trees aside by HP. The owning side never clears
+// its own barricade (the Posada exit infantry stands just north of
+// the north barricade and must not dismantle it). Runs on the
+// separation cadence (~0.1 sim-s) like gate forcing.
+const barricadeAnnounced = new WeakSet<FeatureRT>();
+export function updateBarricades(dt: number) {
+  for (const f of featureLists().barricades) {
+    if (f.destroyed) continue;
+    const workers: BarricadeWorker[] = [];
+    for (const u of G.units) {
+      if (u.state === 'routing' || u.state === 'destroyed'
+          || u.state === 'escaped') continue;
+      if (f.def.side && u.side === f.def.side) continue;
+      if (u.def.artillery) continue;
+      if (!barricadeWorkerAt(f.def, u.x, u.z)) continue;
+      const men = aliveMen(u);
+      if (men <= 0) continue;
+      workers.push({ men, mounted: !!u.def.mounted && !u.dismounted,
+        missile: !!u.def.missile, engaged: u.engaged });
+    }
+    if (!workers.length) continue;
+    const step = barricadeWorkStep(f.hp, workers, dt);
+    if (step.rate <= 0) continue;
+    f.hp = step.hp;
+    if (!barricadeAnnounced.has(f)) {
+      barricadeAnnounced.add(f);
+      emitToast(`The column halts: infantry clearing the ${f.def.label || 'barricade'} under fire.`,
+        G.playerSide === 'b' && !G.aiVsAi ? 'good' : 'bad');
+    }
+    if (G.rng() < dt * 2)
+      spawnParticles(f.def.x, groundH(f.def.x, f.def.z) + 1.6, f.def.z,
+        3, 1, 2.4, 1.1, .9);
+    if (step.destroyed) {
+      f.destroyed = true; f.group.visible = false;
+      spawnDebris(f.def.x, groundH(f.def.x, f.def.z) + 1.6, f.def.z, 14, MAT.wood);
+      emitToast(`The ${f.def.label || 'barricade'} is cleared! The column moves again.`,
+        G.playerSide === 'b' && !G.aiVsAi ? 'good' : 'bad');
+    }
+  }
 }
 
 // ---- cohesion / post-impact dissolution (footage gap #4) ----
@@ -2317,6 +2426,10 @@ export function updateUnitMovement(u: Unit, dt: number) {
     speed *= routingNow
       ? Math.max(.45, terrainSpeedFactor(u, u.x, u.z, getWidth()))
       : terrainSpeedFactor(u, u.x, u.z, getWidth());
+    // Posada defile pace: column/king slowed on the pass track
+    // (pure barricade core); routers exempt inside the factor.
+    speed *= defileSpeedFactor({ scenarioId: G.scenario.id,
+      plan: u.plan, routing: routingNow });
     { const tm = traitMods(u.side).terrainMult || 1;
       if (tm !== 1) speed *= 1; // terrain trait applied inside factor via speedMult below
       speed *= (traitMods(u.side).speedMult || 1); }

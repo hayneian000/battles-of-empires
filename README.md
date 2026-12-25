@@ -2,38 +2,44 @@
 
 **Play it: https://hayneian000.github.io/battles-of-empires/**
 
-A browser real-time battle game: twelve historical battles from 106 to 1877
-(seven Romanian, plus Hastings, Bannockburn, Crecy, Grunwald, Agincourt),
-each playable from either side, plus a 1700s custom battle with points army builder
-(line volleys, square against cavalry, round shot and canister). No
-campaign map, just the battle. History is the briefing; the outcome is
-yours, and the results screen compares your result with what actually
-happened, including where the record is disputed.
+A browser real-time battle game: five historical battles on the menu
+(Posada, Targoviste, Calugareni and Plevna, plus Agincourt; 1330 to
+1877), each playable from either side, plus a 1700s custom battle with
+points army builder (line volleys, square against cavalry, round shot
+and canister), a field-battle test, a fortress siege test and a test
+arena. No campaign map, just the battle. History is the briefing; the
+outcome is yours, and the results screen compares your result with
+what actually happened, including where the record is disputed.
+
+Scope trim (Ian, Dec 25 2026): Sarmizegetusa, Rovine, Vaslui, Hastings,
+Bannockburn, Crecy and Grunwald are archived - hidden from the menu,
+not deleted. Their data stays in `src/data/battles/` and in the
+registry, loadable by debug/direct id, with no balance/QA scope while
+archived. Removing an id from `ARCHIVED_BATTLE_IDS`
+(`src/data/registry.ts`) restores it to the menu.
 
 ## The battles
 
-1. **Sarmizegetusa (106 AD)** - Trajan storms Decebalus's terraced mountain
-   capital. Testudo under arrow fire, ballistae, falxmen, walls and a gate.
-2. **Posada (1330)** - Basarab I ambushes Charles I of Hungary in a mountain
+1. **Posada (1330)** - Basarab I ambushes Charles I of Hungary in a mountain
    pass. Hidden archers, rockfalls and logs, a column strung out in a defile.
    Get the king out, or destroy the column.
-3. **Rovine (1395, sometimes 1394)** - Mircea cel Bătrân vs Bayezid I in the
-   marsh. Date and outcome are genuinely debated; the briefing says so.
-4. **Night Attack at Târgoviște (1462)** - Vlad Țepeș raids Mehmed II's camp
+2. **Night Attack at Târgoviște (1462)** - Vlad Țepeș raids Mehmed II's camp
    at night. Stealth, an alarm meter, decoy grand tents, burn and escape.
    Killing the sultan is possible, hard, and scored as alternate history.
-5. **Vaslui (1475)** - Ștefan cel Mare, fog, marsh, decoy trumpets, guns, and
-   a cavalry flank charge against a much larger Ottoman army.
-6. **Călugăreni (1595)** - Mihai Viteazul checks Sinan Pasha at the Neajlov
+3. **Călugăreni (1595)** - Mihai Viteazul checks Sinan Pasha at the Neajlov
    bridge, countercharges, then withdraws in good order. Winning is not
    annihilation.
-7. **Plevna: Grivița Redoubt (1877)** - Romanian infantry (with Russian
+4. **Plevna: Grivița Redoubt (1877)** - Romanian infantry (with Russian
    support) storm the Grivița redoubt: trenches, earthworks, breech-loading
    rifles, artillery preparation, capture and hold.
 
+5. **Agincourt (1415)** - Henry V's longbowmen and dismounted men-at-arms
+   behind stakes in the mud vs the French vanguard and main battle.
+
 Plus **Custom Battle: Line of Battle, 1700s** - Redcoats vs Bluecoats with
-difficulty, army size, terrain, and a points army builder. **Test Battle**
-and **Siege Test** lead the menu for quick iteration.
+difficulty, army size, terrain, and a points army builder. **Field
+Battle** (test), **Fortress Siege** (siege test) and **Test Arena**
+stay on the menu for quick iteration.
 
 Phone friendly: tap unit to select, tap ground to move, tap enemy to attack
 (auto-charge at proper distance), pinch zoom/rotate, drag pan, double-tap
@@ -106,7 +112,7 @@ via type stripping).
 
 ## Honest status
 
-Playable end to end, all seven battles plus custom, either side, three
+Playable end to end, the five menu battles plus custom/test/siege/arena, either side, three
 difficulties, local star ratings. Known simplifications: army sizes are
 compressed to hundreds of men; sieges and multi-day battles are compressed
 into one engagement; exact sites/deployments are conjectural where the

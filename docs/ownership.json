@@ -93,6 +93,8 @@
             "paths": [
                 "src/ai.ts",
                 "src/behavior.ts",
+                "src/commander-core.ts",
+                "src/commander.ts",
                 "src/ballistics.ts",
                 "src/combat.ts",
                 "src/command.ts",

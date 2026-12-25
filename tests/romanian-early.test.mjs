@@ -56,10 +56,10 @@ test('posada: column order, hidden heights, cross-section, placeLine fixed', () 
   // ai-objective lane fixed the engine (exit-zone semantics +
   // drive-through orders) and restored the spec value.
   assert.deepEqual([s.objective.x, s.objective.z, s.objective.r], [0, -150, 26]);
-  assert.ok(s.objective.textB.includes('historical result'));
+  assert.ok(s.objective.textB.includes('60% of the column dies')); assert.ok(s.objective.textA.includes('kill 60%'));
   const archers = s.units.filter(u => u.def === 'wallachianArcher' && u.side === 'a');
   assert.equal(archers.length, 5);
-  assert.ok(archers.every(u => u.hidden && u.scale === 0.8), 'hidden archer parties');
+  assert.ok(archers.every(u => u.hidden && u.scale === 0.71), 'hidden archer parties');
   assert.ok(s.units.filter(u => u.side === 'a' && u.hidden).length >= 8);
   // Woods features and mechanical zones coincide (pre-fix offset 20-50m).
   for (const f of s.features.filter(f => f.kind === 'woods'))

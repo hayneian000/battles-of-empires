@@ -7,7 +7,7 @@ import { updateHUD, updateSelPanel } from './hud';
 import { wireInput } from './input';
 import { wireUI } from './menu';
 import { renderMen, updateBoxOverlay } from './render';
-import { ALL_SCENARIOS } from './data/index';
+import { MENU_SCENARIOS } from './data/index';
 import { applyCamera, buildFeature, buildSoldierMeshes, buildTerrain, buildTrees, camera, renderer, resize, scene } from './scene';
 import { simClock, stepFixed } from './sim';
 import { setInterpAlpha } from './contracts/timestep';
@@ -97,8 +97,9 @@ export async function init() {
   wireUI();
   wireInput();
   void ensureRapier(); // menu is interactive while physics chunk loads
-  // scenic backdrop: Vaslui valley behind the menu
-  G.scenario = ALL_SCENARIOS.find(s => s.id==='vaslui')!;
+  // scenic backdrop: Calugareni bridge valley behind the menu
+  // (a kept menu battle; archived battles do not front the menu)
+  G.scenario = MENU_SCENARIOS.find(s => s.id==='calugareni')!;
   G.playerSide = 'a'; G.aiVsAi = false;
   G.worldGroup = new THREE.Group(); scene.add(G.worldGroup);
   applyWeather();

@@ -120,7 +120,7 @@ itself a process gap (see BOE-070). Add rows; never delete rows.
 | BOE-064 | Deployment panel unstyled; Start Battle unreachable in panel | VERIFIED | Unclosed prefers-reduced-motion media query swallowed deployPanel CSS | tests/invariants-integration.test.mjs CSS brace/media-scope (this lane) | VIS real-browser panel shot; INT gate 506/506 | 64ebda3 | RG: removing brace turns new test red (TEST_AUDIT) |
 | BOE-065 | Duplicate id customCard x3 in index.html (found this lane) | OPEN | Three menu cards share one id; CSS id selector styles all, getElementById would return first only; no JS refs today | tests/invariants-integration.test.mjs known-bad ceiling exactly 3, no other dupes | NONE | NONE | Fix in index.html lane (outside lane P ownership): class + unique ids, then tighten ceiling to 0 |
 | BOE-066 | Stuck/circling units in observer games (51 stuck, 125 circling / 66 games) | OPEN | Wall/gate routing (Sarmizegetusa), missile units (Hastings Norman), Vaslui worst | tests/movement-units ceilings; NONE stuck-episode gate | INT observer-overnight WARN table | 48d5dc6 report | Per-battle routing fixes; ceilings are tripwires not approval |
-| BOE-067 | Perf gate flakes under VM load (bake/tick ceilings) | OPEN | Wall-clock ceilings measured under parallel-lane contention | tests/perf-path-queue.test.mjs | INT isolated reruns pass | NONE | Gate definition must separate load flake from regression (TEST_AUDIT) |
+| BOE-067 | Perf gate flakes under VM load (bake/tick ceilings) | FIXED-UNVERIFIED | Wall-clock ceilings measured under parallel-suite contention | tests/perf-path-queue.test.mjs median-of-runs; scripts/run-tests.mjs runs perf suite alone after rest; ceilings unchanged (Ian Dec 25) | INT perf suite alone 7/7, cross-map median 83.5ms<450, bake median 277ms<900, tick slice median 9.57ms<60 | pending | Full gate serial run to confirm no flake |
 | BOE-068 | Siege test collapses fast (defenders 3/3, s2 90s); Sarmizegetusa stuck at walls | OPEN | Walls perhaps too strong; wall routing WARN | tests/walls.test.mjs | INT observer-overnight | 48d5dc6 report | Balance/shape decision owed |
 | BOE-069 | Cinematic intros must not lock before geography/troops right | OPEN | Ian gate: Agincourt epic intro after layout approval | tests/cinematic.test.mjs gate shape | VIS owed | 5cec69f | Ian Agincourt approval owed (BOE-047) |
 | BOE-070 | Bugs reported in chat with no ledger row (process) | OPEN | No single ledger until this file; lane reports scattered | tests/bug-ledger.test.mjs schema + closure rule | INT this lane | this lane | Integrator: every Ian bug gets a row same day |
@@ -139,7 +139,7 @@ as such and must be corrected by the fixing lane if wrong.
 | BOE-071 | AI passivity: idle player wins (AI does not press the battle) | FIXED-UNVERIFIED | No posture: defenders/attackers both sat; idle player won | tests/ai-posture.test.mjs; scripts/qa-idle-player.mjs | INT gate; idle spot in baseline-dec24 | bf753bc | Full idle matrix + Ian confirm owed |
 | BOE-072 | Withdraw goes north (wrong direction / wrong exit) | FIXED-UNVERIFIED | Withdraw direction hard-coded per scenario, wrong for side/tag | tests/playtest-bugs.test.mjs withdrawPlan | INT gate | acd5cae | In-game withdraw per battle confirm owed |
 | BOE-073 | Objective ring on the Sultan (ring/marker attached to wrong unit or objective) | FIXED-UNVERIFIED | Raid objective ring drawn on sultan tent unit | tests/playtest-bugs.test.mjs objectiveMarkerVisible | INT gate | acd5cae | Visual Targoviste confirm owed |
-| BOE-074 | Alarm behaviour wrong (ambush/alarm trigger or read) | FIXED-UNVERIFIED | Alarm waking was flat threshold, no staged waves/hunting | tests/playtest-bugs.test.mjs alarmAwake/alarmHuntRadius | INT gate | acd5cae | Targoviste duration/shape still Ian question (measure4 24s) |
+| BOE-074 | Alarm behaviour wrong (ambush/alarm trigger or read) | FIXED-UNVERIFIED | Alarm waking flat, then waves nominal: +7/s per melee pair saturated alarm ~12s after contact; pickets south of camp, 43m guard gap empty, raid rode straight to tent (22s, 5/5 Wallachia at c58533d) | tests/playtest-bugs.test.mjs alarmAwake/alarmHuntRadius; tests/targoviste-raid.test.mjs RG (pickets/blockers/staged rates/burn) | INT targeted suites; observer seeds1-8 median140.5s cas136.5/106 Wallachia2/8 (duration in band, winners below band) | acd5cae; dec25-targoviste branch | Final 20-seed median/winners (target 2-4min, Wallachia 40-60%) + Ian device confirm owed |
 | BOE-075 | Advisor square suggestion wrong (timing, target, or player-formation boundary) | FIXED-UNVERIFIED | Square advisor took first threatened unit, unnamed | tests/playtest-bugs.test.mjs squareThreatScore | INT gate | acd5cae | Confirm no player auto-formation path (advisor only) |
 | BOE-076 | WebGL dead menu (menu unusable when WebGL fails/unavailable) | FIXED-UNVERIFIED | No WebGL fallback; module died on renderer creation | tests/playtest-bugs.test.mjs webgl panel | INT gate | acd5cae | Forced-WebGL-failure browser proof owed |
 | BOE-077 | Ctrl+A broken (select-all army shortcut) | FIXED-UNVERIFIED | Ctrl+A not wired to army select | tests/playtest-bugs.test.mjs | INT gate | acd5cae | Browser keyboard proof owed |
@@ -179,17 +179,71 @@ as such and must be corrected by the fixing lane if wrong.
 | BOE-092 | Movement/separation 81-93% sim time; FPS counter floor 10 | FIXED-UNVERIFIED | Per-man scans/allocs; fps accumulated capped dt | tests/perf-movement.test.mjs golden hash | INT gate | 4344e78 | Device fps + worker decision owed |
 | BOE-093 | Playtest2: against-history, Vaslui Boyars, cav vs parapet, no-route naming, grammar | FIXED-UNVERIFIED | Multiple lane 3i-3m defects | tests/playtest2.test.mjs | INT gate | eed0922 | Visual results/Vaslui confirm owed |
 | BOE-094 | Scaling limits unknown (max troops/side) | FIXED-UNVERIFIED | No bench matrix/thresholds | docs/SCALING.md, scripts/qa-scaling-bench.mjs | INT bench on VM | 10048c5 | Device thresholds owed |
-| BOE-095 | Battles collapse too fast is systemic, Posada column exits intact 47s | OPEN | measure4: friends-routing cliff; fences delay king 1-2s | docs/qa/measure-4b4c-pacing-posada.md n=20x6 | INT measure4 120 games | 13f177c | Ian pacing/Posada decisions (baseline-dec24 questions) |
+| BOE-095 | Battles collapse too fast is systemic, Posada column exits intact 47s | OPEN | measure4: friends-routing cliff; fences delay king 1-2s. Posada Dec 25: tagged barricades solid until foot clears by HP/work, defile pace column x0.5/king x0.38, 60% Hungarian casualty rule before escape | tests/posada-barricades.test.mjs (6, red-green) | INT lean harness AI-vs-AI: baseline s1 B 43s casB 27%; iter1 n=5 A 5/5 median 215s all 60% cas; iter2 n=3 A 329s/B 319s/B 348s median 329s casB 47/52/48% (20-seed validation owed, coordinator full table) | 73dbde7 + tuning commit | Systemic pacing other battles still open; Posada 20-seed median/A-win 40-60% confirm owed |
 
 ## Counts (Dec 24 review batch, agent/review-dec24)
 
-Bugs BOE-001..095: 95 rows. OPEN 11,
+Bugs BOE-001..095: 95 rows. OPEN 10,
 REJECTED 1, VERIFIED 8,
-CLOSED 0, FIXED-UNVERIFIED 75.
+CLOSED 0, FIXED-UNVERIFIED 76.
 Zero CLOSED remains the honest headline: Dec 24 lanes landed with
 regression tests and gate proof, but red-green + Ian device proof
 did not keep up. Tuning-longer (BOE-061) is observer-unverified.
-Features BOE-101..110 counted separately.
+Features BOE-101..111 counted separately.
 tests/bug-ledger.test.mjs recounts statuses from this table; if this
 paragraph and the test disagree, the test wins and this paragraph is
 the bug.
+
+## Dec 25 2026 - menu scope trim (Ian)
+
+Historical menu is now exactly Posada, Targoviste, Calugareni, Plevna
+and Agincourt, plus custom/test/siege/arena. Sarmizegetusa, Rovine,
+Vaslui, Bannockburn, Crecy, Grunwald and Hastings are archived
+(`ARCHIVED_BATTLE_IDS`, src/data/registry.ts): hidden from the menu,
+data/history/intros retained, loadable by debug/direct id, reversible
+by removing the id. No balance/QA scope on the archived seven while
+archived (compile + menu regression only); their existing ledger rows
+above are retained as history and are out of QA scope until restored.
+Counts paragraph above also corrected to the table (BOE-067 flip in
+cdd9601 had left OPEN/FIXED-UNVERIFIED stale).
+
+| ID | Item | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-111 | Menu scope trim: 5 historical kept, 7 archived reversible, custom/test/siege stay | FEATURE-DONE-UNVERIFIED | Ian Dec 25 scope decision; 12-battle menu/QA surface too wide | tests/menu-trim.test.mjs (exact kept5, archived retained/reversible, surfaces, defaults) | INT menu-trim + data-registry suites; compile gate | this lane | Ian menu eyeball on device; restore is one-line archive-list edit |
+
+## Dec 25 2026 - PR5 QA screenshot/mobile sweep (DO NOT MERGE)
+
+PR #5 tested 614eda6 pre-Posada/Targoviste/menu fixes, 45 runs, desktop playable with defects, phone not ready. Report/screenshots stay on PR5 branch (about 61MB images, not merged). Rows BOE-112..141 map D01..D30. D06/D07/D25 rechecked stale against current tree below; D01-D05 are next-phase P0.
+
+| ID | Item | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-112 | PR5 D01 selected-unit panel crushed on phones both orientations, buttons 32-35px, dropdown off edge, men/morale 0-17px | OPEN | Coarse-pointer orderBtns grid targets loose buttons, panel now labelled groups (PR5) | NONE | VIS PR5 screenshots; OWED fix proof | NONE | Next phase P0: CSS/UI panel rebuild, phone geometry test, Ian iPhone retest |
+| BOE-113 | PR5 D02 landscape tray collapse, zoom-out under deselect X, filters cut off, 1.3 cards | OPEN | Landscape tray-foot grid missing cam/clear areas (PR5) | NONE | VIS PR5; OWED | NONE | Next phase P0 CSS tray grid, tap-target test |
+| BOE-114 | PR5 D03 landscape deployment Start Battle covers Auto-deploy, tap starts battle | OPEN | Sticky Start button overlays deployment controls (PR5) | NONE | VIS PR5; OWED | NONE | Next phase P0 deployment layout, mis-tap regression |
+| BOE-115 | PR5 D04 portrait tray collapse/general medallion under other buttons, untappable | OPEN | Portrait tray overlap (PR5) | NONE | VIS PR5; OWED | NONE | Next phase P0 CSS tray, tap-target test |
+| BOE-116 | PR5 D05 Plevna army order onto works, unit centres walk ~76m from men, 8 infantry affected | OPEN | Unknown, likely orders onto earthworks pathing/centre-men split (PR5) | NONE | VIS PR5 drift shots; OWED repro test | NONE | Next phase P0 movement repro: army order onto redoubt, centre-men distance assertion |
+| BOE-117 | PR5 D06 Posada side A lost 43-48s king out | FIXED-UNVERIFIED | Pre-fix 614eda6: fences non-solid, king ride-through | tests/posada-barricades.test.mjs RG | INT merged-tree AI-vs-AI 20 seeds Wallachia 8/20 median371s | 81209f3 | Stale vs current; Ian playtest both sides owed |
+| BOE-118 | PR5 D07 idle Ottoman loses Targoviste 22s, advance-only Wallachia dawn defeat 11min | FIXED-UNVERIFIED | Pre-fix 614eda6: pickets south, alarm saturation, ride straight to tent | tests/targoviste-raid.test.mjs RG | INT burn0.17 seeds1-6 Wallachia2/6 median108.5s, full20 running | 474a293 | Stale duration; final 20-seed + idle Ottoman recheck owed |
+| BOE-119 | PR5 D08 card men/morale bars under 1px, portrait 0-12px | OPEN | Flex shrink in fixed-height card (PR5) | NONE | VIS PR5; OWED | NONE | CSS card min sizes |
+| BOE-120 | PR5 D09 formation dropdown 78px truncated text | OPEN | Fixed width too narrow (PR5) | NONE | VIS PR5; OWED | NONE | CSS/UI dropdown width |
+| BOE-121 | PR5 D10 panel duplicate men/morale, long state squeezes name | OPEN | Duplicate readouts layout (PR5) | NONE | VIS PR5; OWED | NONE | UI panel dedupe |
+| BOE-122 | PR5 D11 toasts/advisor cover panel and stat card | OPEN | Overlay stacking (PR5) | NONE | VIS PR5; OWED | NONE | UI overlay placement |
+| BOE-123 | PR5 D12 top bar resizes mid-battle phones/siege | OPEN | Objective hide/routing text reflow (PR5) | NONE | VIS PR5; OWED | NONE | Fixed topbar height |
+| BOE-124 | PR5 D13 developer text in player UI menu/pause/stat card | OPEN | Debug strings shipped (PR5) | NONE | VIS PR5; OWED | NONE | Scrub dev text, grep test |
+| BOE-125 | PR5 D14 Plevna bright white uncoloured bush object | OPEN | Unknown render material (PR5) | NONE | VIS PR5; OWED | NONE | Render repro/fix |
+| BOE-126 | PR5 D15 Calugareni arrow trail slabs thick at close zoom | OPEN | Arrow trail scale (PR5) | NONE | VIS PR5; OWED | NONE | Render trail width cap |
+| BOE-127 | PR5 D16 Posada Hungarian archer/crossbow formation dropdown blank column | OPEN | Column formation not in unit formation list (PR5) | NONE | VIS PR5; OWED | NONE | Data/formations fix + test |
+| BOE-128 | PR5 D17 enemy cloth near black, flag icons mostly white vs routing white | OPEN | Flag/cloth colours (PR5) | NONE | VIS PR5; OWED | NONE | Render/flags contrast |
+| BOE-129 | PR5 D18 touch targets under 44px deployment/rotate/order/briefing chips | OPEN | CSS target sizes (PR5) | NONE | VIS PR5; OWED | NONE | 44px audit fix and proof owed |
+| BOE-130 | PR5 D19 briefing To Battle far below fold phones/desktop | OPEN | Briefing length/layout (PR5) | NONE | VIS PR5; OWED | NONE | Sticky To Battle |
+| BOE-131 | PR5 D20 card long states cut mid-line | OPEN | Card text truncation (PR5) | NONE | VIS PR5; OWED | NONE | Card state wrap/shorten |
+| BOE-132 | PR5 D21 More/Withdraw tooltips cover formation dropdown | OPEN | Tooltip placement (PR5) | NONE | VIS PR5; OWED | NONE | Tooltip offset |
+| BOE-133 | PR5 D22 strength bar always red player blue enemy vs flag colours | OPEN | Hardcoded bar colours (PR5) | NONE | VIS PR5; OWED | NONE | Faction-colour bars |
+| BOE-134 | PR5 D23 phone help/deployment text says mouse/WASD | OPEN | Desktop copy on touch (PR5) | NONE | VIS PR5; OWED | NONE | Touch copy variant |
+| BOE-135 | PR5 D24 results Rematch/Exit below fold, always landscape | OPEN | Results layout height (PR5) | NONE | VIS PR5; OWED | NONE | Results sticky actions |
+| BOE-136 | PR5 D25 archived battles listed, Twelve historical battles intro | FIXED-UNVERIFIED | Pre-menu-trim 614eda6 | tests/menu-trim.test.mjs RG | INT kept5 menu exact, archived7 hidden reversible | 0930da4 | Stale; Ian menu eyeball owed |
+| BOE-137 | PR5 D26 phone battlefield soft Low quality 1x pixel ratio | OPEN | Design choice, real phone check needed (PR5) | NONE | VIS PR5; OWED device | NONE | Ian iPhone verdict |
+| BOE-138 | PR5 D27 Calugareni Ottoman objective ends with Wallachian phase goal | OPEN | Objective text side mixup (PR5) | NONE | VIS PR5; OWED | NONE | Data text fix |
+| BOE-139 | PR5 D28 Plevna Romanian flag cloth mirrored vs icon | OPEN | Double-sided cloth mirroring tricolour (PR5) | NONE | VIS PR5; OWED | NONE | Flag render decision |
+| BOE-140 | PR5 D29 siege gate flag icons large opaque covering men close zoom | OPEN | Flag fade exception near gate (PR5) | NONE | VIS PR5; OWED | NONE | Flag fade fix |
+| BOE-141 | PR5 D30 Targoviste black/grey bands past map edge close zoom | OPEN | Map edge render (PR5) | NONE | VIS PR5; OWED | NONE | Render edge fix |

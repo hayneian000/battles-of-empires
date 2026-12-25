@@ -4,7 +4,7 @@ import { SmokeBank } from './art/smoke';
 import { BattleAudio } from './audio';
 import { mulberry32 } from './ballistics';
 import { FACTION_TRAITS } from './data/factions';
-import { ALL_SCENARIOS, FACTION_IDS } from './data/index';
+import { FACTION_IDS, MENU_SCENARIOS } from './data/index';
 import type { Feature, ScenarioDef, Side, UnitDef } from './data/types';
 import { type FlagKey } from './flags';
 import { type PointerState } from './input';
@@ -237,7 +237,7 @@ export const G: GameState = {
   rng: mulberry32(12345),
   audio: new BattleAudio(),
   phase: 'menu',
-  scenario: ALL_SCENARIOS[0],
+  scenario: MENU_SCENARIOS[0],
   playerSide: 'a',
   aiVsAi: false,
   difficulty: 'normal',
@@ -328,7 +328,7 @@ export const G: GameState = {
   minimapTick: 0,
   panelBuilds: 0,
   panelStructSig: '',
-  briefingScenario: ALL_SCENARIOS[0],
+  briefingScenario: MENU_SCENARIOS[0],
   briefingSide: 'a',
   menuSort: 'chapters',
   customOpts: { difficulty: 'normal', size: 'standard', terrain: 0, side: 'red' },

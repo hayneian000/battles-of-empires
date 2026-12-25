@@ -37,15 +37,15 @@
       "zones": 4
     },
     "posada": {
-      "scenario": "3b0fa0b48a1a1021",
+      "scenario": "bdd24a0891101f50",
       "history": "0eefc92bd8d88279",
       "intro": null,
       "men": {
-        "a": 543,
-        "b": 367
+        "a": 487,
+        "b": 387
       },
       "spawns": 20,
-      "features": 11,
+      "features": 12,
       "zones": 4
     },
     "rovine": {
@@ -61,7 +61,7 @@
       "zones": 7
     },
     "targoviste": {
-      "scenario": "a2da35f754ca67fa",
+      "scenario": "26d4724ba7cf85a8",
       "history": "4ad47535402978d6",
       "intro": null,
       "men": {

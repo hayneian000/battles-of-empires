@@ -7,7 +7,7 @@ import {
   nearestEnemy, ownWagon, setFormation,
 } from './combat';
 import { $, G, type Soldier } from './core';
-import { ALL_SCENARIOS } from './data/index';
+import { ALL_SCENARIOS, ARCHIVED_IDS, MENU_IDS, MENU_SCENARIOS } from './data/index';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { FLAG_INFO, drawFlag, type FlagKey } from './flags';
 import { handleOrderButton, observerInfo, sampleObserver, selectUnits, updateHUD } from './hud';
@@ -57,7 +57,7 @@ export function getState() {
     fps: G.fps, nan, alarm: Math.round(G.alarm),
     casualties: (G.initialMen.a-sideStrength('a').total) + (G.initialMen.b-sideStrength('b').total),
     focus: focusUnit ? { x: focusUnit.x, z: focusUnit.z } : { x: 0, z: 0 },
-    units: G.units.map(u => ({ id:u.id, name:u.name, side:u.side, men:aliveMen(u), morale:Math.round(u.morale),
+    units: G.units.map(u => ({ id:u.id, name:u.name, side:u.side, men:aliveMen(u), morale:Math.round(u.morale), defKey:u.defKey, ammo:Math.round(u.ammo*10)/10,
       state:u.state, x:Math.round(u.x), z:Math.round(u.z), hidden:u.hidden&&!u.revealed, onWall:u.onWall, climbed:u.climbed,
       // additive for observer QA (scripts/qa-observer-games.mjs): stuck/circling
       // detection needs engagement + current order/destination per unit.
@@ -71,7 +71,10 @@ export function getState() {
 
 (window as any).__game = {
   version: '1.0.0',
+  // All 12 incl. archived (direct-id QA); menu/archived split below.
   listScenarios: () => [...ALL_SCENARIOS.map(s => s.id), 'siege', 'custom'],
+  menuScenarios: () => [...MENU_IDS],
+  archivedScenarios: () => [...ARCHIVED_IDS],
   openBriefing: (id: string) => openBriefing(id),
   // Optional seed (observer/balance QA): forwarded to startBattle's
   // explicit-seed parameter; omitted = stable scenario+side hash as before.
@@ -82,7 +85,7 @@ export function getState() {
     await ensureRapier();
     if (difficulty === 'easy' || difficulty === 'normal' || difficulty === 'hard')
       G.difficulty = difficulty;
-    const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1) : ALL_SCENARIOS.find(s => s.id===id) || ALL_SCENARIOS[0];
+    const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1) : ALL_SCENARIOS.find(s => s.id===id) || MENU_SCENARIOS[0];
     if (side === 'ai') startBattle(sc, 'a', true, seed);
     else startBattle(sc, side === 'b' ? 'b' : 'a', false, seed);
     return getState();
@@ -616,7 +619,7 @@ export function getState() {
     await ensureRapier();
     const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1)
       : id==='test' ? customBattleScenario(1,0,false,1)
-      : ALL_SCENARIOS.find(s => s.id===id) || ALL_SCENARIOS[0];
+      : ALL_SCENARIOS.find(s => s.id===id) || MENU_SCENARIOS[0];
     startBattle(sc, 'a', true, seed);
     return getState();
   },
@@ -633,7 +636,7 @@ export function getState() {
   startDeployment: async (id: string, side: string = 'a', seed?: number) => {
     await ensureRapier();
     const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1)
-      : ALL_SCENARIOS.find(s2 => s2.id===id) || ALL_SCENARIOS[0];
+      : ALL_SCENARIOS.find(s2 => s2.id===id) || MENU_SCENARIOS[0];
     startBattle(sc, side === 'b' ? 'b' : 'a', false, seed, { deploy: true });
     return { deployment: deploymentInfo(), ...getState() };
   },

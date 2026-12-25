@@ -847,7 +847,8 @@ export function fireVolley(u: Unit, target: Unit) {
   const vol = clamp(1.15 - camD/260, .06, .95);
   if (w.smoke > 0) emitSound({ kind: 'volley', volume: vol, muskets: nShoot });
   else if (wkey === 'bow' || wkey === 'compositeBow') emitSound({ kind: 'thud', volume: vol*.25 });
-  if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + (w.smoke>0 ? 9 : 3));
+  // Staged alarm (objectives.ts ALARM_VOLLEY; literal, see there).
+  if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + (w.smoke>0 ? 2 : 0.8));
   if (u.hidden) u.revealed = true;
   void hits;
 }
@@ -917,7 +918,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
     smokeMuzzle.set(gx + dx/dh*2.4, gy, gz + dz/dh*2.4), smokeDir.set(dx/dh, .05, dz/dh));
   else spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 2, 0, 1.7, 1.9, 13);
   spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 6, 2, .8, .5, .2);
-  if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + 14);
+  if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + 3); // staged alarm, objectives.ts
   if (canister) {
     const speed = 165;
     for (let i = 0; i < 26; i++) {
@@ -1932,7 +1933,8 @@ export function updateMeleeAndCharges(dt: number) {
     clashFighters += Math.min(aliveMen(a), aliveMen(b));
     clashDist = Math.min(clashDist,
       Math.hypot((a.x+b.x)/2 - G.cam.x, (a.z+b.z)/2 - G.cam.z));
-    if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + dt*7);
+    // Staged alarm (objectives.ts ALARM_MELEE_PER_S; literal, see there).
+    if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + dt*0.5);
     // Square/schiltron holds its ground even without a charge impact:
     // cavalry centre stops at the face, never snowploughs through.
     for (let dir = 0; dir < 2; dir++) { const cav = dir ? b : a, def = dir ? a : b;

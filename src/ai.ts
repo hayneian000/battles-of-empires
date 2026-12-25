@@ -4,6 +4,7 @@ import {
   BEHAVIOR, defaultBehavior, noteRetreat, sinceRetreat, stanceOf,
   type ThreatSnap,
 } from './behavior';
+import { cavalryThreatens, commanderTick, resetCommander } from './commander';
 import {
   ammoChoice, commandState, routEdgeDistance, routExitFor, routRallyGate,
 } from './command';
@@ -265,6 +266,36 @@ export function raidLeaving(alarm: number, tentStruck: boolean,
                             raidScore: number, battleTime: number): boolean {
   if (tentStruck || raidScore >= RAID_SCORE_WIN) return true;
   return alarm >= 95 && battleTime >= RAID_DEADLINE_S;
+}
+
+/** Raiders fight through the camp's blockers (Dec 25 Targoviste):
+ *  pickets north of the guard line, guard-line infantry flanking
+ *  the stakes gap, the sultan's guard over the grand tents. Before,
+ *  raid AI ordered every raider straight to the tent area and only
+ *  fought the sultan himself, riding past/through everyone else
+ *  (20/20 Wallachia, median 24s, 14 casualties at c58533d). A
+ *  blocker is a close enemy at or north of the tent line - ahead
+ *  of the raider or guarding the tents. Deep-south camp units do
+ *  not pull raiders through the camp, and a leaving raid rides
+ *  out instead of turning back. */
+export const RAID_BLOCKER_RANGE_M = 46;
+export function raidBlocker(dEnemy: number, leaving: boolean,
+                            enemyZ: number, tentZ: number): boolean {
+  if (leaving || dEnemy > RAID_BLOCKER_RANGE_M) return false;
+  return enemyZ <= tentZ + 18;
+}
+
+/** Camp pickets delay the raid (Dec 25 Targoviste): awake north of
+ *  the guard line, horse-archer fire while raiders close, fall
+ *  back to the guard line when they are on top of them (a delaying
+ *  screen, not the old screen-plan flight through the camp), and
+ *  join the hunt once the camp is awake. */
+export function picketAction(dEnemy: number, alarm: number):
+    'hold' | 'shoot' | 'fallback' | 'hunt' {
+  if (alarm >= 75 && dEnemy <= 120) return 'hunt';
+  if (dEnemy <= 34) return 'fallback';
+  if (dEnemy <= 85) return 'shoot';
+  return 'hold';
 }
 
 export const CAPTURE_COMMIT_S = 420;
@@ -627,6 +658,7 @@ function scoredPoint(u: Unit, enemy: Unit | null, x: number, z: number,
 export function resetAIState() {
   lastCasualtyAt = 0; lastCasualtyTotal = 0; lastStallCheckAt = -1;
   hornStates.clear();
+  resetCommander();
 }
 
 function currentStallLevel(): 0 | 1 | 2 {
@@ -1414,7 +1446,8 @@ export function updateAI(u: Unit, dt: number) {
     let cavDist = Infinity;
     for (const e of G.units) {
       if (e.side===u.side || !e.def.mounted || e.state==='routing'
-          || e.state==='destroyed' || !knownEnemy(u, e)) continue;
+          || e.state==='destroyed' || !knownEnemy(u, e)
+          || !cavalryThreatens(u, e)) continue;
       cavDist = Math.min(cavDist, Math.hypot(e.x-u.x, e.z-u.z));
     }
     // hysteresis: form at 88m, unform only past 118m (lane O)
@@ -1458,13 +1491,34 @@ export function updateAI(u: Unit, dt: number) {
       }
     }
   }
+  // Army commander (commander.ts): group job first, authored plan second.
+  if (commanderTick(u, knownEnemy)) return;
   // anti-stall pressure overrides the plan while the battlefield is silent
   if (level >= 1 && applyPressure(u, enemy, level, posture)) return;
+  // Targoviste pickets (pure core picketAction): awake north of the
+  // guard line, they shoot the closing raiders, fall back to the
+  // guard line, then hunt with the camp. Without this the screen
+  // plan fled south through the camp at first cavalry sighting.
+  if (G.scenario.id === 'targoviste' && u.side === 'b'
+      && u.plan === 'screen') {
+    switch (picketAction(dEnemy, G.alarm)) {
+      case 'hunt':
+        orderAttack(u, enemy, true, true); u.run = true; return;
+      case 'fallback':
+        orderMove(u, clamp(u.x, 0, 40),
+          Math.min(-60, Math.max(u.z + 28, -66)), Math.PI, 0, true);
+        u.run = true; return;
+      case 'shoot':
+        orderAttack(u, enemy, false, true); u.run = false; return;
+      default:
+        haltUnit(u); return;
+    }
+  }
   // Targoviste staged hunting (objectives.ts alarmHuntRadius): as
   // alarm climbs, awake camp units leave their posts to hunt the
   // nearest raider - infantry near its tents at 50, wider at 75,
   // reserve cavalry across the camp once awake, guard only at full
-  // alarm. Pickets keep their screen plan; the general never hunts.
+  // alarm. The general never hunts.
   if (G.scenario.id === 'targoviste' && u.side === 'b'
       && u.plan !== 'screen' && u.plan !== 'skirmish') {
     const huntR = alarmHuntRadius(u.plan, !!u.def.general, G.alarm);
@@ -1601,6 +1655,11 @@ export function updateAI(u: Unit, dt: number) {
         orderMove(u, dest.x, dest.z, 0, 0, true); u.run = true; return;
       }
       if (sultan && Math.hypot(sultan.x-u.x,sultan.z-u.z) < 58) { orderAttack(u, sultan, true, true); u.run = true; return; }
+      // Fight through pickets / guard line / tent guard (pure core
+      // raidBlocker) instead of riding past them to the tent.
+      if (raidBlocker(dEnemy, leaving, enemy.z, obj.z ?? -55)) {
+        orderAttack(u, enemy, true, true); u.run = true; return;
+      }
       // Press into the camp to the grand-tent area (objective x/z), not
       // the guard line: burning is by proximity, and stopping at -88
       // never struck a tent before the alarm saturated.

@@ -54,7 +54,7 @@ test('own edge: every battle, both sides, derived from spawns', () => {
       // enemy army. (Camp/ambush generals - Targoviste's Sultan -
       // spawn inside the camp, so the centroid is the honest read.)
       const cent = (sd) => {
-        const us = sc.units.filter(u => u.side === sd);
+        const us = sc.units.filter(u => u.side === sd && u.tag !== 'exitSouth'); // Gales second force exits opposite
         return us.reduce((a, u) => a + (axis === 'x' ? u.x : u.z), 0) / us.length;
       };
       assert.ok((cent(side) - cent(side === 'a' ? 'b' : 'a')) * dir > 20,

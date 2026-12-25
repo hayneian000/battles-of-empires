@@ -42,5 +42,19 @@ if (!selected.length) {
   process.exit(1);
 }
 console.log(`run-tests: ${selected.length} suite(s)${filters.length ? ` matching ${filters.join(' ')}` : ''} of ${all.length} discovered (floor ${EXPECTED_MIN_SUITES})`);
-const r = spawnSync(process.execPath, ['--test', ...selected], { cwd: ROOT, stdio: 'inherit' });
-process.exit(r.status ?? 1);
+// BOE-067 / Ian Dec 25: wall-clock perf ceilings flake when suites run
+// in parallel. The perf suite runs ALONE, after the rest, with median
+// timings inside it. Ceilings unchanged.
+const perf = selected.filter(f => f.includes('perf-path-queue'));
+const rest = selected.filter(f => !f.includes('perf-path-queue'));
+let status = 0;
+if (rest.length) {
+  const r = spawnSync(process.execPath, ['--test', ...rest], { cwd: ROOT, stdio: 'inherit' });
+  status = r.status ?? 1;
+}
+if (perf.length) {
+  console.log('run-tests: perf suite alone (BOE-067)');
+  const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...perf], { cwd: ROOT, stdio: 'inherit' });
+  status = status || (r.status ?? 1);
+}
+process.exit(status);

@@ -6,8 +6,8 @@ import { $, G, clamp, doctrineText, isCoarse } from './core';
 import { countUnits } from './grammar';
 import { UNITS } from './data/units/index';
 import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
-import { ALL_SCENARIOS, FACTION_IDS, HISTORY, ROMANIAN_IDS, introForScenario } from './data/index';
-import { FACTION_TRAITS } from './data/factions';
+import { ALL_SCENARIOS, FACTION_IDS, HISTORY, MENU_SCENARIOS, ROMANIAN_IDS, introForScenario } from './data/index';
+import { FACTION_TRAITS, MEDIEVAL_CHAPTER } from './data/factions';
 import {
   modsFromTraits, openStatCard, renderBriefingRoster, statCardButton,
   type StatCardOpts,
@@ -44,10 +44,12 @@ function statOptsFor(scenarioId: string, side: 'a' | 'b',
   return { factionTraits: traits, mods: modsFromTraits(traits), ...extra };
 }
 
+// Historical menu only: archived battles (registry ARCHIVED_BATTLE_IDS)
+// never render here; they stay loadable by debug/direct id.
 export function menuScenarios(): ScenarioDef[] {
   if (G.menuSort === 'chrono')
-    return [...ALL_SCENARIOS].sort((a,b) => parseInt(a.year) - parseInt(b.year));
-  return ALL_SCENARIOS;
+    return [...MENU_SCENARIOS].sort((a,b) => parseInt(a.year) - parseInt(b.year));
+  return MENU_SCENARIOS;
 }
 
 export function buildMenu() {
@@ -79,7 +81,7 @@ export function buildMenu() {
   const list = $('scenarioList'); list.innerHTML = '';
   let lastChapter = '';
   const chapterOf = (sc: ScenarioDef) => ROMANIAN_IDS.includes(sc.id)
-    ? 'Romanian battles campaign' : 'Britain, France and the North';
+    ? 'Romanian battles campaign' : MEDIEVAL_CHAPTER;
   for (const sc of menuScenarios()) {
     const hist = HISTORY[sc.id];
     const stars = progressStars(sc.id);
@@ -157,7 +159,7 @@ export function drawDeployment(sc: ScenarioDef) {
 }
 
 export function openBriefing(id: string) {
-  const sc = ALL_SCENARIOS.find(s => s.id === id) || ALL_SCENARIOS[0];
+  const sc = ALL_SCENARIOS.find(s => s.id === id) || MENU_SCENARIOS[0];
   G.briefingScenario = sc; G.briefingSide = 'a'; G.phase = 'briefing';
   const hist = HISTORY[sc.id];
   $('briefTitle').textContent = `${sc.title} · ${sc.year}`;
@@ -244,7 +246,7 @@ export function wireUI() {
   $('siegeWatchBtn').addEventListener('click', () => startWatch(SIEGE, 'a'));
   $('sortToggle').addEventListener('click', () => {
     G.menuSort = G.menuSort === 'chapters' ? 'chrono' : 'chapters';
-    $('sortToggle').textContent = G.menuSort === 'chapters' ? 'Order: chapters' : 'Order: chronological (106-1877)';
+    $('sortToggle').textContent = G.menuSort === 'chapters' ? 'Order: chapters' : 'Order: chronological (1330-1877)';
     buildMenu();
   });
   $('testBtn').addEventListener('click', startTest);

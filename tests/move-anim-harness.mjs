@@ -147,6 +147,8 @@ export const featureFns = evalExtracted([
   'const treeMemoBuckets = new Array(9);',
   'const mountedScratchP = { x: 0, z: 0 };',
   'const mountedScratchPrev = { x: 0, z: 0 };',
+  'const BARRICADE_TAG = \'barricade\';',
+  extractFnText(movementSrc, 'isBarricadeFeature', 'movement.ts'),
   extractFnText(movementSrc, 'featureLists', 'movement.ts'),
   extractFnText(movementSrc, 'sweptPrev', 'movement.ts'),
   extractFnText(movementSrc, 'resolvePointCollision', 'movement.ts'),

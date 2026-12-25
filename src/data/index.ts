@@ -16,8 +16,17 @@ import type { CinematicIntro, ScenarioDef } from './types.ts';
 const modules = import.meta.glob('./battles/*.ts', { eager: true });
 export const REGISTRY = buildRegistry(modules);
 
-/** All 12 historical battles in menu order (Romanian campaign, then western). */
+/** All 12 historical battles, order-sorted, archived included.
+ *  Debug/direct-id lookup uses this; the menu uses MENU_SCENARIOS. */
 export const ALL_SCENARIOS: ScenarioDef[] = REGISTRY.scenarios;
+/** Historical menu (Ian Dec 25 scope trim): Posada, Targoviste,
+ *  Calugareni, Plevna, Agincourt. Custom/test/siege are separate. */
+export const MENU_SCENARIOS: ScenarioDef[] = REGISTRY.menuScenarios;
+export const MENU_IDS = REGISTRY.menuIds;
+/** Archived battles: hidden from the menu, data retained, reversible
+ *  via ARCHIVED_BATTLE_IDS in registry.ts. */
+export const ARCHIVED_SCENARIOS: ScenarioDef[] = REGISTRY.archivedScenarios;
+export const ARCHIVED_IDS = REGISTRY.archivedIds;
 export const HISTORY = REGISTRY.history;
 export const INTRO_BY_SCENARIO = REGISTRY.introByScenario;
 export const ROMANIAN_IDS = REGISTRY.romanianIds;
