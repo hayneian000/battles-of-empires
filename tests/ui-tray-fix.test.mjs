@@ -2,18 +2,16 @@
 // quarter, card text fits without clamp truncation, mobile selected
 // panel controls are pinned in view (never below the fold), arena
 // stats panel clears hint/tray/minimap/panel. Pure camera-offset
-// core exercised exactly as hud.ts runs it; DOM/CSS wiring asserted
-// as static contract. Live geometry + screenshots + real taps:
-// tests/ui-tray-fix-geometry.mjs.
-import { test } from 'node:test';
+// core exercised exactly as hud.ts runs it; layout, framing and clicks
+// are asserted on the running app (tests/app-harness.mjs). Worst-case
+// geometry + screenshots: tests/ui-tray-fix-geometry.mjs.
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { closeApp, LANDSCAPE, openApp, PORTRAIT } from './app-harness.mjs';
 
 const hud = readFileSync(new URL('../src/hud.ts', import.meta.url), 'utf8');
-const menu = readFileSync(new URL('../src/menu.ts', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const laneC = html.slice(html.indexOf('lane C: tray / mobile panel / arena'));
 
 function extract(src, begin, end) {
   const a = src.indexOf(begin), b = src.indexOf(end);
@@ -44,81 +42,219 @@ test('camera offset: proportional to dist and tray share, capped, zero-safe', ()
     'collapsed tray shifts less');
 });
 
-test('tray heights: <=25% of viewport at desktop/portrait/landscape', () => {
-  assert.ok(laneC.length > 1000, 'lane C CSS block present');
-  const trayH = (re) => Number(html.match(re)[1]);
-  const desktop = trayH(/body\{--tray-h:(\d+)px\}/);
-  assert.ok(desktop <= 900 * 0.25, `desktop tray ${desktop}px at 900 tall`);
-  const short = trayH(/max-height:840px\) and \(pointer:fine\)\{\s*body\{--tray-h:(\d+)px\}/);
-  assert.ok(short <= 720 * 0.25, `short desktop tray ${short}px at 720 tall`);
-  const portrait = trayH(/@media \(max-width:760px\)\{\s*body\{--tray-h:(\d+)px\}/);
-  assert.ok(portrait <= 874 * 0.25, `portrait tray ${portrait}px at 874 tall`);
-  const portraitSmall = trayH(/max-height:760px\) and \(orientation:portrait\)\{\s*body\{--tray-h:(\d+)px\}/);
-  assert.ok(portraitSmall <= 640 * 0.25,
-    `small portrait tray ${portraitSmall}px at 640 tall`);
-  const landscape = trayH(/orientation:landscape\) and \(pointer:coarse\)\{\s*body\{--tray-h:(\d+)px/);
-  assert.ok(landscape <= 402 * 0.25, `landscape tray ${landscape}px at 402 tall`);
-  assert.match(html, /\.unit-card\{[^}]*width:100px;height:124px/,
-    'compact desktop cards');
-  assert.match(laneC, /\.unit-card\{display:grid;width:140px;height:70px/,
-    'landscape horizontal cards');
-  assert.ok(!/\.uc-name\{display:none\}/.test(html.slice(html.indexOf('bottom unit-card tray'))),
-    'card name never hidden (landscape truncation)');
-  assert.match(html, /\.uc-state\{font-size:9\.5px[^}]*padding:0 3px/,
-    'state text gets full card width');
-  assert.match(html, /\.uc-role\{position:absolute;right:3px;top:2px/,
-    'role tile rides count band, not state line');
+const app = {};
+before(async () => {
+  app.desktop = await openApp();
+  app.portrait = await openApp(PORTRAIT);
+  app.landscape = await openApp(LANDSCAPE);
+});
+after(closeApp);
+const overlap = (a, b) => a.w > 0 && b.w > 0 && a.x < b.right - 1 && b.x < a.right - 1
+  && a.y < b.bottom - 1 && b.y < a.bottom - 1;
+const select = (a, i = 0) => a.eval(n => window.T.hud.selectUnits(
+  [window.T.G.units.filter(u => u.side === 'a')[n]]), i);
+
+test('tray heights: <=25% of the window on desktop, cards readable everywhere', async () => {
+  const a = app.desktop;
+  await a.battle('custom');
+  for (const [w, h] of [[1440, 900], [1280, 720]]) {
+    await a.viewport(w, h);
+    const tray = await a.box('#unitCards');
+    assert.ok(tray.h <= h * 0.25, `${w}x${h}: tray ${tray.h}px`);
+    assert.ok(tray.bottom <= h, 'and all of it on screen');
+  }
+  await a.viewport(1440, 900);
+  const card = await a.box('.unit-card');
+  assert.deepEqual([card.w, card.h], [100, 124], 'compact desktop cards');
+  for (const [size, page] of Object.entries(app)) {
+    await page.battle('custom');
+    const c = await page.eval(() => {
+      const el = document.querySelector('.unit-card'), r = s =>
+        el.querySelector(s).getBoundingClientRect().toJSON();
+      const text = s => { const n = el.querySelector(s); return n.scrollHeight - n.clientHeight; };
+      return { card: el.getBoundingClientRect().toJSON(), name: r('.uc-name'), state: r('.uc-state'),
+        role: r('.uc-role'), cut: [text('.uc-name'), text('.uc-state')] };
+    });
+    assert.ok(c.name.width > 0 && c.name.height > 0, `${size}: card name never hidden`);
+    assert.deepEqual(c.cut.filter(px => px > 0), [], `${size}: name and state text not cut off`);
+    assert.ok(c.role.bottom <= c.state.top, `${size}: role tile rides the count band, not the state line`);
+    if (size === 'landscape') assert.ok(c.card.width > c.card.height, 'landscape horizontal cards');
+  }
 });
 
-test('selected panel: stats scroll, formation + buttons pinned', () => {
-  assert.match(laneC, /#selPanel\{display:flex;flex-direction:column/);
-  assert.match(laneC, /#selStats\{flex:1 1 auto;min-height:0;overflow-y:auto/,
-    'stats are the only scrolling part');
-  assert.match(laneC, /#selPanel \.form-wrap\{flex:none\}/);
-  assert.match(laneC, /#orderBtns\{flex:none\}/);
-  assert.match(hud, /class="form-wrap"/, 'hud renders form wrap');
-  assert.match(hud, /panel\.classList\.toggle\('expanded', G\.selExpanded\)/);
-  // mobile compact hides secondary lines; expanded brings them back
-  for (const k of ['behavior', 'mode', 'general', 'ground'])
-    assert.ok(laneC.includes(`#selPanel:not(.expanded) [data-ss="${k}"]`), k);
-  assert.match(laneC, /#orderBtns\{display:grid;grid-template-columns:repeat\(3,1fr\)/,
-    'portrait button grid');
-  assert.match(laneC, /#orderBtns\{grid-template-columns:repeat\(3,1fr\)\}/,
-    'landscape button grid');
-  assert.match(laneC, /--panel-reserve:244px/, 'portrait panel reserve');
-  assert.match(laneC, /--panel-reserve:277px/, 'landscape panel reserve');
-  assert.match(laneC, /#deployStartBtn\{position:sticky;bottom:0/,
-    'deploy start pinned in view');
+// The CSS-text version of this test read the first --tray-h it found and
+// passed. The lane S foot (camera cluster + tab row) outgrew that budget.
+test('tray heights: <=25% of the screen on phones, arena panel clear of it',
+  { todo: 'BUG: real tray is 27% portrait, 32% small portrait, 35% landscape' }, async () => {
+    const wrong = [];
+    for (const [a, w, h] of [[app.portrait, 402, 874], [app.portrait, 360, 640],
+      [app.landscape, 874, 402]]) {
+      await a.battle('custom'); await a.viewport(w, h);
+      const tray = await a.box('#unitCards');
+      if (a === app.portrait) await a.viewport(402, 874);
+      if (tray.h > h * 0.25) wrong.push(`${w}x${h}: tray ${tray.h}px`);
+    }
+    const a = app.landscape;
+    await a.eval(() => window.__game.startArena({}));
+    if (overlap(await a.box('#arenaPanel'), await a.box('#unitCards')))
+      wrong.push('landscape: tray covers the arena panel');
+    await a.eval(() => window.T.menu.backToMenu());
+    assert.deepEqual(wrong, []);
+  });
+
+test('selected panel: stats scroll, formation + buttons pinned', async () => {
+  const a = app.desktop;
+  await a.battle('custom'); await select(a);
+  await a.click('#orderBtns [data-act="expand"]');
+  const p = await a.eval(() => {
+    const st = document.querySelector('#selStats'), panel = document.querySelector('#selPanel');
+    st.scrollTop = 1e6;
+    const box = panel.getBoundingClientRect();
+    return { scrolls: st.scrollHeight > st.clientHeight && st.scrollTop > 0,
+      outside: [...panel.querySelectorAll('#orderBtns button,#formSelect')].filter(b => {
+        const r = b.getBoundingClientRect();
+        return !r.width || r.top < box.top || r.bottom > box.bottom + 1 || r.right > box.right;
+      }).map(b => b.textContent) };
+  });
+  assert.ok(p.scrolls, 'the stats are the part that scrolls');
+  assert.deepEqual(p.outside, [], 'every order button and the formation dropdown stay in the panel');
+  await a.click('#orderBtns [data-act="collapse"]');
+
+  // phone: the compact panel drops secondary lines, More brings them back
+  for (const page of [app.portrait, app.landscape]) {
+    await page.battle('custom'); await select(page);
+    const lines = () => page.eval(() => ['behavior', 'mode', 'general', 'ground'].filter(k =>
+      document.querySelector(`#selPanel [data-ss="${k}"]`)?.checkVisibility()));
+    assert.deepEqual(await lines(), []);
+    await page.eval(() => window.T.hud.handleOrderButton('expand'));
+    assert.deepEqual(await lines(), ['behavior', 'mode', 'general', 'ground']);
+  }
 });
 
-test('camera: centre/focus/initial framing offset above the tray', () => {
-  assert.match(hud, /export function centerOnUnit\(u: Unit\) \{\s*G\.cam\.x = u\.x; G\.cam\.z = u\.z;\s*offsetCameraForTray\(\);/);
-  assert.match(hud, /maybeOffsetInitialCamera\(\);\s*updateHUD\(true\);/,
-    'initial own-line framing in buildUnitCards');
-  assert.match(hud, /trayFramedUnits === G\.units/,
-    'once per battle, take-control never re-frames');
-  assert.match(menu, /centerOnUnit\(u\); showInfo\(`Focused/,
-    'focus button uses tray-offset centre');
-  assert.match(menu, /offsetCameraForTray\(\);\s*\}/, 'arena framing offset');
+test('selected panel on phones: every order reachable, neighbours clear',
+  { todo: 'BUG: lane E order groups in the lane C 3-column grid: buttons one letter wide, '
+    + 'dropdown cut off, panel covers the top cluster and left stack' }, async () => {
+    const wrong = [];
+    for (const [size, a] of [['portrait', app.portrait], ['landscape', app.landscape]]) {
+      await a.battle('custom'); await select(a);
+      const panel = await a.box('#selPanel');
+      for (const id of ['#topbar', '#leftStack'])
+        if (overlap(panel, await a.box(id))) wrong.push(`${size}: panel covers ${id}`);
+      wrong.push(...await a.eval((name, box) => [...document.querySelectorAll(
+        '#orderBtns button,#formSelect')].filter(b => {
+        const r = b.getBoundingClientRect();
+        return r.width < 44 || r.bottom > box.bottom + 1 || r.right > box.right + 1;
+      }).map(b => `${name}: ${b.id || b.dataset.act} squashed or outside`), size, panel));
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+test('deployment: Start Battle pinned in view on phones', async () => {
+  let overflowed = false;
+  for (const a of [app.portrait, app.landscape]) {
+    await a.eval(() => window.T.menu.backToMenu());
+    await a.click('#testBtn');
+    await a.waitFor(() => window.T.G.phase === 'deployment');
+    // a selected unit adds rotate/formation/dig rows: the panel overflows
+    const hidden = await a.eval(() => {
+      window.T.hud.selectUnits([window.T.G.units.find(u => u.name === 'Line Infantry')]);
+      window.T.deployment.refreshDeployPanel(true);
+      const p = document.querySelector('#deployPanel'); return p.scrollHeight - p.clientHeight; });
+    overflowed ||= hidden > 40;
+    const h = await a.eval(() => window.innerHeight);
+    for (const scroll of [0, 1e6]) {
+      await a.eval(y => { document.querySelector('#deployPanel').scrollTop = y; }, scroll);
+      const b = await a.box('#deployStartBtn'), panel = await a.box('#deployPanel');
+      assert.ok(b.shown && b.y >= panel.y && b.bottom <= Math.min(h, panel.bottom) + 1,
+        `start button at ${b.y}..${b.bottom} of ${h}`);
+    }
+    await a.click('#deployStartBtn');
+    assert.equal(await a.eval(() => window.T.G.phase), 'battle');
+  }
+  assert.ok(overflowed, 'the fixture really needs the pin');
 });
 
-test('arena: stats panel styled in CSS, hint suppressed, setup scrolls', () => {
-  assert.match(laneC, /#arenaPanel\{position:fixed;z-index:36;display:flex;flex-direction:column/);
-  assert.match(laneC, /#arenaStats\{flex:1 1 auto;min-height:0;overflow-y:auto/,
-    'stats scroll, buttons pinned');
-  assert.match(laneC, /\.arena-row\{flex:none/);
-  assert.match(laneC, /body\.arena-on #hint\{display:none!important\}/,
-    'hint never overlaps arena stats');
-  assert.match(laneC, /body\.arena-on #leftStack\{display:none\}/,
-    'portrait stack yields to arena panel');
-  assert.ok(!menu.includes('bottom:118px'), 'old bottom-right arena panel gone');
-  assert.match(menu, /document\.body\.classList\.add\('arena-on'\)/);
-  assert.match(menu, /document\.body\.classList\.remove\('arena-on'\)/,
-    'leaving to menu restores hint/stack');
-  assert.match(menu, /row\.className = 'arena-row'/);
-  assert.match(menu, /card\.className = 'arena-card'/);
-  assert.match(laneC, /#arenaSetup \.arena-card\{[^}]*overflow-y:auto/,
-    'arena setup card scrolls internally');
-  assert.match(menu, /minmax\(min\(260px,100%\),1fr\)/,
-    'arena setup grid stacks on portrait');
+/** Screen y of a unit, and of the middle of the screen. */
+const framing = (a, i, side = 'a') => a.eval((n, s) => {
+  window.T.frame();
+  return { y: window.__game.unitScreenPos(n, s).y, mid: innerHeight / 2 };
+}, i, side);
+
+test('camera: centre/focus/initial framing offset above the tray', async () => {
+  const a = app.desktop;
+  await a.battle('custom');
+  const line = await a.eval(() => { window.T.frame();
+    return window.T.G.units.filter(u => u.side === 'a').flatMap((u, i) =>
+      u.name === 'Line Infantry' ? [window.__game.unitScreenPos(i).y] : []); });
+  const tray = await a.box('#unitCards');
+  assert.ok(Math.max(...line) < tray.y, `own battle line starts above the tray (${Math.max(...line)} < ${tray.y})`);
+
+  const above = async (what) => {
+    const f = await framing(a, 0);
+    assert.ok(f.y > 0 && f.y < f.mid - 40, `${what}: unit at ${f.y}, screen middle ${f.mid}`);
+  };
+  await a.eval(() => { const { G } = window.T; G.cam.x = 150; G.cam.z = -150; });
+  await a.click('.unit-card'); await above('card click');
+  await a.eval(() => { const { G } = window.T; G.cam.x = 150; G.cam.z = -150; });
+  await a.click('.tray-focus'); await above('focus button');
+
+  // arena starts frame both units in the visible band
+  await a.eval(() => window.__game.startArena({}).then(() => { window.T.G.simming = true; }));
+  const [ua, ub] = [await framing(a, 0, 'a'), await framing(a, 0, 'b')];
+  assert.ok((ua.y + ub.y) / 2 < ua.mid, `arena units at ${ua.y}, ${ub.y} of ${ua.mid * 2}`);
+  await a.eval(() => window.T.menu.backToMenu());
+});
+
+// Passed as a grep for `trayFramedUnits === G.units`; the observer path
+// returns before that array is recorded, so the first take-control frames.
+test('camera: taking control never moves a camera the player has set',
+  { todo: 'BUG: take control shifts the camera toward the tray offset once' }, async () => {
+    const a = app.desktop;
+    await a.battle('custom', 'ai');
+    assert.deepEqual(await a.eval(() => { const { G } = window.T;
+      Object.assign(G.cam, { x: 33, z: -21 });
+      window.T.battle.takeControl('b'); return [G.cam.x, G.cam.z]; }), [33, -21]);
+  });
+
+test('arena: stats panel clear of the HUD, hint suppressed, setup scrolls', async () => {
+  for (const [size, a] of Object.entries(app)) {
+    await a.eval(() => window.T.menu.backToMenu());
+    await a.click('#arenaQuickBtn');
+    await a.waitFor(() => window.T.G.phase === 'battle');
+    await a.eval(() => { window.T.G.simming = true; document.querySelector('#hint').classList.remove('hidden'); });
+    const panel = await a.box('#arenaPanel');
+    assert.equal((await a.box('#hint')).shown, false, `${size}: hint never shares the screen`);
+    const [w, h] = await a.eval(() => [innerWidth, innerHeight]);
+    assert.ok(panel.x >= 0 && panel.right <= w && panel.y >= 0 && panel.bottom <= h, `${size}: on screen`);
+    // landscape vs the tray: see the phone tray-height BUG above
+    for (const id of ['#minimapWrap', '#topbar', '#leftStack', ...size === 'landscape' ? [] : ['#unitCards']])
+      assert.ok(!overlap(panel, await a.box(id)), `${size}: arena panel clear of ${id}`);
+    const inner = await a.eval(() => {
+      document.querySelector('#arenaStats').textContent = 'line\n'.repeat(200);
+      const st = document.querySelector('#arenaStats'), p = document.querySelector('#arenaPanel').getBoundingClientRect();
+      return { scrolls: st.scrollHeight > st.clientHeight && getComputedStyle(st).overflowY === 'auto',
+        out: [...document.querySelectorAll('.arena-row button')].filter(b =>
+          b.getBoundingClientRect().bottom > p.bottom + 1).map(b => b.textContent) };
+    });
+    assert.ok(inner.scrolls, `${size}: long stats scroll`);
+    assert.deepEqual(inner.out, [], `${size}: arena buttons pinned in the panel`);
+
+    await a.eval(() => window.T.menu.openArenaSetup());
+    const setup = await a.eval(() => {
+      const c = document.querySelector('#arenaSetup .arena-card'), r = c.getBoundingClientRect();
+      const [d1, d2] = ['arenaDefA', 'arenaDefB'].map(i => document.getElementById(i).getBoundingClientRect());
+      return { fits: r.top >= 0 && r.bottom <= innerHeight, hidden: c.scrollHeight - c.clientHeight,
+        scroll: getComputedStyle(c).overflowY, wide: c.scrollWidth <= c.clientWidth, stacked: d2.top >= d1.bottom };
+    });
+    assert.ok(setup.fits && setup.wide, `${size}: setup card inside the screen`);
+    if (setup.hidden > 0) assert.equal(setup.scroll, 'auto', `${size}: setup card scrolls internally`);
+    assert.equal(setup.stacked, size === 'portrait', `${size}: unit columns stack only in portrait`);
+
+    await a.eval(() => { document.querySelector('#arenaSetup').classList.add('hidden'); window.T.menu.backToMenu(); });
+    await a.battle('custom');
+    await a.eval(() => document.querySelector('#hint').classList.remove('hidden'));
+    assert.equal((await a.box('#arenaPanel')).shown, false, `${size}: leaving arena drops its panel`);
+    if (size !== 'landscape') assert.ok((await a.box('#hint')).shown, `${size}: and restores the hint`);
+    assert.deepEqual(a.errors, []);
+  }
 });
