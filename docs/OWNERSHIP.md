@@ -38,6 +38,8 @@ conflict source.
 | src/threat-contact.ts | morale (pure) | flank/rear threat tiers: full only contact/charge, small close-unengaged, none at range; hit-wording gates (imports nothing, unit-tested) |
 | src/ai.ts | AI | enemy/AI-vs-AI decisions + player default-behavior glue |
 | src/behavior.ts | sim (pure) | player default-behavior matrix (guard/chase/skirmish/return-fire), stance state; imports nothing, unit-tested |
+| src/commander.ts | AI | army commander glue: turns commander-core decisions into ordinary orders (move, attack, halt) |
+| src/commander-core.ts | sim (pure) | army phases, firing-line placement, target spreading, gun and cavalry plans; imports nothing, unit-tested |
 | src/command.ts | combat/morale (Lane Q) | pure target switch/hold + friendly-fire hold, ammo choices/resupply, general radius/rally/death, army-rout collapse; shared per-unit command state (imports nothing) |
 | src/objectives.ts | objectives | objective text, win/lose checks, endBattle |
 | src/siege.ts | siege | siege systems, wall orders, stair geometry |

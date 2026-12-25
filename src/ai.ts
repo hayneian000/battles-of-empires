@@ -4,6 +4,7 @@ import {
   BEHAVIOR, defaultBehavior, noteRetreat, sinceRetreat, stanceOf,
   type ThreatSnap,
 } from './behavior';
+import { cavalryThreatens, commanderTick, resetCommander } from './commander';
 import {
   ammoChoice, commandState, routEdgeDistance, routExitFor, routRallyGate,
 } from './command';
@@ -627,6 +628,7 @@ function scoredPoint(u: Unit, enemy: Unit | null, x: number, z: number,
 export function resetAIState() {
   lastCasualtyAt = 0; lastCasualtyTotal = 0; lastStallCheckAt = -1;
   hornStates.clear();
+  resetCommander();
 }
 
 function currentStallLevel(): 0 | 1 | 2 {
@@ -1414,7 +1416,8 @@ export function updateAI(u: Unit, dt: number) {
     let cavDist = Infinity;
     for (const e of G.units) {
       if (e.side===u.side || !e.def.mounted || e.state==='routing'
-          || e.state==='destroyed' || !knownEnemy(u, e)) continue;
+          || e.state==='destroyed' || !knownEnemy(u, e)
+          || !cavalryThreatens(u, e)) continue;
       cavDist = Math.min(cavDist, Math.hypot(e.x-u.x, e.z-u.z));
     }
     // hysteresis: form at 88m, unform only past 118m (lane O)
@@ -1458,6 +1461,8 @@ export function updateAI(u: Unit, dt: number) {
       }
     }
   }
+  // Army commander (commander.ts): group job first, authored plan second.
+  if (commanderTick(u, knownEnemy)) return;
   // anti-stall pressure overrides the plan while the battlefield is silent
   if (level >= 1 && applyPressure(u, enemy, level, posture)) return;
   // Targoviste staged hunting (objectives.ts alarmHuntRadius): as
