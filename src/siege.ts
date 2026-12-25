@@ -4,7 +4,8 @@ import { aiControlled } from './ai';
 import { applyCasualties, spawnParticles } from './combat';
 import { G, type Unit } from './core';
 import { emit, emitSound, emitToast } from './contracts/events';
-import { orderAttack, orderMove } from './orders';
+import { countNoun } from './grammar';
+import { meleeRejectText, orderAttack, orderMove } from './orders';
 import { MAT } from './scene';
 import { WALL_H } from './sim';
 import { groundH } from './terrain';
@@ -62,7 +63,7 @@ export function updateSiegeSystems(dt: number) {
       const cas = Math.max(1, Math.round(u.climbed * .5));
       applyCasualties(u, cas, null);
       u.ladderT = 0; u.climbed = 0; u.hasDest = false; u.order = 'idle'; u.morale -= 6;
-      emitToast(`Ladder pushed off the wall! ${u.name} loses ${cas} climbers.`, isPlayer(u) ? 'bad' : 'good');
+      emitToast(`Ladder pushed off the wall! ${u.name} loses ${countNoun(cas, 'climber')}.`, isPlayer(u) ? 'bad' : 'good');
     }
   }
   // defender sally: reserve cavalry sorties vs exposed artillery once gate is open
@@ -162,9 +163,15 @@ function bestStairFor(u: Unit, seg: WallSegment): StairNode | null {
  *  top, or ladders from outside. Returns false with a reason toast. */
 export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
   const say = (msg: string) => { if (!quiet && isPlayer(u)) emitToast(msg, 'bad'); };
-  if (u.def.mounted && !u.dismounted) { say(`${u.name}: cavalry cannot man walls. Dismount first.`); return false; }
-  if (u.def.artillery) { say(`${u.name}: guns cannot go on the wall walk.`); return false; }
   const occ = wallOccupant(seg.id, u);
+  if (u.def.mounted && !u.dismounted) {
+    // Enemy-held segment: the order is a charge, name it as such (3k).
+    say(occ && occ.side !== u.side
+      ? meleeRejectText(u.name, seg.kind === 'gatehouse' ? 'the gatehouse top' : 'the wall walk')
+      : `${u.name}: cavalry cannot man the wall. Dismount first.`);
+    return false;
+  }
+  if (u.def.artillery) { say(`${u.name}: guns cannot go on the wall walk.`); return false; }
   if (occ && occ.side === u.side) { say(`Wall segment full: ${occ.name} holds it (capacity ~${seg.capacityMen} men).`); return false; }
   if (occ && occ.side !== u.side) { orderAttack(u, occ, true, quiet); return true; }
   const segById = new Map(G.wallSegments.map(s2 => [s2.id, s2]));
@@ -228,11 +235,16 @@ export function earthSegmentOf(u: Unit): EWSegment | null {
 
 export function orderToEarthwork(u: Unit, seg: EWSegment, quiet = false): boolean {
   const say = (msg: string) => { if (!quiet && isPlayer(u)) emitToast(msg, 'bad'); };
-  if (u.def.mounted && !u.dismounted) { say(`${u.name}: cavalry cannot man the parapet. Dismount first.`); return false; }
+  const occ = earthOccupant(seg.id, u);
+  if (u.def.mounted && !u.dismounted) {
+    say(occ && occ.side !== u.side
+      ? meleeRejectText(u.name, `the ${seg.label} parapet`)
+      : `${u.name}: cavalry cannot man the parapet. Dismount first.`);
+    return false;
+  }
   if (u.def.artillery) { say(`${u.name}: guns fight from the embrasure platforms, not the firing step.`); return false; }
   const feat = G.features[seg.featureIdx];
   if (feat?.destroyed) { say(`${seg.label} is breached - the parapet will not hold a firing line.`); return false; }
-  const occ = earthOccupant(seg.id, u);
   if (occ && occ.side === u.side) {
     say(`Parapet segment full: ${occ.name} holds it (capacity ~${seg.capacityMen} men).`); return false;
   }

@@ -115,6 +115,7 @@ export default defineBattle({
       title: 'Bannockburn',
       year: '1314',
       era: 'Medieval',
+      protagonistSide: 'a',
       hook: 'Spearmen who learned to walk, against knights who would not wait.',
       briefing: [
         'Stirling Castle would surrender unless relieved by 24 June 1314, under an agreement between its constable and Edward Bruce. Edward II marched north with the largest English army of the war to relieve it, and was told on arrival that battle was unnecessary. He fought anyway.',

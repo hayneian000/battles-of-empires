@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>Battles of Empires: Romania 106-1877</title>
+<title>Battles of Empires</title>
 <style>
   :root{--ink:#f3e9d2;--ink-dim:#cbbd9c;--panel:rgba(24,20,14,.88);--panel2:rgba(38,31,20,.92);--brass:#c9a24b;--brass2:#8a6d2f;--red:#b03a2e;--blue:#2e5aa8;--good:#7fb069;--bad:#e4572e}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -641,8 +641,8 @@
      portrait left stack), expanded and collapsed alike, so no zone
      can drift into the tray at any breakpoint. Idle fade: the tray
      is #unitCards, already in the hud-idle ghost list. ---------- */
-  body{--tray-h:246px}
-  body.tray-collapsed{--tray-h:68px}
+  body{--tray-h:204px}
+  body.tray-collapsed{--tray-h:70px}
   #unitCards{left:calc(272px + env(safe-area-inset-left));
     right:calc(272px + env(safe-area-inset-right));transform:none;
     bottom:calc(6px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
@@ -658,12 +658,12 @@
   .tray-scroll{touch-action:pan-x;overscroll-behavior:contain;display:flex;gap:6px;
     overflow-x:auto;overflow-y:hidden;padding:3px 2px 5px;scrollbar-width:thin;
     scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;
-    justify-content:safe center;min-height:170px;background:linear-gradient(#241c10,#1a140c);
+    justify-content:safe center;min-height:134px;background:linear-gradient(#241c10,#1a140c);
     border:1px solid rgba(0,0,0,.65);border-radius:8px;box-shadow:inset 0 2px 10px rgba(0,0,0,.65)}
   #unitCards.tray-collapsed .tray-scroll{display:none}
   .tray-empty{margin:auto;color:var(--ink-dim);font-style:italic;font-size:14px;padding:12px}
   #unitCards.tray-collapsed .tray-tabs{display:none}
-  .unit-card{position:relative;flex:none;width:92px;height:160px;min-height:160px;
+  .unit-card{position:relative;flex:none;width:100px;height:124px;min-height:124px;
     scroll-snap-align:start;display:flex;flex-direction:column;align-items:stretch;
     gap:2px;padding:0 0 4px;overflow:hidden;text-align:center;color:#2a2114;
     background:linear-gradient(#e6dbc0,#cfc09c 70%,#bfae86);
@@ -676,7 +676,7 @@
      landscape where the name is hidden. Orange border keeps the
      faction top stripe; sel/wavering/routing rules below outrank it. */
   .unit-card .uc-mode{position:absolute;left:50%;transform:translateX(-50%);
-    top:40px;z-index:2;margin:0;padding:1px 4px;font-size:8.5px;
+    top:36px;z-index:2;margin:0;padding:1px 4px;font-size:8.5px;
     letter-spacing:.3px;white-space:nowrap;pointer-events:none;
     box-shadow:0 1px 4px rgba(0,0,0,.55)}
   .unit-card.melee-mode{border-color:#e07b3c;
@@ -692,7 +692,7 @@
   .unit-card.shattered .uc-count{background:linear-gradient(#6e6250,#4c4436)}
   .unit-card.dead{opacity:.36;filter:grayscale(.9)}
   .uc-count{display:block;background:linear-gradient(#8fae4e,#5d7a2e);color:#fff;
-    font-size:17px;font-weight:bold;line-height:1.25;padding:1px 0;
+    font-size:15px;font-weight:bold;line-height:1.2;padding:1px 24px 1px 3px;
     font-variant-numeric:tabular-nums;text-shadow:0 1px 2px rgba(0,0,0,.55);
     border-bottom:1px solid rgba(0,0,0,.4)}
   .unit-card .bar{height:5px;margin:0 4px;background:rgba(36,28,16,.75);
@@ -702,24 +702,24 @@
   .uc-portrait{display:block;flex:1 1 auto;min-height:0;margin:1px 5px 0}
   .uc-portrait svg{display:block;width:100%;height:100%}
   .uc-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
-    overflow:hidden;font-size:11px;line-height:1.15;min-height:26px;padding:0 3px;
-    font-variant:small-caps;letter-spacing:.3px;color:#2a2114}
-  .uc-state{font-size:10px;line-height:1.2;min-height:25px;padding:0 24px 0 3px;
+    overflow:hidden;font-size:10px;line-height:1.15;min-height:24px;padding:0 3px;
+    font-variant:small-caps;letter-spacing:0;color:#2a2114;overflow-wrap:anywhere}
+  .uc-state{font-size:9.5px;line-height:1.2;min-height:24px;padding:0 3px;
     font-weight:bold;color:#3d3220;white-space:normal;overflow:visible;
     overflow-wrap:anywhere;text-align:left}
   .unit-card .uc-state.read-winning{color:#3d6b1e}
   .unit-card .uc-state.read-losing,.unit-card .uc-state.read-routing{color:#a02c1c}
   .unit-card .uc-state.read-even{color:#7a5c14}
   .unit-card .uc-state.read-wavering{color:#96660e}
-  .uc-role{position:absolute;right:3px;bottom:3px;width:24px;height:24px;
+  .uc-role{position:absolute;right:3px;top:2px;width:20px;height:20px;
     display:flex;align-items:center;justify-content:center;color:#1d1608;
     background:linear-gradient(#e3c26a,#b08a34);border:1px solid #6b5316;border-radius:4px}
-  .uc-role svg{width:18px;height:18px}
+  .uc-role svg{width:15px;height:15px}
   .tray-foot{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;
-    gap:6px;margin-top:6px;min-height:54px}
+    gap:6px;margin-top:5px;min-height:48px}
   .tray-foot-l,.tray-foot-r{display:flex;align-items:center;gap:6px;min-width:0}
   .tray-foot-r{justify-content:flex-end}
-  .tray-round{flex:none;width:46px;height:46px;border-radius:50%;color:var(--ink);
+  .tray-round{flex:none;width:44px;height:44px;border-radius:50%;color:var(--ink);
     background:radial-gradient(circle at 35% 30%,#4d4230,#241c10 72%);
     border:2px solid #57451f;box-shadow:inset 0 1px 0 rgba(243,233,210,.25),0 3px 8px rgba(0,0,0,.55);
     font-size:15px;display:flex;align-items:center;justify-content:center;padding:0}
@@ -727,7 +727,7 @@
     color:#1d1608;font-weight:bold;border-color:var(--brass)}
   .tray-round:disabled{opacity:.38;cursor:default}
   .tray-speed{font-size:14px;font-variant-numeric:tabular-nums}
-  .tray-medallion{flex:none;width:54px;height:54px;border-radius:50%;color:#f3e9d2;
+  .tray-medallion{flex:none;width:48px;height:48px;border-radius:50%;color:#f3e9d2;
     border:3px solid var(--brass);padding:9px;cursor:pointer;
     box-shadow:0 0 0 2px #57451f,0 4px 12px rgba(0,0,0,.6),inset 0 0 0 2px rgba(0,0,0,.35)}
   .tray-medallion svg{display:block;width:100%;height:100%}
@@ -754,26 +754,27 @@
   #formationDragLabel{bottom:calc(var(--tray-h) + 86px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
   @media (pointer:coarse){
     #unitCards{transition:opacity .45s ease}
-    .unit-card{width:84px;height:140px;min-height:140px}
-    .tray-scroll{min-height:150px}
+    .unit-card{width:100px;height:124px;min-height:124px}
+    .tray-scroll{min-height:134px}
     .tray-tab{min-height:44px}
   }
   /* portrait phone: tray full width, panel + touch column above it,
      left stack capped above the panel reserve */
   @media (max-width:760px){
-    body{--tray-h:218px}
-    body.tray-collapsed{--tray-h:68px}
+    body{--tray-h:184px}
+    body.tray-collapsed{--tray-h:70px}
     #unitCards{left:calc(4px + env(safe-area-inset-left));
       right:calc(4px + env(safe-area-inset-right));justify-content:flex-start;
       bottom:calc(4px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));padding:0}
-    .tray-scroll{justify-content:flex-start;min-height:142px}
-    .unit-card{width:84px;height:132px;min-height:132px}
-    .uc-count{font-size:16px}
-    .unit-card .uc-mode{top:38px}
-    .uc-name{min-height:25px;-webkit-line-clamp:2}
+    .tray-scroll{justify-content:flex-start;min-height:114px}
+    .unit-card{width:96px;height:104px;min-height:104px}
+    .uc-count{font-size:15px}
+    .unit-card .uc-mode{top:34px}
+    .uc-name{font-size:9px;min-height:22px;-webkit-line-clamp:2}
+    .uc-state{font-size:9px;min-height:22px}
     /* footer fits two whole tabs beside medallion + X; rest scroll */
     .tray-round{width:44px;height:44px}
-    .tray-medallion{width:48px;height:48px;padding:8px}
+    .tray-medallion{width:46px;height:46px;padding:8px}
     .tray-tab{padding:6px 7px;font-size:12px}
     #selPanel{bottom:calc(var(--tray-h) + 12px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
     #touchControls{bottom:calc(var(--tray-h) + 12px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
@@ -785,24 +786,24 @@
   /* landscape phone: panel bottom-left, touch column bottom-right,
      tray scaled between them; cards shorter, still tall portraits */
   @media (orientation:landscape) and (pointer:coarse){
-    body{--tray-h:168px}
-    body.tray-collapsed{--tray-h:62px}
+    body{--tray-h:100px}
+    body.tray-collapsed{--tray-h:56px}
     #unitCards{left:calc(232px + env(safe-area-inset-left));
       right:calc(64px + env(safe-area-inset-right));
       bottom:calc(4px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));padding:0}
-    .tray-frame{padding:5px 6px 4px}
-    .tray-scroll{justify-content:flex-start;padding:2px 2px 4px;min-height:104px}
-    .unit-card{width:76px;height:96px;min-height:96px}
-    .uc-count{font-size:14px;line-height:1.15}
-    .unit-card .uc-mode{top:31px;font-size:8px;letter-spacing:.2px;padding:0 3px}
-    .unit-card .bar{height:4px}
-    .uc-name{display:none}
-    .uc-state{min-height:32px;font-size:9.5px;line-height:1.15;padding-right:21px}
-    .uc-role{width:20px;height:20px}
-    .uc-role svg{width:15px;height:15px}
-    .tray-foot{min-height:48px;margin-top:4px}
+    .tray-frame{padding:4px 6px}
+    .tray-scroll{justify-content:flex-start;padding:2px;min-height:76px}
+    .unit-card{width:124px;height:72px;min-height:72px}
+    .uc-count{font-size:14px;line-height:1.15;padding-right:3px;text-align:left}
+    .unit-card .uc-mode{top:auto;bottom:3px;left:20px;transform:none;font-size:8px;letter-spacing:.2px;padding:0 3px}
+    .unit-card .bar{height:4px;margin:0}
+    .uc-name{font-size:9px;min-height:22px;text-align:left;padding:0}
+    .uc-state{min-height:22px;font-size:9px;line-height:1.15;padding:0;text-align:left}
+    .uc-role{width:18px;height:18px;top:2px;right:2px}
+    .uc-role svg{width:13px;height:13px}
+    .tray-foot{min-height:44px;margin-top:0}
     .tray-round{width:44px;height:44px}
-    .tray-medallion{width:48px;height:48px;padding:8px}
+    .tray-medallion{width:44px;height:44px;padding:7px}
     #infoBar{bottom:calc(var(--tray-h) + 12px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
     /* +72: info bar wraps to 52px here, label must clear it */
     #formationDragLabel{bottom:calc(var(--tray-h) + 72px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
@@ -811,9 +812,50 @@
     .unit-card.routing,.unit-card.routing::after,.tray-medallion.routing{animation:none}
     .unit-card.routing{box-shadow:0 0 0 2px #fff}
   }
+
+  /* ---------- lane S design: camera in tray, no duplicates ----------
+     Pause/speed live ONLY in the tray; camera (zoom/focus/box) lives
+     ONLY in the tray camera cluster. The topbar pause/speed buttons
+     and the floating touch column stay in the DOM as hidden proxies
+     (menu.ts wiring + QA hooks unchanged, parallel UI lanes keep
+     their contracts) but are never shown or focusable. */
+  #pauseBtn,#speedBtn{display:none!important}
+  #touchControls{display:none!important}
+  .tray-foot{grid-template-columns:auto auto auto minmax(0,1fr) auto;
+    grid-template-areas:"left cam med tabs clear"}
+  .tray-foot-l{grid-area:left}
+  .tray-foot-cam{grid-area:cam;display:flex;align-items:center;gap:6px}
+  .tray-medallion{grid-area:med}
+  .tray-foot-r{grid-area:tabs;justify-content:flex-end}
+  .tray-clear{grid-area:clear}
+  .tray-selname{display:none!important}
+  #unitCards.tray-collapsed .tray-foot{
+    grid-template-columns:auto auto auto minmax(0,1fr);
+    grid-template-areas:"left cam med clear"}
+  #unitCards.tray-collapsed .tray-foot-r{display:none}
+  #unitCards.tray-collapsed .tray-clear{justify-self:end}
+  .sel-aggregate{font-weight:bold;color:var(--brass);line-height:1.35}
+  .sel-aggregate:empty{display:none}
+  .menu-section{margin:22px 0 4px;text-align:left}
+  .menu-section .sc-year{font-size:15px}
+  .menu-section-sub{color:var(--ink-dim);font-style:italic;
+    font-size:13.5px;margin:2px 0 8px;text-align:left}
+  @media (max-width:760px){
+    /* portrait: controls row, then filter tabs full width below;
+       tray height grows by the tab row so neighbours still clear it */
+    body{--tray-h:268px}
+    body.tray-collapsed{--tray-h:68px}
+    .tray-foot{grid-template-columns:auto auto auto minmax(0,1fr);
+      grid-template-areas:"left cam med clear" "tabs tabs tabs tabs";
+      row-gap:4px}
+    .tray-foot-r{justify-content:flex-start}
+    .tray-clear{justify-self:end}
+    #unitCards.tray-collapsed .tray-foot{
+      grid-template-areas:"left cam med clear"}
+  }
   /* ---------- deployment phase ---------- */
   #deployPanel{position:fixed;left:calc(10px + env(safe-area-inset-left));
-    bottom:calc(var(--tray-h,246px) + 12px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));z-index:36;width:308px;
+    bottom:calc(var(--tray-h,204px) + 12px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));z-index:36;width:308px;
     max-width:calc(100vw - 20px);max-height:min(52dvh,520px);overflow-y:auto;
     background:var(--panel);border:1px solid var(--brass);border-radius:12px;
     padding:11px 12px;box-shadow:0 10px 34px rgba(0,0,0,.65)}
@@ -835,12 +877,224 @@
   @media (max-width:760px){
     #deployPanel{left:calc(8px + env(safe-area-inset-left));
       right:calc(8px + env(safe-area-inset-right));width:auto;
-      bottom:calc(var(--tray-h,218px) + 12px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));max-height:44dvh}
+      bottom:calc(var(--tray-h,184px) + 12px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));max-height:44dvh}
   }
   @media (max-height:500px) and (pointer:coarse){
-    #deployPanel{bottom:calc(var(--tray-h,168px) + 8px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+    #deployPanel{bottom:calc(var(--tray-h,96px) + 8px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
       max-height:62dvh;width:280px}
   }
+
+  /* ---------- lane C: tray / mobile panel / arena geometry ----------
+     Tray no longer covers the bottom quarter: desktop 204px (174px
+     on short windows), portrait 184/156px, landscape 96px with
+     horizontal cards beside a two-row foot column. Card name/state
+     get the full card width (role tile rides the count band) at a
+     size where the longest names and morale reads fit 2 lines -
+     no clamp truncation, name visible in landscape too.
+     Selected panel: flex column, stats scroll, formation + order
+     buttons pinned in view at every size (never below the fold);
+     mobile compact hides secondary stat lines (More shows them,
+     still with controls pinned). --panel-reserve is the height
+     neighbouring zones (left stack, formation label, arena) keep
+     clear of the panel. Arena stats panel (menu.ts) is styled
+     here: top-right under the minimap on desktop/landscape, below
+     the top cluster in portrait, stats scroll + buttons pinned;
+     the controls hint never shares the screen with it. */
+  body{--panel-reserve:0px}
+  #selPanel{display:flex;flex-direction:column;
+    max-height:min(540px,calc(100dvh - 270px))}
+  #selPanel.hidden{display:none!important}
+  #selName{flex:none;overflow-wrap:anywhere}
+  #selStats{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+  #selPanel .form-wrap{flex:none}
+  .form-dd{flex-wrap:wrap}
+  .form-dd>span{flex:1 1 90px;min-width:0;overflow-wrap:anywhere}
+  .form-dd select{flex:1 1 110px}
+  #orderBtns{flex:none}
+  #deployStartBtn{position:sticky;bottom:0;z-index:2}
+  #deployPanel{max-height:min(52dvh,calc(100dvh - var(--tray-h) - 90px))}
+  @media (pointer:coarse) and (min-width:761px){
+    /* touch column owns the bottom-right corner on tablets */
+    #hint{display:none!important}
+  }
+  @media (max-height:840px) and (pointer:fine){
+    body{--tray-h:174px}
+    body.tray-collapsed{--tray-h:62px}
+    .tray-frame{padding:5px 7px}
+    .tray-scroll{min-height:108px}
+    .unit-card{width:94px;height:98px;min-height:98px}
+    .tray-foot{min-height:44px;margin-top:4px}
+    .tray-medallion{width:44px;height:44px}
+  }
+  @media (max-width:760px) and (orientation:portrait){
+    body{--panel-reserve:244px}
+    body:has(#selPanel.expanded:not(.hidden)){--panel-reserve:312px}
+    #selPanel{bottom:calc(var(--tray-h) + 10px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:min(430px,calc(100dvh - var(--tray-h) - var(--stack-top,150px) - 20px))}
+    #selPanel.expanded{max-height:min(300px,46dvh,
+      calc(100dvh - var(--tray-h) - var(--stack-top,150px) - 20px))}
+    #leftStack{max-height:calc(100svh - var(--stack-top,calc(146px + env(safe-area-inset-top)))
+                    - env(safe-area-inset-bottom) - var(--tray-h) - var(--panel-reserve))}
+    #formationDragLabel{bottom:calc(var(--tray-h) + var(--panel-reserve) + 16px
+                    + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+    #deployPanel{max-height:calc(100dvh - var(--tray-h) - var(--stack-top,150px) - 20px)}
+  }
+  @media (max-width:760px) and (max-height:760px) and (orientation:portrait){
+    body{--tray-h:156px}
+    body.tray-collapsed{--tray-h:62px}
+    .tray-frame{padding:4px 6px}
+    .tray-scroll{min-height:96px}
+    .unit-card{width:92px;height:88px;min-height:88px}
+    .tray-foot{min-height:44px;margin-top:4px}
+    .tray-tabs{padding:0}
+    .tray-medallion{width:44px;height:44px}
+    #leftStack:has(#advisor:not(.hidden)) #toasts{display:none}
+    body:has(#selPanel.expanded:not(.hidden)) #leftStack{display:none}
+  }
+  /* mobile compact panel: name + men/morale + read, then controls.
+     Secondary lines return under More (expanded), stats scroll. */
+  @media (pointer:coarse) and (max-width:760px),
+         (orientation:landscape) and (pointer:coarse){
+    #selPanel:not(.expanded) [data-ss="behavior"],
+    #selPanel:not(.expanded) [data-ss="mode"],
+    #selPanel:not(.expanded) [data-ss="general"],
+    #selPanel:not(.expanded) [data-ss="ground"]{display:none}
+    #selStats{font-size:12px;line-height:1.35;margin:3px 0 5px}
+    .form-dd{margin-top:4px}
+    .form-dd>span{display:none}
+    .form-dd select{min-height:44px}
+    #orderBtns{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:5px}
+    .obtn{min-height:44px;padding:6px 4px;font-size:12.5px;line-height:1.2;
+      overflow-wrap:anywhere}
+    #selClose{width:44px;height:44px}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    body{--tray-h:96px;--panel-reserve:277px}
+    body.tray-collapsed{--tray-h:56px}
+    body:has(#selPanel.expanded:not(.hidden)){--panel-reserve:372px}
+    body:has(#selPanel.expanded:not(.hidden)) #leftStack{display:none}
+    #unitCards{left:calc(224px + env(safe-area-inset-left));
+      right:calc(60px + env(safe-area-inset-right))}
+    .tray-frame{display:flex;align-items:stretch;gap:6px;padding:2px 6px}
+    .tray-scroll{flex:1 1 auto;min-width:0;min-height:74px}
+    /* horizontal card: portrait left, count/bars/name/state right */
+    .unit-card{display:grid;width:140px;height:70px;min-height:70px;
+      grid-template-columns:34px minmax(0,1fr);
+      grid-template-rows:auto auto auto minmax(0,1fr) auto;
+      column-gap:5px;row-gap:1px;padding:3px 4px 3px 3px;text-align:left}
+    .uc-portrait{grid-column:1;grid-row:1 / 6;margin:0;min-height:0}
+    .uc-count{grid-column:2;grid-row:1;padding-right:20px}
+    .unit-card .bar.hp{grid-column:2;grid-row:2}
+    .unit-card .bar.mo{grid-column:2;grid-row:3}
+    .uc-name{grid-column:2;grid-row:4;align-self:end}
+    .uc-state{grid-column:2;grid-row:5}
+    /* foot: two 44px rows beside the cards, not under them;
+       medallion shares row 2 with tabs + X */
+    .tray-foot{flex:none;display:grid;align-content:center;gap:0 4px;
+      grid-template-areas:"l l" "m r";min-height:0;margin-top:0}
+    .tray-foot-l{grid-area:l;gap:4px}
+    .tray-medallion{grid-area:m}
+    .tray-foot-r{grid-area:r;gap:4px}
+    .tray-tabs{max-width:92px;padding:0}
+    #unitCards.tray-collapsed .tray-foot{display:flex;align-items:center;gap:6px}
+    #unitCards.tray-collapsed .tray-selname{max-width:180px}
+    #selPanel{width:216px;max-width:216px;
+      bottom:calc(6px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:calc(100dvh - 12px)}
+    #selPanel.expanded{max-height:min(360px,calc(100dvh - 12px))}
+    #selName{font-size:13px}
+    #orderBtns{grid-template-columns:repeat(3,1fr)}
+    .obtn{font-size:11px;padding:4px 2px}
+    #leftStack{top:calc(8px + env(safe-area-inset-top) + var(--vv-top,0px));
+      width:min(192px,23vw);
+      max-height:max(0px,calc(100svh - var(--panel-reserve) - 4px))}
+    /* <=760px landscape also matches portrait rules above: restore
+       the landscape top cluster / minimap / touch column anchors */
+    #topbar{left:50%;right:auto;transform:translateX(-50%);
+      width:min(420px,42vw)}
+    #minimapWrap{top:calc(8px + env(safe-area-inset-top))}
+    #touchControls{bottom:calc(6px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+    #advisor{padding:6px 8px;font-size:11.5px}
+    #advisorText{line-height:1.25}
+    #infoBar{bottom:calc(var(--tray-h) + 8px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+    #formationDragLabel{bottom:calc(var(--tray-h) + 64px + env(safe-area-inset-bottom) + var(--vv-bottom,0px))}
+    #deployPanel{left:calc(8px + env(safe-area-inset-left));width:216px;
+      bottom:calc(var(--tray-h) + 6px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:calc(100dvh - var(--tray-h) - 18px)}
+  }
+  @media (orientation:landscape) and (pointer:coarse) and (max-width:760px){
+    /* small landscape: top cluster shifts right of the panel */
+    #topbar{width:min(340px,54vw);left:calc(50% + 20px)}
+    body:has(#selPanel.expanded:not(.hidden)) #topbar{
+      width:260px;left:calc(50% + 60px)}
+  }
+  /* arena stats panel + setup (DOM built in menu.ts) */
+  body.arena-on #hint{display:none!important}
+  #arenaPanel{position:fixed;z-index:36;display:flex;flex-direction:column;
+    right:calc(8px + env(safe-area-inset-right));
+    top:calc(138px + env(safe-area-inset-top));
+    width:320px;max-width:calc(100dvw - 16px);
+    max-height:calc(100dvh - var(--tray-h) - 156px);
+    background:rgba(24,20,14,.94);border:1px solid #c9a227;border-radius:11px;
+    padding:10px 12px;color:#f3e9d2;font-size:13px;
+    box-shadow:0 8px 30px rgba(0,0,0,.6);box-sizing:border-box}
+  #arenaPanelTitle{flex:none;font-weight:bold;margin-bottom:6px;overflow-wrap:anywhere}
+  #arenaStats{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+    white-space:pre-wrap;margin:0 0 8px;font-size:12px;line-height:1.45}
+  .arena-row{flex:none;display:flex;flex-wrap:wrap;gap:6px}
+  .arena-row button{min-height:40px}
+  @media (pointer:coarse){ .arena-row button{min-height:44px} }
+  @media (max-width:760px) and (orientation:portrait){
+    body.arena-on #leftStack{display:none}
+    #arenaPanel{left:calc(8px + env(safe-area-inset-left));
+      right:calc(8px + env(safe-area-inset-right));width:auto;
+      top:var(--stack-top,calc(150px + env(safe-area-inset-top)));
+      max-height:calc(100dvh - var(--stack-top,150px) - var(--tray-h)
+                      - var(--panel-reserve) - 16px)}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    #arenaPanel{top:calc(86px + env(safe-area-inset-top));width:260px;
+      right:calc(60px + env(safe-area-inset-right));
+      max-height:calc(100dvh - var(--tray-h) - 94px)}
+    body.arena-on #infoBar{display:none}
+  }
+  #arenaSetup{box-sizing:border-box}
+  #arenaSetup .arena-card{box-sizing:border-box;
+    max-height:calc(100dvh - 28px);overflow-y:auto;overscroll-behavior:contain;
+    touch-action:pan-y}
+  @media (pointer:coarse){
+    #arenaSetup select,#arenaSetup input{min-height:44px;font-size:16px}
+    #arenaSetup textarea{font-size:16px}
+    #arenaSetup button{min-height:44px}
+  }
+
+  /* ---------- fixed HUD geometry (playtest: layout shifts) ----------
+     Speed/pause/clock never resize with their label ('0.5x' vs '1x',
+     '10:00' vs '0:00'), so the balance bar beside them never jumps.
+     The formation dropdown row is a fixed two-column grid: constant
+     label column, dropdown takes the rest at a fixed height. */
+  #speedBtn{flex:none;width:56px;min-width:56px;text-align:center;
+    font-variant-numeric:tabular-nums;padding-left:0;padding-right:0}
+  #pauseBtn{flex:none;width:44px;min-width:44px;text-align:center;
+    padding-left:0;padding-right:0}
+  #clock{flex:none;width:56px;min-width:56px;text-align:center}
+  .tray-speed{flex:none;font-variant-numeric:tabular-nums}
+  .form-dd{display:grid;grid-template-columns:78px minmax(0,1fr);
+    align-items:center;gap:8px}
+  .form-dd>span{white-space:nowrap;overflow:hidden}
+  .form-dd select{width:100%;min-width:0;height:44px;min-height:44px}
+  @media (pointer:fine){ .form-dd select{height:38px;min-height:38px} }
+  /* WebGL-unavailable panel (shown by the inline probe below, before
+     the module bundle can die on renderer creation) */
+  #webglError{position:fixed;inset:0;z-index:200;display:flex;
+    align-items:center;justify-content:center;padding:18px;
+    background:radial-gradient(ellipse at 50% 35%,rgba(60,48,26,.55),rgba(8,6,3,.95) 75%)}
+  #webglError .card{background:var(--panel);border:1px solid var(--brass2);
+    border-radius:14px;max-width:520px;width:100%;padding:26px 28px;
+    text-align:center;box-shadow:0 18px 60px rgba(0,0,0,.7)}
+  #webglError h1{margin:0 0 10px;font-size:28px;letter-spacing:1px;
+    color:var(--brass);font-variant:small-caps}
+  #webglError p{color:var(--ink-dim);line-height:1.55;font-size:15px}
 </style>
 </head>
 <body>
@@ -850,22 +1104,33 @@
 
 <div id="menu"><div class="menu-inner">
   <h1>Battles of Empires</h1>
-  <div class="menu-sub">Start with the test battle to learn the controls, then play twelve historical battles, 106 to 1877 - seven Romanian plus Hastings, Bannockburn, Crecy, Grunwald and Agincourt. Command either side.</div>
+  <div class="menu-sub">Five historical battles, 1330 to 1877 - Posada, Targoviste, Calugareni and Plevna, plus Agincourt. Command either side, or watch AI vs AI. The sandbox below the campaign holds the field battle, siege test, custom line battle and test arena for learning controls and trying the engine.</div>
+  <div class="menu-section" id="historicalSection">
+    <div class="sc-year">Historical battles</div>
+    <div class="menu-section-sub">The campaign: real ground, real deployments, briefings with what happened and why it matters. Stars record your best result on each field.</div>
+    <div id="consequenceLine" class="brief-note hidden" style="margin:0 0 8px"></div>
+  </div>
+  <button id="sortToggle" class="ghost-btn" data-tip="Toggle chapter order vs all battles chronological">Order: chapters</button>
+      <div id="scenarioList"></div>
+  <div class="menu-section" id="sandboxSection">
+    <div class="sc-year">Sandbox</div>
+    <div class="menu-section-sub">Generic fields for learning the controls and stress-testing the engine: field battle first if you are new, then the fortress, then your own 1700s line of battle.</div>
+  </div>
   <div id="customCard" style="border-color:#c9a227">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-      <div><div class="sc-year">Start here &middot; generic field battle, c. 1750</div>
-      <div class="sc-title">Test Battle</div>
-      <div class="sc-hook">Redcoats vs Bluecoats on open ground with a hill, woods, fences and a farm. Line volleys, square vs cavalry, round shot and canister, morale and routing. One click, no briefing. Press <b>Boxes</b> in battle to see collision footprints.</div></div>
+      <div><div class="sc-year">Start here &middot; field battle, c. 1750</div>
+      <div class="sc-title">Field Battle</div>
+      <div class="sc-hook">Redcoats vs Bluecoats on open ground with a hill, woods, fences and a farm. Line volleys, square vs cavalry, round shot and canister, morale and routing. One click, no briefing.</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="big-btn" id="testBtn" style="font-size:19px;padding:14px 26px">Play Test Battle</button>
+      <button class="big-btn" id="testBtn" style="font-size:19px;padding:14px 26px">Play Field Battle</button>
       <button class="ghost-btn" id="testWatchBtn" data-tip="Both armies AI-controlled. Free camera, inspect any unit, graphs and journal in pause, take control of either side mid-battle">Watch AI vs AI</button>
       </div>
     </div>
   </div>
   <div id="customCard">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-      <div><div class="sc-year">Second iteration surface &middot; generic fortress</div>
-      <div class="sc-title">Siege Test</div>
+      <div><div class="sc-year">Fortress assault &middot; walls, gate and citadel</div>
+      <div class="sc-title">Fortress Siege</div>
       <div class="sc-hook">Curtain walls with a manned parapet, gatehouse, stakes and a citadel. Attack by gate, ladders or artillery breach - or hold the walls. Ladders: order infantry beyond the wall and they climb, one man every few seconds.</div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="big-btn" id="siegeAtkBtn">Attack the Fortress</button>
@@ -874,9 +1139,6 @@
       </div>
     </div>
   </div>
-  <div class="sc-year" style="text-align:left;margin:18px 0 8px">Romanian battles campaign (work in progress, playable)</div>
-  <button id="sortToggle" class="ghost-btn" data-tip="Toggle chapter order vs all battles chronological">Order: chapters</button>
-      <div id="scenarioList"></div>
   <div id="customCard">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <div><div class="sc-year">Custom Battle &middot; c. 1750</div>
@@ -917,7 +1179,7 @@
 <div id="setup" class="hidden">
   <div class="setup-card">
     <h1 style="font-size:32px">Custom Battle</h1>
-    <div class="sub">1700s line battle: muskets, cannon, cavalry, and morale. The engine proving ground.</div>
+    <div class="sub">1700s line battle: muskets, cannon, cavalry and morale. Pick difficulty, army size and ground.</div>
     <div class="opt-row"><label>Difficulty</label><div class="seg" id="optDiff">
       <button data-v="easy" data-tip="Enemy fields 15% fewer men, shoots 20% worse, reacts slowly">Easy</button>
       <button data-v="normal" class="on" data-tip="Even armies, even skill. The honest fight">Normal</button>
@@ -964,8 +1226,8 @@
     <div id="balText"><span id="balPlayerText">You: 0</span><span id="balMid"></span><span id="balEnemyText">Enemy: 0</span></div>
   </div>
   <div id="clock" data-tip="Battle clock">0:00</div>
-  <button class="tbtn" id="pauseBtn" data-tip="Pause / resume (Space). Pause sheet holds sound, quality, help, boxes, restart and exit">&#10073;&#10073;</button>
-  <button class="tbtn" id="speedBtn" data-tip="Battle speed: 0.5x, 1x, 2x, 3x">1x</button>
+  <button class="tbtn" id="pauseBtn" tabindex="-1" aria-hidden="true" data-tip="Pause / resume (Space). Pause sheet holds sound, quality, help, footprints, restart and exit">&#10073;&#10073;</button>
+  <button class="tbtn" id="speedBtn" tabindex="-1" aria-hidden="true" data-tip="Battle speed: 0.5x, 1x, 2x, 3x">1x</button>
   <div id="objectiveBar" class="hidden"><b>Objective</b> <span id="objectiveText"></span><div id="alarmWrap" class="hidden"><div id="alarmFill"></div></div></div>
 </div>
 <div id="leftStack">
@@ -983,7 +1245,7 @@
     <button class="tbtn" id="soundBtn" data-tip="Sound on / off">Sound</button>
     <button class="tbtn" id="qualityBtn" data-tip="Toggle graphics quality (shadows, resolution)">High</button>
     <button class="tbtn" id="helpBtn" data-tip="Controls and how battles are won">? Help</button>
-    <button class="tbtn" id="boxesBtn" data-tip="Show collision boxes: unit footprints and separation radii">Boxes</button>
+    <button class="tbtn" id="boxesBtn" data-tip="Show each unit's footprint on the ground">Footprints</button>
     <button class="tbtn" id="restartBtn" data-tip="Restart this battle from deployment">Restart</button>
     <button class="tbtn" id="menuBtn" data-tip="Exit this battle to the main menu">Exit to Main Menu</button>
     <div id="fps" data-tip="Frames per second">-- fps</div>
@@ -1010,7 +1272,8 @@
 <div id="selPanel" class="hidden"></div>
 <div id="deployPanel" class="hidden" aria-label="Deployment"></div>
 <div id="unitCards" class="hidden"></div>
-<div id="touchControls" class="hidden">
+<!-- hidden proxy only: camera/box live in the tray (lane S) -->
+<div id="touchControls" class="hidden" aria-hidden="true">
   <button id="zoomInBtn" aria-label="Zoom in">+</button>
   <button id="zoomOutBtn" aria-label="Zoom out">&minus;</button>
   <button id="focusBtn" aria-label="Focus selected unit" data-tip="Focus selected unit">&#9673;</button>
@@ -1021,11 +1284,11 @@
 <div id="help" class="overlay hidden"><div class="card">
   <h2>How to Command</h2>
   <div class="help-grid">
-    <div><b>Select</b> left-click, drag a box, click a unit card in the bottom tray, or Ctrl+1..9 to set a group, 1..9 to recall. Tray tabs filter All / Melee / Missile / Cav (group chips appear once a group is set); tap the selected card again or the tray X to deselect; the medallion selects your general; the chevron collapses the tray</div>
+    <div><b>Select</b> left-click, drag a box, click a unit card in the bottom tray, Ctrl+A to select your whole army, or Ctrl+1..9 to set a group, 1..9 to recall. Tray tabs filter All / Melee / Missile / Cav (group chips appear once a group is set); tap the selected card again or the tray X to deselect; the medallion selects your general; the chevron collapses the tray; pause, speed and camera (zoom / focus / box select) are the round buttons in the tray - there is no second copy elsewhere. Selecting several units shows their combined men, morale, kills/losses and arm mix in the panel; a group melee order spreads attackers beyond two per enemy onto nearby enemies</div>
     <div><b>Move / attack</b> right-click ground to march, right-click an enemy to attack it</div>
     <div><b>Facing &amp; width</b> with a unit selected, hold right mouse and drag: the line forms where you drag</div>
     <div><b>Camera</b> WASD / arrows / Alt-drag pan, Q/E rotate, wheel zoom, minimap click jumps. Right-drag with nothing selected (or Alt+right-drag, or middle-drag) tilts and rotates: drag up toward the horizon, down for top-down, sideways to turn</div>
-    <div><b>Pause / speed / exit</b> Space or the pause button, and the 1x button (0.5x to 3x). Esc (with nothing selected) opens the pause sheet: sound, quality, help, boxes, restart, and Exit to Main Menu (tap it twice to confirm; progress is lost)</div>
+    <div><b>Pause / speed / exit</b> Space or the round pause button in the bottom tray, beside the speed button (0.5x to 3x) and the camera cluster (zoom, focus, box select). Esc (with nothing selected) opens the pause sheet: sound, quality, help, footprints, restart, and Exit to Main Menu (tap it twice to confirm; progress is lost)</div>
     <div><b>Run / walk</b> run is ON by default for every unit. R or the Run button toggles walk: slower, but far less fatigue. The choice persists per unit until toggled back</div>
     <div><b>Melee mode</b> M or the Melee mode button (ranged troops only: line, grenadiers, rifles, Janissaries, archers, dragoons). ON: no fire at will in any order and attack orders close to bayonet/melee instead of stopping to shoot - the unit card shows a MELEE MODE badge. OFF (fire mode): attack orders advance into range and shoot, fire at will resumes. A mixed selection reads MIXED and the first toggle turns all ranged units ON. Artillery and melee troops have no melee mode and are never affected. Dragoons start ON, other ranged troops OFF</div>
     <div><b>Formation</b> the dropdown in the selected-unit panel (line, loose, square, shieldwall and the like, as the unit allows). Formation never changes on its own; G is the quick square/shieldwall toggle</div>
@@ -1033,7 +1296,7 @@
     <div><b>Square / shieldwall</b> G toggles square (or shieldwall where that is the unit's braced formation) and back to line: it blunts cavalry charges, but is slow and a fat target for guns and archery</div>
     <div><b>Attack</b> tap/right-click enemy: troops advance and auto-charge at proper distance (cavalry 58m, infantry 30m) if formed and not exhausted. Spears, square and stakes stop cavalry. V = attack nearest enemy.</div>
     <div><b>Canister</b> C: artillery switches round shot / canister (devastating under 90m)</div>
-    <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom/rotate, drag to pan, tap selected unit again to deselect. Run, melee mode and the formation dropdown are in the selected-unit panel; exit is in the pause sheet (pause button, top)</div>
+    <div><b>Touch</b> tap a unit or card to select, tap ground to move, tap enemy to attack, pinch to zoom/rotate, drag to pan, tap selected unit again to deselect. Run, melee mode and the formation dropdown are in the selected-unit panel; exit is in the pause sheet (round pause button in the bottom tray)</div>
     <div><b>Watch AI vs AI</b> from the menu, any briefing, test, siege or custom setup: both armies AI on even terms, free camera, tap any unit or card to inspect it (no orders). Pause holds the strength/morale graphs, the event journal, take control of either side, and rematch with the same or a new seed</div>
     <div><b>Winning</b> break the enemy army: when most of it is routing or destroyed, it quits the field. Morale, flanks, and your general matter more than body count</div>
   </div>
@@ -1059,6 +1322,44 @@
   </div>
 </div></div>
 
+<div id="webglError" class="hidden" role="alert"><div class="card">
+  <h1>WebGL unavailable</h1>
+  <p>Battles of Empires needs WebGL to draw the battlefield, and this
+  browser could not provide it. The menu behind this message cannot
+  start a battle without it.</p>
+  <p>Try enabling hardware acceleration in your browser settings,
+  updating the browser or graphics driver, or opening the game in a
+  current version of Chrome, Edge, Firefox or Safari.</p>
+  <button class="big-btn" id="webglReload">Reload</button>
+</div></div>
+<script>
+  // WebGL probe: runs before the deferred module bundle, whose
+  // renderer creation (scene.ts) would otherwise throw at import
+  // time and leave a dead menu with unwired buttons.
+  (function () {
+    function show() {
+      document.getElementById('webglError').classList.remove('hidden');
+      var menu = document.getElementById('menu');
+      if (menu) menu.classList.add('hidden');
+    }
+    document.getElementById('webglReload')
+      .addEventListener('click', function () { location.reload(); });
+    window.addEventListener('error', function (e) {
+      if (/webgl/i.test(String(e.message || ''))) show();
+    });
+    var ok = false;
+    try {
+      var canvas = document.createElement('canvas');
+      var ctx = canvas.getContext('webgl2');
+      ok = !!ctx;
+      if (ctx) {
+        var ext = ctx.getExtension('WEBGL_lose_context');
+        if (ext) ext.loseContext();
+      }
+    } catch (err) { ok = false; }
+    if (!ok) show();
+  })();
+</script>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

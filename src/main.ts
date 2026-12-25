@@ -7,20 +7,43 @@ import { updateHUD, updateSelPanel } from './hud';
 import { wireInput } from './input';
 import { wireUI } from './menu';
 import { renderMen, updateBoxOverlay } from './render';
-import { ALL_SCENARIOS } from './data/index';
+import { MENU_SCENARIOS } from './data/index';
 import { applyCamera, buildFeature, buildSoldierMeshes, buildTerrain, buildTrees, camera, renderer, resize, scene } from './scene';
-import { stepSim } from './sim';
+import { simClock, stepFixed } from './sim';
+import { setInterpAlpha } from './contracts/timestep';
 import { attachUnitVisuals, createUnits } from './units';
 import { refreshDeployPanel } from './deployment';
 import * as THREE from 'three';
 import './debug'; // side effect: installs window.__game QA API
+import './debug-overlay'; // lane L: ?debug=1 / pause-toggle diagnostics (default off)
+
+// === PURE FRAME TIMING BEGIN ===
+// frameDt caps at 0.1s so a hitch cannot teleport the sim; fpsDt is
+// the REAL frame interval. The FPS counter used to accumulate the
+// capped frameDt, so it could never read below 10 fps (1 frame per
+// capped 0.1s) no matter how slow the device actually was - a 4 fps
+// slideshow reported "10 fps". lastT === 0 is the battle-start
+// sentinel (battle.ts/deployment.ts): the raw interval is bogus
+// (now - 0), so that frame credits the sim nothing (T1: no 0.1s
+// burst before the player sees the field) and fps counts 0.1s. A negative
+// raw interval (lastT seeded from performance.now() after the rAF
+// timestamp) counts as 0 for fps; frameDt keeps its historical value.
+export function frameTiming(now: number, lastT: number):
+    { frameDt: number; fpsDt: number } {
+  const raw = (now - lastT) / 1000;
+  const frameDt = lastT === 0 ? 0 : Math.min(.1, raw);
+  const fpsDt = lastT === 0 ? .1 : Math.max(0, raw);
+  return { frameDt, fpsDt };
+}
+// === PURE FRAME TIMING END ===
 
 export function loop(now: number) {
   requestAnimationFrame(loop);
   if (G.simming) return;
-  const frameDt = Math.min(.1, (now-G.lastT)/1000);
+  const rawDt = G.lastT ? Math.max(0, (now-G.lastT)/1000) : 0;
+  const { frameDt, fpsDt } = frameTiming(now, G.lastT);
   G.lastT = now;
-  G.fpsCount++; G.fpsTime += frameDt;
+  G.fpsCount++; G.fpsTime += fpsDt;
   if (G.fpsTime >= .5) { G.fps = Math.round(G.fpsCount/G.fpsTime); G.fpsCount = 0; G.fpsTime = 0;
     $('fps').textContent = `${G.fps} fps`; }
   // camera keys
@@ -39,16 +62,20 @@ export function loop(now: number) {
     if (G.keys.has('q')) G.cam.yaw += frameDt*1.5;
     if (G.keys.has('e')) G.cam.yaw -= frameDt*1.5;
   }
-  if (G.phase === 'battle' && !G.paused) {
-    let simDt = frameDt * G.speedMul;
-    const steps = Math.max(1, Math.ceil(simDt / (1/30)));
-    const sub = simDt/steps;
-    for (let i = 0; i < steps; i++) stepSim(sub);
+  if (G.phase === 'battle') {
+    // Fixed 1/20 ticks via accumulator (contracts/timestep.ts): the
+    // tick sequence matches simulate() at any fps/speed; rawDt is
+    // tab-capped inside advance(), paused wall time is discarded
+    // there. Render interpolates the sub-tick remainder (alpha)
+    // without writing back into sim state; paused renders curr.
+    simClock.advance(rawDt, G.speedMul, G.paused, () => stepFixed(1));
+    if (!G.winner) setInterpAlpha(G.paused ? 1 : simClock.alpha);
   } else if (G.phase === 'menu' || G.phase === 'briefing') {
     // slow scenic orbit behind menu
     G.cam.yaw += frameDt*.03; G.cam.dist = 230; G.cam.x = 0; G.cam.z = 10; G.cam.pitch = .82;
     G.battleTime += frameDt;
   }
+  if (G.phase !== 'battle' || G.paused) setInterpAlpha(1);
   applyCamera();
   const menuPhase = G.phase==='menu' || G.phase==='briefing';
   if (G.worldGroup && !menuPhase) { renderMen(); updateBoxOverlay(); G.smokeBank?.update(G.battleTime); }
@@ -70,8 +97,9 @@ export async function init() {
   wireUI();
   wireInput();
   void ensureRapier(); // menu is interactive while physics chunk loads
-  // scenic backdrop: Vaslui valley behind the menu
-  G.scenario = ALL_SCENARIOS.find(s => s.id==='vaslui')!;
+  // scenic backdrop: Calugareni bridge valley behind the menu
+  // (a kept menu battle; archived battles do not front the menu)
+  G.scenario = MENU_SCENARIOS.find(s => s.id==='calugareni')!;
   G.playerSide = 'a'; G.aiVsAi = false;
   G.worldGroup = new THREE.Group(); scene.add(G.worldGroup);
   applyWeather();

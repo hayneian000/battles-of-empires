@@ -65,6 +65,7 @@ export default defineBattle({
       title: "Rovine",
       year: "1394/1395",
       era: "Wallachia meets the Ottomans",
+      protagonistSide: 'a',
       hook: "Mircea the Elder faces Bayezid the Thunderbolt in the mud.",
       briefing: [
         "By the 1390s the Ottomans held Bulgaria and stood on the Danube. Mircea cel Bătrân, Mircea the Elder, ruled Wallachia from Curtea de Argeș, fortified the river line, and raided Ottoman bases. Sultan Bayezid I, called Yildirim, the Thunderbolt, came north in person to punish him.",
@@ -75,7 +76,7 @@ export default defineBattle({
       forces: "No reliable figure survives for either army. Later tradition gives roughly 10,000 Wallachians against 40,000 Ottomans, but treat that ratio as legend-grade, not a muster roll.",
       whatHappened: "Something hard and bloody happened in 1394 or 1395, and then the politics muddy the verdict. Romanian tradition calls Rovine Mircea's victory. But Mircea soon lost his capital to the pro-Ottoman pretender Vlad I, took refuge in Transylvania, and allied with Sigismund of Hungary at Brașov on 7 March 1395. Bayezid remained strong enough to kill the Bulgarian tsar Shishman and, in 1396, crush the crusaders at Nicopolis.",
       whyItMatters: "Rovine was the first great Wallachian-Ottoman clash and the start of a century of frontier war. Mircea kept Wallachia from becoming an Ottoman province, even if he could not keep his throne uninterrupted. Eminescu's poem later made Rovine a national symbol.",
-      aftermathWin: "You held the marsh and hurt the sultan, which is as much as Romanian tradition claims for Mircea. A mutual-mauling draw, both armies intact-ish and the Ottomans withdrawing to their camp, is also a historically honest result here, not a failure. The honest footnote is that the historical outcome is debated and Vlad I still took the capital, so do not expect a tidy triumph parade.",
+      aftermathWin: "Mircea holds the marsh and hurts the sultan, which is as much as Romanian tradition claims for him. A mutual-mauling draw, both armies intact-ish and the Ottomans withdrawing to their camp, is also a historically honest result here, not a failure. The honest footnote is that the historical outcome is debated and Vlad I still took the capital, so do not expect a tidy triumph parade.",
       aftermathLose: "Bayezid breaks through, which may be closer to one reading of 1395 than the schoolbook version. Historically the result is disputed, both armies were mauled, and Mircea survived to fight on with Hungarian help.",
       uncertainty: "Date, place, and outcome are all debated. Serbian annals point to 10 October 1394; the conventional 17 May 1395 date rests on Constantine Dragaš's death, and some historians split the fighting into two campaigns. Rovine was probably not a place name at all, but a Serbian word for a ditch, cliff, or marshy ground.",
       commanders: { a: "Mircea cel Bătrân (the Elder)", b: "Bayezid I, Ottoman sultan" },

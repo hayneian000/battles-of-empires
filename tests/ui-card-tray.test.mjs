@@ -165,7 +165,7 @@ test('tray CSS: framed, tall cards, states, snap scroll, 44px, safe areas', () =
   const css = html.slice(html.indexOf('bottom unit-card tray (lane E)'));
   assert.ok(css.length > 1000, 'tray CSS block present');
   assert.match(css, /\.tray-frame\{[^}]*border:2px solid/, 'framed tray');
-  assert.match(css, /\.unit-card\{[^}]*height:160px/, 'tall desktop cards');
+  assert.match(css, /\.unit-card\{[^}]*height:124px/, 'compact desktop cards (lane C)');
   assert.match(css, /\.uc-count\{[^}]*linear-gradient\(#8fae4e/, 'green count band');
   assert.match(css, /\.unit-card\.sel\{[^}]*box-shadow:0 0 0 2px var\(--brass\)/,
     'selected glow');
@@ -173,7 +173,7 @@ test('tray CSS: framed, tall cards, states, snap scroll, 44px, safe areas', () =
   assert.match(css, /\.unit-card\.wavering\{[^}]*#e0a83c/, 'wavering amber');
   assert.match(css, /\.unit-card\.shattered\{[^}]*grayscale/, 'shattered dim');
   assert.match(css, /\.tray-scroll\{[^}]*scroll-snap-type:x proximity/, 'snap scroll');
-  assert.match(css, /\.tray-round\{[^}]*width:46px;height:46px/, 'round buttons');
+  assert.match(css, /\.tray-round\{[^}]*width:44px;height:44px/, 'round buttons');
   assert.match(css, /\.tray-tab\{[^}]*min-height:44px/, 'tab targets');
   assert.match(css, /env\(safe-area-inset-bottom\)/, 'safe area bottom');
   assert.match(css, /env\(safe-area-inset-left\)/, 'safe area sides');

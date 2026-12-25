@@ -86,7 +86,7 @@ async function gotoBattle(page) {
     const g = window.__game, out = {};
     const btn = act => { const b = document.querySelector(
       `#selPanel button[data-act="${act}"]`);
-      return b ? { label: b.textContent, tip: b.dataset.tip || '', cls: b.className } : null; };
+      return b ? { label: b.getAttribute('aria-label'), visible: b.textContent, tip: b.dataset.tip || '', cls: b.className } : null; }; // compact icon toggle: full wording in aria-label
     const modeLine = () => document.querySelector(
       '#selPanel [data-ss="mode"]')?.textContent || '';
     await g.startBattle({ seed: 20261223 });
@@ -106,7 +106,9 @@ async function gotoBattle(page) {
       hidden: badgeEl.classList.contains('hidden'), cardCls: card.className } : null;
     // mixed, gun first
     g.selectUnits([gun, line, drag]);
-    out.mixedBtn = btn('meleemode'); out.mixedLine = modeLine();
+    out.mixedBtn = btn('meleemode');
+    document.querySelector('#selPanel button[data-act="expand"]')?.click();
+    out.mixedLine = modeLine(); // mode text wall lives in Details now
     out.mixedSel = g.selectedNames();
     return out;
   });
@@ -131,7 +133,7 @@ async function gotoBattle(page) {
   const R2 = await page.evaluate(() => {
     const g = window.__game, out = {};
     const btn = act => document.querySelector(
-      `#selPanel button[data-act="${act}"]`)?.textContent || null;
+      `#selPanel button[data-act="${act}"]`)?.getAttribute('aria-label') || null;
     const click = act => document.querySelector(
       `#selPanel button[data-act="${act}"]`)?.click();
     let m = g.unitModes();
@@ -148,7 +150,7 @@ async function gotoBattle(page) {
     // artillery only: n/a + M no-op with toast
     g.selectUnit(gun);
     const b = document.querySelector('#selPanel button[data-act="meleemode"]');
-    out.gunBtn = b ? { label: b.textContent, tip: b.dataset.tip || '' } : null;
+    out.gunBtn = b ? { label: b.getAttribute('aria-label'), tip: b.dataset.tip || '' } : null;
     const orderBefore = g.unitModes()[gun].order;
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm' }));
     m = g.unitModes();
@@ -243,7 +245,7 @@ async function gotoBattle(page) {
       const i = m.findIndex(u => u.defKey === k);
       if (i >= 0) g.selectUnit(i);
       const b = document.querySelector('#selPanel button[data-act="meleemode"]');
-      return { i, label: b?.textContent || null };
+      return { i, label: b?.getAttribute('aria-label') || null };
     }, [scenario, side, key]);
     check(`${label} panel melee-mode control present (${scenario})`,
       r.i >= 0 && /Melee mode: (ON|OFF)/.test(r.label || ''), JSON.stringify(r));
@@ -267,7 +269,7 @@ async function gotoBattle(page) {
     g.selectUnits([idx('artilleryRed'), idx('lineInfRed'), idx('dragoonRed')]);
     const b = document.querySelector('#selPanel button[data-act="meleemode"]');
     const p = document.getElementById('selPanel').getBoundingClientRect();
-    return { label: b?.textContent || null,
+    return { label: b?.getAttribute('aria-label') || null,
       h: b?.getBoundingClientRect().height || 0,
       left: p.left, right: p.right, vw: window.innerWidth,
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1 };

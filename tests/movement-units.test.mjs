@@ -362,9 +362,13 @@ test('facing vs velocity: walk/run/charge/melee/rout across eras', () => {
     for (const mode of ['walk', 'run', 'rout']) {
       const u = H.makeUnit(defKey, { x: 0, z: 0, facing: 0, seed: 31 });
       let worst = 0, samples = 0;
+      // Mounted run is the gallop (x2.12, lane N): 60 m is covered in
+      // ~5 s, too few post-transient samples; give galloping units a
+      // 132 m leg so the facing check measures the same window.
+      const gallop = mode === 'run' && u.def.mounted;
       const opts = mode === 'rout'
         ? { perUnit: () => ({ exitZ: 175 }) }
-        : { perUnit: () => ({ tx: 30, tz: -52, wantRun: mode === 'run' }) };
+        : { perUnit: () => ({ tx: gallop ? 55 : 30, tz: gallop ? -120 : -52, wantRun: mode === 'run' }) };
       if (mode === 'rout') u.state = 'routing';
       let px = u.x, pz = u.z;
       H.runSim([u], 14, DT, { ...opts, onTick: (t) => {

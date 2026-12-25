@@ -26,7 +26,7 @@
   "battles": {
     "sarmizegetusa": {
       "scenario": "5242a0421176d69a",
-      "history": "719e5586a4a43080",
+      "history": "2b7d83429da0c62d",
       "intro": null,
       "men": {
         "a": 628,
@@ -37,20 +37,20 @@
       "zones": 4
     },
     "posada": {
-      "scenario": "3b0fa0b48a1a1021",
-      "history": "7ccfcb457c744279",
+      "scenario": "bdd24a0891101f50",
+      "history": "0eefc92bd8d88279",
       "intro": null,
       "men": {
-        "a": 543,
-        "b": 367
+        "a": 487,
+        "b": 387
       },
       "spawns": 20,
-      "features": 11,
+      "features": 12,
       "zones": 4
     },
     "rovine": {
       "scenario": "93306c6c16b04400",
-      "history": "32aec414d893f670",
+      "history": "6f8d9f4582d9e748",
       "intro": null,
       "men": {
         "a": 576,
@@ -61,8 +61,8 @@
       "zones": 7
     },
     "targoviste": {
-      "scenario": "a2da35f754ca67fa",
-      "history": "c294d29fd14ff2df",
+      "scenario": "26d4724ba7cf85a8",
+      "history": "4ad47535402978d6",
       "intro": null,
       "men": {
         "a": 349,
@@ -73,8 +73,8 @@
       "zones": 3
     },
     "vaslui": {
-      "scenario": "53c40689c06fd45a",
-      "history": "e2fa20c8575a994b",
+      "scenario": "7e19dee643a43600",
+      "history": "7d94735669c364ce",
       "intro": null,
       "men": {
         "a": 670,
@@ -86,7 +86,7 @@
     },
     "calugareni": {
       "scenario": "cf23cc7447ee2b3f",
-      "history": "a095f344884099fe",
+      "history": "7cb515e4c27c58d3",
       "intro": null,
       "men": {
         "a": 770,
@@ -98,7 +98,7 @@
     },
     "plevna": {
       "scenario": "1bf4c9271bbe7f2c",
-      "history": "8745af66495d3e77",
+      "history": "2fc5c1fcf415033c",
       "intro": null,
       "men": {
         "a": 820,
@@ -110,7 +110,7 @@
     },
     "hastings": {
       "scenario": "ebc611af068c3af2",
-      "history": "7cdbdeda3b171df2",
+      "history": "7291528bec69b4e9",
       "intro": "4ad55b3930bf6b98",
       "men": {
         "a": 497,
@@ -122,7 +122,7 @@
     },
     "bannockburn": {
       "scenario": "8a56b1d65777bddb",
-      "history": "00265197bbd6d3a9",
+      "history": "4cfd3c14e1ac5282",
       "intro": null,
       "men": {
         "a": 489,
@@ -134,7 +134,7 @@
     },
     "crecy": {
       "scenario": "c7b930378c15c31b",
-      "history": "c2b123e884ccb672",
+      "history": "99f11cb2af5d37ae",
       "intro": null,
       "men": {
         "a": 694,
@@ -146,7 +146,7 @@
     },
     "grunwald": {
       "scenario": "156d4584722f6a93",
-      "history": "249157d2c4aa40fc",
+      "history": "0f699a0ef771ce76",
       "intro": null,
       "men": {
         "a": 804,
@@ -157,8 +157,8 @@
       "zones": 5
     },
     "agincourt": {
-      "scenario": "a0216a628150741b",
-      "history": "1d6fb7709e4370ef",
+      "scenario": "4539ae6276ce2ad4",
+      "history": "40fd729c86fe8f5c",
       "intro": "4f87137b0042e0f3",
       "men": {
         "a": 614,

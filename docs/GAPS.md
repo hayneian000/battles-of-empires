@@ -197,3 +197,18 @@ Stretch RULED OUT next iteration (explicit): forest/building fire spread,
 building garrisoning, ice crack risk, demolition, seasonal leaf simulation,
 vault animations, dynamic tracks/trampling, weather gameplay beyond existing
 spotting table. Revisit only after core parity claim gates pass.
+
+## Dec 24 review batch (agent/review-dec24, not live)
+- Landed unverified-on-device: timestep, morale/threat tiers,
+  tuning-longer (observer after-table owed), posture AI, stat card,
+  tray/design UI, FAW arc, flags/canopy, markers, arty deploy,
+  cav-arty, rout flee, debug overlay, riderless horses, cav speed,
+  scaling bench, perf movement, playtest/playtest2 fixes.
+  Evidence per item: docs/BUG_LEDGER.md BOE-061/071-095.
+- Still open: Rovine inversion + Hastings timer (measure4),
+  Posada 47s king-out/army-intact shape, Targoviste 24s raid,
+  Plevna 330s/55% attacker-casualty shape, Agincourt Ian gate +
+  cinematic lock, full observer table after tuning, Ian device
+  retest (iPhone 17) for tray/stat/flags/perf, Task 5 AI commander
+  (someone else; branch shared for commander tuning), scorer
+  baseline beyond custom battle (docs/qa/baseline-dec24.md).

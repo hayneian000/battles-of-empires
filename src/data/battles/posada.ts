@@ -16,10 +16,10 @@ export default defineBattle({
     bannerA:'eagle', bannerB:'cross', colorA:0x2e4a7a, colorB:0xa03028,
     terrain:0, terrainKind:'pass', weather:'overcast', fogDensity:0.0022, sunAngle:2.2,
     objective:{ type:'escape', x:0, z:150, r:26, // authored; effective (0,-150) r=26, the spec exit zone. Balance2 moved this to 158 as a workaround for the strict-line objective check vs arrival stop-short; engine fixed (exit-zone semantics + drive-through orders, ai-objective lane), spec value restored.
-      textA:'Destroy or rout the Hungarian column in the pass. Do not let the king escape north to Transylvania.',
-      textB:'Fight through the pass and get King Charles out to the north (marked), home toward Transylvania. The column is expendable; the king is not. Army wrecked but king out is the historical result.' },
-    signature:'Hidden archers on the heights, rockfalls and logs as physics hazards, a hungry column strung out in a defile with both ends barricaded.',
-    aiNotes:'Hungarians march in column, then fight to break out north (never rout south: barricaded and guarded); Wallachians ambush from heights, rockfalls on dense column sections, exit block holds.',
+      textA:'Destroy the Hungarian column in the pass: kill 60% of it and Wallachia wins even if the king escapes north. The barricades halt the column - make them pay for every tree they clear.',
+      textB:'Fight through the pass and get King Charles out to the north (marked), home toward Transylvania. Infantry must halt and clear each barricade of felled trees; the king cannot. If 60% of the column dies, Wallachia wins even with the king out - keep the army alive enough to matter.' },
+    signature:'Hidden archers on the heights, rockfalls and logs as physics hazards, a hungry column strung out in a defile with both ends barricaded and abatis across the track: infantry halts and clears felled trees under fire while the king waits.',
+    aiNotes:'Hungarians march in column at defile pace, halt at each barricade while foot clears it, then fight to break out north (never rout south: barricaded and guarded); Wallachians ambush from heights, rockfalls on dense column sections, exit block holds.',
     // Geography batch 2 (final coords): narrow gorge cross-section in
     // heightmap pass shaping, bent track with pinch points, stream east of
     // the track, BOTH ends barricaded, mid-pass abatis segmenting the column.
@@ -28,9 +28,17 @@ export default defineBattle({
       {kind:'woods',x:-82,z:40,w:80,d:100},{kind:'woods',x:82,z:60,w:80,d:90},
       {kind:'rockpile',x:-46,z:-40,w:14,d:10,tag:'rocks',label:'Rockfall'}, {kind:'rockpile',x:46,z:6,w:14,d:10,tag:'rocks'},
       {kind:'rockpile',x:-46,z:52,w:14,d:10,tag:'rocks'}, {kind:'rockpile',x:46,z:-86,w:14,d:10,tag:'rocks'},
-      {kind:'fence',x:0,z:96,w:44,d:3,label:'Barricade of felled trees'},
-      {kind:'fence',x:0,z:-146,w:40,d:3,label:'Barricade of felled trees'},
-      {kind:'fence',x:0,z:-34,w:36,d:3,label:'Abatis'},
+      // Dec 25 (BOE-095): tagged barricades are solid until enemy foot
+      // clears them by work (movement.ts pure barricade core); hp is
+      // the clearing work. Authored z flips: north exit barricade
+      // effective z=-96, second abatis effective z=-40 (ahead of the
+      // whole column), mid abatis effective z=34 (king behind it),
+      // south entry effective z=146. side:'a' = Wallachian-built;
+      // the owner never clears its own barricade.
+      {kind:'fence',x:0,z:96,w:64,d:3,label:'Barricade of felled trees',tag:'barricade',side:'a',hp:1380},
+      {kind:'fence',x:0,z:-146,w:60,d:3,label:'Barricade of felled trees',tag:'barricade',side:'a',hp:800},
+      {kind:'fence',x:0,z:-34,w:56,d:3,label:'Abatis',tag:'barricade',side:'a',hp:1090},
+      {kind:'fence',x:0,z:40,w:60,d:3,label:'Abatis',tag:'barricade',side:'a',hp:1230},
     ],
     zones:[{x:-82,z:-90,r:64,kind:'rough'},{x:82,z:-70,r:64,kind:'rough'},{x:-82,z:40,r:60,kind:'woods'},{x:82,z:60,r:58,kind:'woods'}],
     // Lane D: mountain stream east of the track, ford-depth throughout
@@ -49,27 +57,27 @@ export default defineBattle({
     // counterattack or king-in-column both flipped to A win 43-47s
     // (king killed). Boyar-only counterattack is the middle setting.
     units:[
-      {def:'wallachianArcher',side:'a',x:-58,z:-70,facing:E,plan:'ambush',hidden:true,scale:0.8},
-      {def:'wallachianArcher',side:'a',x:58,z:-28,facing:W,plan:'ambush',hidden:true,scale:0.8},
-      {def:'wallachianArcher',side:'a',x:-58,z:22,facing:E,plan:'ambush',hidden:true,scale:0.8},
-      {def:'wallachianArcher',side:'a',x:58,z:66,facing:W,plan:'ambush',hidden:true,scale:0.8},
-      {def:'peasantMilitia',side:'a',x:-56,z:-16,facing:E,plan:'ambush',hidden:true,scale:0.85},
-      {def:'peasantMilitia',side:'a',x:56,z:34,facing:W,plan:'ambush',hidden:true,scale:0.85},
+      {def:'wallachianArcher',side:'a',x:-58,z:-70,facing:E,plan:'ambush',hidden:true,scale:0.71},
+      {def:'wallachianArcher',side:'a',x:58,z:-28,facing:W,plan:'ambush',hidden:true,scale:0.71},
+      {def:'wallachianArcher',side:'a',x:-58,z:22,facing:E,plan:'ambush',hidden:true,scale:0.71},
+      {def:'wallachianArcher',side:'a',x:58,z:66,facing:W,plan:'ambush',hidden:true,scale:0.71},
+      {def:'peasantMilitia',side:'a',x:-56,z:-16,facing:E,plan:'ambush',hidden:true,scale:0.74},
+      {def:'peasantMilitia',side:'a',x:56,z:34,facing:W,plan:'ambush',hidden:true,scale:0.74},
       // South-end guard closing the trap behind the column tail (final z=132).
-      {def:'wallachianArcher',side:'a',x:-52,z:-132,facing:E,plan:'ambush',hidden:true,scale:0.8},
-      {def:'peasantMilitia',side:'a',x:52,z:-132,facing:W,plan:'ambush',hidden:true,scale:0.85},
-      {def:'wallachianInf',side:'a',x:-30,z:104,facing:N,plan:'defend',scale:1.0},
-      {def:'wallachianInf',side:'a',x:30,z:104,facing:N,plan:'defend',scale:1.0},
-      {def:'boyarCavalry',side:'a',x:0,z:128,facing:N,plan:'counterattack',scale:0.95},
+      {def:'wallachianArcher',side:'a',x:-52,z:-132,facing:E,plan:'ambush',hidden:true,scale:0.71},
+      {def:'peasantMilitia',side:'a',x:52,z:-132,facing:W,plan:'ambush',hidden:true,scale:0.74},
+      {def:'wallachianInf',side:'a',x:-30,z:104,facing:N,plan:'defend',scale:0.92},
+      {def:'wallachianInf',side:'a',x:30,z:104,facing:N,plan:'defend',scale:0.92},
+      {def:'boyarCavalry',side:'a',x:0,z:128,facing:N,plan:'counterattack',scale:0.9},
       {def:'voivode',side:'a',x:-66,z:86,facing:E,plan:'reserve',name:'Basarab I & Guard',tag:'general'},
-      {def:'knight',side:'b',x:0,z:-128,facing:S,plan:'column',formation:'column',scale:1.05},
-      {def:'hungarianInf',side:'b',x:0,z:-104,facing:S,plan:'column',formation:'column',scale:1.05},
-      {def:'hungarianArcher',side:'b',x:-8,z:-84,facing:S,plan:'column',formation:'column'},
+      {def:'knight',side:'b',x:0,z:-128,facing:S,plan:'column',formation:'column',scale:1.12},
+      {def:'hungarianInf',side:'b',x:0,z:-104,facing:S,plan:'column',formation:'column',scale:1.12},
+      {def:'hungarianArcher',side:'b',x:-8,z:-84,facing:S,plan:'column',formation:'column',scale:1.05},
       {def:'kingGuard',side:'b',x:0,z:-66,facing:S,plan:'escape',formation:'column',scale:1.1,name:'Charles I & Royal Guard',tag:'general'},
-      {def:'knight',side:'b',x:6,z:-44,facing:S,plan:'column',formation:'column',scale:1.05},
-      {def:'hungarianInf',side:'b',x:-6,z:-22,facing:S,plan:'column',formation:'column',scale:1.05},
-      {def:'crossbowman',side:'b',x:0,z:0,facing:S,plan:'column',formation:'column'},
-      {def:'hungarianInf',side:'b',x:4,z:22,facing:S,plan:'column',formation:'column',scale:1.05},
+      {def:'knight',side:'b',x:6,z:-44,facing:S,plan:'column',formation:'column',scale:1.12},
+      {def:'hungarianInf',side:'b',x:-6,z:-22,facing:S,plan:'column',formation:'column',scale:1.12},
+      {def:'crossbowman',side:'b',x:0,z:0,facing:S,plan:'column',formation:'column',scale:1.05},
+      {def:'hungarianInf',side:'b',x:4,z:22,facing:S,plan:'column',formation:'column',scale:1.12},
     ],
   },
   history: {
@@ -77,6 +85,7 @@ export default defineBattle({
       title: "Posada",
       year: "1330",
       era: "Founding of Wallachia",
+      protagonistSide: 'a',
       hook: "A king rides into a Carpathian pass and barely rides out.",
       briefing: [
         "Basarab I had united the lands south of the Carpathians into Wallachia and stopped behaving like a loyal vassal of Hungary. In autumn 1330 King Charles I, also called Charles Robert of Anjou, invaded to put him back in his place, took Severin, and rejected Basarab's offer of silver, the fortress, and a hostage son.",
@@ -87,8 +96,8 @@ export default defineBattle({
       forces: "Hungarian strength is often given as about 30,000, probably inflated; Basarab's force was smaller, often put under 10,000. Neither figure is secure, but the imbalance and the terrain are the point of every account.",
       whatHappened: "From 9 to 12 November 1330 the trapped royal army was shot and crushed in the pass, then cut up in hand-to-hand fighting as it tried to break out. Charles escaped only after, by the chronicle account, swapping his royal robes with a captain who died in his place. He reached home in plain clothes with a handful of men.",
       whyItMatters: "Posada secured Wallachia as an independent principality, the first durable medieval Romanian state. Hungary kept claiming suzerainty, but after 1330 it could not simply absorb Wallachia.",
-      aftermathWin: "The pass does its work, as it did in November 1330. Note the historical limit: Charles himself escaped, even though his army was wrecked. Killing the king in the gorge goes beyond the record.",
-      aftermathLose: "The column forces the pass and Wallachia's founding victory never happens. Historically Basarab destroyed the invasion here and Charles fled in disguise, so a Hungarian win likely means a Wallachia swallowed by the Hungarian crown.",
+      aftermathWin: "The pass does its work and the king does not get out. That goes beyond November 1330: historically Charles escaped, even though his army was wrecked, so a dead or captured king in the gorge is alternate history with a Hungarian succession crisis attached.",
+      aftermathLose: "Charles gets out, as he did in November 1330, fleeing in disguise while his army is wrecked in the pass. The king escaping is the historical result; Wallachia's founding victory is that the invasion was destroyed around him, not that he died in the gorge.",
       uncertainty: "The exact pass is still debated: Loviștea-Perișani in the Olt valley (the version mapped here), the Rucăr-Bran route, and, in Neagu Djuvara's argument, the Oltenia-Severin border. Army sizes (about 30,000 vs under 10,000), the robe-swap escape, and claimed Cuman aid are chronicle tradition, not settled fact.",
       commanders: { a: "Basarab I of Wallachia", b: "Charles I of Hungary" },
       unitNotes: {

@@ -1,6 +1,7 @@
 // input.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { $, G, angDiff, clamp, type Unit } from './core';
+import { countMen, countNoun, countUnits } from './grammar';
 import { classifyRelease, panDelta, pinchRatio, rightDragMode, tiltDelta, twistDelta, type PointerTrack, wheelZoomFactor, worldPerPixel } from './gestures';
 import { addMarker, attackOrderIsMelee, clearSelection, handleOrderButton, selectUnits, toast } from './hud';
 import { togglePause } from './menu';
@@ -21,10 +22,46 @@ import {
 } from './deployment';
 import * as THREE from 'three';
 
+// === PURE SELECT-ARMY CORE BEGIN ===
+// Pure so tests/playtest-bugs.test.mjs can extract and exercise it
+// exactly as run (input.ts cannot be imported by node).
+/** Ctrl/Cmd+A = select the whole army. Text fields keep their
+ *  native select-all; everywhere else the browser's text selection
+ *  is suppressed by the caller via preventDefault. */
+export function isSelectArmyKey(key: string, ctrl: boolean, meta: boolean,
+                                tag: string): boolean {
+  if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return false;
+  return (ctrl || meta) && key.toLowerCase() === 'a';
+}
+export interface ArmyUnitShape {
+  side: string; state: string;
+}
+/** Every unit of the player's side still on the field and taking
+ *  orders: routing/destroyed/escaped units are not selectable. */
+export function selectArmyUnits<T extends ArmyUnitShape>(
+    units: T[], playerSide: string): T[] {
+  return units.filter(u => u.side === playerSide
+    && u.state !== 'routing' && u.state !== 'destroyed'
+    && u.state !== 'escaped');
+}
+// === PURE SELECT-ARMY CORE END ===
+
 window.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
   const tag = (ev.target as HTMLElement)?.tagName;
   if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (isSelectArmyKey(ev.key, ev.ctrlKey, ev.metaKey, tag ?? '')) {
+    // Select army, never the page text; and 'a' must not enter the
+    // camera-pan key set.
+    ev.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    if (G.phase === 'battle' && !G.aiVsAi) {
+      const army = selectArmyUnits(G.units, G.playerSide);
+      selectUnits(army);
+      toast(`Army selected (${army.length} units).`);
+    }
+    return;
+  }
   if (k === ' ' && tag === 'BUTTON') ev.preventDefault(); // no double-trigger
   G.keys.add(k);
   if (G.phase === 'deployment') {
@@ -49,7 +86,7 @@ window.addEventListener('keydown', (ev) => {
       u.def.formations.includes('shieldwall') ? 'shieldwall' : 'line'));
   }
   else if (/^[1-9]$/.test(k)) {
-    if (ev.ctrlKey || ev.metaKey) { G.groups[k] = [...G.selected]; toast(`Group ${k} set (${G.selected.length} units).`); ev.preventDefault(); }
+    if (ev.ctrlKey || ev.metaKey) { G.groups[k] = [...G.selected]; toast(`Group ${k} set (${countUnits(G.selected.length)}).`); ev.preventDefault(); }
     else if (G.groups[k]?.length) selectUnits(G.groups[k]);
   }
   else if (k === 'escape') {
@@ -325,11 +362,11 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
   // footprint, else the route's own unreachable reason in the tooltip.
   const blockedWhy = valid ? null
     : blockedReasonAt(cx, cz,
-        G.features.map(f => ({ kind: f.def.kind, x: f.def.x, z: f.def.z,
-          w: f.def.w, d: f.def.d, destroyed: f.destroyed })),
+        G.features.map(f => ({ ...f.def, destroyed: f.destroyed })),
         inRiver(cx, cz))
-      ?? (route.status === 'unreachable' ? 'no route' : 'partly blocked');
-  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${ranks} ranks · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${blockedWhy ? ' · BLOCKED: ' + blockedWhy : ''} · ${direct ? 'Shift direct: ' : ''}${route.tooltip}`;
+      ?? (route.status === 'unreachable'
+        ? (route.reason || 'no route') : 'partly blocked');
+  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${countNoun(ranks, 'rank')} · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${blockedWhy ? ' · BLOCKED: ' + blockedWhy : ''} · ${direct ? 'Shift direct: ' : ''}${route.tooltip}`;
   label.classList.toggle('invalid', !valid);
   label.classList.remove('hidden');
 }
@@ -352,7 +389,7 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
   const list = G.selected.filter(u => isPlayer(u));
   if (!list.length) { toast('Select one of your units first (left-click or tap a unit card).', 'bad'); return; }
   const seg = facing === null ? segmentAt(G.wallSegments, x, z, 8) : null;
-  if (seg && list.some(u => !u.def.mounted && !u.def.artillery)) {
+  if (seg) { // cavalry/guns are rejected with a reason inside (lane 3k), not fall-through
     let any = false;
     for (const u of list) if (orderToWall(u, seg)) any = true;
     if (any) { G.orderLog.push({kind:'wall', unit:list[0].name, t:G.battleTime}); G.audio.drum();
@@ -362,7 +399,7 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
   }
   // Earthwork parapet: click the crest to man the firing step.
   const eseg = facing === null ? earthSegmentAt(G.earthSegments, x, z, 9) : null;
-  if (eseg && list.some(u => !u.def.mounted && !u.def.artillery)) {
+  if (eseg) { // as wall segments: rejection names the parapet (lane 3k)
     let any = false;
     for (const u of list) if (orderToEarthwork(u, eseg)) any = true;
     if (any) { G.orderLog.push({kind:'earthwork', unit:list[0].name, t:G.battleTime}); G.audio.drum();
@@ -441,7 +478,7 @@ export interface PointerState extends PointerTrack {
   forming?: boolean; startGround?: {x:number;z:number} | null;
   tilting?: boolean; // press decided this drag tilts/rotates the camera
   tilted?: boolean;  // crossed the tilt threshold: release must not order
-  deployDrag?: { // deployment: dragging own unit(s) inside the zone
+  deployDrag?: { // deployment: dragging own units inside the zone
     units: { u: Unit; dx: number; dz: number }[];
     moved: boolean;
     /** Press began on the sole selected unit: a no-move release is
@@ -496,7 +533,7 @@ export function handleTap(clientX: number, clientY: number) {
   const foe = G.selected.length ? unitAtScreen(clientX, clientY, foeSide, 58) : null;
   if (foe && (!mine || foe.d < mine.d - 10)) {
     issueOrderAt(foe.u.x, foe.u.z);
-    showInfo(`Attacking ${foe.u.name}: ${aliveMen(foe.u)} men, morale ${Math.round(foe.u.morale)}.`);
+    showInfo(`Attacking ${foe.u.name}: ${countMen(aliveMen(foe.u))}, morale ${Math.round(foe.u.morale)}.`);
     return;
   }
   if (mine) {
@@ -505,7 +542,7 @@ export function handleTap(clientX: number, clientY: number) {
       return;
     }
     selectUnits([mine.u]);
-    showInfo(`${mine.u.name} selected: ${aliveMen(mine.u)}/${mine.u.initial} men, morale ${Math.round(mine.u.morale)}. Tap ground to move, tap an enemy to attack.`);
+    showInfo(`${mine.u.name} selected: ${aliveMen(mine.u)}/${mine.u.initial} ${mine.u.initial === 1 ? 'man' : 'men'}, morale ${Math.round(mine.u.morale)}. Tap ground to move, tap an enemy to attack.`);
     return;
   }
   const gp = groundPoint(clientX, clientY);
@@ -522,7 +559,7 @@ export function boxSelect(x1:number,y1:number,x2:number,y2:number) {
     const sx = (v.x*.5+.5)*window.innerWidth, sy = (-v.y*.5+.5)*window.innerHeight;
     return sx>=x1 && sx<=x2 && sy>=y1 && sy<=y2;
   });
-  if (picked.length) { selectUnits(picked); showInfo(`${picked.length} units selected. Tap ground to move them together.`); }
+  if (picked.length) { selectUnits(picked); showInfo(`${countUnits(picked.length)} selected. Tap ground to move them together.`); }
   else showInfo('No units in that box. Drag around your troops.');
   return picked.length;
 }

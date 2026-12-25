@@ -8,9 +8,27 @@
 // tests/index.mjs failure mode, inverted - scope section 6).
 import type { BattleDef, BattleHistory, CinematicIntro, ScenarioDef } from './types.ts';
 
+/** Menu scope trim (Ian, Dec 25 2026): these battles are ARCHIVED -
+ *  hidden from the historical menu, not deleted. Their files, scenario,
+ *  history, factions and intros stay in the registry and stay loadable
+ *  by debug/direct id; no balance/QA scope on them until Ian restores
+ *  one. Reversible: remove an id here and it returns to the menu.
+ *  Kept on the menu: posada, targoviste, calugareni, plevna, agincourt
+ *  (plus custom/test/siege, which are not registry battles). */
+export const ARCHIVED_BATTLE_IDS = [
+  'sarmizegetusa', 'rovine', 'vaslui',
+  'hastings', 'bannockburn', 'crecy', 'grunwald',
+] as const;
+
 export interface BattleRegistry {
-  battles: BattleDef[]; // sorted by order
-  scenarios: ScenarioDef[]; // menu order; intro attached, flipNS applied
+  battles: BattleDef[]; // sorted by order, archived included
+  scenarios: ScenarioDef[]; // all battles, order-sorted; intro attached, flipNS applied
+  /** Historical-menu battles only (archived filtered out), menu order. */
+  menuScenarios: ScenarioDef[];
+  /** Archived battles (hidden from menu, data retained), menu order. */
+  archivedScenarios: ScenarioDef[];
+  menuIds: string[];
+  archivedIds: string[];
   history: Record<string, BattleHistory>;
   introByScenario: Record<string, CinematicIntro>;
   factionIds: Record<string, { a: string; b: string }>;
@@ -25,7 +43,7 @@ const SCENARIO_FIELDS = [
 ] as const;
 const HISTORY_FIELDS = [
   'id', 'title', 'year', 'era', 'hook', 'briefing', 'forces', 'whatHappened',
-  'whyItMatters', 'aftermathWin', 'aftermathLose', 'uncertainty', 'commanders',
+  'whyItMatters', 'protagonistSide', 'aftermathWin', 'aftermathLose', 'uncertainty', 'commanders',
   'unitNotes', 'dateLine', 'placeLine', 'geography', 'deployment', 'compression',
 ] as const;
 
@@ -49,8 +67,13 @@ function flipNS(sc: ScenarioDef): ScenarioDef {
 
 /** Validate battle modules and build the engine tables. `modules` is the
  *  glob record (path -> module) or a plain array of modules; each module's
- *  default export must be a BattleDef. Throws listing every problem. */
-export function buildRegistry(modules: Record<string, unknown> | unknown[]): BattleRegistry {
+ *  default export must be a BattleDef. `archivedIds` hides battles from
+ *  the menu tables only (data retained; pass [] to restore all).
+ *  Throws listing every problem. */
+export function buildRegistry(
+  modules: Record<string, unknown> | unknown[],
+  archivedIds: readonly string[] = ARCHIVED_BATTLE_IDS,
+): BattleRegistry {
   const entries: [string, unknown][] = Array.isArray(modules)
     ? modules.map((m, i) => [`module[${i}]`, m])
     : Object.entries(modules);
@@ -77,6 +100,13 @@ export function buildRegistry(modules: Record<string, unknown> | unknown[]): Bat
     else {
       for (const f of HISTORY_FIELDS)
         if (def.history[f] === undefined) problems.push(`${label}: history.${f} missing`);
+      if (def.history.protagonistSide !== 'a' && def.history.protagonistSide !== 'b')
+        problems.push(`${label}: history.protagonistSide must be 'a' or 'b'`);
+      for (const f of ['aftermathWin', 'aftermathLose'] as const)
+        if (!def.history[f]?.trim())
+          problems.push(`${label}: history.${f} must be non-empty`);
+      if (def.history.aftermathWin === def.history.aftermathLose)
+        problems.push(`${label}: history.aftermathWin/Lose must differ`);
       if (def.scenario && def.history.id !== def.scenario.id)
         problems.push(`${label}: history.id '${def.history.id}' != scenario.id`);
     }
@@ -88,6 +118,11 @@ export function buildRegistry(modules: Record<string, unknown> | unknown[]): Bat
     if (id) { if (seenIds.has(id)) problems.push(`duplicate battle id '${id}'`); seenIds.add(id); }
     if (seenOrders.has(b.order)) problems.push(`duplicate battle order ${b.order} (${id})`);
     seenOrders.add(b.order);
+  }
+  const archived = new Set<string>();
+  for (const id of archivedIds) {
+    if (archived.has(id)) problems.push(`duplicate archived battle id '${id}'`);
+    archived.add(id);
   }
   if (problems.length) throw new Error(`battle registry invalid:\n  ${problems.join('\n  ')}`);
 
@@ -102,8 +137,13 @@ export function buildRegistry(modules: Record<string, unknown> | unknown[]): Bat
     if (b.intro) introByScenario[b.scenario.id] = b.intro;
     factionIds[b.scenario.id] = b.factionIds;
   }
+  const menuScenarios = scenarios.filter(s => !archived.has(s.id));
+  const archivedScenarios = scenarios.filter(s => archived.has(s.id));
   return {
-    battles, scenarios, history, introByScenario, factionIds,
+    battles, scenarios, menuScenarios, archivedScenarios,
+    menuIds: menuScenarios.map(s => s.id),
+    archivedIds: archivedScenarios.map(s => s.id),
+    history, introByScenario, factionIds,
     romanianIds: battles.filter(b => b.chapter === 'romanian').map(b => b.scenario.id),
     westernIds: battles.filter(b => b.chapter === 'western').map(b => b.scenario.id),
   };

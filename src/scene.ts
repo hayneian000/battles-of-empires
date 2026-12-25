@@ -505,8 +505,21 @@ export function buildTerrain(group: THREE.Group) {
     // (a rock/road border cell would paint the whole horizon).
     const inB = field.inBounds(x, z);
     const canopy = inB ? field.canopyAt(x, z) : 0;
-    const marshEdge = zoneEdge('marsh', x, z);
-    const mudEdge = zoneEdge('mud', x, z);
+    // Wet-zone edges wobble (Ian, Dec 24: Agincourt mud read as a
+    // smooth oval island). The authored polygons are 8-point ovals and
+    // the splat smoothsteps the edge over 12m, so the boundary came
+    // out as a clean ellipse. Deterministic multi-sine wobble on the
+    // edge distance breaks it into lobes/fingers at ~50m wavelength
+    // without moving the gameplay bake (visual only, +-8m at the rim,
+    // interior untouched). Marsh gets the same treatment, phase-shifted.
+    const wobble = (px: number, pz: number) =>
+      Math.sin(px * 0.11 + Math.sin(pz * 0.07) * 2.1) * 3.2
+      + Math.sin(pz * 0.13 + Math.sin(px * 0.05) * 1.7) * 2.6
+      + Math.sin((px + pz) * 0.045) * 2.2;
+    const marshRaw = zoneEdge('marsh', x, z);
+    const mudRaw = zoneEdge('mud', x, z);
+    const marshEdge = marshRaw > -30 ? marshRaw + wobble(x + 37, z - 21) : marshRaw;
+    const mudEdge = mudRaw > -30 ? mudRaw + wobble(x, z) : mudRaw;
     const roughEdge = zoneEdge('rough', x, z);
     const { edge: rEdge, ford: fordBank } = riverInfo(x, z);
     const churn = churnAt(x, z);
@@ -590,7 +603,16 @@ export function buildTerrain(group: THREE.Group) {
         float fca = cos(vMisc.w), fsa = sin(vMisc.w);
         vec3 ploughC = texture2D(uPlough,
           mat2(fca, -fsa, fsa, fca) * wxz / 7.2).rgb;
-        vec3 wetC = texture2D(uWet, wxz / 11.0).rgb;
+        // Wet interior breakup: saturated dark patches vs drying
+        // paler plough showing through, ~40m patches, so mud/marsh
+        // is not one uniform glossy oval. wetPatch also gates the
+        // roughness sheen below (puddles only in the dark patches).
+        float wetPatch = sin(wxz.x * 0.16 + sin(wxz.y * 0.11) * 2.4)
+          * sin(wxz.y * 0.13 + sin(wxz.x * 0.07) * 2.0);
+        vec3 wetC = texture2D(uWet, wxz / 11.0).rgb
+          * (0.78 + 0.30 * wetPatch);
+        wetC = mix(wetC, ploughC * vec3(0.72, 0.66, 0.58),
+          smoothstep(0.35, 0.9, wetPatch) * 0.45);
         float pale = step(16.0, vMisc.y);
         float rd = abs(vMisc.y - pale * 32.0);
         float rut = exp(-pow((rd - 0.95) / 0.30, 2.0)) * (1.0 - pale);
@@ -608,7 +630,8 @@ export function buildTerrain(group: THREE.Group) {
           + screeC * vSplat.y + ploughC * vSplat.z
           + wetC * vSplat.w + roadC * vMisc.x;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.32, vMisc.z);`);
+        roughnessFactor = mix(roughnessFactor, 0.32,
+          vMisc.z * (0.45 + 0.55 * smoothstep(0.5, -0.6, wetPatch)));`);
   };
   mat.customProgramCacheKey = () => 'terrain-splat';
 
@@ -1484,6 +1507,20 @@ export function buildFeature(f: Feature): FeatureRT {
  *  i%3 pine/leaf guess. Parallel to G.trees, rebuilt in buildTrees. */
 export let treePlan: PlannedTree[] = [];
 
+/** Canopy materials of the live battle (pine + leaf), for the
+ *  deployment fade: while deploying, canopies go translucent so a
+ *  unit at a wood edge is never hidden under a solid crown - the
+ *  player is arranging those men, concealment is a battle rule, not
+ *  a deployment one. Battle restores full opacity. */
+let canopyMats: THREE.MeshStandardMaterial[] = [];
+export function setCanopyDeploymentFade(on: boolean) {
+  for (const m of canopyMats) {
+    m.opacity = on ? .45 : 1;
+    m.depthWrite = !on;
+    m.needsUpdate = true;
+  }
+}
+
 export function buildTrees(group: THREE.Group) {
   // Lane C (spec s3.2): placement is planned in woods.ts from species
   // data - density by species (coppice stools pack, orchard rows
@@ -1509,13 +1546,22 @@ export function buildTrees(group: THREE.Group) {
       new THREE.MeshStandardMaterial({color:0xffffff})); c.position.y = y; pineGroup.add(c); });
   const canopyGeo = flattenGroup(pineGroup);
   const oakGroup = new THREE.Group();
-  [[2.5,5.6,0,0],[1.7,6.9,1.1,.5],[1.5,6.6,-1.2,-.4],[1.3,7.6,0,-.9]].forEach(([r,y,x,z]) => {
+  // Rounder, taller crown (was scale.y .85 blobs spread wide: from the
+  // deployment camera the canopy read as a dark flattened disc hiding
+  // the unit under it). Blobs now stack up more than out.
+  [[2.35,5.7,0,0],[1.6,7.1,1.0,.45],[1.45,6.9,-1.05,-.35],[1.25,8.0,0,-.7]].forEach(([r,y,x,z]) => {
     const b = new THREE.Mesh(new THREE.SphereGeometry(r,8,7),
-      new THREE.MeshStandardMaterial({color:0xffffff})); b.position.set(x,y,z); b.scale.y=.85; oakGroup.add(b); });
+      new THREE.MeshStandardMaterial({color:0xffffff})); b.position.set(x,y,z); b.scale.y=1.05; oakGroup.add(b); });
   const blobGeo = flattenGroup(oakGroup);
   const trunkIM = new THREE.InstancedMesh(trunkGeo, MAT.trunk, count);
-  const pineMat = new THREE.MeshStandardMaterial({ color: 0x3d5a34, roughness: 1, flatShading: true });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x55703c, roughness: 1, flatShading: true });
+  // Material colour is WHITE: the per-instance HSL (species hue/light
+  // in woods.ts) is the canopy colour. A green material colour here
+  // multiplied that HSL a second time and crushed every canopy to
+  // near-black. transparent so deployment can fade the canopy (below)
+  // without a material rebuild.
+  const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, transparent: true });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, transparent: true });
+  canopyMats = [pineMat, leafMat];
   const pineIM = new THREE.InstancedMesh(canopyGeo, pineMat, count);
   const leafIM = new THREE.InstancedMesh(blobGeo, leafMat, count);
   trunkIM.castShadow = pineIM.castShadow = leafIM.castShadow = true;
@@ -1532,11 +1578,18 @@ export function buildTrees(group: THREE.Group) {
     dummy.position.set(t.x, y, t.z);
     dummy.rotation.set(Math.cos(la) * lean, t.rot, Math.sin(la) * lean);
     // Species proportions on the shared meshes: pine tall/narrow,
-    // coppice/orchard low and wide, poplar tall/thin.
+    // coppice/orchard low and wide, poplar tall/thin. Leaf default
+    // (oak/beech) widened 1.12 -> 1.38 Dec 24: at species density the
+    // blob canopy covered only ~14% of the wood floor, so funnel
+    // woods read as scattered park trees, not a wood wall. Mature
+    // beech/oak crowns are 6m+ across; this is that, chunky-style.
+    // Merge note: flag-trees wanted narrower crowns (0.98) to stop
+    // discs hiding units; kept wide for wood-wall coverage and took
+    // its taller/rounder profile + white canopy base + deploy fade.
     const wide = t.species === 'pine' ? 0.82 : t.species === 'poplar' ? 0.62
-      : t.species === 'coppice' ? 1.55 : t.species === 'orchard' ? 1.3 : 1.12;
+      : t.species === 'coppice' ? 1.55 : t.species === 'orchard' ? 1.3 : 1.38;
     const tall = t.species === 'pine' ? 1.18 : t.species === 'poplar' ? 1.3
-      : t.species === 'coppice' ? 0.85 : t.species === 'orchard' ? 0.85 : 1;
+      : t.species === 'coppice' ? 0.92 : t.species === 'orchard' ? 0.95 : 1.12;
     dummy.scale.set(t.s * wide, t.s * tall, t.s * wide);
     dummy.updateMatrix();
     trunkIM.setMatrixAt(i, dummy.matrix);
@@ -1552,14 +1605,15 @@ export function buildTrees(group: THREE.Group) {
   const scrubGeo = new THREE.IcosahedronGeometry(0.85, 0);
   scrubGeo.scale(1, 0.55, 1); scrubGeo.translate(0, 0.42, 0);
   const scrubIM = new THREE.InstancedMesh(scrubGeo,
-    new THREE.MeshStandardMaterial({ color: 0x4a6238, roughness: 1, flatShading: true }),
+    // White base, same reason as canopy: instance HSL is the colour.
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }),
     scrubCount);
   scrubIM.name = 'treeUndergrowth';
   scrubIM.receiveShadow = true;
   plan.scrub.forEach((b, i) => {
     dummy.position.set(b.x, groundH(b.x, b.z), b.z);
     dummy.rotation.set(0, b.rot, 0);
-    dummy.scale.setScalar(b.s);
+    dummy.scale.setScalar(b.s * 1.4); // undergrowth mass, see canopy note
     dummy.updateMatrix();
     scrubIM.setMatrixAt(i, dummy.matrix);
     col.setHSL(b.hue, 0.42, 0.24 + (i % 7) * 0.012);
@@ -1686,9 +1740,12 @@ export function buildSoldierMeshes(group: THREE.Group, total: number) {
     el.frustumCulled = false; el.visible = false; group.add(el); G.extraRings.push(el);
   }
   G.rangeLabel = null; G.rangeLabelText = '';
-  // objective marker
+  // objective marker. Raid objectives never ring: their x/z is the
+  // sultan's tent, and the ring would reveal it among the decoys
+  // (contract: objectives.ts objectiveMarkerVisible; inlined here to
+  // avoid a scene->objectives import cycle).
   const o = G.scenario.objective;
-  if (o.x !== undefined && o.z !== undefined) {
+  if (o.x !== undefined && o.z !== undefined && o.type !== 'raid') {
     // Segmented ring, clipped/faded where it crosses a fortification
     // (Ian: giant ring drawn through the fort). Points inside a work
     // sink below the parapet and darken, same rule as range rings.
@@ -1720,6 +1777,17 @@ export function buildGun(defKey: string): Gun {
   const g = art.bolt ? buildBallista()
     : buildCannon(defKey === 'cannon1877' ? '1877' : defKey === 'bombard' ? 'bombard' : '1700');
   g.scale.setScalar(1.15);
+  // A fresh gun group sits at the world origin until something dresses
+  // it on its battery slot (deployment.placeUnit, battle start, the
+  // renderMen non-battle safety net, or movement once the sim runs).
+  // Keep it hidden until then: undressed guns used to pile up visible
+  // at (0,0) while their crews stood gunless at spawn through the
+  // whole deployment phase, because no sim tick runs there to move
+  // them. The name/userData let QA count gun instances per type.
+  g.name = `gun:${defKey}`;
+  g.userData.artillery = defKey;
+  g.children.forEach((c, i) => { c.name = i === 0 ? 'gun-vc' : 'gun-steel'; });
+  g.visible = false;
   return { x: 0, z: 0, group: g, recoil: 0, barrel: null };
 }
 
@@ -1772,6 +1840,31 @@ function bannerIconTextures(unit: Unit, own: boolean) {
   return hit;
 }
 
+// Own-flag outline frame: white RIM only, transparent centre. The old
+// outline was a solid white plane offset behind the cloth (z -.03):
+// correct from behind your own line, but from the FRONT (deployment,
+// camera on the enemy side of the banner) that plane sat in front of
+// the cloth and hid it completely - a blank white rectangle under a
+// correct faction icon, for every own unit, steady or not (Ian, test
+// deployment, British line). A frame texture + alphaTest keeps the rim
+// on both faces and can never cover the cloth; blank white is then
+// only ever the routing flash (movement.ts).
+let flagOutlineTex: THREE.CanvasTexture | null = null;
+function flagOutlineTexture(): THREE.CanvasTexture {
+  if (flagOutlineTex) return flagOutlineTex;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 192;
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, 256, 192);
+  g.fillStyle = '#ffffff';
+  // Border ~ the .09/.08m the outline plane extends past the cloth on
+  // each side, so the rim hugs the cloth edge from either face.
+  g.fillRect(0, 0, 256, 17); g.fillRect(0, 192 - 17, 256, 17);
+  g.fillRect(0, 0, 17, 192); g.fillRect(256 - 17, 0, 17, 192);
+  flagOutlineTex = new THREE.CanvasTexture(c);
+  flagOutlineTex.colorSpace = THREE.SRGBColorSpace;
+  return flagOutlineTex;
+}
+
 export function buildBanner(unit: Unit): THREE.Group {
   const glyph0 = unit.side === 'a' ? G.scenario.bannerA : G.scenario.bannerB;
   const bg0 = unit.side === 'a' ? G.scenario.colorA : G.scenario.colorB;
@@ -1783,6 +1876,9 @@ export function buildBanner(unit: Unit): THREE.Group {
   if (cloth) {
     const mat = cloth.material as THREE.MeshStandardMaterial;
     mat.map = flagTexture(sideFlagKey(unit.side));
+    // Faction cloth reads from BOTH faces, every faction, deployment
+    // and battle (reverse is the mirrored cloth, as real flags fly).
+    mat.side = THREE.DoubleSide;
     mat.color.set(0xffffff);
     mat.needsUpdate = true;
     if (own) {
@@ -1793,12 +1889,16 @@ export function buildBanner(unit: Unit): THREE.Group {
       // the crossbar) with the same segmentation, so it shares the hang
       // angle, wavering scale and CPU wave and can never detach/skew
       // away from the cloth. Sized from the cloth so draco/tugh fit too;
-      // geometry centred on the cloth body (y -clothH/2), z behind it.
+      // geometry centred on the cloth body (y -clothH/2). The material
+      // is the rim-only frame texture above (alphaTest discards the
+      // transparent centre), so whichever face the camera is on, the
+      // faction cloth shows through and only the rim reads white.
       const cw = cloth.userData.clothW as number, ch = cloth.userData.clothH as number;
       const oGeo = new THREE.PlaneGeometry(cw + .18, ch + .16, 18, 12);
       oGeo.translate(0, -ch / 2, -.03);
       const outline = new THREE.Mesh(oGeo,
-        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+        new THREE.MeshBasicMaterial({ map: flagOutlineTexture(),
+          alphaTest: .5, side: THREE.DoubleSide }));
       outline.name = 'flagOutline';
       outline.userData.base = new Float32Array(oGeo.getAttribute('position').array);
       outline.userData.clothW = cw + .18;

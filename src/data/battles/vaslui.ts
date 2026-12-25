@@ -54,13 +54,13 @@ export default defineBattle({
       {def:'moldavianInf',side:'a',x:24,z:14,facing:N,plan:'screen',scale:0.9,name:'Székely & professional centre'},
       // Archers hidden INSIDE the northern woods: fire from three
       // directions (centre handgunners + both wooded flanks) into the crossing.
-      {def:'moldavianArcher',side:'a',x:-128,z:34,facing:N,plan:'screen',scale:1.15,hidden:true,name:'Hidden archers (west woods)'},
-      {def:'moldavianArcher',side:'a',x:128,z:30,facing:N,plan:'screen',scale:1.15,hidden:true,name:'Hidden archers (east woods)'},
+      {def:'moldavianArcher',side:'a',x:-114,z:38,facing:N,plan:'screen',scale:1.15,hidden:true,name:'Hidden archers (west woods)'},
+      {def:'moldavianArcher',side:'a',x:114,z:34,facing:N,plan:'screen',scale:1.15,hidden:true,name:'Hidden archers (east woods)'},
       {def:'handgunner',side:'a',x:0,z:50,facing:N,plan:'hold',scale:1.15},
       {def:'cannonCrewMed',side:'a',x:-26,z:76,facing:N,plan:'hold'},
       {def:'cannonCrewMed',side:'a',x:26,z:76,facing:N,plan:'hold'},
-      {def:'boyarCavalry',side:'a',x:-138,z:34,facing:N,plan:'flank',hidden:true,scale:1.3},
-      {def:'boyarCavalry',side:'a',x:140,z:30,facing:N,plan:'flank',hidden:true,scale:1.3},
+      {def:'boyarCavalry',side:'a',x:-138,z:26,facing:N,plan:'flank',hidden:true,scale:1.3}, // lane 3j: staggered clear of the hidden archers (was 10m centre-to-centre, inside footprint minD; east wing pinned between archer separation push and the Barlad)
+      {def:'boyarCavalry',side:'a',x:138,z:22,facing:N,plan:'flank',hidden:true,scale:1.3},
       // Decoy musicians in the valley centre (final (0,12)), in the marsh.
       {def:'lightCavalryMed',side:'a',x:0,z:-12,facing:N,plan:'decoy',scale:0.6,name:'Decoy trumpeters',tag:'decoy'},
       // Second deception: buglers behind the Ottoman front (final (±70,118)).
@@ -84,6 +84,7 @@ export default defineBattle({
       title: "Vaslui (Podul Înalt)",
       year: "1475",
       era: "Ștefan cel Mare and Moldavia",
+      protagonistSide: 'a',
       hook: "Fog, marsh, and one wooden bridge against an empire.",
       briefing: [
         "Ștefan cel Mare, Stephen the Great, ruled Moldavia, the principality east of the Carpathians. He had stopped paying tribute and was interfering in Wallachia. In late 1474 Mehmed II sent Hadim Suleiman Pasha, governor of Rumelia, north to crush him, with Wallachian troops under Basarab Laiota in support.",
@@ -95,7 +96,7 @@ export default defineBattle({
       whatHappened: "The Ottoman army was crowded into marsh and fog, hit by artillery and arrows, panicked by the bugle deception and attacks from several sides, and routed. The bridge broke in the crush. Pursuit ran for days toward the Danube, and Venetian and Polish reports claimed 40,000 or more Ottoman dead and 4,000 captured, figures that are certainly inflated even if the defeat was severe.",
       whyItMatters: "Vaslui made Stefan famous across Europe. Pope Sixtus IV called him Athleta Christi, Champion of Christ, though no real military help followed. Mehmed invaded in person in 1476 and beat Stefan at Valea Albă, but supply failure and plague forced him out, and Moldavia survived.",
       aftermathWin: "The fog and the bridge do what they did on 10 January 1475. Stefan then fasted forty days, by Dlugosz's account, and refused personal credit. Europe praised him and sent no army, which is the bittersweet historical sequel.",
-      aftermathLose: "The valley trap fails and Moldavia is open to Suleiman's army. Historically Vaslui was a crushing Moldavian victory, so a loss here probably means Suceava falls a year before Mehmed had to come himself.",
+      aftermathLose: "The valley trap fails and Moldavia is open to Suleiman's army. Historically Vaslui was a crushing Moldavian victory, so an Ottoman win here probably means Suceava falls a year before Mehmed had to come himself.",
       uncertainty: "Army sizes and casualties are the big dispute: 120,000 Ottomans is Stefan's own claim in a letter asking Europe for help, and modern estimates go much lower. The exact battlefield spot in the Bârlad valley, south or north of Vaslui, and details like the buglers and feigned retreat, rest on chronicles of varying age.",
       commanders: { a: "Ștefan cel Mare (Stephen the Great)", b: "Hadim Suleiman Pasha" },
       unitNotes: {

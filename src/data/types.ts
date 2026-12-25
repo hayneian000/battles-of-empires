@@ -231,6 +231,13 @@ export interface BattleHistory {
   forces: string;
   whatHappened: string;
   whyItMatters: string;
+  /** Side whose story the aftermath pair tells (lane 3i audit):
+   *  aftermathWin is shown when THIS side wins, aftermathLose when
+   *  the other side wins, whoever the player commanded - including
+   *  neutral AI-vs-AI. Both texts are therefore written in neutral
+   *  third person, never addressed to the protagonist as "you".
+   *  Sarmizegetusa is the one 'b' (Dacians); the rest are 'a'. */
+  protagonistSide: Side;
   aftermathWin: string;
   aftermathLose: string;
   uncertainty: string;

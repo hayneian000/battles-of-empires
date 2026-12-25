@@ -452,13 +452,25 @@ export function chargeImpact(opts: {
   defenderAntiCav?: boolean; // spear-armed defender (braced or not)
   defenderPike?: boolean; // long-pike defender (see pikeBraceStrength)
   pikeBraceStrength?: number; // 0..1 presented-points brace, frontal cohesive = 1
+  defenderArtillery?: boolean; // gun crew: no ranks, no hedge (cav-arty lane)
+  artillerySupport?: number; // 0..1 formed friendly foot covering the guns
 }): { casualties: number; moraleShock: number; cavCasualties: number } {
   const momentum = opts.cavMen * Math.max(0, opts.speed - 2.5);
-  const ranks = opts.defenderRanks ?? 3;
+  const crew = !!opts.defenderArtillery;
+  const support = crew
+    ? Math.min(1, Math.max(0, opts.artillerySupport ?? 0)) : 0;
+  // A crew serves its pieces dispersed around the guns: there is no
+  // dressed depth to absorb momentum, whatever ranksOf reads off the
+  // slot grid. Formed support infantry is the depth instead.
+  const ranks = crew ? 1 : (opts.defenderRanks ?? 3);
   let factor = chargeDepthFactor(ranks) * (opts.burstFactor ?? 1) * (0.55 + 0.45 * Math.min(1, Math.max(0, opts.cohesion ?? 1)));
   if (opts.square) factor *= 0.12;
   if (opts.rear && !opts.square) factor *= 2.3;
   else if (opts.flank && !opts.square) factor *= 1.7;
+  // Horsemen among the guns sabre men who cannot face them as a body;
+  // support foot interposed between horse and crew takes most of the
+  // shock instead (and keeps fighting after impact, combat grind).
+  if (crew) factor *= 1.55 * (1 - 0.75 * support);
   // A pike block hit in flank/rear is worse off than spearmen: the
   // long shafts cannot be brought round and foul each other.
   if (opts.defenderPike && opts.flank)
@@ -469,13 +481,25 @@ export function chargeImpact(opts: {
   // cataphract eval has spears losing ~6% at impact, shock <=10.
   const pikeBrace = opts.defenderPike ? Math.min(1, Math.max(0, opts.pikeBraceStrength ?? 0)) : 0;
   const casFactor = factor * Math.min(opts.bracedSpears ? 0.35 : 1, 1 - 0.78 * pikeBrace);
-  const casualties = Math.min(opts.defenderMen * 0.30, momentum * 0.055 * casFactor);
+  // Crew casualty cap is far above formed foot: the whole battery is
+  // inside the charge lane, and flank/rear hits men who never saw the
+  // horses. Support pulls the cap back toward the foot value.
+  const casCap = crew
+    ? (opts.rear ? 0.75 : opts.flank ? 0.65 : 0.55) * (1 - 0.45 * support)
+    : 0.30;
+  const casualties = Math.min(opts.defenderMen * casCap, momentum * 0.055 * casFactor);
   // Frontal shock cap: steady elite foot with a general nearby holds
   // after a mauling (cataphract swords, morale drop 20-30, no rout).
   // Flank/rear shock keeps the higher cap and can rout steady troops.
-  const shockCap = opts.rear ? 52 : opts.flank ? 45 : 34;
+  // Tuning-longer: formed-foot shock caps down (52/45/34 -> 46/38/28).
+  // A crew has no formation to rally on: a full frontal charge that
+  // reaches the guns breaks it, flank/rear worse; protected crews
+  // keep a foot-like cap through support.
+  const shockCap = crew
+    ? (opts.rear ? 74 : opts.flank ? 66 : 58) * (1 - 0.35 * support)
+    : opts.rear ? 46 : opts.flank ? 38 : 28;
   const moraleShock = Math.min(shockCap,
-    (momentum / Math.max(20, opts.defenderMen)) * 9 * factor *
+    (momentum / Math.max(20, opts.defenderMen)) * 7.5 * factor *
     (opts.rear ? 1.35 : opts.flank ? 1.15 : 1) *
     Math.min(opts.bracedSpears ? 0.22 : 1, 1 - 0.90 * pikeBrace));
   // Cavalry cost flips by defender weapon (cataphract eval): shock
@@ -490,11 +514,185 @@ export function chargeImpact(opts: {
   // more than spears - the brace strength carries the angle.
   const cavRate = pikeBrace > 0.45 ? 0.11 + 0.07 * pikeBrace
     : opts.square ? 0.16
+    // Crew: rammers and handspikes do not stop horse. The cost is the
+    // canister discharge itself (volleyAtPointBlank, pellets already
+    // resolved as projectiles) or the support infantry's bayonets.
+    : crew ? (opts.volleyAtPointBlank ? 0.08 : 0.006) + 0.10 * support
     : opts.volleyAtPointBlank ? 0.14
     : opts.defenderAntiCav ? 0.05 + depthAdd
     : 0.018 + depthAdd * 0.5;
   const cavCasualties = opts.cavMen * cavRate * qualityFactor;
   return { casualties, moraleShock, cavCasualties };
+}
+
+// ============================================================ cavalry vs artillery
+// Ian (Dec 24 2026): cavalry that reaches the guns must rapidly kill,
+// rout or drive off the crew and silence/capture the battery; loaded
+// canister frontally punishes the approach; flank/rear is devastating;
+// guns protected by support infantry are the counter. Pure reads here,
+// glue (support scan, gun state, toasts) in combat.ts / ai.ts.
+
+export interface ArtillerySupportCandidate {
+  men: number; dist: number; // metres from the guns
+  formed: boolean; // halted / dressed, not running or milling
+  squareLike?: boolean; routing?: boolean;
+  artillery?: boolean; mounted?: boolean; morale?: number;
+}
+
+/**
+ * How well formed friendly foot covers a battery, 0..1. One full
+ * infantry unit halted beside the guns (~30 m) is strong cover; the
+ * same unit 60 m away or running counts for little, and routers,
+ * other guns and cavalry count for nothing - the crew knows the
+ * difference between a square at its shoulder and friends in flight.
+ */
+export function artillerySupportStrength(
+  cands: ArtillerySupportCandidate[],
+): number {
+  let s = 0;
+  for (const c of cands) {
+    if (c.routing || c.artillery || c.mounted || c.men <= 0) continue;
+    const distF = c.dist <= 25 ? 1
+      : c.dist >= 70 ? 0 : 1 - (c.dist - 25) / 45;
+    if (distF <= 0) continue;
+    const menF = Math.min(1.15, c.men / 64);
+    const formedF = c.squareLike ? 1.25 : c.formed ? 1 : 0.35;
+    const moraleF = Math.min(1, Math.max(0.35, (c.morale ?? 70) / 70));
+    s += menF * distF * formedF * moraleF;
+  }
+  return Math.min(1, s);
+}
+
+/**
+ * Does the crew abandon its guns at charge impact (rather than stand
+ * and be sabred in place)? Unprotected crews break when the impact
+ * mauls them or drops morale through the rout floor; flank/rear
+ * breaks them sooner. A crew with formed support at its shoulder
+ * falls back on the infantry and stands - the guns may fall silent
+ * while horse is among them, but the crew is not driven off.
+ */
+export function crewAbandonRead(opts: {
+  impactCasFrac: number; moraleAfter: number;
+  flank?: boolean; rear?: boolean; support?: number;
+}): { abandon: boolean; reason: string } {
+  const support = Math.min(1, Math.max(0, opts.support ?? 0));
+  if (support >= 0.55)
+    return { abandon: false, reason: 'support infantry covers the guns' };
+  if (opts.moraleAfter < 22)
+    return { abandon: true, reason: 'crew morale broken at the guns' };
+  if (opts.impactCasFrac >= 0.38)
+    return { abandon: true, reason: 'crew mauled at the guns' };
+  if ((opts.flank || opts.rear) && opts.moraleAfter < 36)
+    return { abandon: true, reason: 'hit in flank/rear, crew flees the guns' };
+  return { abandon: false, reason: 'crew stands to its guns' };
+}
+
+/**
+ * AI gun discipline against closing cavalry. A battery that fires
+ * round shot at horse 180 m out has spent its one load: with a ~38 s
+ * reload the cavalry arrives long before canister can be served.
+ * Disciplined guns save the load and fire canister inside effective
+ * range, where the cone is dense. Player guns never pass through
+ * here - ammunition stays manual (behavior.ts boundary); this is
+ * the AI crew chief's choice, and combat.ts applies holdFire only
+ * to AI-controlled batteries.
+ */
+export function canisterDiscipline(opts: {
+  range: number; canisterRange: number;
+  targetMounted: boolean; closingSpeed: number; // m/s toward the guns
+  angleAbs: number; // |bearing to threat - gun facing|, 0..PI
+  loaded: boolean; reloadSeconds: number; // full reload of this piece
+}): { mode: 'canister' | 'round'; holdFire: boolean; reason: string } {
+  if (opts.canisterRange <= 0)
+    return { mode: 'round', holdFire: false, reason: 'no canister for this piece' };
+  const fireRange = opts.canisterRange * 0.85;
+  if (!opts.targetMounted || opts.closingSpeed < 2) {
+    // Ordinary target: canister only when it is already close.
+    return opts.range < opts.canisterRange * 0.92
+      ? { mode: 'canister', holdFire: false, reason: 'target inside canister range' }
+      : { mode: 'round', holdFire: false, reason: 'round shot at range' };
+  }
+  const eta = opts.range / opts.closingSpeed; // seconds to the guns
+  // Traverse is slow (0.14 rad/s, behavior.ts artilleryTurnRate):
+  // horse on the rear cannot be answered by swinging the pieces -
+  // do not hold a load for a shot that will never bear. Flank/rear
+  // is where cavalry kills guns; combat.ts enforces the traverse.
+  if (eta < opts.angleAbs / 0.14)
+    return { mode: 'round', holdFire: false, reason: 'cannot traverse onto closing cavalry in time' };
+  if (opts.range <= fireRange)
+    return { mode: 'canister', holdFire: false, reason: 'canister at effective range' };
+  // Save the load when firing round shot now forfeits the canister
+  // discharge: cavalry arrives before the next load is ready.
+  if (opts.range <= opts.canisterRange * 1.9
+      && eta < opts.reloadSeconds + 4)
+    return {
+      mode: 'canister', holdFire: opts.loaded,
+      reason: 'holding canister for closing cavalry',
+    };
+  return { mode: 'round', holdFire: false, reason: 'cavalry still distant, round shot' };
+}
+
+/**
+ * Are the guns silent right now, whatever the reload clock says?
+ * Crew driven off, too few men left to serve the pieces, horse
+ * among the guns, or the battery captured/spiked. A rallied crew
+ * that returns with no enemy near serves again unless captured.
+ */
+export function gunsSilencedRead(opts: {
+  captured: boolean; crewState: string; crewAliveFrac: number;
+  enemyMountedDist: number; // nearest enemy horse, Infinity if none
+  crewEngagedMounted: boolean;
+}): { silenced: boolean; reason: string } {
+  if (opts.captured)
+    return { silenced: true, reason: 'guns captured' };
+  if (opts.crewState === 'destroyed' || opts.crewAliveFrac <= 0)
+    return { silenced: true, reason: 'crew destroyed' };
+  if (opts.crewState === 'routing')
+    return { silenced: true, reason: 'crew driven off' };
+  if (opts.crewAliveFrac < 0.25)
+    return { silenced: true, reason: 'too few crew left to serve the guns' };
+  if (opts.crewEngagedMounted || opts.enemyMountedDist < 18)
+    return { silenced: true, reason: 'cavalry among the guns' };
+  return { silenced: false, reason: 'guns in action' };
+}
+
+/**
+ * Capture/spiking: horse left unopposed on the battery with the crew
+ * gone and no support to drive it off finishes the job in seconds,
+ * not minutes. Protected guns are never captured this way - the
+ * support fight decides them.
+ */
+export function gunCaptureRead(opts: {
+  secondsCavOnGuns: number; support: number; crewGone: boolean;
+}): { captured: boolean; reason: string } {
+  if (!opts.crewGone)
+    return { captured: false, reason: 'crew still with the guns' };
+  if (opts.support >= 0.4)
+    return { captured: false, reason: 'support infantry contests the battery' };
+  if (opts.secondsCavOnGuns >= 18)
+    return { captured: true, reason: 'cavalry holds the battery, guns spiked/captured' };
+  return { captured: false, reason: 'cavalry on the guns, not yet secured' };
+}
+
+/**
+ * Melee grind multipliers around the pieces. Horsemen sabring a
+ * dispersed crew kill far faster than the matched-foot rate; the
+ * crew's sidearms barely answer. Foot attackers also overwhelm a
+ * crew, less completely. Support infantry is not in this pair - it
+ * fights its own contact - but its presence steadies the crew.
+ */
+export function gunCrewMeleeFactor(opts: {
+  attackerMounted: boolean; defenderArtillery: boolean;
+  attackerArtillery: boolean; defenderMounted: boolean;
+  support?: number;
+}): number {
+  const support = Math.min(1, Math.max(0, opts.support ?? 0));
+  if (opts.defenderArtillery && opts.attackerMounted)
+    return 2.3 * (1 - 0.45 * support);
+  if (opts.defenderArtillery) return 1.5 * (1 - 0.3 * support);
+  if (opts.attackerArtillery && opts.defenderMounted) return 0.3;
+  if (opts.attackerArtillery) return 0.55;
+  return 1;
 }
 
 // ============================================================ melee contact
@@ -610,20 +808,52 @@ export function moraleTarget(opts: {
   /** Named terrain morale (Lane F): good ground +4, uphill -4,
    *  caught at crossing -6, pre-clamped by terrain-combat. */
   terrainMorale?: number;
+  /** Tiered flank/rear penalties (lane 2d, threat-contact.ts):
+   *  full 14/24 only on contact or an incoming charge, small
+   *  5/8 for a close unengaged enemy, 0 further off. When given
+   *  they override the booleans (which keep meaning full actual
+   *  for legacy callers); clamped to the full tier. */
+  flankPenalty?: number; rearPenalty?: number;
 }): number {
   let m = opts.base;
-  m -= opts.lossFraction * 55;
-  m -= Math.min(35, (opts.recentCasualties / Math.max(10, opts.men)) * 160);
-  if (opts.flankThreat) m -= 14;
-  if (opts.rearThreat) m -= 24;
-  m -= Math.min(24, opts.nearbyRouting * 9);
+  // Tuning-longer cascade damping + tiered flank/rear penalties
+  // (lane 2d): losses/casualties crater morale but rout needs a
+  // second push; full flank/rear only on contact/charge.
+  m -= opts.lossFraction * 48;
+  m -= Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110);
+  m -= opts.flankPenalty !== undefined
+    ? Math.max(0, Math.min(14, opts.flankPenalty))
+    : opts.flankThreat ? 14 : 0;
+  m -= opts.rearPenalty !== undefined
+    ? Math.max(0, Math.min(24, opts.rearPenalty))
+    : opts.rearThreat ? 24 : 0;
+  m -= Math.min(15, opts.nearbyRouting * 5);
   if (opts.generalNear) m += 10;
   if (opts.generalDead) m -= 16;
-  m -= opts.fatigue * 0.18;
+  m -= opts.fatigue * 0.14;
   if (opts.winningMelee) m += 8;
   if (opts.inSquareVsCav) m += 12;
   m += opts.terrainMorale ?? 0;
   return Math.max(0, Math.min(105, m));
+}
+
+/**
+ * Winning-melee bonus gate (T2): the unit is actually winning its
+ * fight - recent kills ahead of recent casualties by the same +3
+ * edge meleeMoraleRead calls 'winning'. Replaces the old circular
+ * `engaged && morale > 55`, which paid the bonus for already having
+ * morale and withheld it from a low-morale unit fighting well.
+ */
+export function winningMeleeRead(opts: {
+  engaged: boolean; recentKills: number; recentCasualties: number;
+}): boolean {
+  return opts.engaged && opts.recentKills - opts.recentCasualties >= 3;
+}
+
+/** Recent-kills counter step: decays 1.1/s, the same clock as
+ *  recentCas, so the exchange compares like with like. */
+export function recentKillsStep(prev: number, killsDelta: number, dt: number): number {
+  return Math.max(0, prev - dt * 1.1) + Math.max(0, killsDelta);
 }
 
 /**
@@ -701,17 +931,37 @@ export function routReasons(opts: {
   lossFraction: number; recentCasualties: number; men: number;
   flankThreat: boolean; rearThreat: boolean; nearbyRouting: number;
   generalDead: boolean; fatigue: number; terrainMorale?: number;
+  /** Tiered threat (lane 2d): penalties as moraleTarget consumed
+   *  them; hit wording ('hit in the rear' / 'flanked') only when
+   *  the hit flags say contact actually happened on that face.
+   *  Legacy booleans without penalties still mean full actual. */
+  flankPenalty?: number; rearPenalty?: number;
+  flankHit?: boolean; rearHit?: boolean;
+  flankCharge?: boolean; rearCharge?: boolean;
 }): string[] {
+  const rearWeight = opts.rearPenalty !== undefined
+    ? Math.max(0, Math.min(24, opts.rearPenalty))
+    : opts.rearThreat ? 24 : 0;
+  const flankWeight = opts.flankPenalty !== undefined
+    ? Math.max(0, Math.min(14, opts.flankPenalty))
+    : opts.flankThreat ? 14 : 0;
+  const rearHit = opts.rearHit ?? (opts.rearPenalty === undefined && opts.rearThreat);
+  const flankHit = opts.flankHit ?? (opts.flankPenalty === undefined && opts.flankThreat);
   const cands: { label: string; weight: number }[] = [
-    { label: 'hit in the rear', weight: opts.rearThreat ? 24 : 0 },
-    { label: 'flanked', weight: opts.flankThreat && !opts.rearThreat ? 14 : 0 },
-    { label: 'heavy losses', weight: opts.lossFraction * 55 },
+    { label: rearHit ? 'hit in the rear'
+        : opts.rearCharge ? 'enemy charging the rear' : 'enemy in the rear',
+      weight: rearWeight },
+    { label: flankHit ? 'flanked'
+        : opts.flankCharge ? 'enemy charging the flank' : 'enemy on the flank',
+      // rear already names the wrap; don't double-name the flank
+      weight: rearWeight > 0 && flankWeight <= rearWeight ? 0 : flankWeight },
+    { label: 'heavy losses', weight: opts.lossFraction * 48 },
     { label: 'sudden casualties',
-      weight: Math.min(35, (opts.recentCasualties / Math.max(10, opts.men)) * 160) },
+      weight: Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110) },
     { label: 'friends routing nearby',
-      weight: Math.min(24, opts.nearbyRouting * 9) },
+      weight: Math.min(15, opts.nearbyRouting * 5) },
     { label: 'general fallen', weight: opts.generalDead ? 16 : 0 },
-    { label: 'exhausted', weight: opts.fatigue * 0.18 },
+    { label: 'exhausted', weight: opts.fatigue * 0.14 },
     { label: 'bad ground', weight: Math.max(0, -(opts.terrainMorale ?? 0)) },
   ];
   return cands.filter(c => c.weight >= 6)
@@ -741,8 +991,8 @@ export function rallyRead(opts: {
   if (opts.enemyNear && !opts.generalNear)
     return { canRally: false, text: 'broken, enemy too close to rally' };
   return { canRally: true,
-    text: opts.generalNear ? 'rallies around the general'
-      : 'rallies once clear of the enemy' };
+    text: opts.generalNear ? 'rallying around the general'
+      : 'rallying once clear of the enemy' };
 }
 
 // ============================================================ synced reactive combat
@@ -832,21 +1082,38 @@ export function matchedKillAnimation(opts: {
 // spend/knockdowns/ripple morale/pre-break/refusal/bonus fade/withdrawal
 // reform/run-up feel. Pure model; movement/combat integrate it.
 export type ChargeGait = 'walk' | 'trot' | 'canter' | 'gallop' | 'charge';
+// Gait bands on actual ground speed (lane N cav-speed, Dec 24 2026):
+// def.speed is the canter (4.6 heavy .. 5.8 light), run x2.12 is the
+// gallop (9.8..12.3). Bands sit between those clusters so canter
+// approach and gallop charge read as different gaits, not one blur.
 export function chargeGait(speed: number, distToTarget: number,
                            locked: boolean): ChargeGait {
-  if (locked || (speed > 5.2 && distToTarget < 45)) return 'charge';
-  if (speed > 5.2) return 'gallop';
+  if (locked || (speed > 7.0 && distToTarget < 45)) return 'charge';
+  if (speed > 7.0) return 'gallop';
   if (speed > 3.6) return 'canter';
   if (speed > 1.9) return 'trot';
   return 'walk';
 }
-/** Heading rate cap (rad/s): a galloping squadron cannot pivot. */
+/** Heading rate cap (rad/s): a galloping squadron cannot pivot.
+ *  Gallop cap 0.42 at ~10.8 m/s keeps the old turn radius (~26 m vs
+ *  24 m at 8.3/0.34) while the heading itself comes round faster. */
 export function chargeTurnCap(speed: number, mounted: boolean): number {
   if (!mounted) return 1.05;
-  if (speed > 5.2) return 0.34;
-  if (speed > 3.6) return 0.55;
-  if (speed > 1.9) return 0.9;
+  if (speed > 7.0) return 0.42;
+  if (speed > 3.6) return 0.65;
+  if (speed > 1.9) return 1.0;
   return 1.5;
+}
+/** Effective speed fed to chargeImpact. Ground gallop rose x1.31
+ *  (run 1.62 -> 2.12, lane N) for TW feel; impact momentum
+ *  (men x (speed-2.5)) must NOT rise with it or every charge-lab
+ *  acceptance number moves. Compressing the excess over 2.5 by
+ *  0.69 maps new gallop back onto the old impact speed per type
+ *  (heavy 9.8->7.5, typical 10.8->8.2, light 12.3->9.3), so charge
+ *  balance is preserved while the approach is faster. A canter
+ *  charge (5.1 -> 4.3) is deliberately weaker: gallop or don't. */
+export function chargeImpactSpeed(groundSpeed: number): number {
+  return 2.5 + Math.max(0, groundSpeed - 2.5) * 0.69;
 }
 /** Cohesion 0..1 from disorder accumulated by fast turning / ground. */
 export function chargeCohesion(disorder: number): number {
@@ -907,7 +1174,10 @@ export function moraleRippleShock(opts: {
 }): number {
   if (opts.distance > 90) return 0;
   const fall = Math.max(0, 1 - opts.distance / 90);
-  return opts.shock * 0.38 * fall * fall * (opts.defenderRouted ? 1.6 : 1);
+  // Tuning-longer: ripple damped (0.38 -> 0.26, routed x1.6 -> x1.35)
+  // so one broken unit wavers its neighbours instead of pre-breaking
+  // the whole line before contact.
+  return opts.shock * 0.26 * fall * fall * (opts.defenderRouted ? 1.35 : 1);
 }
 /** Horse refusal: steady square / braced hedge / stakes check the
  *  charge unless the defender is wavering or the cavalry is elite-led.

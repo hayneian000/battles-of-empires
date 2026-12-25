@@ -69,6 +69,119 @@ export function rallyReady(opts: {
   };
 }
 
+// ============================================================ rout / flee
+/** Map half-extents the sim clamps unit centres to (movement.ts). A
+ *  router despawns (state 'escaped') just inside its own edge, so the
+ *  flee target sits beyond the clamp and the unit never arrives and
+ *  stops on the field. */
+export const ROUT_EDGE_X = 228;
+export const ROUT_EDGE_Z = 168;
+/** Within this distance of its own edge a broken unit is committed to
+ *  leaving: no rally, even under the general's eye (he had his chance
+ *  further up the field; men at the edge are already going home). */
+export const ROUT_NO_RALLY_EDGE_M = 42;
+
+export interface RoutExit {
+  axis: 'x' | 'z';
+  /** +1 = flee toward +axis, -1 = toward -axis. */
+  dir: 1 | -1;
+  /** Signed coordinate of the despawn edge on `axis`. */
+  edge: number;
+}
+
+/** Which edge is this side's own? Derived from the authored spawns
+ *  (already flipNS-mirrored in G.scenario.units): the vector from the
+ *  enemy spawn centroid to the own spawn centroid, dominant axis
+ *  wins. The old hardcoded scenario list sent Hastings/Crecy side a
+ *  (deployed north) fleeing south THROUGH the enemy, where they
+ *  rallied at the enemy rear and sat aiming; Bannockburn's armies
+ *  deploy east-west, so its routers leave by the x edges. A side
+ *  with no spawns (degenerate) falls back to a-south / b-north. */
+export function routExitFor(
+  spawns: { side: string; x: number; z: number; tag?: string }[],
+  side: 'a' | 'b',
+): RoutExit {
+  let ox = 0, oz = 0, on = 0, ex = 0, ez = 0, en = 0;
+  for (const s of spawns) {
+    if (s.tag === 'exitSouth') continue; // second force exits opposite the main body (Targoviste Gales)
+    if (s.side === side) { ox += s.x; oz += s.z; on++; }
+    else { ex += s.x; ez += s.z; en++; }
+  }
+  if (!on || !en)
+    return side === 'a'
+      ? { axis: 'z', dir: 1, edge: ROUT_EDGE_Z }
+      : { axis: 'z', dir: -1, edge: -ROUT_EDGE_Z };
+  const dx = ox / on - ex / en, dz = oz / on - ez / en;
+  if (Math.abs(dx) > Math.abs(dz)) {
+    const dir = dx >= 0 ? 1 : -1;
+    return { axis: 'x', dir, edge: dir * ROUT_EDGE_X };
+  }
+  const dir = dz >= 0 ? 1 : -1;
+  return { axis: 'z', dir, edge: dir * ROUT_EDGE_Z };
+}
+
+/** Metres from (x,z) to the despawn edge along the exit axis.
+ *  Negative once past it. */
+export function routEdgeDistance(exit: RoutExit, x: number, z: number): number {
+  return (exit.edge - (exit.axis === 'x' ? x : z)) * exit.dir;
+}
+
+/** Flee target: beyond the own edge (never an arrival point on the
+ *  field), at the chosen lane on the perpendicular axis. The lane is
+ *  clamped inside the field so the run stays a run for the edge, not
+ *  a diagonal across a corner. */
+export function routFleeTarget(
+  exit: RoutExit, lane: number,
+): { x: number; z: number } {
+  const clampLane = (v: number, lim: number) =>
+    Math.max(-lim, Math.min(lim, v));
+  return exit.axis === 'z'
+    ? { x: clampLane(lane, 215), z: exit.edge + exit.dir * 14 }
+    : { x: exit.edge + exit.dir * 14, z: clampLane(lane, 155) };
+}
+
+/** May this router rally at all (before rallyReady's timers)? Only
+ *  unshattered, only with the general at hand (or the router IS the
+ *  general), and only before it reaches the no-rally band at its own
+ *  edge. Shattered never rallies; a router nobody rallies flees off
+ *  the field and despawns - it does not stop at the back and aim. */
+export function routRallyGate(opts: {
+  shattered: boolean; generalNear: boolean; isGeneral: boolean;
+  edgeDistanceM: number;
+}): { allowed: boolean; reason: string } {
+  if (opts.shattered) return { allowed: false, reason: 'shattered' };
+  if (opts.edgeDistanceM < ROUT_NO_RALLY_EDGE_M)
+    return { allowed: false, reason: 'at the edge, leaving the field' };
+  if (!opts.generalNear && !opts.isGeneral)
+    return { allowed: false, reason: 'no general at hand to rally them' };
+  return { allowed: true, reason: '' };
+}
+
+/** Anti-stall lane after the n-th blocked check (movement.ts checks
+ *  displacement every 2s): sidestep alternating sides by
+ *  growing offsets from the current perpendicular position, so a
+ *  router pressed on a wall/river bank slides along it to a gap
+ *  instead of sitting in the back field. */
+export function routStallLane(perp: number, stalls: number): number {
+  return perp + (stalls % 2 ? 34 : -34) * Math.ceil(stalls / 2);
+}
+
+/** Pursuit melee multipliers: men running away are cut down from
+ *  behind and barely fight back. `attacker` scales the pursuer's
+ *  grind rate against a routing defender (mounted pursuit is the
+ *  historical killer); `defender` scales a routing unit's own
+ *  return grind (was a flat 0.35 - routers duelled their pursuers). */
+export function pursuitMeleeMult(opts: {
+  attackerMounted: boolean; defenderRouting: boolean;
+  attackerRouting: boolean;
+}): { attacker: number; defender: number } {
+  return {
+    attacker: opts.defenderRouting && !opts.attackerRouting
+      ? (opts.attackerMounted ? 2.6 : 1.9) : 1,
+    defender: opts.attackerRouting ? 0.08 : 1,
+  };
+}
+
 // ============================================================ targeting
 export interface FireCandidate {
   id: number;
@@ -355,10 +468,13 @@ export function supplyOwnerSide(
 export function collapseThreshold(objectiveType: string,
                                   side: 'a' | 'b'): number {
   switch (objectiveType) {
-    case 'rout': return 0.30;
-    case 'survive': return side === 'a' ? 0.24 : 0.28;
-    case 'capture': return side === 'a' ? 0.20 : 0.22;
-    case 'captureHold': return side === 'a' ? 0.20 : 0.22;
+    // Tuning-longer: break points a few points deeper so the
+    // adjudication does not end battles the armies are still
+    // fighting; story objectives keep the extreme backstop.
+    case 'rout': return 0.26;
+    case 'survive': return side === 'a' ? 0.20 : 0.24;
+    case 'capture': return side === 'a' ? 0.17 : 0.19;
+    case 'captureHold': return side === 'a' ? 0.17 : 0.19;
     case 'escape': case 'raid': case 'checkWithdraw': return 0.12;
     default: return 0.25;
   }
@@ -374,8 +490,8 @@ export interface CollapseRead {
 /** Army-rout adjudication: the battle ends when an army breaks, not
  *  when the last straggler is hunted down. A side collapses when
  *  its fighting fraction falls to the objective threshold, when
- *  routing men are near half the army (cascade: the rest will not
- *  stand), or when its general is dead and under 40% still fight
+ *  routing men are 52% of the army with 40% or fewer fighting
+ *  (cascade), or when its general is dead and 34% or fewer still fight
  *  (command collapse - Grunwald, Hastings). Objective-specific
  *  checks run before this in objectives.ts, so an escape/raid/
  *  withdrawal reached the same tick still wins. Mutual collapse is
@@ -402,10 +518,10 @@ export function armyCollapse(opts: {
     };
     if (fighting <= threshold && foeFighting > fighting + 0.04)
       return { ...base, kind: 'threshold' };
-    if (!storyObjective && routing >= 0.45 && fighting <= 0.45
+    if (!storyObjective && routing >= 0.52 && fighting <= 0.40
         && foeFighting > fighting + 0.04)
       return { ...base, kind: 'routing-cascade' };
-    if (!storyObjective && generalDead && fighting <= 0.40
+    if (!storyObjective && generalDead && fighting <= 0.34
         && foeFighting > fighting + 0.08)
       return { ...base, kind: 'general-dead' };
     return null;

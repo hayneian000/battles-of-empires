@@ -1,5 +1,33 @@
 # Rolling changelog
 
+## Dec 24, 2026 - review batch (agent/review-dec24, NOT live; Ian reviews first)
+
+25 lanes merged from base 64ebda3: T1 fixed 1/20 timestep with render
+interpolation; T2 morale (winningMelee/recentKills) + tiered
+threat-contact flank/rear (T2 proximity threatRead dropped);
+playtest bugs (withdraw home, named square advisor, WebGL panel,
+Ctrl+A, fixed HUD geometry, dev-text scrub, no sultan-tent ring,
+Targoviste alarm waking/hunting waves); tuning-longer cascade
+damping (observer UNVERIFIED - pure-model A/B only, see
+docs/qa/tuning-longer.md); Agincourt readability + filled
+schiltron; tray shrink/mobile pin; pather around placed works;
+stat card + compact panel; FAW arc discipline; flag rim/canopy/
+square ground contact; selection markers every man; artillery
+deployment dressing; cavalry overruns guns; rout flee/rally gate/
+pursuit; debug overlay default-off; riderless horses cap/flee;
+cavalry gallop speed; scaling bench; bug ledger + test audit;
+AI posture attack-by-default/defender holds; design UI camera
+tray/aggregate/results; playtest2 against-history/Vaslui/cav-vs-
+parapet/no-route/grammar; perf movement bit-identical + FPS fix;
+measure4 pacing/Posada n=20x6 (no tuning).
+Merge resolutions combined intents (threat tiers + tuning
+coefficients, stat-card panel + tray pinning + aggregate,
+posture + pursuit/alarm hunting, FAW no-facing-snap in advanceLine,
+perf plumbing under new rout/riderless semantics). Baseline:
+docs/qa/baseline-dec24.md. Task 5 AI commander NOT started;
+ai.ts changes are lane-local (see baseline doc list).
+Publish gate: Ian review + device retest; live site unchanged.
+
 ## Dec 22, 2026 - parallel-agent batch (Ian dogfood fixes + footage gaps)
 
 Architecture: src/main.ts 4,682 -> 84 lines; 18 owned modules (core, terrain,

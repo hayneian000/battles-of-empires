@@ -28,6 +28,15 @@
 //   caller orders to that point and stops.
 // - Direct mode: straight line regardless of cost (player control),
 //   still costed and explained for the preview.
+// - Placed deployable works (deployment phase, after the bake) arrive
+//   as oriented-rect obstacles in PathOptions.works, snapshot at order
+//   time (destroyed works omitted / flagged and ignored = rubble).
+//   Crossing is charged analytically (exact chord through the rect,
+//   centre + flank lines), so a thin cheval line cannot be jumped by
+//   the 4m grid or shortcut back over by string pulling. Finite cost
+//   = climb/pick through, dearer than a nearby gap; Infinity = no
+//   climb for that class (generic; placed works are finite by design,
+//   deployment-core pathCost table).
 //
 // Perf lane (spec s5 queue): the search is a resumable PathJob.
 // createPathJob returns an immediate provisional straight-line result
@@ -117,6 +126,22 @@ export interface PathResult {
   /** True while this is the straight-line placeholder for a queued
    *  search; the resolved result replaces it within a few sim ticks. */
   provisional?: boolean;
+  /** Footprint-weighted metres of route over placed field works
+   *  (full-width crossing = rect depth + pad); 0 = through gaps. */
+  worksMetres: number;
+  /** Label of the work crossed most, null when worksMetres is ~0. */
+  worksLabel: string | null;
+}
+
+/** One placed field work as a path obstacle: oriented rect (hw across
+ *  the frontage, hd front-to-back, facing compass radians like
+ *  deployment-core ORect) plus the crossing cost multiplier for the
+ *  moving class (1 = free, Infinity = cannot climb). */
+export interface PathWorkObstacle {
+  x: number; z: number; hw: number; hd: number; facing: number;
+  cost: number;
+  label?: string;
+  destroyed?: boolean;
 }
 
 export interface PathOptions {
@@ -133,6 +158,8 @@ export interface PathOptions {
   /** Dynamic stamp: cost multiplier at a point (1 = none, Infinity =
    *  blocked). Friendly units soft / enemy threat (AI) per spec s3.6. */
   extraCostAt?: (x: number, z: number) => number;
+  /** Placed deployable works snapshot (see header). */
+  works?: readonly PathWorkObstacle[];
 }
 
 const clamp = (v: number, a: number, b: number) =>
@@ -147,6 +174,38 @@ const EMPTY_SURFACES: Map<number, number> = new Map();
  *  the cap the flank cost samples still charge the width. */
 export function clearanceForWidth(width: number): number {
   return clamp(width / 2, 2, 12);
+}
+/** Footprint flank sample distance for a clearance (segmentCost/A*). */
+function clearanceDist(clearance: number): number {
+  return clearance > 3 ? Math.min(clearance * 0.7, 14) : 0;
+}
+
+/** First impassable ground on the straight line start -> target,
+ *  named for the player (lane 3l: a no-route order must name the
+ *  obstacle, not just say "cut off"). The bake knows surfaces, not
+ *  feature labels, so a wall/building/parapet reads as "a wall or
+ *  building" here and orders.ts refines it to the actual feature
+ *  ("the Grivita 1 parapet") when it can. Null when the straight
+ *  line itself is walkable (the blockage is off-line). */
+export function obstacleOnLine(
+    field: CostField, sx: number, sz: number,
+    tx: number, tz: number, cls: MoveClass):
+    { x: number; z: number; name: string } | null {
+  const length = Math.hypot(tx - sx, tz - sz);
+  const n = Math.max(1, Math.ceil(length / 2));
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const x = sx + (tx - sx) * t, z = sz + (tz - sz) * t;
+    if (isFinite(field.moveCostAt(x, z, cls))) continue;
+    const surf = field.surfaceAt ? field.surfaceAt(x, z) : -1;
+    const name = surf === SURF.DeepWater ? 'deep water'
+      : surf === SURF.ShallowWater ? 'shallow water (too deep for guns and wagons)'
+      : surf === SURF.Rock ? 'bare rock'
+      : field.hedgeAt && field.hedgeAt(x, z) > 0 ? 'a hedge bank'
+      : 'a wall or building';
+    return { x, z, name };
+  }
+  return null;
 }
 
 export function costTint(costPerM: number):
@@ -177,6 +236,130 @@ export interface SegmentCost {
   surfaceMetres: Map<number, number>;
   canopyMetres: number;
   hedgeMetres: number;
+  /** Weighted metres over placed works (see PathResult.worksMetres). */
+  worksMetres: number;
+  /** Centreline chord over works (0 = centre threaded a gap). */
+  worksCentreMetres: number;
+  worksLabel: string | null;
+}
+
+// ------------------------------------------------------ placed works
+interface PreparedWork {
+  x: number; z: number; hw: number; hd: number;
+  cos: number; sin: number; cost: number; label: string;
+  radius: number;
+}
+const NO_WORKS: readonly PreparedWork[] = [];
+/** Pad matches movement.ts crossing (pointInRect pad ~1.2): the work
+ *  plus its ditch/spoil shoulder is what a formation must cross. */
+const WORK_PAD = 0.8;
+function prepareWorks(
+  works: readonly PathWorkObstacle[] | undefined,
+): readonly PreparedWork[] {
+  if (!works?.length) return NO_WORKS;
+  const out: PreparedWork[] = [];
+  for (const w of works) {
+    if (w.destroyed || !(w.cost > 1)) continue;
+    const hw = w.hw + WORK_PAD, hd = w.hd + WORK_PAD;
+    out.push({
+      x: w.x, z: w.z, hw, hd,
+      cos: Math.cos(w.facing), sin: Math.sin(w.facing),
+      cost: w.cost, label: w.label ?? 'field works',
+      radius: Math.hypot(hw, hd),
+    });
+  }
+  return out.length ? out : NO_WORKS;
+}
+/** Exact chord length of segment a->b inside one oriented rect
+ *  (slab clip in the rect frame: lat across, dep toward the front,
+ *  deployment-core rectLocal convention). */
+function workChord(w: PreparedWork, ax: number, az: number,
+                   bx: number, bz: number): number {
+  const dax = ax - w.x, daz = az - w.z, dbx = bx - w.x, dbz = bz - w.z;
+  let lo = 0, hi = 1;
+  // lat = dx*cos + dz*sin ; dep = dx*sin - dz*cos
+  const axes: [number, number, number][] = [
+    [dax * w.cos + daz * w.sin, dbx * w.cos + dbz * w.sin, w.hw],
+    [dax * w.sin - daz * w.cos, dbx * w.sin - dbz * w.cos, w.hd],
+  ];
+  for (const [va, vb, half] of axes) {
+    const d = vb - va;
+    if (Math.abs(d) < 1e-12) { if (Math.abs(va) > half) return 0; continue; }
+    let t0 = (-half - va) / d, t1 = (half - va) / d;
+    if (t0 > t1) { const t = t0; t0 = t1; t1 = t; }
+    lo = Math.max(lo, t0); hi = Math.min(hi, t1);
+    if (hi <= lo) return 0;
+  }
+  return (hi - lo) * Math.hypot(bx - ax, bz - az);
+}
+interface WorksCharge {
+  surcharge: number; metres: number; centreMetres: number; blocked: boolean;
+  clearanceBlocked: boolean; label: string | null; maxMult: number;
+}
+const NO_CHARGE: WorksCharge = {
+  surcharge: 0, metres: 0, centreMetres: 0, blocked: false, clearanceBlocked: false,
+  label: null, maxMult: 1,
+};
+/** Analytic works charge for a segment: centre line (weight 1, or 0.5
+ *  when flank lines are sampled) + flank lines at +-flank (0.25 each),
+ *  mirroring segmentCost's footprint weighting. Surcharge per chord
+ *  metre is (cost-1) cost-metres over open ground. Infinity cost
+ *  blocks the centre / clearance-blocks a flank, unless infiniteCost
+ *  caps it (endpoint exemption: a unit standing in/behind its own
+ *  work can always leave, a destination on a work can be reached). */
+function worksCharge(
+  works: readonly PreparedWork[], ax: number, az: number,
+  bx: number, bz: number, flank: number,
+  infiniteCost: number | null = null,
+): WorksCharge {
+  if (!works.length) return NO_CHARGE;
+  const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+  if (len < 1e-6) return NO_CHARGE;
+  const px = flank > 0 ? -dz / len * flank : 0;
+  const pz = flank > 0 ? dx / len * flank : 0;
+  const midX = (ax + bx) / 2, midZ = (az + bz) / 2;
+  let surcharge = 0, metres = 0, centreMetres = 0;
+  let blocked = false, clearanceBlocked = false;
+  let label: string | null = null, bestChord = 0, maxMult = 1;
+  let any = false;
+  for (const w of works) {
+    // Squared-distance bbox reject: this runs per A* edge when works
+    // exist, most edges are nowhere near a work.
+    const reach = w.radius + len / 2 + flank;
+    const mdx = midX - w.x, mdz = midZ - w.z;
+    if (mdx * mdx + mdz * mdz > reach * reach) continue;
+    const centre = workChord(w, ax, az, bx, bz);
+    const fl = flank > 0 ? workChord(w, ax + px, az + pz, bx + px, bz + pz) : 0;
+    const fr = flank > 0 ? workChord(w, ax - px, az - pz, bx - px, bz - pz) : 0;
+    if (centre + fl + fr <= 0.01) continue;
+    any = true;
+    let mult = w.cost;
+    if (!isFinite(mult)) {
+      if (infiniteCost === null) {
+        if (centre > 0.5) blocked = true;
+        if (fl > 0.5 || fr > 0.5) clearanceBlocked = true;
+        const weighted = (flank > 0 ? 0.5 : 1) * centre + 0.25 * (fl + fr);
+        metres += weighted; centreMetres += centre;
+        if (weighted > bestChord) { bestChord = weighted; label = w.label; }
+        maxMult = Infinity;
+        continue;
+      }
+      mult = infiniteCost;
+    }
+    const wCentre = flank > 0 ? 0.5 : 1;
+    surcharge += (mult - 1) * (wCentre * centre + 0.25 * (fl + fr));
+    const weighted = wCentre * centre + 0.25 * (fl + fr);
+    metres += weighted; centreMetres += centre;
+    if (weighted > bestChord) { bestChord = weighted; label = w.label; }
+    if (centre > 0.01 && mult > maxMult) maxMult = mult;
+  }
+  if (!any) return NO_CHARGE;
+  return { surcharge, metres, centreMetres, blocked, clearanceBlocked, label, maxMult };
+}
+function workPointInside(w: PreparedWork, x: number, z: number): boolean {
+  const dx = x - w.x, dz = z - w.z;
+  return Math.abs(dx * w.cos + dz * w.sin) <= w.hw
+      && Math.abs(dx * w.sin - dz * w.cos) <= w.hd;
 }
 
 /** Sampled cost of a straight segment, footprint-wide: centre plus
@@ -186,6 +369,7 @@ export function segmentCost(
   cls: MoveClass, clearance: number,
   extraCostAt?: (x: number, z: number) => number, step = 2,
   light = false,
+  works: readonly (PathWorkObstacle | PreparedWork)[] = NO_WORKS,
 ): SegmentCost {
   const dx = bx - ax, dz = bz - az;
   const length = Math.hypot(dx, dz);
@@ -193,13 +377,14 @@ export function segmentCost(
   if (length < 1e-6)
     return { cost: 0, length: 0, avg: 1, maxSample: 1, blocked: false,
              clearanceBlocked: false, surfaceMetres: EMPTY_SURFACES,
-             canopyMetres: 0, hedgeMetres: 0 };
+             canopyMetres: 0, hedgeMetres: 0,
+             worksMetres: 0, worksCentreMetres: 0, worksLabel: null };
   const ux = dx / length, uz = dz / length;
   const px = -uz, pz = ux; // perpendicular
   // Cost flanks sit inside the formation edge (0.7r); the edge itself
   // (r) is only checked for impassable ground - charging cost at r
   // would double-charge the clearance the A* already enforced.
-  const flank = clearance > 3 ? Math.min(clearance * 0.7, 14) : 0;
+  const flank = clearanceDist(clearance);
   const edgeR = clearance > 3 ? Math.min(clearance, 14) : 0;
   const heading = Math.atan2(dx, -dz);
   const n = Math.max(1, Math.ceil(length / step));
@@ -252,12 +437,21 @@ export function segmentCost(
     if (field.hedgeAt && field.hedgeAt(x, z) > 0)
       hedgeMetres += segLen;
   }
+  const prepared = works.length && 'cos' in works[0]
+    ? works as readonly PreparedWork[]
+    : prepareWorks(works as readonly PathWorkObstacle[]);
+  const wc = worksCharge(prepared, ax, az, bx, bz, flank);
+  if (wc.blocked) blocked = true;
+  if (wc.clearanceBlocked) clearanceBlocked = true;
+  cost += wc.surcharge;
+  if (wc.maxMult > maxSample) maxSample = wc.maxMult;
   return {
     cost: blocked ? Infinity : cost,
     length, avg: blocked ? Infinity : cost / length,
     maxSample, blocked, clearanceBlocked,
     surfaceMetres: surfaceMetres ?? EMPTY_SURFACES, canopyMetres,
-    hedgeMetres,
+    hedgeMetres, worksMetres: wc.metres,
+    worksCentreMetres: wc.centreMetres, worksLabel: wc.label,
   };
 }
 
@@ -436,6 +630,7 @@ class SearchState {
   private sx: number; private sz: number;
   private tx: number; private tz: number;
   private extraCostAt: ((x: number, z: number) => number) | undefined;
+  private works: readonly PreparedWork[];
   private maxExpansions: number;
   private readonly start: number;
   private readonly goal: number;
@@ -449,7 +644,9 @@ class SearchState {
     sx: number, sz: number, tx: number, tz: number,
     extraCostAt: ((x: number, z: number) => number) | undefined,
     maxExpansions: number,
+    works: readonly PreparedWork[] = NO_WORKS,
   ) {
+    this.works = works;
     this.field = field; this.grid = grid; this.clearance = clearance;
     this.sx = sx; this.sz = sz; this.tx = tx; this.tz = tz;
     this.extraCostAt = extraCostAt; this.maxExpansions = maxExpansions;
@@ -529,6 +726,15 @@ class SearchState {
   private passable(i: number, ix: number, iz: number): boolean {
     const { grid, field, clearance, sx, sz, tx, tz, exemptR } = this;
     if (grid.impassable[i]) return i === this.start;
+    // No-climb works bar their rect, endpoint exemption aside (a unit
+    // behind its own cheval line is not sealed in by it).
+    for (const w of this.works) {
+      if (isFinite(w.cost)) continue;
+      const wx = field.minX + ix * grid.cell, wz = field.minZ + iz * grid.cell;
+      if (workPointInside(w, wx, wz)
+          && Math.hypot(wx - sx, wz - sz) > exemptR
+          && Math.hypot(wx - tx, wz - tz) > exemptR) return false;
+    }
     if (grid.distImp[i] >= clearance + grid.cell / 2) return true;
     const x = field.minX + ix * grid.cell, z = field.minZ + iz * grid.cell;
     if (Math.abs(x - sx) > exemptR && Math.abs(x - tx) > exemptR) return false;
@@ -614,7 +820,22 @@ class SearchState {
             (cx + (field.minX + jx * cell)) / 2,
             (cz + (field.minZ + jz * cell)) / 2, Math.atan2(dx, -dz));
         }
-        const ng = g[cur] + stepLen * (ca + cb) / 2 * gradeCostFactor(grade);
+        let ng = g[cur] + stepLen * (ca + cb) / 2 * gradeCostFactor(grade);
+        if (this.works.length) {
+          // Analytic chord charge per edge: a 4m grid step (5.7m
+          // diagonal) must not jump a 4m-deep cheval line for free.
+          const jx2 = field.minX + jx * cell, jz2 = field.minZ + jz * cell;
+          const exemptEdge =
+            Math.hypot(cx - this.sx, cz - this.sz) <= this.exemptR
+            || Math.hypot(cx - this.tx, cz - this.tz) <= this.exemptR
+            || Math.hypot(jx2 - this.sx, jz2 - this.sz) <= this.exemptR
+            || Math.hypot(jx2 - this.tx, jz2 - this.tz) <= this.exemptR;
+          const flankDist = clearanceDist(this.clearance);
+          const wc = worksCharge(this.works, cx, cz, jx2, jz2,
+            flankDist, exemptEdge ? 8 : null);
+          if (wc.blocked) continue;
+          ng += wc.surcharge;
+        }
         if (ng < g[j] - 1e-9) {
           g[j] = ng; came[j] = cur;
           this.heapPush(ng + this.heur(jx, jz), j);
@@ -667,6 +888,7 @@ class StringPullState {
   points: PathPoint[] = [];
   private cum: number[] = [0];
   private cumHedge: number[] = [0];
+  private cumWorks: number[] = [0];
   private anchor = 0;
   private best = 1;
   private probes = 0;
@@ -677,11 +899,14 @@ class StringPullState {
   private cls: MoveClass;
   private clearance: number;
   private extraCostAt: ((x: number, z: number) => number) | undefined;
+  private works: readonly PreparedWork[];
 
   constructor(
     field: CostField, raw: PathPoint[], cls: MoveClass, clearance: number,
     extraCostAt: ((x: number, z: number) => number) | undefined,
+    works: readonly PreparedWork[] = NO_WORKS,
   ) {
+    this.works = works;
     this.field = field; this.raw = raw; this.cls = cls;
     this.clearance = clearance; this.extraCostAt = extraCostAt;
     if (raw.length <= 2) {
@@ -692,10 +917,11 @@ class StringPullState {
     // Cumulative sampled cost along the raw polyline, for accept tests.
     for (let i = 1; i < raw.length; i++) {
       const s = segmentCost(field, raw[i - 1].x, raw[i - 1].z,
-        raw[i].x, raw[i].z, cls, clearance, extraCostAt, 4, true);
+        raw[i].x, raw[i].z, cls, clearance, extraCostAt, 4, true, works);
       this.cum.push(this.cum[i - 1] + (isFinite(s.cost) ? s.cost
         : Math.hypot(raw[i].x - raw[i - 1].x, raw[i].z - raw[i - 1].z) * 3));
       this.cumHedge.push(this.cumHedge[i - 1] + s.hedgeMetres);
+      this.cumWorks.push(this.cumWorks[i - 1] + s.worksMetres);
     }
   }
 
@@ -714,13 +940,16 @@ class StringPullState {
           raw[j].z - raw[this.anchor].z);
         const s = segmentCost(field, raw[this.anchor].x, raw[this.anchor].z,
           raw[j].x, raw[j].z, cls, clearance, extraCostAt,
-          Math.max(4, probeLen / 40), true);
+          Math.max(4, probeLen / 40), true, this.works);
         used += PULL_PROBE_UNITS;
         this.j++; this.probes++;
         // Hedge guard (spec s3.4/s3.6): the 8% cost tolerance must not
         // shortcut a gap route back through the hedge bank - crossing
         // disorder/charge-block is not captured by cost-metres alone.
+        // Works guard, same shape as the hedge guard: pulling must
+        // not shortcut a gap route back over the parapet/cheval.
         if (!s.blocked && !s.clearanceBlocked
+            && s.worksMetres <= (this.cumWorks[j] - this.cumWorks[this.anchor]) + 2
             && s.hedgeMetres <= (this.cumHedge[j] - this.cumHedge[this.anchor]) + 2
             && s.cost <= (this.cum[j] - this.cum[this.anchor]) * 1.08 + 3)
           this.best = j;
@@ -746,7 +975,9 @@ class StringPullState {
 
 function routeReason(
   agg: { surfaceMetres: Map<number, number>; canopyMetres: number;
-         hedgeMetres: number },
+         hedgeMetres: number; worksMetres: number;
+         worksCentreMetres: number;
+         worksLabel: string | null; worksAvoided: boolean },
   length: number, directLength: number, narrowed: boolean,
   cost = 0, directCost = 0,
 ): string {
@@ -761,6 +992,12 @@ function routeReason(
   if (agg.canopyMetres > 18) parts.push('through woods - slow, disordered');
   if (agg.hedgeMetres > 2)
     parts.push('through hedge - slow, disordered, no charge');
+  if (agg.worksCentreMetres > 2)
+    parts.push(`over ${agg.worksLabel ?? 'field works'} - climb, disordered`);
+  else if (agg.worksMetres > 1.2)
+    parts.push(`flanks over ${agg.worksLabel ?? 'field works'} - disordered`);
+  else if (agg.worksAvoided)
+    parts.push('around field works, through the gap');
   if (!parts.length && length > 0
       && (m(SURF.Road) + m(SURF.Track) + m(SURF.BridgeDeck)) > length * 0.5)
     parts.push('via road');
@@ -773,17 +1010,22 @@ function routeReason(
 function buildResult(
   field: CostField, sx: number, sz: number, points: PathPoint[],
   base: Omit<PathResult, 'points' | 'length' | 'cost' | 'segments'
-    | 'reason' | 'tooltip'> & { reason?: string },
+    | 'reason' | 'tooltip' | 'worksMetres' | 'worksLabel'>
+    & { reason?: string; directWorksMetres?: number },
   cls: MoveClass, clearance: number,
   extraCostAt: ((x: number, z: number) => number) | undefined,
+  works: readonly PreparedWork[] = NO_WORKS,
 ): PathResult {
   const segments: PathSegmentPreview[] = [];
   const agg = { surfaceMetres: new Map<number, number>(), canopyMetres: 0,
-    hedgeMetres: 0 };
+    hedgeMetres: 0, worksMetres: 0, worksCentreMetres: 0,
+    worksLabel: null as string | null,
+    worksAvoided: false };
   let length = 0, cost = 0, prev = { x: sx, z: sz };
+  let bestWorksSeg = 0;
   for (const p of points) {
     const s = segmentCost(field, prev.x, prev.z, p.x, p.z,
-      cls, clearance, extraCostAt);
+      cls, clearance, extraCostAt, 2, false, works);
     const tint = costTint(s.avg);
     segments.push({ from: prev, to: p, length: s.length,
       costPerM: s.avg, tint: tint.tint, color: tint.color });
@@ -793,13 +1035,23 @@ function buildResult(
       agg.surfaceMetres.set(surf, (agg.surfaceMetres.get(surf) ?? 0) + metres);
     agg.canopyMetres += s.canopyMetres;
     agg.hedgeMetres += s.hedgeMetres;
+    agg.worksMetres += s.worksMetres;
+    agg.worksCentreMetres += s.worksCentreMetres;
+    if (s.worksMetres > bestWorksSeg) {
+      bestWorksSeg = s.worksMetres; agg.worksLabel = s.worksLabel;
+    }
     prev = p;
   }
+  agg.worksAvoided = (base.directWorksMetres ?? 0) > 2
+    && agg.worksMetres <= 2;
   const reason = base.reason ?? routeReason(
     agg, length, base.directLength, base.narrowed, cost, base.directCost);
   const tooltip = `${reason || (base.status === 'direct'
     ? 'direct route' : 'clear route')} · ${Math.round(length)}m`;
-  return { ...base, points, length, cost, segments, reason, tooltip };
+  const { directWorksMetres: _dw, ...rest } = base;
+  return { ...rest, points, length, cost, segments, reason, tooltip,
+    worksMetres: agg.worksMetres,
+    worksLabel: agg.worksMetres > 0.5 ? agg.worksLabel : null };
 }
 
 // ----------------------------------------------------------------- main
@@ -859,6 +1111,7 @@ class PathJobImpl implements PathJob {
   private common: {
     requested: PathPoint; directLength: number; directCost: number;
     clearance: number; narrowed: boolean; expansions: number;
+    directWorksMetres: number;
   };
   private grid: GridCache | null = null;
   private gridBuildUnits = 0;
@@ -874,6 +1127,7 @@ class PathJobImpl implements PathJob {
   private pull: StringPullState | null = null;
   private usedClearance = 0;
   private field: CostField;
+  private works: readonly PreparedWork[];
   private sx: number;
   private sz: number;
   private opts: PathOptions;
@@ -883,6 +1137,7 @@ class PathJobImpl implements PathJob {
     tx: number, tz: number, opts: PathOptions,
   ) {
     this.field = field; this.sx = sx; this.sz = sz; this.opts = opts;
+    this.works = prepareWorks(opts.works);
     this.cls = opts.cls ?? 'foot';
     this.cell = opts.cell ?? 4;
     this.clearance = opts.clearance ?? clearanceForWidth(opts.width ?? 12);
@@ -893,30 +1148,36 @@ class PathJobImpl implements PathJob {
     this.directLength = Math.hypot(this.requested.x - sx, this.requested.z - sz);
     const directSeg = segmentCost(field, sx, sz,
       this.requested.x, this.requested.z,
-      this.cls, this.clearance, opts.extraCostAt);
+      this.cls, this.clearance, opts.extraCostAt, 2, false, this.works);
     this.common = {
       requested: this.requested, directLength: this.directLength,
       directCost: directSeg.cost, clearance: this.clearance,
       narrowed: false, expansions: 0,
+      directWorksMetres: directSeg.worksMetres,
     };
     if (this.directLength < 2.2) {
       this.result = buildResult(field, sx, sz, [], {
         ...this.common, status: 'already', destination: { x: sx, z: sz },
         reason: '',
-      }, this.cls, this.clearance, opts.extraCostAt);
+      }, this.cls, this.clearance, opts.extraCostAt, this.works);
       this.provisional = this.result;
       this.done = true;
       return;
     }
     if (opts.direct) {
+      const directObstacle = directSeg.blocked
+        ? obstacleOnLine(field, sx, sz,
+            this.requested.x, this.requested.z, this.cls) : null;
       const reason = directSeg.blocked
-        ? 'direct - crosses impassable ground, may stall'
-        : directSeg.clearanceBlocked
-          ? 'direct - lane narrower than formation, will column, disordered'
-          : undefined;
+        ? `direct - crosses ${directObstacle?.name ?? 'impassable ground'}, may stall`
+        : directSeg.worksMetres > 2
+          ? `direct - over ${directSeg.worksLabel ?? 'field works'}, climb disordered`
+          : directSeg.clearanceBlocked
+            ? 'direct - lane narrower than formation, will column, disordered'
+            : undefined;
       this.result = buildResult(field, sx, sz, [this.requested], {
         ...this.common, status: 'direct', destination: this.requested, reason,
-      }, this.cls, this.clearance, opts.extraCostAt);
+      }, this.cls, this.clearance, opts.extraCostAt, this.works);
       this.provisional = this.result;
       this.done = true;
       return;
@@ -928,7 +1189,7 @@ class PathJobImpl implements PathJob {
         && directSeg.maxSample <= 1.75) {
       this.result = buildResult(field, sx, sz, [this.requested], {
         ...this.common, status: 'ok', destination: this.requested,
-      }, this.cls, this.clearance, opts.extraCostAt);
+      }, this.cls, this.clearance, opts.extraCostAt, this.works);
       this.provisional = this.result;
       this.done = true;
       return;
@@ -940,7 +1201,7 @@ class PathJobImpl implements PathJob {
       ...buildResult(field, sx, sz, [this.requested], {
         ...this.common, status: 'ok', destination: this.requested,
         reason: 'routing',
-      }, this.cls, this.clearance, opts.extraCostAt),
+      }, this.cls, this.clearance, opts.extraCostAt, this.works),
       provisional: true,
     };
     this.ladder = [this.clearance];
@@ -983,7 +1244,8 @@ class PathJobImpl implements PathJob {
           ? this.ladder[1] : this.ladder[this.ladderIdx];
         this.search = new SearchState(this.field, this.grid, r,
           this.sx, this.sz, this.requested.x, this.requested.z,
-          this.opts.extraCostAt, this.opts.maxExpansions ?? 24000);
+          this.opts.extraCostAt, this.opts.maxExpansions ?? 24000,
+          this.works);
       }
       const before = this.search.expansions;
       const u = this.search.step(budget);
@@ -1057,18 +1319,25 @@ class PathJobImpl implements PathJob {
         this.requested.x, this.requested.z, this.cls);
       const surf = field.surfaceAt
         ? field.surfaceAt(this.requested.x, this.requested.z) : -1;
+      // Name the obstacle (lane 3l): destination ground itself when
+      // impassable, else the first impassable ground on the straight
+      // line (the river/wall/parapet sealing the destination off).
+      const obstacle = obstacleOnLine(field, sx, sz,
+        this.requested.x, this.requested.z, this.cls);
       const why = !isFinite(targetCost)
         ? (surf === SURF.DeepWater
-          ? 'No route - deep water is impassable'
-          : `No route - that ground is blocked (${SURFACE_NAMES[surf] ?? 'impassable'})`)
-        : 'No route - destination is cut off';
+          ? 'No route - that ground is deep water'
+          : `No route - that ground is blocked by ${obstacle?.name ?? SURFACE_NAMES[surf] ?? 'impassable ground'}`)
+        : obstacle
+          ? `No route - ${obstacle.name} blocks the way`
+          : 'No route - destination is cut off';
       const points = Math.hypot(dest.x - sx, dest.z - sz) < 2.2 ? [] : [dest];
       const lastClearance = this.ladder[this.ladder.length - 1];
       this.result = buildResult(field, sx, sz, points, {
         ...this.common, status: 'unreachable', destination: dest,
         clearance: lastClearance, expansions: this.expansions,
         reason: `${why}; nearest reachable ground marked`,
-      }, this.cls, lastClearance, this.opts.extraCostAt);
+      }, this.cls, lastClearance, this.opts.extraCostAt, this.works);
       this.done = true;
       return;
     }
@@ -1090,7 +1359,7 @@ class PathJobImpl implements PathJob {
       raw.push(this.requested);
     else raw[raw.length - 1] = this.requested;
     this.pull = new StringPullState(field, raw, this.cls,
-      usedClearance, this.opts.extraCostAt);
+      usedClearance, this.opts.extraCostAt, this.works);
     if (this.pull.done) this.finishRouted(this.pull.points);
   }
 
@@ -1100,7 +1369,7 @@ class PathJobImpl implements PathJob {
       clearance: this.usedClearance,
       narrowed: this.usedClearance < this.clearance - 0.5,
       expansions: this.expansions,
-    }, this.cls, this.usedClearance, this.opts.extraCostAt);
+    }, this.cls, this.usedClearance, this.opts.extraCostAt, this.works);
     this.pull = null;
     this.done = true;
   }

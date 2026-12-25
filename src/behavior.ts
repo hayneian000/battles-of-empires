@@ -23,12 +23,15 @@ export type Stance = 'guard' | 'chase';
 export type BehaviorAction =
   | 'none'              // explicit order / routing / asleep: hands off
   | 'return-fire'       // ranged, enemy in arc+range: shoot (updateFire)
-  | 'face-threat'       // turn to face a threat we cannot answer yet
+  | 'face-threat'       // MELEE guard only: turn to meet a closing threat
+  | 'hold-arc'          // FAW target outside the firing arc: hold, no fire,
+                        // anchor/facing/slots untouched (Ian: FAW never
+                        // twists the whole formation to face its target)
   | 'hold-fire'         // fireAtWill off: stand, do not shoot
   | 'guard-hold'        // melee guard: hold anchor, fight contact only
   | 'chase'             // chase stance: auto-attack nearest in leash
   | 'skirmish-retreat'  // loose missile troops fall back from melee
-  | 'artillery-engage'  // guns traverse to / fire on auto target
+  | 'artillery-engage'  // guns fire on auto target inside traverse arc
   | 'artillery-idle';   // guns: no target in range / holding / dry
 
 export interface ThreatSnap {
@@ -86,8 +89,15 @@ export interface BehaviorDecision {
 // Tunables (metres/seconds). Named so tests and docs cite the same
 // numbers the sim runs.
 export const BEHAVIOR = {
-  /** Fire arc half-angle updateFire allows (combat.ts ang > 1.15). */
+  /** Fire arc half-angle updateFire allows (combat.ts ang > 1.15).
+   *  Inside it individual men aim (render bend / gun traverse);
+   *  outside it FAW holds fire and the formation does not turn.
+   *  Only an explicit attack/move order may turn/move/face. */
   fireArc: 1.15,
+  /** Artillery traverse half-angle: guns slew on their trails only
+   *  this far off the battery facing under FAW; beyond it they hold
+   *  (state word) until an explicit attack order re-lays the battery. */
+  artilleryArc: 0.65,
   /** Melee guard faces a closing threat inside this radius. */
   guardFaceDist: 46,
   /** ...or any threat this close, closing or not. */
@@ -101,15 +111,43 @@ export const BEHAVIOR = {
   skirmishRetreatDist: 34,
   /** Minimum seconds between auto-retreat orders (kite, not jitter). */
   skirmishCooldown: 6,
-  /** Facing turn rates, rad/s (foot line / artillery traverse). */
+  /** Facing turn rates, rad/s (foot line / artillery traverse).
+   *  Battery traverse is manhandling trails and re-laying every
+   *  piece: ~8 deg/s, so a flank charge gets seconds of grace and
+   *  a rear charge none of the canister answer (cav-arty lane). */
   faceTurnRate: 1.05,
-  artilleryTurnRate: 0.4,
+  artilleryTurnRate: 0.14,
 } as const;
+
+/** Signed smallest angle a-b in (-PI, PI]. Local: behavior.ts is the
+ *  pure core and imports nothing (core.angDiff is the same math). */
+export function angDelta(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d <= -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/** FAW arc gate, shared by combat (fire/hold), ai (no facing writes),
+ *  movement (bounded gun traverse) and render (individual aim bend):
+ *  the signed offset of `bearing` from the unit's OWN facing when it
+ *  lies inside `arc`, else null = hold fire, formation untouched.
+ *  Perimeter formations pass arc=PI (every face bears). */
+export function fawAimOffset(facing: number, bearing: number,
+                             arc: number): number | null {
+  const off = angDelta(bearing, facing);
+  return Math.abs(off) <= arc ? off : null;
+}
+
+/** State word for an out-of-arc FAW hold (hud shows the same words
+ *  via combat's holdReason: 'Holding fire - target out of arc'). */
+export const OUT_OF_ARC_WORD = 'Holding fire - out of arc';
 
 const ICONS: Record<BehaviorAction, string> = {
   'none': '',
   'return-fire': '◎',
   'face-threat': '⟳',
+  'hold-arc': '✋',
   'hold-fire': '✋',
   'guard-hold': '◆',
   'chase': '➤',
@@ -144,9 +182,17 @@ export function defaultBehavior(s: BehaviorSnap): BehaviorDecision {
         'hold-fire toggle off: guns silent, ammo choice stays manual');
     if (s.ammo <= 0)
       return decide('artillery-idle', 'Out of ammo', 'limbers empty');
-    if (t && !t.routing && t.dist < s.artilleryRange && t.dist >= 26)
+    if (t && !t.routing && t.dist < s.artilleryRange && t.dist >= 26) {
+      // Traverse is bounded: FAW slews the guns only inside
+      // artilleryArc of the battery facing. Outside it the battery
+      // holds (no whole-formation twist); an explicit attack order
+      // is what re-lays the guns onto a flank target.
+      if (t.angleAbs > BEHAVIOR.artilleryArc)
+        return decide('hold-arc', OUT_OF_ARC_WORD,
+          `${t.name} outside traverse arc: guns hold, battery facing kept`);
       return decide('artillery-engage', `Engaging ${t.name}`,
-        'auto target in range; traverse and fire, ammo manual');
+        'auto target in range and traverse arc; fire, ammo manual');
+    }
     return decide('artillery-idle', 'No target in range',
       'guns wait loaded; player picks ammo and ground');
   }
@@ -181,12 +227,17 @@ export function defaultBehavior(s: BehaviorSnap): BehaviorDecision {
     if (t && !t.routing && t.dist <= s.missileRange) {
       if (t.angleAbs <= BEHAVIOR.fireArc)
         return decide('return-fire', 'Return fire',
-          `${t.name} in range and arc: fire at will`);
-      if (!s.braced && !s.onWall)
-        return decide('face-threat', 'Facing threat',
-          `${t.name} on flank/rear inside range: turn to answer`);
-      return decide('return-fire', 'Braced',
-        'braced formation holds facing; faces fire independently');
+          `${t.name} in range and arc: fire at will, men aim individually`);
+      if (s.braced || s.onWall)
+        return decide('return-fire', 'Braced',
+          'braced formation holds facing; faces fire independently');
+      // FAW never twists the formation (Ian): a flank/rear target
+      // outside the firing arc is NOT answered by turning the whole
+      // unit - anchor, facing and slots stay exactly as ordered,
+      // fire holds, and the state word says why. Turning to face it
+      // is an explicit attack/move order.
+      return decide('hold-arc', OUT_OF_ARC_WORD,
+        `${t.name} on flank/rear outside firing arc: hold position and facing, no fire`);
     }
     return decide('guard-hold',
       s.formation === 'loose' && s.autoRetreat ? 'Skirmishing' : 'Guarding',

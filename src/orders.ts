@@ -48,8 +48,12 @@ import {
   PATH_BUDGET_PER_TICK, prebuildPathGrids, setFormationNarrowHalfWidth,
   shouldHoldForPath, sidestepWaypoint, stuckRecovery, waypointArrival,
   type MoveClass, type PathJob, type PathPoint, type PathResult,
+  type PathWorkObstacle,
 } from './pathfind';
 import { terrainField } from './terrain';
+import {
+  DEPLOYABLES, deployablePathCost, isDeployableKind,
+} from './deployment-core';
 import {
   difficultyTerrainScale, threatCostAt, type ThreatSource,
 } from './terrain-combat';
@@ -104,24 +108,158 @@ export function attackAckText(name: string, count: number,
     return `${who}: advancing on ${targetName} (${d}m, range ${weaponRange}m).`;
   return `${who}: firing on ${targetName} (${d}m, in range).`;
 }
+/** Structural feature subset the obstacle naming reads. */
+export interface ObstacleFeature {
+  kind: string; x: number; z: number; w: number; d: number;
+  rot?: number; label?: string; destroyed: boolean;
+}
+export interface ObstacleRiver {
+  x1: number; z1: number; x2: number; z2: number;
+  width: number; width2?: number; name?: string;
+}
+/** Player name for a blocking feature (lane 3l): the authored label
+ *  when there is one ("Grivita 1 parapet", "Grivita village"), else
+ *  the kind in plain words. Null for kinds that never block a route
+ *  (woods, fence, stakes slow a march; they do not seal it off). */
+export function featureObstacleName(f: ObstacleFeature): string | null {
+  const label = f.label?.trim();
+  switch (f.kind) {
+    case 'wall': return label ?? 'the wall';
+    case 'gate': return label ?? 'the gate';
+    case 'tower': return label ?? 'the tower';
+    case 'building': return label ?? 'a building';
+    case 'tent': return label ?? 'the camp tents';
+    case 'supply': return label ?? 'the supply wagons';
+    case 'redoubt': case 'earthwork':
+      return label ? `the ${label} parapet` : 'the redoubt parapet';
+    case 'trench': return label ? `the ${label}` : 'the trench';
+    case 'gabion': return 'the gabionade';
+    case 'cheval': return 'the cheval de frise';
+    default: return null;
+  }
+}
+function inFeature(f: ObstacleFeature, x: number, z: number): boolean {
+  let dx = x - f.x, dz = z - f.z;
+  if (f.rot) {
+    const c = Math.cos(f.rot), s = Math.sin(f.rot);
+    const lx = dx * c + dz * s, lz = -dx * s + dz * c;
+    dx = lx; dz = lz;
+  }
+  return Math.abs(dx) < f.w / 2 && Math.abs(dz) < f.d / 2;
+}
 /** Why a preview footprint centre is blocked, named (was a bare
- *  BLOCKED). Features are the structural subset input.ts reads. */
+ *  BLOCKED). Rotation and authored labels honoured (lane 3l). */
 export function blockedReasonAt(
     x: number, z: number,
-    features: { kind: string; x: number; z: number; w: number;
-                d: number; destroyed: boolean }[],
+    features: ObstacleFeature[],
     inRiver: boolean): string | null {
   if (Math.abs(x) > 228 || Math.abs(z) > 168) return 'off the field';
   for (const f of features) {
     if (f.destroyed) continue;
-    if (['wall', 'gate', 'tower', 'building', 'tent', 'supply'].includes(f.kind)
-        && Math.abs(x - f.x) < f.w / 2 && Math.abs(z - f.z) < f.d / 2)
-      return f.kind === 'supply' ? 'supply wagons' : f.kind;
+    const name = featureObstacleName(f);
+    if (name && inFeature(f, x, z)) return name;
   }
   if (inRiver) return 'deep water';
   return null;
 }
+/** First named obstacle on the straight line start -> target: a
+ *  blocking feature the line crosses, or a named river it fords
+ *  into. This is what seals a cut-off destination off, so the
+ *  no-route reason can name it (lane 3l). */
+export function obstacleBetween(
+    sx: number, sz: number, tx: number, tz: number,
+    features: ObstacleFeature[],
+    rivers: ObstacleRiver[]): string | null {
+  const length = Math.hypot(tx - sx, tz - sz);
+  const n = Math.max(1, Math.ceil(length / 2));
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    const x = sx + (tx - sx) * t, z = sz + (tz - sz) * t;
+    for (const f of features) {
+      if (f.destroyed) continue;
+      const name = featureObstacleName(f);
+      if (name && inFeature(f, x, z)) return name;
+    }
+    for (const r of rivers) {
+      if (!r.name) continue;
+      const dx = r.x2 - r.x1, dz = r.z2 - r.z1;
+      const len2 = dx * dx + dz * dz || 1;
+      const u = Math.max(0, Math.min(1,
+        ((x - r.x1) * dx + (z - r.z1) * dz) / len2));
+      const halfW = ((r.width + (r.width2 ?? r.width)) / 2) / 2 + 1;
+      if (Math.hypot(x - (r.x1 + dx * u), z - (r.z1 + dz * u)) < halfW)
+        return `the ${r.name} (deep water)`;
+    }
+  }
+  return null;
+}
+/** Refine a pathfind no-route reason with the actual feature/river
+ *  name when the straight line crosses one. Idempotent: a reason
+ *  that already names a feature is left alone. */
+export function namedObstacleReason(
+    reason: string, sx: number, sz: number, tx: number, tz: number,
+    features: ObstacleFeature[], rivers: ObstacleRiver[]): string {
+  if (!reason.startsWith('No route')) return reason;
+  const name = obstacleBetween(sx, sz, tx, tz, features, rivers);
+  if (!name || reason.includes(name)) return reason;
+  const inside = features.some(f => !f.destroyed
+    && featureObstacleName(f) === name && inFeature(f, tx, tz));
+  return inside
+    ? `No route - that ground is inside ${name}; nearest reachable ground marked`
+    : `No route - ${name} blocks the way; nearest reachable ground marked`;
+}
+/** Lane 3k: mounted troops on the ground cannot melee men on a wall
+ *  walk or parapet firing step - horses do not climb. Dismounted
+ *  cavalry is foot and may assault; a unit already on the works may
+ *  fight along them. Missile fire at men on the works stays legal:
+ *  this gates melee/charge orders and melee contact only. */
+export function canMeleeTarget(
+    attacker: { mounted: boolean; dismounted: boolean; onWall: boolean },
+    target: { onWall: boolean }): boolean {
+  return !(attacker.mounted && !attacker.dismounted
+    && !attacker.onWall && target.onWall);
+}
+export function meleeRejectText(name: string, worksName: string): string {
+  return `${name}: cavalry cannot charge men on ${worksName}. `
+    + 'Dismount first, or send infantry.';
+}
 // === PURE ORDER ACK CORE END ===
+
+// === PURE GROUP SPREAD CORE BEGIN ===
+// Lane S: group attack target spread. A group melee order used to
+// pile every attacker onto the one clicked enemy, so rear units
+// queued behind the front pair and never fought. Melee attackers
+// beyond CAP on one target spread to the nearest under-attacked
+// enemy near that target. Ranged fire is untouched: focus fire and
+// the ordered-target hold (command.ts) stay exactly as ordered.
+// Pure so tests/design-ui.test.mjs extracts it exactly as run.
+export interface SpreadUnit { id: number; x: number; z: number;
+  side: string; state: string; targetId: number | null }
+export const GROUP_ATTACK_CAP = 2;
+export const GROUP_SPREAD_RADIUS = 95;
+export function spreadTargetId(attacker: SpreadUnit, primaryId: number,
+    units: SpreadUnit[], cap = GROUP_ATTACK_CAP,
+    radius = GROUP_SPREAD_RADIUS): number {
+  const primary = units.find(u => u.id === primaryId);
+  if (!primary) return primaryId;
+  const attackersOn = (enemyId: number) => units.filter(u =>
+    u.id !== attacker.id && u.side === attacker.side &&
+    u.targetId === enemyId && u.state !== 'routing' &&
+    u.state !== 'destroyed' && u.state !== 'escaped').length;
+  if (attackersOn(primaryId) < cap) return primaryId;
+  const candidates = units
+    .filter(u => u.side !== attacker.side && u.id !== primaryId &&
+      u.state !== 'routing' && u.state !== 'destroyed' &&
+      u.state !== 'escaped' &&
+      Math.hypot(u.x - primary.x, u.z - primary.z) <= radius &&
+      attackersOn(u.id) < cap)
+    .sort((a, b) => attackersOn(a.id) - attackersOn(b.id) ||
+      Math.hypot(a.x - attacker.x, a.z - attacker.z) -
+      Math.hypot(b.x - attacker.x, b.z - attacker.z));
+  return candidates.length ? candidates[0].id : primaryId;
+}
+// === PURE GROUP SPREAD CORE END ===
+
 
 export interface MoveOrderOptions {
   /** Straight line regardless of cost (direct-order modifier). */
@@ -277,6 +415,25 @@ function friendlyStamp(u: Unit): (x: number, z: number) => number {
   };
 }
 
+/** Placed deployable works snapshot for the pather (lane D): the
+ *  bake predates deployment, so live works ride every order/preview/
+ *  repath as oriented-rect obstacles with the class climb cost
+ *  (deployment-core pathCost). Destroyed works are rubble and drop
+ *  out; a work destroyed mid-route is re-read on the next repath. */
+function worksForPath(cls: MoveClass): PathWorkObstacle[] {
+  const out: PathWorkObstacle[] = [];
+  for (const f of G.features) {
+    if (f.destroyed || !isDeployableKind(f.def.kind)) continue;
+    out.push({
+      x: f.def.x, z: f.def.z, hw: f.def.w / 2, hd: f.def.d / 2,
+      facing: f.def.facing ?? 0,
+      cost: deployablePathCost(f.def.kind, cls),
+      label: DEPLOYABLES[f.def.kind].label.toLowerCase(),
+    });
+  }
+  return out;
+}
+
 /** Combined dynamic stamp for an order: friendly soft stamp plus,
  *  for AI-controlled units, enemy-threat weighting (spec s3.6/s3.7).
  *  Threat reads only known enemies (hidden/concealed beyond spotting
@@ -343,12 +500,28 @@ export function previewMoveOrder(
       job: createPathJob(terrainField(), u.x, u.z, destX, destZ, {
         cls: moveClassForUnit(u), width: effWidth, direct,
         extraCostAt: orderStamp(u),
+        works: worksForPath(moveClassForUnit(u)),
       }),
     };
   }
   const job = previewJob.job;
   if (!job.done) job.step(PREVIEW_SLICE_UNITS);
-  return job.done ? job.result! : job.provisional;
+  const result = job.done ? job.result! : job.provisional;
+  if (job.done) enrichObstacleReason(u, result);
+  return result;
+}
+
+/** Lane 3l: refine a no-route reason from the bake's surface name
+ *  ("a wall or building") to the actual feature/river sealing the
+ *  destination off ("the Grivita 1 parapet", "the Racova"). Runs
+ *  once per result; the preview and the order share the text. */
+function enrichObstacleReason(u: Unit, result: PathResult): void {
+  if (result.status !== 'unreachable' || !result.reason) return;
+  result.reason = namedObstacleReason(result.reason, u.x, u.z,
+    result.requested.x, result.requested.z,
+    G.features.map(f => ({ ...f.def, destroyed: f.destroyed })),
+    G.scenario.river ?? []);
+  result.tooltip = `${result.reason} · ${Math.round(result.length)}m`;
 }
 
 /** Record/clear the lane fold from a path result: narrowed routes
@@ -393,6 +566,7 @@ function lockIdleAnchor(u: Unit, st: PathState) {
  *  second chain is scheduled here. */
 function applyRoutedResult(u: Unit, st: PathState, result: PathResult,
                            quiet: boolean) {
+  enrichObstacleReason(u, result);
   st.pending = false;
   st.holding = false;
   st.holdUntil = 0;
@@ -547,7 +721,7 @@ function followPath(u: Unit, gen: number) {
     u.destX = side.x; u.destZ = side.z; u.hasDest = true; u.order = 'move';
     st.bestDist = Math.hypot(side.x - u.x, side.z - u.z);
     if (isPlayer(u)) emitToast(
-      `${u.name} is jammed - sidestepping and narrowing to get through.`);
+      `${u.name}: jammed, sidestepping and narrowing to get through.`);
   } else if (verdict.action === 'repath-narrow'
       || verdict.action === 'repath-route') {
     st.repaths++;
@@ -559,6 +733,7 @@ function followPath(u: Unit, gen: number) {
     const job = createPathJob(terrainField(), u.x, u.z,
       st.final.x, st.final.z, {
         cls: st.cls, width, direct: false, extraCostAt: orderStamp(u),
+        works: worksForPath(st.cls),
       });
     const initial = job.done ? job.result! : job.provisional;
     st.result = initial;
@@ -574,7 +749,7 @@ function followPath(u: Unit, gen: number) {
     st.bestDist = Math.hypot(initial.points[0].x - u.x,
       initial.points[0].z - u.z);
     if (isPlayer(u)) emitToast(
-      `${u.name} is still jammed - re-routing in column.`);
+      `${u.name}: still jammed, re-routing in column.`);
     // AI units hold for the routed path (path-timing lever); player
     // units march the provisional leg immediately.
     if (st.pending && shouldHoldForPath({
@@ -599,9 +774,9 @@ function followPath(u: Unit, gen: number) {
 }
 
 export function orderMove(u: Unit, x: number, z: number, facing: number | null = null, width = 0, quiet = false, opts: MoveOrderOptions = {}): boolean {
-  if (u.state === 'routing') { if (!quiet && isPlayer(u)) emitToast(`${u.name} is routing and will not obey orders.`, 'bad'); return false; }
+  if (u.state === 'routing') { if (!quiet && isPlayer(u)) emitToast(`${u.name}: routing, will not obey orders.`, 'bad'); return false; }
   if (u.state === 'destroyed' || u.state === 'escaped') return false;
-  if (!u.awake) { if (!quiet && isPlayer(u)) emitToast(`${u.name} is asleep. The alarm must rise before they can act.`, 'bad'); return false; }
+  if (!u.awake) { if (!quiet && isPlayer(u)) emitToast(`${u.name}: asleep. The alarm must rise before they can act.`, 'bad'); return false; }
   const destX = clamp(x, -225, 225), destZ = clamp(z, -165, 165);
   u.destFacing = facing; if (width > 0) u.width = width;
   u.revealed = true;
@@ -649,10 +824,12 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
   } else {
     job = createPathJob(terrainField(), u.x, u.z, destX, destZ, {
       cls, width: effWidth, direct, extraCostAt: orderStamp(u),
+      works: worksForPath(cls),
     });
   }
   clearPath(u);
   const initial = result ?? (job!.done ? job!.result! : job!.provisional);
+  if (!job || job.done) enrichObstacleReason(u, initial);
   const st: PathState = {
     gen: nextGen++, result: initial, points: initial.points, idx: 0,
     final: initial.destination, facing, width: effWidth, direct, cls,
@@ -706,8 +883,44 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
 }
 
 export function orderAttack(u: Unit, target: Unit, melee = false, quiet = false): boolean {
-  if (u.state === 'routing') { if (!quiet && isPlayer(u)) emitToast(`${u.name} is routing and will not obey orders.`, 'bad'); return false; }
-  if (!u.awake) { if (!quiet && isPlayer(u)) emitToast(`${u.name} is asleep and cannot attack yet.`, 'bad'); return false; }
+  // Lane 3k: no ordering cavalry to charge/melee men on a wall walk
+  // or parapet. Missile attack (melee=false) stays legal - dragoons
+  // and horse archers may shoot up at the works.
+  if (melee && !canMeleeTarget(
+        { mounted: !!u.def.mounted, dismounted: u.dismounted, onWall: u.onWall },
+        target)) {
+    if (!quiet && isPlayer(u)) {
+      const eseg = G.earthSegments.find(s2 => s2.id === target.wallSeg);
+      const wseg = G.wallSegments.find(s2 => s2.id === target.wallSeg);
+      const works = eseg ? `the ${eseg.label} parapet`
+        : wseg?.kind === 'gatehouse' ? 'the gatehouse top' : 'the wall walk';
+      emitToast(meleeRejectText(u.name, works), 'bad');
+    }
+    return false;
+  }
+  if (u.state === 'routing') { if (!quiet && isPlayer(u)) emitToast(`${u.name}: routing, will not obey orders.`, 'bad'); return false; }
+  if (!u.awake) { if (!quiet && isPlayer(u)) emitToast(`${u.name}: asleep, cannot attack yet.`, 'bad'); return false; }
+  // Group melee spread (player orders only; AI keeps its own target
+  // choice): the third+ melee attacker on one enemy takes the
+  // nearest under-attacked enemy beside it instead of queueing.
+  // Sequential group orders (input.ts loops the selection) see each
+  // earlier attacker's target, so no input contract change is needed.
+  if (melee && !quiet && isPlayer(u)) {
+    const spreadId = spreadTargetId(
+      { id: u.id, x: u.x, z: u.z, side: u.side, state: u.state,
+        targetId: u.target?.id ?? null },
+      target.id,
+      G.units.map(x => ({ id: x.id, x: x.x, z: x.z, side: x.side,
+        state: x.state, targetId: x.target?.id ?? null })));
+    if (spreadId !== target.id) {
+      const spread = G.units.find(x => x.id === spreadId);
+      if (spread && canMeleeTarget(
+          { mounted: !!u.def.mounted, dismounted: u.dismounted, onWall: u.onWall }, spread)) {
+        emitToast(`${u.name} spreads to ${spread.name} - ${target.name} already has ${GROUP_ATTACK_CAP} attackers.`);
+        target = spread;
+      }
+    }
+  }
   clearPath(u);
   u.target = target; u.order = melee ? 'melee' : 'attack'; u.hasDest = false;
   u.revealed = true;
@@ -743,6 +956,7 @@ export function haltUnit(u: Unit) {
       destination: { x: u.x, z: u.z }, length: 0, cost: 0,
       directLength: 0, directCost: 0, clearance: 0, narrowed: false,
       reason: '', tooltip: 'halted · 0m', segments: [], expansions: 0,
+      worksMetres: 0, worksLabel: null,
     },
     points: [], idx: 0, final: { x: u.x, z: u.z }, facing: u.destFacing,
     width: unitWidth(u), direct: false, cls: moveClassForUnit(u),

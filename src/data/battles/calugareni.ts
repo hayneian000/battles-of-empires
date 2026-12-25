@@ -99,6 +99,7 @@ export default defineBattle({
       title: "Călugăreni",
       year: "1595",
       era: "Mihai Viteazul",
+      protagonistSide: 'a',
       hook: "Mihai the Brave checks an empire at a marshy river bridge.",
       briefing: [
         "Mihai Viteazul, Michael the Brave, took Wallachia's throne in 1593, joined the anti-Ottoman Holy League, and in 1594 rose against the sultan. In August 1595 Grand Vizier Koca Sinan Pasha crossed the Danube at Giurgiu to replace him and turn Wallachia into an Ottoman province.",
@@ -109,8 +110,8 @@ export default defineBattle({
       forces: "Mihai had about 15,000-16,000 men in total, including Kiraly's roughly 6,000 Székely and Transylvanian troops and a few hundred Cossacks, with about 12 cannon. Sinan's campaign army is claimed at 85,000-100,000, with perhaps 30,000-40,000 actually engaged at Călugăreni; modern estimates cut the totals, but Mihai was clearly outnumbered.",
       whatHappened: "The battle on 23 August 1595, 13 August Old Style, swung three times. Mihai threw back the first crossing, Sinan's noon attack with janissaries at the bridge and cavalry on both flanks forced the Wallachians back and took their guns, then Mihai rallied north of the village, counterattacked, retook the cannon, and crowded the Ottomans back over the Neajlov. That night he withdrew toward the mountains anyway, because Sinan's full army was still coming. Bucharest was occupied, then Mihai returned with allies in October and retook Târgoviște, Bucharest, and Giurgiu.",
       whyItMatters: "Călugăreni kept Mihai in the war and made his reputation. In 1599 he took Transylvania, in May 1600 Moldavia, and for about four months held Wallachia, Transylvania, and Moldavia together, the brief first union of the three Romanian lands. It collapsed that autumn, and Mihai was killed in 1601, but the precedent lived on.",
-      aftermathWin: "You checked Sinan at the river and kept your army, which is the real historical win. Mihai still withdrew that night and lost Bucharest for a time, so a map that ends with the Ottoman army destroyed would be flattering the record.",
-      aftermathLose: "Sinan forces the Neajlov in strength and the road to Bucharest is open with no check on it. Historically Mihai's counterattack saved the day and his October comeback; losing here likely ends his reign in 1595.",
+      aftermathWin: "Mihai checks Sinan at the river and keeps his army, which is the real historical win. Mihai still withdrew that night and lost Bucharest for a time, so a map that ends with the Ottoman army destroyed would be flattering the record.",
+      aftermathLose: "Sinan forces the Neajlov in strength and the road to Bucharest is open with no check on it. Historically Mihai's counterattack saved the day and his October comeback; a Wallachian defeat here likely ends his reign in 1595.",
       uncertainty: "Ottoman totals range from chronicle claims of 100,000-200,000 down to modern estimates near 50,000 on campaign, and the engaged figure is an estimate. The famous bridge fight in which Sinan was thrown into the water and lost his last teeth is chronicle tradition, as is Mihai nearly killing Hasan Pasha with his own hand.",
       commanders: { a: "Mihai Viteazul (Michael the Brave)", b: "Koca Sinan Pasha, grand vizier" },
       unitNotes: {

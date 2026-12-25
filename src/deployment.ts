@@ -17,11 +17,13 @@ import {
   type AIPlanVariant, type DeployableKind, type DeployZone, type ORect,
 } from './deployment-core';
 import type { Feature, Side } from './data/types';
+import { surfaceHAt } from './earthworks';
 import { toast } from './hud';
-import { buildFeature } from './scene';
+import { buildFeature, setCanopyDeploymentFade } from './scene';
 import { Surface, groundH, slopeAt, terrainField } from './terrain';
 import { isImpassableSample, sampleAt } from './terrain-combat';
 import { formationSlots, slotWorld, unitVisible, unitWidth } from './units';
+import { resetSimClock } from './sim';
 import * as THREE from 'three';
 
 export interface DeploymentOpts {
@@ -166,7 +168,7 @@ export function canPlaceUnit(u: Unit, x: number, z: number, facing = u.facing,
                              width = u.width, formation = u.formation,
                              ignore: Unit[] = []): { ok: boolean; reason: string } {
   if (!S) return { ok: false, reason: 'No deployment in progress.' };
-  if (u.onWall) return { ok: false, reason: `${u.name} is manning the wall and stays there.` };
+  if (u.onWall) return { ok: false, reason: `${u.name}: manning the wall, stays there.` };
   const zone = S.zones[u.side];
   if (!inZone(zone, x, z, 0))
     return { ok: false, reason: 'Outside your deployment zone.' };
@@ -211,15 +213,21 @@ export function placeUnit(u: Unit, x: number, z: number, facing = u.facing,
   u.order = 'idle'; u.target = null; u.speedNow = 0;
   u.slotsKey = '';
   const slots = formationSlots(u);
+  // Feet/wheels follow the earthwork profile exactly as movement.ts
+  // dresses them in battle (gun platform / banquette height), so a
+  // battery sited in a bastion gun pit does not sink into the work
+  // during deployment and pop up when the sim starts.
+  const standY = (x: number, z: number) =>
+    groundH(x, z) + surfaceHAt(G.scenario.features, x, z);
   u.men.forEach((m, i) => {
     const s = slots[i] || { x: 0, z: 0 };
     m.slotX = s.x; m.slotZ = s.z;
     const w = slotWorld(u, s);
-    m.x = w.x; m.z = w.z; m.y = groundH(w.x, w.z);
+    m.x = w.x; m.z = w.z; m.y = standY(w.x, w.z);
   });
   if (u.banner) {
     const back = slotWorld(u, { x: 0, z: u.def.mounted ? 2 : 3.2 });
-    u.banner.position.set(back.x, groundH(back.x, back.z) + (u.def.mounted ? 1.2 : 0), back.z);
+    u.banner.position.set(back.x, standY(back.x, back.z) + (u.def.mounted ? 1.2 : 0), back.z);
     u.banner.rotation.y = -u.facing;
     u.banner.visible = G.flagMode !== 'off' && unitVisible(u);
   }
@@ -227,11 +235,24 @@ export function placeUnit(u: Unit, x: number, z: number, facing = u.facing,
     const local = { x: (gi - (u.guns.length - 1) / 2) * 9, z: 0 };
     const w = slotWorld(u, local);
     gun.x = w.x; gun.z = w.z; gun.recoil = 0;
-    gun.group.position.set(w.x, groundH(w.x, w.z), w.z);
+    gun.group.position.set(w.x,
+      groundH(w.x, w.z) + Math.max(0, surfaceHAt(G.scenario.features, w.x, w.z)), w.z);
     gun.group.rotation.y = -u.facing;
     gun.group.visible = unitVisible(u);
+    gun.group.userData.dressed = true;
   });
   refreshWork(u);
+}
+
+/** Dress a unit's men, banner and guns on its current spawn spot.
+ *  attachUnitVisuals creates gun/banner groups at the world origin
+ *  and only the battle sim (movement.ts) positions them, so without
+ *  this every unmoved battery stood gunless through deployment (and
+ *  the first battle frame / cinematic snapshot) while its guns sat
+ *  piled at (0,0). Wall garrisons keep their authored stand height. */
+export function dressUnitAtSpawn(u: Unit) {
+  if (u.onWall) return;
+  placeUnit(u, u.x, u.z, u.facing, u.width, u.formation);
 }
 
 function refreshWork(u: Unit) {
@@ -419,6 +440,30 @@ function buildZoneVisual(zone: DeployZone): THREE.Group {
     new THREE.LineBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.95 }));
   line.renderOrder = 4;
   group.add(line);
+  // Labelled marker on the forward edge (toward the enemy): the gold
+  // wash alone read as unexplained ground tint in Ian's deployment
+  // screenshot. Billboard sprite, depth-test off so trees/units in
+  // front never hide what the zone is.
+  const lc = document.createElement('canvas'); lc.width = 640; lc.height = 96;
+  const lg = lc.getContext('2d')!;
+  lg.fillStyle = 'rgba(24,18,10,.82)';
+  lg.beginPath(); lg.roundRect(6, 10, 628, 76, 18); lg.fill();
+  lg.strokeStyle = '#ffd98a'; lg.lineWidth = 4; lg.stroke();
+  lg.fillStyle = '#ffd98a';
+  lg.font = 'bold 40px Georgia, serif';
+  lg.textAlign = 'center'; lg.textBaseline = 'middle';
+  lg.fillText('YOUR DEPLOYMENT ZONE', 320, 50);
+  const ltex = new THREE.CanvasTexture(lc);
+  ltex.colorSpace = THREE.SRGBColorSpace;
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: ltex, transparent: true, depthTest: false, depthWrite: false }));
+  label.name = 'deployZoneLabel';
+  const lx = zone.cx + zone.ax * zone.uMax;
+  const lz = zone.cz + zone.az * zone.uMax;
+  label.position.set(lx, groundH(lx, lz) + 4.2, lz);
+  label.scale.set(30, 4.5, 1);
+  label.renderOrder = 12;
+  group.add(label);
   return group;
 }
 
@@ -447,12 +492,17 @@ export function enterDeployment(seed: number, opts: DeploymentOpts = {}) {
   };
   G.phase = 'deployment';
   G.paused = false;
+  // Dress every unit on its spawn before anyone moves: no sim tick
+  // runs in deployment, so this is the only thing that puts guns
+  // (and banners) beside their crews for units nobody drags.
+  for (const u of G.units) dressUnitAtSpawn(u);
   // The AI deploys first (its works are visible - earthworks are not
   // a secret), then the player arranges inside the gold zone.
   const aiSide: Side = G.playerSide === 'a' ? 'b' : 'a';
   applyPlan(aiSide, S.aiVariant);
   S.zoneGroup = buildZoneVisual(zones[G.playerSide]);
   G.worldGroup?.add(S.zoneGroup);
+  setCanopyDeploymentFade(true); // own men at a wood edge stay visible
   $('deployPanel').classList.remove('hidden');
   $('hint').classList.add('hidden');
   $('selPanel').classList.add('hidden');
@@ -485,9 +535,11 @@ export function finishDeployment(): boolean {
     u.order = 'idle'; u.hasDest = false; u.target = null;
   }
   buildPhysics();
+  setCanopyDeploymentFade(false);
   G.phase = 'battle';
   G.battleTime = 0;
   G.lastT = 0;
+  resetSimClock();
   const cb = S.opts.onBattleStart;
   const works = S.works.size;
   toast(works
@@ -499,6 +551,7 @@ export function finishDeployment(): boolean {
 }
 
 export function clearDeployment() {
+  setCanopyDeploymentFade(false);
   if (S?.zoneGroup) S.zoneGroup.parent?.remove(S.zoneGroup);
   S = null;
   const panel = document.getElementById('deployPanel');

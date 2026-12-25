@@ -18,6 +18,7 @@
                 "src/battle.ts",
                 "src/core.ts",
                 "src/debug.ts",
+                "src/debug-overlay.ts",
                 "src/deployment.ts",
                 "src/main.ts",
                 "src/sim.ts"
@@ -92,6 +93,8 @@
             "paths": [
                 "src/ai.ts",
                 "src/behavior.ts",
+                "src/commander-core.ts",
+                "src/commander.ts",
                 "src/ballistics.ts",
                 "src/combat.ts",
                 "src/command.ts",
@@ -107,6 +110,7 @@
                 "src/terrain-combat.ts",
                 "src/terrain-field.ts",
                 "src/terrain.ts",
+                "src/threat-contact.ts",
                 "src/units.ts",
                 "src/visibility.ts",
                 "src/walls.ts",
@@ -134,9 +138,11 @@
             "paths": [
                 "index.html",
                 "src/gestures.ts",
+                "src/grammar.ts",
                 "src/hud.ts",
                 "src/input.ts",
-                "src/menu.ts"
+                "src/menu.ts",
+                "src/stat-card.ts"
             ]
         }
     },

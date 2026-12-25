@@ -1,12 +1,17 @@
 // movement.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { BEHAVIOR, fawAimOffset } from './behavior';
 import { spawnDebris, spawnParticles } from './combat';
+import { peekCommandState } from './command';
 import {
   isPikeWeapon, pikeAdvanceFactor, pikeDisorderTarget,
   pikeGroundFromSurface, pikeGroundSpeedFactor, pikeSpeedCap, pikeTurnRate,
 } from './ballistics';
 import { chargeCohesion, chargeGait, chargeTurnCap, type ChargeGait } from './ballistics';
-import { G, angDiff, clamp, lerp, traitMods, type Soldier, type Unit } from './core';
+import {
+  routEdgeDistance, routExitFor, routFleeTarget, routStallLane,
+} from './command';
+import { G, angDiff, clamp, lerp, traitMods, type FeatureRT, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import { haltUnit } from './orders';
@@ -18,17 +23,24 @@ import {
   isImpassableSample, sampleAt,
   sideSlopeSpeedFactor, slopeRecoveryFactor, slopeSpeedFactor,
   surfaceSpeedFactor, terrainFatigueFactor, type MoveClass,
+  type SurfaceSample,
 } from './terrain-combat';
 import { rectDepth } from './woods';
 import { deployableCrossingFactor, isDeployableKind, pointInRect, workRect } from './deployment-core';
 import { aliveMen, formationSlots, isPerimeterFormation, slotWorld, soldierFacing, unitVisible, unitWidth } from './units';
 import { foldSlotsToWidth, formationNarrowHalfWidth } from './pathfind';
 import { segmentAt } from './walls';
-import { EW, bandAt, surfaceHAt } from './earthworks';
+import { EW, bandAt, standHeight, surfaceHAt } from './earthworks';
 import * as THREE from 'three';
 
 // Charge spec (Ian Dec 23 2026): cohesion disorder + 15 m target lock.
 const chargeDisorder = new WeakMap<Unit, number>();
+/** Per-battery gun traverse offset (rad off unit facing), bounded
+ *  by BEHAVIOR.artilleryArc - see guns-follow-slots in updateUnitMovement. */
+const gunTraverse = new WeakMap<Unit, number>();
+export function gunTraverseOf(u: Unit): number {
+  return gunTraverse.get(u) ?? 0;
+}
 const chargeLock = new WeakMap<Unit, { target: Unit; heading: number }>();
 export function chargeCohesionOf(u: Unit): number {
   return chargeCohesion(chargeDisorder.get(u) || 0);
@@ -56,13 +68,14 @@ export function moveClassOf(u: Unit): MoveClass {
  *  side-slope factor. Deep water at the centre is a wall (factor
  *  floor + positional guard in updateUnitMovement), at a flank it
  *  is disorder/slow, not a stop - a column on a bridge still crosses. */
-export function terrainSpeedFactor(u: Unit, x: number, z: number): number {
+export function terrainSpeedFactor(u: Unit, x: number, z: number,
+    width?: number): number {
   const field = terrainField();
   const cls = moveClassOf(u);
   const heading = u.facing;
   const fwdX = Math.sin(heading), fwdZ = -Math.cos(heading);
   const latX = Math.cos(heading), latZ = Math.sin(heading);
-  const halfW = Math.min(14, unitWidth(u) / 2);
+  const halfW = Math.min(14, (width ?? unitWidth(u)) / 2);
   const sampleF = (sx: number, sz: number, centre: boolean): number => {
     const s = sampleAt(field, sx, sz);
     if (isImpassableSample(s, cls)) return centre ? 0.05 : 0.35;
@@ -75,17 +88,19 @@ export function terrainSpeedFactor(u: Unit, x: number, z: number): number {
     + 0.15 * sampleF(x + fwdX * 2 - latX * halfW,
                      z + fwdZ * 2 - latZ * halfW, false);
   // Fence/stakes crossing (destroyed-aware, feature rects).
-  for (const ft of G.features) {
-    if (ft.destroyed || (ft.def.kind!=='fence' && ft.def.kind!=='stakes')) continue;
+  for (const ft of featureLists().fenceStakes) {
+    if (ft.destroyed) continue;
     if (Math.abs(x-ft.def.x) < ft.def.w/2 && Math.abs(z-ft.def.z) < ft.def.d/2+2.5) { f *= .5; break; }
   }
   // Placed field works crossing: parapet/gabions/cheval slow the
   // crossing by class (earthwork foot x0.55, horse x0.35, guns
   // x0.25); destroyed works are rubble and charge nothing. The
-  // path grid does not know placed works yet (deployment is after
-  // the bake), so routes may cross them and pay here - named gap.
-  for (const ft of G.features) {
-    if (ft.destroyed || !isDeployableKind(ft.def.kind)) continue;
+  // pather routes around placed works / through gaps and climbs
+  // only when the detour is worse (orders.ts worksForPath snapshot,
+  // deployment-core pathCost); direct orders, charges and melee
+  // pushes still cross here and pay this factor.
+  for (const ft of featureLists().deployable) {
+    if (ft.destroyed) continue;
     if (pointInRect(workRect(ft.def), x, z, 1.2)) {
       f *= deployableCrossingFactor(ft.def.kind, cls === 'wheeled' ? 'artillery' : cls);
       break;
@@ -99,7 +114,7 @@ export function terrainSpeedFactor(u: Unit, x: number, z: number): number {
     f *= hedgeSpeedFactor(cls);
   // Earthwork crossing: parapet climb slow + exposed, ditch slow,
   // banquette/rear slope moderate (earthworks.ts bands).
-  {
+  if (scenarioHasEarthworks()) {
     const band = bandAt(G.scenario.features, x + fwdX * 2, z + fwdZ * 2,
       destroyedEarthworks());
     if (band.parapet && cls === 'foot') f *= EW.climbSpeed;
@@ -124,6 +139,65 @@ export function terrainFatigueRate(u: Unit, running: boolean): number {
     slopeAlong(u.x, u.z, u.facing), running);
 }
 
+// === PURE BARRICADE CORE BEGIN ===
+// Posada pass blockers (BOE-095, Ian Dec 25): felled-tree barricades
+// and abatis tagged 'barricade' in battle data are SOLID - unlike a
+// plain fence (crossing x0.5, 1-2s delay, king out intact in 47s)
+// they halt the column until foot troops at the face clear them by
+// work (feature HP). Mounted troops cannot clear felled trees: the
+// king and knights wait on their infantry, which is the historical
+// trap. Pure so tests/posada-barricades.test.mjs exercises it exact.
+export const BARRICADE_TAG = 'barricade';
+export function isBarricadeFeature(
+    f: { kind: string; tag?: string }): boolean {
+  return f.kind === 'fence' && f.tag === BARRICADE_TAG;
+}
+export interface BarricadeWorker {
+  men: number; mounted: boolean; missile: boolean; engaged?: boolean;
+}
+/** HP/s of clearing work. Frontage at the trees caps extra hands
+ *  (effective men ^0.72), missile foot works at half rate (bows and
+ *  crossbows are not axes), engaged workers at half again, mounted
+ *  troops not at all. One 60-man foot unit: ~10.5 HP/s. */
+export function barricadeClearRate(workers: BarricadeWorker[]): number {
+  let hands = 0;
+  for (const w of workers) {
+    if (w.mounted || w.men <= 0) continue;
+    hands += w.men * (w.missile ? 0.5 : 1) * (w.engaged ? 0.5 : 1);
+  }
+  return hands > 0 ? 0.55 * Math.pow(hands, 0.72) : 0;
+}
+export function barricadeWorkStep(
+    hp: number, workers: BarricadeWorker[], dt: number):
+    { hp: number; destroyed: boolean; rate: number } {
+  const rate = barricadeClearRate(workers);
+  const next = Math.max(0, hp - rate * Math.max(0, dt));
+  return { hp: next, destroyed: next <= 0, rate };
+}
+/** Unit centre close enough to the barricade face to be clearing it:
+ *  within the span (plus a small flank margin) and ~14m of the face,
+ *  so a formed unit halted by collision with its front ranks at the
+ *  trees counts, a unit still marching up the pass does not. */
+export function barricadeWorkerAt(
+    bar: { x: number; z: number; w: number; d: number },
+    x: number, z: number): boolean {
+  return Math.abs(x - bar.x) <= bar.w / 2 + 6
+    && Math.abs(z - bar.z) <= bar.d / 2 + 14;
+}
+/** Defile pace (Posada): a hungry column strung out on a bent track
+ *  under the heights does not march at open-ground speed, and the
+ *  king does not gallop it. Column/escape plans only; routers flee
+ *  at full pace, ambushers on their own paths are unslowed, other
+ *  battles untouched. */
+export function defileSpeedFactor(o: {
+    scenarioId: string; plan: string; routing: boolean }): number {
+  if (o.scenarioId !== 'posada' || o.routing) return 1;
+  if (o.plan === 'escape') return 0.38;
+  if (o.plan === 'column') return 0.5;
+  return 1;
+}
+// === PURE BARRICADE CORE END ===
+
 /** Deep-water wall for a moving point (unit centre or soldier):
  *  if the step lands on impassable ground for this class and the
  *  previous point was passable, slide along the bank (x-only, then
@@ -131,7 +205,8 @@ export function terrainFatigueRate(u: Unit, running: boolean): number {
  *  always leave - the guard only blocks entry. */
 let destroyedEWCache: { n: number; set: Set<number> } = { n: -1, set: new Set() };
 export function destroyedEarthworks(): Set<number> {
-  const n = G.features.reduce((a, f) => a + (f.destroyed ? 1 : 0), 0);
+  let n = 0;
+  for (const f of G.features) if (f.destroyed) n++;
   if (n !== destroyedEWCache.n) {
     const set = new Set<number>();
     G.features.forEach((f, i) => { if (f.destroyed) set.add(i); });
@@ -139,22 +214,55 @@ export function destroyedEarthworks(): Set<number> {
   }
   return destroyedEWCache.set;
 }
+// Perf: bandAt/surfaceHAt scan scenario features per call, and
+// manStandH/guardImpassable run per man per tick. Most battles have
+// no trench/redoubt at all, where bandAt is always NO_BAND and
+// surfaceHAt always 0 - cache that fact per scenario feature list
+// and skip the scan entirely. Where earthworks exist, callers in the
+// per-man loops pass a destroyed set hoisted once per unit/call
+// instead of recounting destroyed features per man.
+const ewPresence = new WeakMap<object, boolean>();
+function scenarioHasEarthworks(): boolean {
+  const feats = G.scenario.features;
+  let has = ewPresence.get(feats);
+  if (has === undefined) {
+    has = feats.some(f => f.kind === 'trench' || f.kind === 'redoubt');
+    ewPresence.set(feats, has);
+  }
+  return has;
+}
 /** Feet height above ground: earthwork profile (ditch/glacis/crest/
  *  banquette) or manning step, whichever the man actually stands on. */
-export function manStandH(u: Unit, x: number, z: number, slotZ = 0): number {
-  const prof = surfaceHAt(G.scenario.features, x, z, destroyedEarthworks());
-  return Math.max(prof, u.worksH * u.wallBlend - slotZ * 0.3);
+export function manStandH(u: Unit, x: number, z: number, slotZ = 0,
+    destroyed?: Set<number>): number {
+  const prof = scenarioHasEarthworks()
+    ? surfaceHAt(G.scenario.features, x, z, destroyed ?? destroyedEarthworks())
+    : 0;
+  return standHeight(prof, u.worksH, u.wallBlend, slotZ);
 }
+// Pooled sample for guardImpassable: isImpassableSample reads only
+// surface + waterDepth, so the full sampleAt (object alloc + six
+// field queries incl. three bilinears) per man per tick was waste.
+const guardSample: SurfaceSample = {
+  surface: 0 as SurfaceSample['surface'], wetness: 0, canopy: 0,
+  waterDepth: 0, roadClass: null, hedge: 0,
+};
 export function guardImpassable(m: { x: number; z: number },
                                 prevX: number, prevZ: number,
-                                cls: MoveClass) {
+                                cls: MoveClass,
+                                destroyed?: Set<number>) {
   const field = terrainField();
+  const hasEW = scenarioHasEarthworks();
   const imp = (x: number, z: number) => {
-    if (isImpassableSample(sampleAt(field, x, z), cls)) return true;
+    guardSample.surface = field.surfaceAt(x, z);
+    guardSample.waterDepth = field.waterDepthAt(x, z);
+    if (isImpassableSample(guardSample, cls)) return true;
+    if (!hasEW) return false;
     // Solid parapet: cavalry/guns/wagons never cross; foot climbs
     // front/flank assault slope only, rear parapet solid to all
     // (entrance gap and embrasure lanes are the foot gaps).
-    const band = bandAt(G.scenario.features, x, z, destroyedEarthworks());
+    const band = bandAt(G.scenario.features, x, z,
+      destroyed ?? destroyedEarthworks());
     if (!band.parapet) return false;
     if (band.solid) return true;
     return cls !== 'foot';
@@ -167,6 +275,46 @@ export function guardImpassable(m: { x: number; z: number },
 
 // ---- collision: oriented feature rects, tree trunks, soldier separation ----
 export const BLOCKING = new Set(['wall','building','tower','tent','supply','gate']);
+
+// Perf: per-man/per-unit loops used to scan all G.features filtering
+// by kind (with Set/string checks) every call. Kind membership is
+// static per feature, so cache the filtered lists per feature array
+// (relative order preserved, destroyed still read live). Length is
+// part of the key: deployment pushes placed works onto G.features.
+interface FeatureLists {
+  blocking: FeatureRT[]; fenceStakes: FeatureRT[]; deployable: FeatureRT[];
+  gates: FeatureRT[]; ladderWalls: FeatureRT[]; woods: FeatureRT[];
+  barricades: FeatureRT[];
+}
+const featureListCache = new WeakMap<FeatureRT[],
+  { len: number; lists: FeatureLists }>();
+function featureLists(): FeatureLists {
+  const feats = G.features;
+  const hit = featureListCache.get(feats);
+  if (hit && hit.len === feats.length) return hit.lists;
+  const lists: FeatureLists = {
+    blocking: [], fenceStakes: [], deployable: [],
+    gates: [], ladderWalls: [], woods: [], barricades: [],
+  };
+  for (const f of feats) {
+    const kind = f.def.kind;
+    // Tagged barricades are solid until cleared (pure core above):
+    // they join the blocking collision set and leave the fence
+    // crossing-slow set. Plain fences keep the old behaviour.
+    if (isBarricadeFeature(f.def)) {
+      lists.blocking.push(f); lists.barricades.push(f);
+    } else if (BLOCKING.has(kind)) lists.blocking.push(f);
+    if ((kind === 'fence' && !isBarricadeFeature(f.def)) || kind === 'stakes')
+      lists.fenceStakes.push(f);
+    if (isDeployableKind(kind)) lists.deployable.push(f);
+    if (kind === 'gate') lists.gates.push(f);
+    if (kind === 'wall' && !(f.def.label || '').includes('Stone wall'))
+      lists.ladderWalls.push(f);
+    if (kind === 'woods') lists.woods.push(f);
+  }
+  featureListCache.set(feats, { len: feats.length, lists });
+  return lists;
+}
 
 /** Mounted centre clearance vs features. The old .75 let the horse body
  *  (rendered ~1.3x, muzzle ~2.5m ahead of the soldier centre, rump/tail
@@ -190,6 +338,8 @@ const HORSE_SAMPLES = [
 // push back out the entry face instead. Steps over 2.6m are teleports /
 // spawns / ladder placements, not movement: no sweep for those.
 const lastResolved = new WeakMap<object, {x:number;z:number}>();
+let treeMemoGrid: unknown = null, treeMemoCx = 0, treeMemoCz = 0;
+const treeMemoBuckets: any[] = new Array(9);
 function sweptPrev(m: {x:number;z:number}): {x:number;z:number} | undefined {
   const prev = lastResolved.get(m);
   if (!prev || Math.hypot(m.x - prev.x, m.z - prev.z) > 2.6) return undefined;
@@ -199,8 +349,8 @@ function sweptPrev(m: {x:number;z:number}): {x:number;z:number} | undefined {
 function resolvePointCollision(m: {x:number;z:number}, radius: number,
   checkFeatures: boolean, checkTrees: boolean,
   prev?: {x:number;z:number}) {
-  for (const f of checkFeatures ? G.features : []) {
-    if (f.destroyed || !BLOCKING.has(f.def.kind)) continue;
+  for (const f of checkFeatures ? featureLists().blocking : []) {
+    if (f.destroyed) continue;
     const dx = m.x - f.def.x, dz = m.z - f.def.z;
     if (Math.abs(dx) > f.def.w/2 + radius + 2.6 ||
         Math.abs(dz) > f.def.d/2 + radius + 2.6) continue;
@@ -248,11 +398,22 @@ function resolvePointCollision(m: {x:number;z:number}, radius: number,
       m.z = f.def.z + lx*s2 + lz*c2;
     }
   }
-  // tree trunks via static spatial hash (cell 4m)
+  // tree trunks via static spatial hash (cell 4m). Neighbourhood
+  // memo: nine string-key Map probes per man per tick dominated near
+  // woods; consecutive men are clustered, so cache the last cell's
+  // nine bucket arrays (same arrays, same visit order; fallT still
+  // read live). The grid structure is static within a battle and
+  // the memo keys on grid identity, so a new battle rebuilds it.
   if (!checkTrees) return;
   const tcx = Math.floor(m.x/4), tcz = Math.floor(m.z/4);
-  for (let gx = tcx-1; gx <= tcx+1; gx++) for (let gz = tcz-1; gz <= tcz+1; gz++) {
-    const arr = G.treeGrid.get(gx+','+gz); if (!arr) continue;
+  if (treeMemoGrid !== G.treeGrid || treeMemoCx !== tcx || treeMemoCz !== tcz) {
+    treeMemoGrid = G.treeGrid; treeMemoCx = tcx; treeMemoCz = tcz;
+    let k = 0;
+    for (let gx = tcx-1; gx <= tcx+1; gx++) for (let gz = tcz-1; gz <= tcz+1; gz++)
+      treeMemoBuckets[k++] = G.treeGrid.get(gx+','+gz);
+  }
+  for (let k = 0; k < 9; k++) {
+    const arr = treeMemoBuckets[k]; if (!arr) continue;
     for (const t of arr) {
       if (t.fallT > 0) continue;
       const dx = m.x - t.x, dz = m.z - t.z;
@@ -268,32 +429,42 @@ function resolvePointCollision(m: {x:number;z:number}, radius: number,
 
 export function resolveFeatureCollision(m: {x:number;z:number}, radius: number, checkFeatures = true, checkTrees = true) {
   resolvePointCollision(m, radius, checkFeatures, checkTrees, sweptPrev(m));
-  lastResolved.set(m, { x: m.x, z: m.z });
+  const prev = lastResolved.get(m);
+  if (prev) { prev.x = m.x; prev.z = m.z; }
+  else lastResolved.set(m, { x: m.x, z: m.z });
 }
 
 /** Mounted collision: resolve every horse-capsule sample, translating the
  *  soldier centre by each sample's correction, so nose and rump stay out
  *  of wall faces at any approach angle. */
+const mountedScratchP = { x: 0, z: 0 };
+const mountedScratchPrev = { x: 0, z: 0 };
 export function resolveMountedCollision(m: {x:number;z:number}, facing: number,
   checkFeatures = true, checkTrees = true) {
   const prev = sweptPrev(m);
   const fx = Math.sin(facing), fz = -Math.cos(facing);
-  const applied = { x: 0, z: 0 };
+  let appliedX = 0, appliedZ = 0;
   for (let pass = 0; pass < 2; pass++) {
     for (const s of HORSE_SAMPLES) {
-      const p = { x: m.x + fx * s.along, z: m.z + fz * s.along };
-      const before = { ...p };
+      const p = mountedScratchP;
+      p.x = m.x + fx * s.along; p.z = m.z + fz * s.along;
+      const beforeX = p.x, beforeZ = p.z;
       // prev sample shifted by corrections already applied, so the swept
       // segment is the body's own movement, not movement + correction
-      const prevP = prev && pass === 0
-        ? { x: prev.x + fx * s.along + applied.x, z: prev.z + fz * s.along + applied.z }
-        : undefined;
+      let prevP: { x: number; z: number } | undefined;
+      if (prev && pass === 0) {
+        mountedScratchPrev.x = prev.x + fx * s.along + appliedX;
+        mountedScratchPrev.z = prev.z + fz * s.along + appliedZ;
+        prevP = mountedScratchPrev;
+      }
       resolvePointCollision(p, s.r, checkFeatures, checkTrees, prevP);
-      applied.x += p.x - before.x; applied.z += p.z - before.z;
-      m.x += p.x - before.x; m.z += p.z - before.z;
+      appliedX += p.x - beforeX; appliedZ += p.z - beforeZ;
+      m.x += p.x - beforeX; m.z += p.z - beforeZ;
     }
   }
-  lastResolved.set(m, { x: m.x, z: m.z });
+  const prevRec = lastResolved.get(m);
+  if (prevRec) { prevRec.x = m.x; prevRec.z = m.z; }
+  else lastResolved.set(m, { x: m.x, z: m.z });
 }
 
 // ---- melee collision framework ----
@@ -331,6 +502,8 @@ export interface CollisionBody {
   weapon?: string; mounted?: boolean;
   idx: number;
   corrX: number; corrZ: number; // solver correction accumulated this call
+  corrMag?: number;             // |corr| cache, maintained by the solver
+  reach?: number;               // cached weaponReach(weapon, mounted)
   maxCorrection?: number;       // per-call correction budget (m)
   spread?: number;              // -1..1 tangential bias when seeking contact
   contact?: boolean;            // enemy within weapon reach (set by caller scan)
@@ -432,6 +605,9 @@ export function spatialHead(s: SpatialScratch, cx: number, cz: number): number {
 // Shared scratch for solveSeparation/overlapStats (sequential use only;
 // overlapStats runs after the solve loop, never nested inside it).
 const solverScratch = makeSpatialScratch();
+// Per-live-body |corr| at the iteration snapshot, for the solver's
+// snapshot prune bound (see solveSeparation).
+let snapCorrMag = new Float64Array(0);
 export function solverScratchStats() {
   return { builds: solverScratch.builds, grows: solverScratch.grows,
     tableCap: solverScratch.keys.length, itemCap: solverScratch.next.length };
@@ -468,7 +644,10 @@ export function weaponReach(weapon: string | undefined, mounted = false): number
  *  weapon (the spearman mostly keeps his distance, the swordsman still
  *  closes part of it), never inside body contact. */
 export function contactDistance(a: CollisionBody, b: CollisionBody): number {
-  const ra = weaponReach(a.weapon, a.mounted), rb = weaponReach(b.weapon, b.mounted);
+  // reach cache: applySeparation fills it once per body per call; the
+  // contact scan otherwise re-ran two weapon switches per enemy pair.
+  const ra = a.reach ?? weaponReach(a.weapon, a.mounted);
+  const rb = b.reach ?? weaponReach(b.weapon, b.mounted);
   const reach = .65 * Math.max(ra, rb) + .35 * Math.min(ra, rb);
   return Math.max(a.r + b.r + .04, reach);
 }
@@ -516,12 +695,32 @@ export function overlapStats(bodies: CollisionBody[]): OverlapStats {
   }
   buildSpatialGrid(sc, liveCount, cell);
   let pairs = 0, severe = 0, maxOverlap = 0, badCount = 0;
+  let maxR = 0;
   for (let li = 0; li < liveCount; li++) {
-    const b = bodies[sc.liveIdx[li]];
+    const r = bodies[sc.liveIdx[li]].r;
+    if (r > maxR) maxR = r;
+  }
+  const keys = sc.keys, heads = sc.heads, next = sc.next;
+  const xs = sc.xs, zs = sc.zs, liveIdx = sc.liveIdx;
+  const mask = keys.length - 1;
+  for (let li = 0; li < liveCount; li++) {
+    const b = bodies[liveIdx[li]];
+    const bx = xs[li], bz = zs[li], prune = b.r + maxR;
     const cx = Math.floor(b.x / cell), cz = Math.floor(b.z / cell);
     for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gz = cz - 1; gz <= cz + 1; gz++) {
-      for (let ni = spatialHead(sc, gx, gz); ni !== -1; ni = sc.next[ni]) {
-        const n = bodies[sc.liveIdx[ni]];
+      const key = (gx + 200) * 1000 + (gz + 200);
+      let slot = (Math.imul(key, 2654435761) >>> 0) & mask;
+      while (keys[slot] !== -1 && keys[slot] !== key) slot = (slot + 1) & mask;
+      for (let ni = keys[slot] === key ? heads[slot] : -1; ni !== -1; ni = next[ni]) {
+        // Snapshot prune (positions do not move during stats): a pair
+        // farther apart than b.r + maxR on either axis cannot overlap.
+        // Skips only pairs the hypot check below would reject, in the
+        // same visit order, so pair counts are unchanged.
+        const sdx = xs[ni] - bx;
+        if (sdx > prune || sdx < -prune) continue;
+        const sdz = zs[ni] - bz;
+        if (sdz > prune || sdz < -prune) continue;
+        const n = bodies[liveIdx[ni]];
         if (n.idx <= b.idx) continue;
         if (Math.abs((b.y ?? 0) - (n.y ?? 0)) > 2.5) continue; // wall walk vs ground
         const d = Math.hypot(n.x - b.x, n.z - b.z), rr = b.r + n.r;
@@ -552,30 +751,61 @@ export function overlapStats(bodies: CollisionBody[]): OverlapStats {
 export function solveSeparation(bodies: CollisionBody[],
   opts: { iterations?: number; maxCorrection?: number } = {}): OverlapStats {
   const iterations = opts.iterations ?? 4;
+  const defMaxCorr = opts.maxCorrection ?? .6;
   const sc = solverScratch, cell = 2.6;
   spatialEnsureItems(sc, bodies.length);
-  let liveCount = 0;
+  let liveCount = 0, maxR = 0;
   for (let i = 0; i < bodies.length; i++) {
     const b = bodies[i];
     if (b.kind === 'corpse') continue;
-    b.corrX = 0; b.corrZ = 0;
+    b.corrX = 0; b.corrZ = 0; b.corrMag = 0;
+    if (b.r > maxR) maxR = b.r;
     sc.liveIdx[liveCount++] = i;
   }
+  if (snapCorrMag.length < liveCount) snapCorrMag = new Float64Array(liveCount);
+  const liveIdx = sc.liveIdx, xs = sc.xs, zs = sc.zs;
   for (let it = 0; it < iterations; it++) {
     // Grid snapshot at iteration start (positions mutate during the
     // sweep; cell lookup below uses live b.x exactly as the old code).
+    // maxDisp bounds any body's displacement since the snapshot:
+    // position change is exactly corr - corrSnapshot, the budget
+    // logic keeps |corr| <= cap, so |disp| <= cap + |corrSnapshot|.
+    // (Not just the remaining budget: corr can reverse direction
+    // across moves within an iteration.)
+    let maxDisp = 0;
     for (let li = 0; li < liveCount; li++) {
-      const b = bodies[sc.liveIdx[li]];
-      sc.xs[li] = b.x; sc.zs[li] = b.z;
+      const b = bodies[liveIdx[li]];
+      xs[li] = b.x; zs[li] = b.z;
+      snapCorrMag[li] = b.corrMag ?? 0;
+      const disp = (b.maxCorrection ?? defMaxCorr) + snapCorrMag[li];
+      if (disp > maxDisp) maxDisp = disp;
     }
     buildSpatialGrid(sc, liveCount, cell);
+    // Refresh after build: the table may have grown (arrays replaced).
+    const keys = sc.keys, heads = sc.heads, next = sc.next;
+    const mask = keys.length - 1;
     let any = false;
     for (let li = 0; li < liveCount; li++) {
-      const b = bodies[sc.liveIdx[li]];
+      const b = bodies[liveIdx[li]];
+      // Snapshot prune: a candidate farther than this on either
+      // snapshot axis cannot be within b.r + maxR live (displacement
+      // bound above), so the d2 check would reject it. Pruning skips
+      // only rejected pairs, in the same visit order: Gauss-Seidel
+      // sequence and arithmetic are bit-identical.
+      const prune = b.r + maxR + (b.maxCorrection ?? defMaxCorr)
+        + snapCorrMag[li] + maxDisp;
+      const bx = xs[li], bz = zs[li];
       const cx = Math.floor(b.x / cell), cz = Math.floor(b.z / cell);
       for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gz = cz - 1; gz <= cz + 1; gz++) {
-        for (let ni = spatialHead(sc, gx, gz); ni !== -1; ni = sc.next[ni]) {
-          const n = bodies[sc.liveIdx[ni]];
+        const key = (gx + 200) * 1000 + (gz + 200);
+        let slot = (Math.imul(key, 2654435761) >>> 0) & mask;
+        while (keys[slot] !== -1 && keys[slot] !== key) slot = (slot + 1) & mask;
+        for (let ni = keys[slot] === key ? heads[slot] : -1; ni !== -1; ni = next[ni]) {
+          const sdx = xs[ni] - bx;
+          if (sdx > prune || sdx < -prune) continue;
+          const sdz = zs[ni] - bz;
+          if (sdz > prune || sdz < -prune) continue;
+          const n = bodies[liveIdx[ni]];
           if (n.idx <= b.idx) continue;
           if (Math.abs((b.y ?? 0) - (n.y ?? 0)) > 2.5) continue;
           let dx = n.x - b.x, dz = n.z - b.z;
@@ -598,9 +828,12 @@ export function solveSeparation(bodies: CollisionBody[],
           if (wSum <= 0) continue;
           let moveB = overlap * b.invMass / wSum;
           let moveN = overlap * n.invMass / wSum;
-          // per-call budgets: exhausted body hands its share across
-          const budgetB = (b.maxCorrection ?? opts.maxCorrection ?? .6) - Math.sqrt(b.corrX * b.corrX + b.corrZ * b.corrZ);
-          const budgetN = (n.maxCorrection ?? opts.maxCorrection ?? .6) - Math.sqrt(n.corrX * n.corrX + n.corrZ * n.corrZ);
+          // per-call budgets: exhausted body hands its share across.
+          // corrMag is sqrt(corrX^2+corrZ^2) maintained after every
+          // move below - the identical value the old code recomputed
+          // with two sqrts per overlapping pair.
+          const budgetB = (b.maxCorrection ?? defMaxCorr) - (b.corrMag ?? 0);
+          const budgetN = (n.maxCorrection ?? defMaxCorr) - (n.corrMag ?? 0);
           if (moveB > budgetB) { moveN += moveB - Math.max(0, budgetB); moveB = Math.max(0, budgetB); }
           if (moveN > budgetN) { moveB += moveN - Math.max(0, budgetN); moveN = Math.max(0, budgetN); }
           moveB = Math.min(moveB, Math.max(0, budgetB));
@@ -609,6 +842,8 @@ export function solveSeparation(bodies: CollisionBody[],
           any = true;
           b.x -= ux * moveB; b.z -= uz * moveB; b.corrX -= ux * moveB; b.corrZ -= uz * moveB;
           n.x += ux * moveN; n.z += uz * moveN; n.corrX += ux * moveN; n.corrZ += uz * moveN;
+          b.corrMag = Math.sqrt(b.corrX * b.corrX + b.corrZ * b.corrZ);
+          n.corrMag = Math.sqrt(n.corrX * n.corrX + n.corrZ * n.corrZ);
         }
       }
     }
@@ -691,10 +926,51 @@ export interface FoldTarget {
   side: -1 | 1; rear: boolean;            // rear = target is on/behind the rear face
 }
 
-function foldQuantile(sorted: number[], q: number): number {
-  if (!sorted.length) return 0;
-  const i = Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)));
-  return sorted[i];
+// Perf: foldFrameFor/overhangFoldFrame run per engaged foot unit per
+// tick and used to allocate three arrays and sort them (O(n log n))
+// just to read three order statistics. Quickselect on pooled scratch
+// returns the identical element value sorted[k] would (duplicates
+// included - the value at rank k is unique), in O(n) with no alloc.
+let foldScratchA = new Float64Array(256);
+let foldScratchB = new Float64Array(256);
+function foldScratch(which: 'A' | 'B', n: number): Float64Array {
+  if (which === 'A') {
+    if (foldScratchA.length < n) foldScratchA = new Float64Array(n * 2);
+    return foldScratchA;
+  }
+  if (foldScratchB.length < n) foldScratchB = new Float64Array(n * 2);
+  return foldScratchB;
+}
+/** Value at rank k (0-based) of arr[0..n), as if sorted ascending.
+ *  Deterministic median-of-three quickselect; mutates arr[0..n). */
+function foldSelectK(arr: Float64Array, n: number, k: number): number {
+  let lo = 0, hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    // median-of-three pivot value
+    const a = arr[lo], b = arr[mid], c = arr[hi];
+    const pivot = a < b ? (b < c ? b : a < c ? c : a)
+      : (a < c ? a : b < c ? c : b);
+    // Hoare partition around pivot value
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (arr[i] < pivot) i++;
+      while (arr[j] > pivot) j--;
+      if (i <= j) {
+        const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+        i++; j--;
+      }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else break; // k inside the pivot-equal band: arr[k] === pivot
+  }
+  return arr[k];
+}
+function foldQuantileScratch(arr: Float64Array, n: number, q: number): number {
+  if (!n) return 0;
+  const i = Math.min(n - 1, Math.max(0, Math.floor(q * n)));
+  return foldSelectK(arr, n, i);
 }
 
 /** Enemy footprint frame from its alive men. Extremes are robust
@@ -712,15 +988,16 @@ export function foldFrameFor(enemyMen: { x: number; z: number }[],
   const rightX = Math.cos(enemyFacing), rightZ = Math.sin(enemyFacing);
   let fwdX = Math.sin(enemyFacing), fwdZ = -Math.cos(enemyFacing);
   if ((attackerX - cx) * fwdX + (attackerZ - cz) * fwdZ < 0) { fwdX = -fwdX; fwdZ = -fwdZ; }
-  const absLat: number[] = [], deps: number[] = [];
-  for (const m of enemyMen) {
-    const dx = m.x - cx, dz = m.z - cz;
-    absLat.push(Math.abs(dx * rightX + dz * rightZ));
-    deps.push(dx * fwdX + dz * fwdZ);
+  const n = enemyMen.length;
+  const absLat = foldScratch('A', n), deps = foldScratch('B', n);
+  for (let i = 0; i < n; i++) {
+    const dx = enemyMen[i].x - cx, dz = enemyMen[i].z - cz;
+    absLat[i] = Math.abs(dx * rightX + dz * rightZ);
+    deps[i] = dx * fwdX + dz * fwdZ;
   }
-  absLat.sort((a, b) => a - b); deps.sort((a, b) => a - b);
-  const halfWidth = foldQuantile(absLat, .92) + .25;
-  const front = foldQuantile(deps, .95), rear = foldQuantile(deps, .05);
+  const halfWidth = foldQuantileScratch(absLat, n, .92) + .25;
+  const front = foldQuantileScratch(deps, n, .95);
+  const rear = foldQuantileScratch(deps, n, .05);
   return { cx, cz, rightX, rightZ, fwdX, fwdZ,
     halfWidth, front, rear, depth: Math.max(1, front - rear) };
 }
@@ -751,8 +1028,14 @@ export function overhangFoldFrame(ownMen: { x: number; z: number }[],
   ownX: number, ownZ: number, dressedSpan?: number): FoldFrame | null {
   const frame = foldFrameFor(enemyMen, enemyFacing, ownX, ownZ);
   if (!frame || ownMen.length < 6) return null;
-  const lats = ownMen.map(m => foldLocal(frame, m.x, m.z).lat).sort((a, b) => a - b);
-  const ownLo = foldQuantile(lats, .04), ownHi = foldQuantile(lats, .96);
+  const n = ownMen.length;
+  const lats = foldScratch('A', n);
+  for (let i = 0; i < n; i++) {
+    const dx = ownMen[i].x - frame.cx, dz = ownMen[i].z - frame.cz;
+    lats[i] = dx * frame.rightX + dz * frame.rightZ;
+  }
+  const ownLo = foldQuantileScratch(lats, n, .04);
+  const ownHi = foldQuantileScratch(lats, n, .96);
   const ownSpan = dressedSpan ?? (ownHi - ownLo), enemySpan = frame.halfWidth * 2;
   if (ownSpan < enemySpan * 1.35 + 2) return null;
   if (ownHi < -frame.halfWidth || ownLo > frame.halfWidth) return null; // no frontage overlap
@@ -955,6 +1238,14 @@ export function friendlyAvoidanceStep(a: FriendlyBody, b: FriendlyBody,
 // deterministic, never worse in mean travel, and untangles paths to
 // ~0% crossing - which is also what makes a wheel/about-face re-dress
 // instead of dragging every slot rigidly around the centre.
+// Pooled distance matrix for assignSlotsOptimal: reassignment fires
+// on every casualty (alive count is in the assignment key), and the
+// swap scan used to recompute four Math.hypot per pair per accepted
+// swap - hundreds of thousands of hypots for one death in a big unit.
+// The matrix holds the identical hypot values, computed once; every
+// comparison and gain below reads them in the same order, so the
+// assignment chosen is bit-identical.
+let assignDist = new Float64Array(0);
 export function assignSlotsOptimal(
   men: { lx: number; lz: number }[],
   slots: { x: number; z: number }[],
@@ -962,8 +1253,14 @@ export function assignSlotsOptimal(
   const n = men.length, m = slots.length;
   const out = new Array<number>(n).fill(-1);
   if (!n || !m) return out;
-  const dist = (i: number, j: number) =>
-    Math.hypot(slots[j].x - men[i].lx, slots[j].z - men[i].lz);
+  if (assignDist.length < n * m) assignDist = new Float64Array(n * m);
+  const dm = assignDist;
+  for (let i = 0; i < n; i++) {
+    const lx = men[i].lx, lz = men[i].lz, base = i * m;
+    for (let j = 0; j < m; j++)
+      dm[base + j] = Math.hypot(slots[j].x - lx, slots[j].z - lz);
+  }
+  const dist = (i: number, j: number) => dm[i * m + j];
   // Seed: centre-out greedy (the old assignment).
   const free = new Set(slots.map((_, j) => j));
   const order = men.map((_, i) => i).sort((a, b) =>
@@ -989,8 +1286,8 @@ export function assignSlotsOptimal(
     let bi = -1, bk = -1, bestGain = 1e-6;
     for (let i = 0; i < n; i++) for (let k = i + 1; k < n; k++) {
       if (out[i] === out[k]) continue;
-      const gain = dist(i, out[i]) + dist(k, out[k])
-        - dist(i, out[k]) - dist(k, out[i]);
+      const gain = dm[i * m + out[i]] + dm[k * m + out[k]]
+        - dm[i * m + out[k]] - dm[k * m + out[i]];
       if (gain > bestGain) { bestGain = gain; bi = i; bk = k; }
     }
     if (bi < 0) break;
@@ -1094,7 +1391,9 @@ export function lastCollisionStats(): OverlapStats { return lastStats; }
  *  curling once the frontages are close (centroid dep gap < 12m), not
  *  during the dressed approach: footage shows the line straight until
  *  contact, dissolution/wrap after it. */
-function foldFrameForUnit(u: Unit): FoldFrame | null {
+const foldOwnMen: Soldier[] = [];
+const foldEnemyMen: Soldier[] = [];
+function foldFrameForUnit(u: Unit, width?: number): FoldFrame | null {
   if (u.def.mounted || u.def.artillery || u.state === 'routing' || u.onWall) return null;
   const f = u.formation;
   if (f === 'square' || f === 'schiltron' || f === 'testudo' || f === 'shieldwall') return null;
@@ -1113,9 +1412,13 @@ function foldFrameForUnit(u: Unit): FoldFrame | null {
     }
   }
   if (!enemy) return null;
-  const ownMen = u.men.filter(m => m.alive);
-  const enemyMen = enemy.men.filter(m => m.alive);
-  const frame = overhangFoldFrame(ownMen, enemyMen, enemy.facing, u.x, u.z, unitWidth(u));
+  // Pooled alive-men lists (references only; overhangFoldFrame reads
+  // x/z and length synchronously, so reuse across units is safe).
+  foldOwnMen.length = 0;
+  for (const m of u.men) if (m.alive) foldOwnMen.push(m);
+  foldEnemyMen.length = 0;
+  for (const m of enemy.men) if (m.alive) foldEnemyMen.push(m);
+  const frame = overhangFoldFrame(foldOwnMen, foldEnemyMen, enemy.facing, u.x, u.z, width ?? unitWidth(u));
   if (!frame) return null;
   const ownDep = foldLocal(frame, u.x, u.z).dep;
   if (ownDep - frame.front > 12) return null; // still closing dressed
@@ -1136,6 +1439,7 @@ const sepRefs: BodyRef[] = [];
 const sepScratch = makeSpatialScratch();
 let sepAgg = new Float64Array(0); // per unit: contact,cx,cz,opp,men
 let sepCentrePrev = new Float64Array(0); // per unit: x,z
+let sepWidths = new Float64Array(0); // per unit: unitWidth snapshot
 const sepFriendlyA: FriendlyBody = { x: 0, z: 0, vx: 0, vz: 0, facing: 0, mobility: 0, active: false };
 const sepFriendlyB: FriendlyBody = { x: 0, z: 0, vx: 0, vz: 0, facing: 0, mobility: 0, active: false };
 function sepBodyAt(i: number): CollisionBody {
@@ -1152,6 +1456,14 @@ function sepRefAt(i: number): BodyRef {
   if (!r) { r = { body: sepBodyAt(i), unit: null as unknown as Unit, unitIdx: 0 }; sepRefs[i] = r; }
   return r;
 }
+// Pooled seek/fold bodies for updateUnitMovement (seekContactStep /
+// foldStep read them synchronously and retain nothing).
+const seekManBody: CollisionBody = { x: 0, z: 0, y: 0, r: 0, invMass: 1,
+  side: 'a', kind: 'man', idx: 0, corrX: 0, corrZ: 0 };
+const seekFoeBody: CollisionBody = { x: 0, z: 0, y: 0, r: 0, invMass: 1,
+  side: 'b', kind: 'man', idx: 0, corrX: 0, corrZ: 0 };
+const seekAllyBody: CollisionBody = { x: 0, z: 0, y: 0, r: 0, invMass: 1,
+  side: 'a', kind: 'man', idx: 0, corrX: 0, corrZ: 0 };
 export function separationPoolStats() {
   return { bodies: sepBodies.length, refs: sepRefs.length,
     gridBuilds: sepScratch.builds, gridGrows: sepScratch.grows };
@@ -1170,15 +1482,19 @@ export function applySeparation(dt: number) {
     const radius = soldierRadius(u);
     const invMass = invMassFor({ mounted: u.def.mounted, formation: u.formation,
       routing: u.state === 'routing', speedNow: u.speedNow });
-    for (const m of u.men) {
+    const reach = weaponReach(u.def.weapon, !!u.def.mounted);
+    const hashes = manHashes(u);
+    for (let mi = 0; mi < u.men.length; mi++) {
+      const m = u.men[mi];
       if (!m.alive) continue;
       const body = sepBodyAt(idx);
       body.x = m.x; body.z = m.z; body.y = m.y; body.r = radius;
       body.invMass = invMass; body.side = u.side; body.kind = 'man';
       body.weapon = u.def.weapon; body.mounted = !!u.def.mounted;
+      body.reach = reach;
       body.idx = idx; body.corrX = 0; body.corrZ = 0;
       body.maxCorrection = u.def.mounted ? .85 : .6;
-      body.spread = (hash01(m.phase * 53.7 + u.id * 3.1) - .5) * 2;
+      body.spread = hashes[mi * 5];
       body.contact = false;
       const ref = sepRefAt(idx);
       ref.body = body; ref.man = m; ref.horse = undefined;
@@ -1189,11 +1505,12 @@ export function applySeparation(dt: number) {
       const horseInvMass = invMassFor({ kind: 'horse' });
       for (const m of u.men) {
         const h = riderlessHorse(m);
-        if (!h) continue;
+        if (!h || h.gone) continue; // despawned/cap-refused: no body
         const body = sepBodyAt(idx);
         body.x = h.x; body.z = h.z; body.y = groundH(h.x, h.z);
         body.r = RIDERLESS_HORSE_RADIUS; body.invMass = horseInvMass;
         body.side = u.side; body.kind = 'horse'; body.weapon = undefined;
+        body.reach = undefined;
         body.mounted = true; body.idx = idx; body.corrX = 0; body.corrZ = 0;
         body.maxCorrection = .5; body.spread = undefined; body.contact = false;
         const ref = sepRefAt(idx);
@@ -1220,26 +1537,49 @@ export function applySeparation(dt: number) {
   buildSpatialGrid(sc, count, cell);
   if (sepAgg.length < G.units.length * 5) sepAgg = new Float64Array(G.units.length * 5);
   sepAgg.fill(0, 0, G.units.length * 5);
+  const scKeys = sc.keys, scHeads = sc.heads, scNext = sc.next;
+  const scXs = sc.xs, scZs = sc.zs, scMask = scKeys.length - 1;
   for (let ri = 0; ri < count; ri++) {
     const ref = refs[ri];
     if (!ref.man) continue;
     const aggBase = ref.unitIdx * 5; sepAgg[aggBase + 4]++;
-    const cx = Math.floor(ref.body.x / cell), cz = Math.floor(ref.body.z / cell);
+    const refBody = ref.body, refSide = refBody.side;
+    const bx = scXs[ri], bz = scZs[ri];
+    const cx = Math.floor(refBody.x / cell), cz = Math.floor(refBody.z / cell);
     let best: Soldier | null = null, bestD = 7;
     let bestAlly: Soldier | null = null, bestAllyD = 2.2;
     let inContact = false;
     for (let gx = cx - 2; gx <= cx + 2; gx++) for (let gz = cz - 2; gz <= cz + 2; gz++) {
-      for (let oi = spatialHead(sc, gx, gz); oi !== -1; oi = sc.next[oi]) {
+      const key = (gx + 200) * 1000 + (gz + 200);
+      let slot = (Math.imul(key, 2654435761) >>> 0) & scMask;
+      while (scKeys[slot] !== -1 && scKeys[slot] !== key) slot = (slot + 1) & scMask;
+      for (let oi = scKeys[slot] === key ? scHeads[slot] : -1; oi !== -1; oi = scNext[oi]) {
+        // Snapshot prune: every threshold in this scan is <= 7
+        // (nearest-enemy cap; ally 2.2; contact <= 2.35 + .35), so a
+        // candidate beyond 7 on either axis cannot affect any of
+        // them. Same visit order, same winners.
+        const dx = scXs[oi] - bx;
+        if (dx > 7 || dx < -7) continue;
+        const dz = scZs[oi] - bz;
+        if (dz > 7 || dz < -7) continue;
         const other = refs[oi];
         if (!other.man || other.man === ref.man) continue;
-        if (Math.abs((ref.body.y ?? 0) - (other.body.y ?? 0)) > 2.5) continue;
-        const d = Math.hypot(other.body.x - ref.body.x, other.body.z - ref.body.z);
-        if (other.unit.side === ref.unit.side) {
-          if (d < bestAllyD) { bestAllyD = d; bestAlly = other.man; }
+        if (Math.abs((refBody.y ?? 0) - (other.body.y ?? 0)) > 2.5) continue;
+        if (other.body.side === refSide) {
+          // hypot only when the axis bound says it can improve
+          if ((dx < bestAllyD && dx > -bestAllyD) &&
+              (dz < bestAllyD && dz > -bestAllyD)) {
+            const d = Math.hypot(dx, dz);
+            if (d < bestAllyD) { bestAllyD = d; bestAlly = other.man; }
+          }
           continue;
         }
+        const thresh = inContact ? bestD : Math.max(bestD, 2.7);
+        if ((dx >= thresh || dx <= -thresh) || (dz >= thresh || dz <= -thresh))
+          continue;
+        const d = Math.hypot(dx, dz);
         if (d < bestD) { bestD = d; best = other.man; }
-        if (!inContact && d < contactDistance(ref.body, other.body) + .35) inContact = true;
+        if (!inContact && d < contactDistance(refBody, other.body) + .35) inContact = true;
       }
     }
     if (best) {
@@ -1255,27 +1595,40 @@ export function applySeparation(dt: number) {
   lastStats = solveSeparation(bodies, { iterations: 6 });
   bodies.length = poolCap;
   // Copy corrections back, respecting walls / walk slab / features.
+  // Refs are grouped by unit, so per-unit values (facing trig, walk
+  // frame, radius, move class) are cached across consecutive refs;
+  // the destroyed-earthworks set is hoisted for the whole call.
+  const destroyed = destroyedEarthworks();
+  let cbUnit: Unit | null = null, cbFx = 0, cbFz = 0, cbOnWalk = false;
+  let cbRadius = 0, cbCls: MoveClass = 'foot';
+  let cbWalkFr: WallWalkFrame | null = null;
   for (let ri = 0; ri < count; ri++) {
     const ref = refs[ri];
     const { body } = ref;
     const moved = Math.hypot(body.corrX, body.corrZ);
     const aggBase = ref.unitIdx * 5;
     if (ref.man) {
-      const fx = Math.sin(ref.unit.facing), fz = -Math.cos(ref.unit.facing);
-      sepAgg[aggBase + 3] += Math.max(0, -(body.corrX * fx + body.corrZ * fz));
+      if (ref.unit !== cbUnit) {
+        cbUnit = ref.unit;
+        cbFx = Math.sin(cbUnit.facing); cbFz = -Math.cos(cbUnit.facing);
+        cbOnWalk = onWalk(cbUnit);
+        cbRadius = soldierRadius(cbUnit);
+        cbCls = moveClassOf(cbUnit);
+        cbWalkFr = cbOnWalk ? wallWalkFrame(cbUnit) : null;
+      }
+      sepAgg[aggBase + 3] += Math.max(0, -(body.corrX * cbFx + body.corrZ * cbFz));
       if (moved < .001) continue;
       const m = ref.man;
       const prevMX = m.x, prevMZ = m.z;
       m.x = body.x; m.z = body.z;
-      if (!onWalk(ref.unit))
-        guardImpassable(m, prevMX, prevMZ, moveClassOf(ref.unit));
-      if (onWalk(ref.unit)) {
-        const fr = wallWalkFrame(ref.unit);
-        if (fr) clampToWalk(fr, m);
-        m.y = groundH(m.x, m.z) + manStandH(ref.unit, m.x, m.z);
+      if (!cbOnWalk)
+        guardImpassable(m, prevMX, prevMZ, cbCls, destroyed);
+      if (cbOnWalk) {
+        if (cbWalkFr) clampToWalk(cbWalkFr, m);
+        m.y = groundH(m.x, m.z) + manStandH(ref.unit, m.x, m.z, 0, destroyed);
       } else {
         if (ref.unit.def.mounted) resolveMountedCollision(m, ref.unit.facing);
-        else resolveFeatureCollision(m, soldierRadius(ref.unit));
+        else resolveFeatureCollision(m, cbRadius);
         m.y = groundH(m.x, m.z);
       }
     } else if (ref.horse && moved >= .001) {
@@ -1308,8 +1661,14 @@ export function applySeparation(dt: number) {
     const active = routing || u.hasDest || u.order === 'attack' ||
       u.order === 'melee' || u.speedNow > .5;
     out.x = u.x; out.z = u.z;
-    out.vx = Math.sin(u.facing) * u.speedNow;
-    out.vz = -Math.cos(u.facing) * u.speedNow;
+    // Lane 3j: an active unit's INTENDED velocity floors at 1.6 m/s
+    // along its facing. speedNow is intended speed, but a unit pinned
+    // by the radial push itself (Vaslui east Boyars: archer footprint
+    // push east into the Barlad, march west) reads near-zero closing,
+    // so the passage-of-lines sidestep never fired and the pin held.
+    const v = active && !routing ? Math.max(u.speedNow, 1.6) : u.speedNow;
+    out.vx = Math.sin(u.facing) * v;
+    out.vz = -Math.cos(u.facing) * v;
     out.facing = u.facing;
     out.mobility = routing ? 0 : active ? 1 : .08;
     out.active = active;
@@ -1317,15 +1676,23 @@ export function applySeparation(dt: number) {
   };
   if (sepCentrePrev.length < G.units.length * 2)
     sepCentrePrev = new Float64Array(G.units.length * 2);
+  if (sepWidths.length < G.units.length)
+    sepWidths = new Float64Array(G.units.length);
   for (let i = 0; i < G.units.length; i++) {
     sepCentrePrev[i * 2] = G.units[i].x; sepCentrePrev[i * 2 + 1] = G.units[i].z;
+    // unitWidth rescans alive men via formationSlots on every call;
+    // once per unit per separation call is enough (width cannot
+    // change during this loop). Alive counts come from sepAgg,
+    // counted in the contact scan above for every unit that reaches
+    // the aliveMen check below (destroyed/escaped already skipped).
+    sepWidths[i] = unitWidth(G.units[i]);
   }
   for (let i = 0; i < G.units.length; i++) for (let j = i + 1; j < G.units.length; j++) {
     const a = G.units[i], b = G.units[j];
     if (a.side !== b.side) continue;
     if (a.state==='destroyed'||b.state==='destroyed'||a.state==='escaped'||b.state==='escaped') continue;
-    if (!aliveMen(a) || !aliveMen(b)) continue;
-    const minD = Math.max(9, (unitWidth(a)+unitWidth(b))*.30);
+    if (!sepAgg[i * 5 + 4] || !sepAgg[j * 5 + 4]) continue;
+    const minD = Math.max(9, (sepWidths[i]+sepWidths[j])*.30);
     if (Math.hypot(b.x-a.x, b.z-a.z) < minD) {
       const s = friendlyAvoidanceStep(fillFriendly(sepFriendlyA, a), fillFriendly(sepFriendlyB, b), minD, dt);
       a.x += s.ax; a.z += s.az; b.x += s.bx; b.z += s.bz;
@@ -1333,11 +1700,11 @@ export function applySeparation(dt: number) {
   }
   for (let i = 0; i < G.units.length; i++) {
     const u = G.units[i];
-    if (!onWalk(u)) guardImpassable(u, sepCentrePrev[i * 2], sepCentrePrev[i * 2 + 1], moveClassOf(u));
+    if (!onWalk(u)) guardImpassable(u, sepCentrePrev[i * 2], sepCentrePrev[i * 2 + 1], moveClassOf(u), destroyed);
   }
   // gates can be forced by infantry at close quarters
-  for (const f of G.features) {
-    if (f.destroyed || f.def.kind !== 'gate') continue;
+  for (const f of featureLists().gates) {
+    if (f.destroyed) continue;
     let attackers = 0;
     for (const u of G.units)
       if (u.state!=='routing' && u.state!=='destroyed' &&
@@ -1353,6 +1720,49 @@ export function applySeparation(dt: number) {
       }
     }
   }
+  updateBarricades(dt);
+}
+
+// Barricade clearing work (pure core above): enemy foot halted at the
+// face drags felled trees aside by HP. The owning side never clears
+// its own barricade (the Posada exit infantry stands just north of
+// the north barricade and must not dismantle it). Runs on the
+// separation cadence (~0.1 sim-s) like gate forcing.
+const barricadeAnnounced = new WeakSet<FeatureRT>();
+export function updateBarricades(dt: number) {
+  for (const f of featureLists().barricades) {
+    if (f.destroyed) continue;
+    const workers: BarricadeWorker[] = [];
+    for (const u of G.units) {
+      if (u.state === 'routing' || u.state === 'destroyed'
+          || u.state === 'escaped') continue;
+      if (f.def.side && u.side === f.def.side) continue;
+      if (u.def.artillery) continue;
+      if (!barricadeWorkerAt(f.def, u.x, u.z)) continue;
+      const men = aliveMen(u);
+      if (men <= 0) continue;
+      workers.push({ men, mounted: !!u.def.mounted && !u.dismounted,
+        missile: !!u.def.missile, engaged: u.engaged });
+    }
+    if (!workers.length) continue;
+    const step = barricadeWorkStep(f.hp, workers, dt);
+    if (step.rate <= 0) continue;
+    f.hp = step.hp;
+    if (!barricadeAnnounced.has(f)) {
+      barricadeAnnounced.add(f);
+      emitToast(`The column halts: infantry clearing the ${f.def.label || 'barricade'} under fire.`,
+        G.playerSide === 'b' && !G.aiVsAi ? 'good' : 'bad');
+    }
+    if (G.rng() < dt * 2)
+      spawnParticles(f.def.x, groundH(f.def.x, f.def.z) + 1.6, f.def.z,
+        3, 1, 2.4, 1.1, .9);
+    if (step.destroyed) {
+      f.destroyed = true; f.group.visible = false;
+      spawnDebris(f.def.x, groundH(f.def.x, f.def.z) + 1.6, f.def.z, 14, MAT.wood);
+      emitToast(`The ${f.def.label || 'barricade'} is cleared! The column moves again.`,
+        G.playerSide === 'b' && !G.aiVsAi ? 'good' : 'bad');
+    }
+  }
 }
 
 // ---- cohesion / post-impact dissolution (footage gap #4) ----
@@ -1365,22 +1775,59 @@ export function applySeparation(dt: number) {
 const disorderState = new WeakMap<Unit, number>();
 const foldCache = new WeakMap<Unit,
   { raw: {x:number;z:number}[]; half: number; slots: {x:number;z:number}[] }>();
+// Perf: formationSlots() rescans alive men and builds a string key on
+// every call, and unitWidth() calls it again - movement called both
+// several times per unit per tick. Slots are a deterministic function
+// of (alive, formation, width) for a given unit (units.ts cache key),
+// so cache the array + width here under the same key and only call
+// through on change. Same slot values, same width value.
+const slotsCache = new WeakMap<Unit,
+  { alive: number; formation: string; width: number;
+    slots: { x: number; z: number }[]; widthVal: number }>();
+function cachedSlots(u: Unit, alive: number):
+    { slots: { x: number; z: number }[]; widthVal: number } {
+  const hit = slotsCache.get(u);
+  if (hit && hit.alive === alive && hit.formation === u.formation &&
+      hit.width === u.width)
+    return hit;
+  const slots = formationSlots(u);
+  const entry = { alive, formation: u.formation, width: u.width,
+    slots, widthVal: unitWidth(u) };
+  slotsCache.set(u, entry);
+  return entry;
+}
 const turnEpochState = new WeakMap<Unit, { facing: number; epoch: number }>();
+let slotStamp = new Int32Array(0);
+let slotStampGen = 0;
+const bannerRefCache = new WeakMap<Unit, {
+  banner: THREE.Group;
+  icon: THREE.Sprite | undefined;
+  cloth: THREE.Mesh | undefined;
+  outline: THREE.Mesh | undefined;
+}>();
 const lastMoveAt = new WeakMap<Unit, number>();
-const routLanes = new WeakMap<Unit, { at: number; x: number }>();
+const routLanes = new WeakMap<Unit, {
+  at: number; lane: number;
+  checkAt: number; checkX: number; checkZ: number; stalls: number;
+}>();
 export function unitDisorder(u: Unit): number { return disorderState.get(u) || 0; }
 
 function disorderTarget(u: Unit): number {
+  // Routing dissolves the formation outright - including a square /
+  // schiltron / shieldwall (the formation discount below used to cut
+  // a routing square to 0.35, a dressed block fleeing in step) and
+  // artillery crews (they abandon the guns and run as a crowd).
+  if (u.state === 'routing') return 1;
   if (u.def.artillery) return 0; // crews stay at their guns
   let t: number;
-  if (u.state === 'routing') t = 1;
-  else if (u.engaged) t = (u.def.mounted ? .8 : .6) + Math.min(.2, u.recentCas * .04);
+  if (u.engaged) t = (u.def.mounted ? .8 : .6) + Math.min(.2, u.recentCas * .04);
   else if (u.state === 'wavering') t = .45 + Math.min(.25, u.recentCas * .04);
   else t = Math.min(.45, u.recentCas * .045); // under fire loosens, formed march ~0
   // Terrain cohesion (spec s3.1/s3.2/s3.3): woods/marsh/crossing and
   // steep side/downhill slopes break formations, cavalry especially.
-  if (!u.onWall && u.state !== 'routing') {
-    const ground = sampleAt(terrainField(), u.x, u.z);
+  let groundSample: SurfaceSample | null = null;
+  if (!u.onWall) { // routing already returned 1 above
+    const ground = groundSample = sampleAt(terrainField(), u.x, u.z);
     if (isCrossingSurface(ground.surface)) t = Math.max(t, .55);
     else if (ground.surface === Surface.Marsh
              || ground.surface === Surface.Mud)
@@ -1406,8 +1853,8 @@ function disorderTarget(u: Unit): number {
   // Pike blocks disorder on ground/speed/casualties beyond ordinary
   // foot (long shafts tangle); applied after the formation discount
   // or the schiltron x0.35 would hide exactly this. Routing already 1.
-  if (!u.def.mounted && isPikeWeapon(u.def.weapon) && u.state !== 'routing' && !u.onWall) {
-    const ground = sampleAt(terrainField(), u.x, u.z);
+  if (!u.def.mounted && isPikeWeapon(u.def.weapon) && !u.onWall) {
+    const ground = groundSample ?? sampleAt(terrainField(), u.x, u.z);
     t = Math.max(t, pikeDisorderTarget({
       formation: f, speed: u.speedNow,
       ground: pikeGroundFromSurface(ground.surface, ground.canopy, ground.hedge),
@@ -1436,56 +1883,273 @@ function updateDisorder(u: Unit, dt: number): number {
 // survives slot reassignment)
 const hash01 = (n: number) => { const s = Math.sin(n) * 43758.5453; return s - Math.floor(s); };
 
+// Perf: the per-man hash01 seeds are constants for a man's whole life
+// (phase + unit id), but the movement/separation loops recomputed up
+// to five Math.sin per man per tick. Cache them per unit, indexed by
+// roster position: [spread, fold, scatterH1, scatterH2, scatterH3],
+// computed with the identical formulas on first use.
+const manHashCache = new WeakMap<Unit, Float64Array>();
+function manHashes(u: Unit): Float64Array {
+  let arr = manHashCache.get(u);
+  if (!arr || arr.length !== u.men.length * 5) {
+    arr = new Float64Array(u.men.length * 5);
+    for (let i = 0; i < u.men.length; i++) {
+      const ph = u.men[i].phase, b = i * 5;
+      arr[b] = (hash01(ph * 53.7 + u.id * 3.1) - .5) * 2;
+      arr[b + 1] = (hash01(ph * 91.3 + u.id * 7.7) - .5) * .35;
+      arr[b + 2] = hash01(ph * 127.1 + u.id * 17.3);
+      arr[b + 3] = hash01(ph * 311.7 + u.id * 29.1);
+      arr[b + 4] = hash01(ph * 74.7 + u.id * 7.7);
+    }
+    manHashCache.set(u, arr);
+  }
+  return arr;
+}
+
 // ---- riderless horses ----
-// A dead rider's horse wanders: stands a few seconds, then walks off at an
-// individual heading/speed with pauses, milling within ~26m of where the
-// rider fell. State lives here (movement owns positions); the dead body
-// itself never moves (m.x/m.z stay frozen for the bodies branch).
-// RENDER CONTRACT (integrator / dead-bodies branch): in renderMen, for a
-// dead mounted man, draw the rider parts at the frozen body anchor with
-// deadFacing, but draw horseBody/horseNeck/horseLegF/horseLegB/saddle at
+// A dead rider's horse stands a few seconds, mills briefly near where
+// the rider fell, then flees for the nearest field edge, steering
+// around alive units (engaged units most of all) so it leaves the
+// combat lanes instead of wandering through them forever. It despawns
+// cleanly at the edge, after fleeing clear of the fight, or at a hard
+// age cap - whichever comes first. Active horses are capped battle-
+// wide: past the cap a dead rider's horse is simply gone (it fled in
+// the confusion) rather than adding another wandering body/shadow.
+// State lives here (movement owns positions); the dead body itself
+// never moves (m.x/m.z stay frozen for the bodies branch).
+// RENDER CONTRACT: in renderMen, for a dead mounted man, draw the
+// rider at the frozen body anchor with deadFacing, and the horse at
 // riderlessHorse(m) {x,z,heading,speed} (heading uses unit-facing
-// convention: 0 = north/-z, rotation.y = -heading; y = groundH(x,z);
-// leg swing from speed, neck down when speed ~ 0). Null until the rider
-// has fallen (deadT >= 1), so the horse starts at the body.
-export interface RiderlessHorse { x: number; z: number; heading: number; speed: number; anchorX: number; anchorZ: number }
-interface HorseState extends RiderlessHorse { waitUntil: number; walkSpeed: number }
-const horseState = new WeakMap<Soldier, HorseState>();
+// convention: 0 = north/-z, rotation.y = -heading; y = groundH(x,z)).
+// Null only until the rider has fallen (deadT >= 1): the horse stands
+// at the body. A state with gone=true (cap refusal or despawned) must
+// draw NOTHING - no anchor fallback, or despawned horses reappear as
+// standing bodies at the corpse. The horse mesh cull sphere must
+// follow the horses (riderlessHorseCullSphere), never the unit: the
+// unit charges on and leaves its dead horses behind, and a unit-
+// centred sphere frustum-culls the bodies when zoomed in on them
+// while the shadow pass still casts them - shadow horses, no bodies.
+
+// === PURE RIDERLESS HORSE CORE BEGIN ===
+// No imports / game state: tests/riderless-horses.test.mjs extracts,
+// transpiles and simulates this exact lifecycle code.
+export const RIDERLESS_HORSE_CAP = 20;
+export const RIDERLESS_HORSE_MAX_AGE = 38; // s, spawn -> hard despawn
+export const RIDERLESS_FIELD_X = 232;
+export const RIDERLESS_FIELD_Z = 172;
+const HORSE_EDGE_BAND = 2;      // despawn this far inside the field edge
+const HORSE_WANDER_RADIUS = 14; // mill within this of the fall anchor
+const HORSE_FLEE_CLEAR = 80;    // fled this far from anchor = gone
+
+export interface RiderlessHorse {
+  x: number; z: number; heading: number; speed: number;
+  anchorX: number; anchorZ: number;
+  /** Cap-refused or despawned: draw nothing, no collision body. */
+  gone: boolean;
+  /** Past the brief mill, heading for the edge. */
+  fleeing: boolean;
+}
+export interface RiderlessHorseState extends RiderlessHorse {
+  bornAt: number; waitUntil: number; wanderUntil: number;
+  walkSpeed: number; fleeSpeed: number; fleeHeading: number;
+  seed: number;
+}
+export interface HorseObstacle { x: number; z: number; r: number; engaged?: boolean }
+
+const hClamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const hHash01 = (n: number) => { const s = Math.sin(n) * 43758.5453; return s - Math.floor(s); };
+function hAngDiff(a: number, b: number): number {
+  let d = (a - b) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/** Spawn decision + initial state. `activeCount` is the battle-wide
+ *  number of live riderless horses; at the cap the new horse is born
+ *  gone (never drawn, never a body) instead of evicting an older one
+ *  mid-field. `hurry` (unit destroyed/escaped) shortens stand+mill. */
+export function createRiderlessHorse(
+  seed: number, x: number, z: number, headingBase: number,
+  now: number, activeCount: number, hurry = false,
+): RiderlessHorseState {
+  const wait = hurry ? .4 + hHash01(seed * 13.9) * 1.2
+    : 1 + hHash01(seed * 13.9) * 3.5;
+  const mill = hurry ? 1.5 + hHash01(seed * 29.7) * 2.5
+    : 4 + hHash01(seed * 29.7) * 4;
+  return {
+    x, z, anchorX: x, anchorZ: z,
+    heading: headingBase + (hHash01(seed * 91.7) - .5) * 2.4,
+    speed: 0, gone: activeCount >= RIDERLESS_HORSE_CAP, fleeing: false,
+    bornAt: now, waitUntil: now + wait, wanderUntil: now + wait + mill,
+    walkSpeed: .55 + hHash01(seed * 47.3) * .6,
+    fleeSpeed: 3.6 + hHash01(seed * 61.3) * .9,
+    fleeHeading: 0, seed,
+  };
+}
+
+/** Heading toward the nearest field edge (0 = north/-z). */
+export function riderlessEdgeHeading(x: number, z: number): number {
+  const west = x + RIDERLESS_FIELD_X, east = RIDERLESS_FIELD_X - x;
+  const north = z + RIDERLESS_FIELD_Z, south = RIDERLESS_FIELD_Z - z;
+  const m = Math.min(west, east, north, south);
+  return m === north ? 0 : m === south ? Math.PI
+    : m === west ? -Math.PI / 2 : Math.PI / 2;
+}
+
+/** Pick the flee heading once, when the mill ends: mostly toward the
+ *  nearest edge, bent away from headings whose first ~24m run through
+ *  an alive unit - an engaged unit (a combat lane) costs double. */
+export function riderlessFleeHeading(
+  h: RiderlessHorse, obstacles: readonly HorseObstacle[],
+): number {
+  const edge = riderlessEdgeHeading(h.x, h.z);
+  let best = edge, bestScore = -Infinity;
+  for (let k = 0; k < 24; k++) {
+    const cand = k / 24 * Math.PI * 2;
+    let score = 2.2 * Math.cos(hAngDiff(cand, edge))
+      + .5 * Math.cos(hAngDiff(cand, h.heading));
+    const dx = Math.sin(cand), dz = -Math.cos(cand);
+    for (const s of [6, 12, 20, 30]) {
+      const px = h.x + dx * s, pz = h.z + dz * s;
+      for (const o of obstacles) {
+        const rr = o.r + 6;
+        const d = Math.hypot(px - o.x, pz - o.z);
+        if (d < rr) score -= (o.engaged ? 6 : 3) * (1 - d / rr) * (34 - s) / 34;
+      }
+    }
+    if (score > bestScore) { bestScore = score; best = cand; }
+  }
+  return best;
+}
+
+/** Advance one horse. Returns true only on the step it despawns, so
+ *  the caller can release its cap slot exactly once. */
+export function stepRiderlessHorse(
+  h: RiderlessHorseState, now: number, dt: number,
+  obstacles: readonly HorseObstacle[],
+): boolean {
+  if (h.gone) return false;
+  const despawn = () => { h.gone = true; h.speed = 0; return true; };
+  if (now - h.bornAt >= RIDERLESS_HORSE_MAX_AGE) return despawn();
+  if (Math.abs(h.x) >= RIDERLESS_FIELD_X - HORSE_EDGE_BAND
+    || Math.abs(h.z) >= RIDERLESS_FIELD_Z - HORSE_EDGE_BAND) return despawn();
+  if (h.fleeing && Math.hypot(h.x - h.anchorX, h.z - h.anchorZ) >= HORSE_FLEE_CLEAR)
+    return despawn();
+  if (now < h.waitUntil) { h.speed = 0; return false; }
+  if (!h.fleeing && now >= h.wanderUntil) {
+    h.fleeing = true;
+    h.fleeHeading = riderlessFleeHeading(h, obstacles);
+  }
+  // Desired direction vector, then obstacle repulsion + slide-around
+  // tangent so a horse bends round a unit instead of milling into it.
+  let dx: number, dz: number;
+  if (h.fleeing) {
+    // Re-aim the flee heading at the nearest edge slowly: repulsion
+    // may bend the horse round a lane, but it always ends up leaving.
+    const edge = riderlessEdgeHeading(h.x, h.z);
+    h.fleeHeading += hClamp(hAngDiff(edge, h.fleeHeading), -.3 * dt, .3 * dt);
+    dx = Math.sin(h.fleeHeading); dz = -Math.cos(h.fleeHeading);
+  } else {
+    const turn = Math.sin(now * (.16 + hHash01(h.seed * 7.1) * .22) + h.seed * 3.1);
+    const wanderHeading = h.heading + turn * .55;
+    dx = Math.sin(wanderHeading); dz = -Math.cos(wanderHeading);
+    const ax = h.anchorX - h.x, az = h.anchorZ - h.z;
+    const dAnchor = Math.hypot(ax, az);
+    if (dAnchor > HORSE_WANDER_RADIUS) { dx += ax / dAnchor * 1.4; dz += az / dAnchor * 1.4; }
+  }
+  for (const o of obstacles) {
+    const ox = h.x - o.x, oz = h.z - o.z;
+    const d = Math.hypot(ox, oz), influence = o.r + 9;
+    if (d >= influence) continue;
+    const w = (1 - d / influence) * (o.engaged ? 2.6 : 1.4);
+    let ux = d > .01 ? ox / d : -dz, uz = d > .01 ? oz / d : dx;
+    dx += ux * w; dz += uz * w;
+    // tangent slide: pick the side that keeps some forward motion
+    let tx = -uz, tz = ux;
+    if (tx * dx + tz * dz < 0) { tx = -tx; tz = -tz; }
+    dx += tx * w * .7; dz += tz * w * .7;
+  }
+  const desired = Math.atan2(dx, -dz);
+  const turnRate = h.fleeing ? 1.7 : 1.0;
+  h.heading += hClamp(hAngDiff(desired, h.heading), -turnRate * dt, turnRate * dt);
+  const grazing = !h.fleeing && Math.sin(now * .45 + h.seed * 5.3) < -.45;
+  const wantSpeed = h.fleeing ? h.fleeSpeed : grazing ? .06 : h.walkSpeed;
+  h.speed += (wantSpeed - h.speed) * Math.min(1, dt * (h.fleeing ? 1.4 : .8));
+  h.x = hClamp(h.x + Math.sin(h.heading) * h.speed * dt,
+    -RIDERLESS_FIELD_X, RIDERLESS_FIELD_X);
+  h.z = hClamp(h.z - Math.cos(h.heading) * h.speed * dt,
+    -RIDERLESS_FIELD_Z, RIDERLESS_FIELD_Z);
+  if (Math.abs(h.x) >= RIDERLESS_FIELD_X - HORSE_EDGE_BAND
+    || Math.abs(h.z) >= RIDERLESS_FIELD_Z - HORSE_EDGE_BAND) return despawn();
+  if (h.fleeing && Math.hypot(h.x - h.anchorX, h.z - h.anchorZ) >= HORSE_FLEE_CLEAR)
+    return despawn();
+  return false;
+}
+
+/** Cull sphere over the drawn horses themselves (flat [x,z,x,z...]),
+ *  never the unit centre. Null when no horse is drawn. */
+export function riderlessHorseCullSphere(
+  flat: ArrayLike<number>, count: number,
+): { x: number; z: number; r: number } | null {
+  if (count <= 0) return null;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const x = flat[i * 2], z = flat[i * 2 + 1];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2,
+    r: Math.max(3, Math.hypot(maxX - minX, maxZ - minZ) / 2 + 3) };
+}
+// === PURE RIDERLESS HORSE CORE END ===
+
+const horseState = new WeakMap<Soldier, RiderlessHorseState>();
+let activeHorseCount = 0;
+let horseBattleUnits: Unit[] | null = null;
+export function activeRiderlessHorseCount(): number { return activeHorseCount; }
 export function riderlessHorse(m: Soldier): RiderlessHorse | null {
   if (m.alive || !m.unit.def.mounted) return null;
   return horseState.get(m) || null;
 }
 
+const horseObstacles: HorseObstacle[] = [];
+function refreshHorseObstacles() {
+  horseObstacles.length = 0;
+  for (const u of G.units) {
+    if (u.state === 'destroyed' || u.state === 'escaped' || !aliveMen(u)) continue;
+    horseObstacles.push({ x: u.x, z: u.z,
+      r: clamp(unitWidth(u) / 2, 4, 14), engaged: u.engaged });
+  }
+}
+
 function updateRiderlessHorses(u: Unit, dt: number) {
-  if (!u.def.mounted || u.dismounted) return;
+  if (!u.def.mounted) return;
+  if (horseBattleUnits !== G.units) { // new battle: cap slots reset
+    horseBattleUnits = G.units; activeHorseCount = 0;
+  }
+  const hurry = u.state === 'destroyed' || u.state === 'escaped';
+  let obstaclesReady = false;
   for (const m of u.men) {
     if (m.alive || m.deadT < 1) continue; // rider still falling: horse stands
     let h = horseState.get(m);
     if (!h) {
-      h = { x: m.x, z: m.z, anchorX: m.x, anchorZ: m.z,
-        heading: u.facing + (hash01(m.phase * 91.7) - .5) * 2.4,
-        speed: 0, walkSpeed: .55 + hash01(m.phase * 47.3) * .6,
-        waitUntil: G.battleTime + 1 + hash01(m.phase * 13.9) * 3.5 };
+      if (u.dismounted) continue; // led away with the dismounted unit
+      h = createRiderlessHorse(m.phase, m.x, m.z, u.facing,
+        G.battleTime, activeHorseCount, hurry);
       horseState.set(m, h);
+      if (!h.gone) activeHorseCount++;
       continue;
     }
-    if (G.battleTime < h.waitUntil) { h.speed = 0; continue; }
-    // individual turning wander with graze pauses (seeded by phase)
-    const turn = Math.sin(G.battleTime * (.16 + hash01(m.phase * 7.1) * .22) + m.phase * 3.1);
-    h.heading += turn * dt * .55;
-    const dxa = h.anchorX - h.x, dza = h.anchorZ - h.z;
-    const dAnchor = Math.hypot(dxa, dza);
-    if (dAnchor > 26) { // drift back toward the battlefield, don't leave it
-      const home = Math.atan2(dxa, -dza);
-      h.heading += clamp(angDiff(home, h.heading), -dt * .8, dt * .8);
+    if (h.gone) continue;
+    if (hurry && !h.fleeing)
+      h.wanderUntil = Math.min(h.wanderUntil, G.battleTime + 2);
+    if (G.battleTime >= h.waitUntil && !obstaclesReady) {
+      refreshHorseObstacles(); obstaclesReady = true;
     }
-    const grazing = Math.sin(G.battleTime * .11 + m.phase * 5.3) < -.45;
-    const wantSpeed = grazing ? .06 : h.walkSpeed;
-    h.speed = lerp(h.speed, wantSpeed, Math.min(1, dt * .8));
-    h.x += Math.sin(h.heading) * h.speed * dt;
-    h.z += -Math.cos(h.heading) * h.speed * dt;
-    h.x = clamp(h.x, -232, 232); h.z = clamp(h.z, -172, 172);
-    resolveFeatureCollision(h, .82);
+    if (stepRiderlessHorse(h, G.battleTime, dt, horseObstacles))
+      activeHorseCount = Math.max(0, activeHorseCount - 1);
+    else if (!h.gone) resolveFeatureCollision(h, .82);
   }
 }
 
@@ -1493,18 +2157,23 @@ export function updateUnitMovement(u: Unit, dt: number) {
   updateRiderlessHorses(u, dt); // even if the unit is destroyed/escaped
   const alive = aliveMen(u);
   if (!alive || u.state === 'destroyed' || u.state === 'escaped') { u.speedNow = 0; return; }
+  // Formation width, resolved lazily through the slots cache (alive/
+  // formation/width cannot change during this unit's own update).
+  let widthVal = -1;
+  const getWidth = () => widthVal >= 0 ? widthVal
+    : (widthVal = cachedSlots(u, alive).widthVal);
   // --- ladders: infantry ordered beyond a wall climbs it
   if (!u.onWall && !u.def.mounted && !u.def.artillery && u.state !== 'routing') {
     const destZ = u.hasDest ? u.destZ : (u.target ? u.target.z : u.z);
-    for (const f of G.features) {
-      if (f.destroyed || f.def.kind !== 'wall' || (f.def.label||'').includes('Stone wall')) continue;
+    for (const f of featureLists().ladderWalls) {
+      if (f.destroyed) continue;
       const horiz = f.def.w > f.def.d;
       if (!horiz) continue;
       const nearFace = Math.abs(u.x - f.def.x) < f.def.w/2 && Math.abs(u.z - (f.def.z + f.def.d/2)) < 9 && u.z > f.def.z;
       const wantsBeyond = destZ < f.def.z - 4;
       if (nearFace && wantsBeyond && u.ladderT === 0) {
         u.ladderT = 0.0001; u.ladderX = u.x; u.ladderZ = f.def.z; u.climbed = 0;
-        emitToast(`Ladders against the wall! ${u.name} climbs - one man every few seconds, defenseless.`,
+        emitToast(`Ladders against the wall! ${u.name}: climbing, one man every few seconds, defenseless.`,
           u.side===G.playerSide && !G.aiVsAi ? 'good' : 'bad');
         if (G.worldGroup) {
           const lad = new THREE.Group();
@@ -1523,7 +2192,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
       }
     }
   }
-  if (u.ladderT > 0 && !u.onWall) {
+  if (u.ladderT > 0 && !u.onWall && u.state !== 'routing') {
     u.ladderT += dt;
     u.speedNow = 0;
     const menAlive = u.men.filter(m => m.alive);
@@ -1544,7 +2213,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
       u.onWall = true; u.wallBlend = 1; u.ladderT = 0; u.x = u.ladderX; u.z = u.ladderZ; u.worksH = WALL_H;
       if (!u.wallSeg) u.wallSeg = segmentAt(G.wallSegments, u.x, u.z, 30)?.id ?? null;
       u.hasDest = false; u.order = 'idle';
-      emitToast(`${u.name} is on the wall walk!`, u.side===G.playerSide && !G.aiVsAi ? 'good' : 'bad');
+      emitToast(`${u.name}: on the wall walk!`, u.side===G.playerSide && !G.aiVsAi ? 'good' : 'bad');
     }
     return;
   }
@@ -1582,22 +2251,64 @@ export function updateUnitMovement(u: Unit, dt: number) {
   if (u.onWall && u.hasDest) { u.destZ = u.z; }
   let tx = u.x, tz = u.z, wantMove = false, wantRun = u.run;
   if (u.state === 'routing') {
-    if (u.onWall || u.wallPath.length) {
+    // Flee continuously to the OWN edge (command.ts routExitFor,
+    // derived from spawn centroids - the old hardcoded list sent
+    // Hastings/Crecy routers through the enemy to rally at his rear
+    // and sit aiming) and despawn there. No arrival, no idle: the
+    // target is beyond the edge every tick until escaped.
+    if (u.onWall || u.wallPath.length || u.ladderT > 0) {
       u.onWall = false; u.wallSeg = null; u.wallPath = []; u.worksH = 0;
+      u.ladderT = 0; u.climbed = 0;
     }
-    // Rout lane cached 4s: prefer road/ford/downhill exits (s3.7).
-    const homeNorthA = ['rovine','vaslui','calugareni','plevna'].includes(G.scenario.id);
-    const exitZ = u.side === 'a' ? (homeNorthA ? -175 : 175)
-      : (G.scenario.id==='posada' || G.scenario.id==='sarmizegetusa' || G.scenario.id==='targoviste' || homeNorthA ? (homeNorthA ? 175 : -175) : -175);
-    const exitDir = Math.sign(exitZ - u.z) || 1;
+    const exit = routExitFor(G.scenario.units, u.side);
+    if (routEdgeDistance(exit, u.x, u.z) <= 0) {
+      u.state = 'escaped'; u.speedNow = 0; u.engaged = false;
+      if (u.banner) u.banner.visible = false;
+      routLanes.delete(u);
+      return;
+    }
+    // Lane cached 4s: prefer road/ford/downhill exits (s3.7) on a
+    // z-exit; an x-exit (Bannockburn) keeps its z lane. Anti-stall:
+    // a router moving <2.5m in 2s (deep-water bank,
+    // parapet, wall face, friendly block) sidesteps its lane by
+    // alternating offsets instead of sitting there - no routed unit
+    // idles more than a few seconds.
     let lane = routLanes.get(u);
-    if (!lane || G.battleTime - lane.at > 4) {
+    if (!lane) {
       lane = { at: G.battleTime,
-        x: chooseRoutX(terrainField(), u.x, u.z, exitDir, moveClassOf(u)) };
+        lane: exit.axis === 'z'
+          ? chooseRoutX(terrainField(), u.x, u.z, exit.dir, moveClassOf(u))
+          : u.z,
+        checkAt: G.battleTime, checkX: u.x, checkZ: u.z, stalls: 0 };
       routLanes.set(u, lane);
+    } else if (G.battleTime - lane.checkAt >= 2) {
+      // Displacement, not edge progress: sidestepping along a wall
+      // is fleeing, and counting it as a stall would flip the lane
+      // back and forth every check.
+      const moved = Math.hypot(u.x - lane.checkX, u.z - lane.checkZ);
+      if (moved < 2.5 && routEdgeDistance(exit, u.x, u.z) > 10) {
+        lane.stalls++;
+        const perp = exit.axis === 'z' ? u.x : u.z;
+        lane.lane = routStallLane(perp, lane.stalls);
+        lane.at = G.battleTime;
+      } else if (exit.axis === 'z' && G.battleTime - lane.at > 4) {
+        lane.lane = chooseRoutX(terrainField(), u.x, u.z, exit.dir, moveClassOf(u));
+        lane.at = G.battleTime;
+      }
+      lane.checkAt = G.battleTime; lane.checkX = u.x; lane.checkZ = u.z;
     }
-    tx = lane.x; tz = exitZ; wantMove = true; wantRun = true;
-    if (Math.abs(u.z) > 168) { u.state = 'escaped'; if (u.banner) u.banner.visible = false; return; }
+    const flee = routFleeTarget(exit, lane.lane);
+    tx = flee.x; tz = flee.z; wantMove = true; wantRun = true;
+    // Blocked: aim at a steep sidestep waypoint (lane, 36m ahead)
+    // instead of the shallow diagonal to the far edge, which only
+    // presses the centre along the obstacle face and oscillates.
+    if (lane.stalls > 0) {
+      const perp = exit.axis === 'z' ? u.x : u.z;
+      if (Math.abs(perp - lane.lane) > 6) {
+        if (exit.axis === 'z') { tx = lane.lane; tz = u.z + exit.dir * 36; }
+        else { tx = u.x + exit.dir * 36; tz = lane.lane; }
+      }
+    }
   } else if (u.order === 'attack' || u.order === 'melee') {
     const t = u.target;
     if (!t || t.state === 'destroyed' || t.state === 'escaped') { haltUnit(u); }
@@ -1609,6 +2320,11 @@ export function updateUnitMovement(u: Unit, dt: number) {
       if (u.order === 'attack' && u.def.missile) stopAt = WEAPONS[u.def.missile].range * .8;
       else if (u.order === 'attack' && u.def.artillery) stopAt = ARTILLERY[u.def.artillery].range * .75;
       else if (u.def.mounted) stopAt = 5;
+      // Lane 3k: target mounted the wall/parapet after the order -
+      // ground cavalry stops short and faces the works instead of
+      // pressing into the wall base trying to melee through it.
+      if (u.def.mounted && !u.dismounted && !u.onWall && t.onWall
+          && (u.order === 'melee' || !u.def.missile)) stopAt = Math.max(stopAt, 20);
       const eseg = u.onWall ? G.earthSegments.find(s2 => s2.id === u.wallSeg) : undefined;
       if (eseg && (u.def.missile && u.order === 'attack' && d < WEAPONS[u.def.missile].range * 1.05 || d < 22)) {
         // manning the parapet: fire over the crest / melee at the
@@ -1629,7 +2345,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
         // a cavalry target centre as it wraps is the square twist.
         const wantFacing = Math.atan2(t.x-u.x, -(t.z-u.z));
         u.facing = turnFacingToward(u.facing, wantFacing, dt,
-          formationTurnRate(1.4, unitWidth(u), false));
+          formationTurnRate(1.4, getWidth(), false));
       }
     }
   } else if (u.hasDest) {
@@ -1663,23 +2379,28 @@ export function updateUnitMovement(u: Unit, dt: number) {
     // capped by gait instead (charge spec: a galloping squadron
     // cannot pivot, and fast turning disorders the charge).
     const mounted = !!u.def.mounted && !u.dismounted;
-    const turnRate = mounted && u.state !== 'routing'
-      ? chargeTurnCap(u.speedNow, true)
+    const routingNow = u.state === 'routing';
+    const turnRate = routingNow ? (mounted ? 2.2 : 2.6)
+      : mounted ? chargeTurnCap(u.speedNow, true)
       : u.def.mounted ? 1.5
       : isPikeWeapon(u.def.weapon) ? pikeTurnRate(u.formation) : 1.05;
     const effTurnRate = u.state === 'routing' ? turnRate
-      : formationTurnRate(turnRate, unitWidth(u), bracedFormation(u.formation));
+      : formationTurnRate(turnRate, getWidth(), bracedFormation(u.formation));
     const facingBefore = u.facing;
     u.facing = turnFacingToward(u.facing, wantFacing, dt, effTurnRate);
     if (mounted) {
       const turn = Math.abs(angDiff(u.facing, facingBefore));
       const dis = (chargeDisorder.get(u) || 0)
-        + turn * Math.max(0, u.speedNow - 2) * 0.012
+        + turn * Math.max(0, u.speedNow - 2) * 0.016 // cohesion cost of turning at the gallop (lane N)
         - dt * (turn < dt * 0.05 ? 0.10 : 0.02);
       chargeDisorder.set(u, clamp(dis, 0, 0.75));
     }
     const aligned = Math.abs(angDiff(wantFacing, u.facing)) < .85;
-    let speed = u.def.speed * (wantRun ? (u.def.mounted ? 1.62 : 1.95) : 1);
+    // Lane N cav-speed: mounted run is the gallop. def.speed is the
+    // canter (4.6 heavy .. 5.8 light); x2.12 gallops at 9.8..12.3 m/s
+    // (typical 10.8 = 3.4x foot run 3.2, TW ratio). Old x1.62 topped
+    // at 8.3 typical - a fast canter, and Ian read it as far too slow.
+    let speed = u.def.speed * (wantRun ? (u.def.mounted ? 2.12 : 1.95) : 1);
     if (isPikeWeapon(u.def.weapon) && !u.def.mounted && u.state !== 'routing') {
       // Pike advance: formation factor replaces the generic ones
       // (schiltron x0.45 unchanged), ground that breaks dressing
@@ -1689,19 +2410,34 @@ export function updateUnitMovement(u: Unit, dt: number) {
       speed *= pikeGroundSpeedFactor(
         pikeGroundFromSurface(ground.surface, ground.canopy, ground.hedge));
       speed = Math.min(speed, pikeSpeedCap(u.formation));
-    } else {
+    } else if (!routingNow) {
+      // Formation speed penalties are dressing costs; a router has
+      // dropped the formation (square routers fled at x0.52 in step).
       if (u.formation === 'square' || u.formation === 'shieldwall' || u.formation === 'testudo') speed *= .52;
       if (u.formation === 'schiltron') speed *= .45;
       if (u.formation === 'column') speed *= 1.12;
+      // Column gallop cap: light cav in column would hit 13.8 m/s;
+      // formed bodies do not sustain that. 12.6 still reads flat-out.
+      if (mounted && !u.dismounted) speed = Math.min(speed, 12.6);
     }
-    if (u.def.artillery) speed = Math.min(speed, 1.5);
-    speed *= terrainSpeedFactor(u, u.x, u.z);
+    if (u.def.artillery && !routingNow) speed = Math.min(speed, 1.5);
+    // Panic floor on bad ground: mud/marsh still slows a rout, but
+    // never to a standstill in the back field.
+    speed *= routingNow
+      ? Math.max(.45, terrainSpeedFactor(u, u.x, u.z, getWidth()))
+      : terrainSpeedFactor(u, u.x, u.z, getWidth());
+    // Posada defile pace: column/king slowed on the pass track
+    // (pure barricade core); routers exempt inside the factor.
+    speed *= defileSpeedFactor({ scenarioId: G.scenario.id,
+      plan: u.plan, routing: routingNow });
     { const tm = traitMods(u.side).terrainMult || 1;
       if (tm !== 1) speed *= 1; // terrain trait applied inside factor via speedMult below
       speed *= (traitMods(u.side).speedMult || 1); }
-    if (u.dismounted) speed = Math.min(speed, 1.9);
-    speed *= clamp(1 - u.fatigue*.0035, .62, 1);
-    if (!aligned) speed *= .3;
+    if (u.dismounted && !routingNow) speed = Math.min(speed, 1.9);
+    if (!routingNow) speed *= clamp(1 - u.fatigue*.0035, .62, 1);
+    if (!aligned && !routingNow) speed *= mounted ? .45 : .3; // horses swing through the turn; foot checks harder; routers exempt (lane K)
+    // Crew abandoning guns / slow foot still run for their lives.
+    if (routingNow && !mounted) speed = Math.max(speed, 3.2);
     // Physical stall: aggregate solver pressure opposing the facing drags
     // the centre. Deep/braced blocks stall a charge; thin lines barely
     // register and are burst through. No invisible centre repulsion.
@@ -1721,7 +2457,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
     // But not before impact: the edge heuristic marks a charging unit
     // engaged ~15 m out, and capping there gutted every charge to a
     // trot before combat registered impact (lab Dec 23: defLoss2=0).
-    if (u.engaged && u.def.mounted &&
+    if (u.engaged && u.def.mounted && !routingNow &&
         (u.chargeCd > 0 || unitContactInfo(u).contactMen > 0))
       speed = Math.min(speed, 3.0);
     const d = Math.hypot(tx-u.x, tz-u.z);
@@ -1732,11 +2468,16 @@ export function updateUnitMovement(u: Unit, dt: number) {
       // Deep water impassable in movement (s3.3), wall-walk exempt.
       if (!onWalk(u)) guardImpassable(u, prevX, prevZ, moveClassOf(u));
     }
-    u.speedNow = lerp(u.speedNow, speed, .18);
+    u.speedNow = lerp(u.speedNow, speed, mounted ? .28 : .18); // mounted surge: speedNow (gait/impact read) catches the gallop in ~0.25 s
     lastMoveAt.set(u, G.battleTime);
-    u.fatigue = clamp(u.fatigue + dt * (wantRun ? (u.def.mounted ? 1.05 : .8) : .16) * terrainFatigueRate(u, wantRun), 0, 100);
+    // Fatigue is the price of the faster gallop: 1.35/s at ~10.8 m/s
+    // is the same cost per metre as the old 1.05/s at 8.3, so repeated
+    // cross-map gallops wind horses exactly as before, just sooner in
+    // clock time. Canter (mounted, not run) 0.38/s: a 5.1 m/s canter
+    // is work, not the old near-free 0.16 foot-walk rate.
+    u.fatigue = clamp(u.fatigue + dt * (wantRun ? (u.def.mounted ? 1.35 : .8) : (u.def.mounted ? .38 : .16)) * terrainFatigueRate(u, wantRun), 0, 100);
     if (u.def.mounted && u.speedNow > 4.4 && G.rng() < dt*7)
-      spawnParticles(u.x, groundH(u.x,u.z)+.6, u.z, 2, 1, unitWidth(u)*.3, .8, 1.6);
+      spawnParticles(u.x, groundH(u.x,u.z)+.6, u.z, 2, 1, getWidth()*.3, .8, 1.6);
   } else {
     u.speedNow = lerp(u.speedNow, 0, .2);
     if (u.speedNow < .25) { if (!u.stillSince) u.stillSince = G.battleTime; } else u.stillSince = 0;
@@ -1746,15 +2487,15 @@ export function updateUnitMovement(u: Unit, dt: number) {
     if (u.destFacing !== null && !u.hasDest) {
       // Artillery traverses slowly (behavior.ts artilleryTurnRate):
       // guns are manhandled around, not wheeled like infantry.
-      const rate = u.def.artillery ? 0.4
+      const rate = u.def.artillery ? 0.14
         : isPikeWeapon(u.def.weapon) && !u.def.mounted
         ? pikeTurnRate(u.formation) : 1.2;
       u.facing = turnFacingToward(u.facing, u.destFacing, dt,
-        formationTurnRate(rate, unitWidth(u), bracedFormation(u.formation)));
+        formationTurnRate(rate, getWidth(), bracedFormation(u.formation)));
     }
   }
   u.x = clamp(u.x, -232, 232); u.z = clamp(u.z, -172, 172);
-  const nearBlocking = G.features.some(f => !f.destroyed && BLOCKING.has(f.def.kind) &&
+  const nearBlocking = featureLists().blocking.some(f => !f.destroyed &&
     Math.abs(u.x-f.def.x) < f.def.w/2 + 26 && Math.abs(u.z-f.def.z) < f.def.d/2 + 26);
   // Rotated woods rects honoured (Lane C report item 2): signed
   // rectDepth, not the axis-aligned box - a rotated wood's corners
@@ -1763,12 +2504,14 @@ export function updateUnitMovement(u: Unit, dt: number) {
   // (min-axis, not Euclidean), which only costs a few hash probes.
   const nearTrees = G.scenario.zones.some(zn => zn.kind==='woods' &&
       Math.hypot(u.x-zn.x, u.z-zn.z) < zn.r + 24) ||
-    G.features.some(f => f.def.kind==='woods' && rectDepth(f.def, u.x, u.z) > -24);
+    featureLists().woods.some(f => rectDepth(f.def, u.x, u.z) > -24);
   // on-wall centre sits inside the wall rect on purpose; collision would
   // eject it to rect edge + 2.2, dragging the whole formation off the walk
   if (nearBlocking && !onWalk(u)) resolveFeatureCollision(u, 2.2, true, false);
   // soldiers to slots
-  const rawSlots = formationSlots(u);
+  const cached = cachedSlots(u, alive);
+  const rawSlots = cached.slots;
+  widthVal = cached.widthVal;
   // Narrowed march (orders/pathfind): fold slots into the lane width
   // the route actually has (gate, bridge, defile) instead of pressing
   // full-width flanks into the faces. Braced shapes and gun crews
@@ -1786,7 +2529,6 @@ export function updateUnitMovement(u: Unit, dt: number) {
       foldCache.set(u, { raw: rawSlots, half: narrowHalf!, slots });
     }
   }
-  const aliveMenList = u.men.filter(m => m.alive);
   // Wheel/about-face re-dress: once the facing has swung >~66deg since
   // the last assignment (and the unit is manoeuvring, not fighting or
   // braced), men re-take nearest slots in the new orientation instead
@@ -1799,10 +2541,14 @@ export function updateUnitMovement(u: Unit, dt: number) {
     turnState.epoch++; turnState.facing = u.facing;
   }
   // stable slot assignment: when formation shape/count/narrowing/turn
-  // epoch changes, each man takes a near-optimal slot (assignSlotsOptimal)
-  const assignKey = u.slotsKey + '|' + aliveMenList.length +
+  // epoch changes, each man takes a near-optimal slot (assignSlotsOptimal).
+  // Key components are the old u.slotsKey (alive|formation|width) plus
+  // alive/narrow/epoch, spelled out so a cached-slots hit does not
+  // depend on whoever last called formationSlots() elsewhere.
+  const assignKey = alive + '|' + u.formation + '|' + u.width +
     '|' + (foldable ? narrowHalf!.toFixed(1) : '-') + '|' + turnState.epoch;
   if ((u as any)._assignKey !== assignKey) {
+    const aliveMenList = u.men.filter(m => m.alive);
     (u as any)._assignKey = assignKey;
     const prevEpoch = (u as any)._assignEpoch;
     (u as any)._assignEpoch = turnState.epoch;
@@ -1824,10 +2570,20 @@ export function updateUnitMovement(u: Unit, dt: number) {
       // round the ring (transition twist). Same-formation reassign
       // still requires the turn epoch to be unchanged (batch A: a
       // big turn re-matches angularly instead of twisting).
-      const keepSlots = isPerimeterFormation(prevFormation ?? '') &&
-        (prevFormation !== u.formation || prevEpoch === turnState.epoch) &&
-        aliveMenList.every(m => m.slotIdx >= 0 && m.slotIdx < slots.length) &&
-        new Set(aliveMenList.map(m => m.slotIdx)).size === aliveMenList.length;
+      let keepSlots = isPerimeterFormation(prevFormation ?? '') &&
+        (prevFormation !== u.formation || prevEpoch === turnState.epoch);
+      if (keepSlots) {
+        // All slotIdx in range and distinct (stamp array, no Set alloc;
+        // same boolean as every()+Set-size).
+        if (slotStamp.length < slots.length)
+          slotStamp = new Int32Array(slots.length);
+        slotStampGen++;
+        for (const m of aliveMenList) {
+          if (m.slotIdx < 0 || m.slotIdx >= slots.length ||
+              slotStamp[m.slotIdx] === slotStampGen) { keepSlots = false; break; }
+          slotStamp[m.slotIdx] = slotStampGen;
+        }
+      }
       if (!keepSlots) {
         // Formation change into square/schiltron: angular-order matching
         // onto an evenly spread subset of the fixed ring slots.
@@ -1835,19 +2591,25 @@ export function updateUnitMovement(u: Unit, dt: number) {
           .sort((a, b) => Math.atan2(a.lz, a.lx) - Math.atan2(b.lz, b.lx));
         const ring = slots.map((s, i) => ({ s, i }))
           .sort((a, b) => Math.atan2(a.s.z, a.s.x) - Math.atan2(b.s.z, b.s.x));
-        const pick = (k: number, r: number) =>
-          ring[Math.floor((k * ring.length) / Math.max(1, men.length) + r) % ring.length];
+        // pick(k, r) index precomputed per k; cost arithmetic and
+        // summation order unchanged, so the winning rotation is the same.
+        const ringLen = ring.length, menLen = men.length;
+        const baseA = new Float64Array(menLen);
+        for (let k = 0; k < menLen; k++)
+          baseA[k] = (k * ringLen) / Math.max(1, menLen);
         let bestRot = 0, bestCost = Infinity;
-        for (let r = 0; r < ring.length; r++) {
+        for (let r = 0; r < ringLen; r++) {
           let cost = 0;
-          for (let k = 0; k < men.length; k++) {
-            const s = pick(k, r).s;
+          for (let k = 0; k < menLen; k++) {
+            const s = ring[Math.floor(baseA[k] + r) % ringLen].s;
             cost += (s.x - men[k].lx) ** 2 + (s.z - men[k].lz) ** 2;
             if (cost >= bestCost) break;
           }
           if (cost < bestCost) { bestCost = cost; bestRot = r; }
         }
-        men.forEach((e, k) => { e.m.slotIdx = pick(k, bestRot).i; });
+        men.forEach((e, k) => {
+          e.m.slotIdx = ring[Math.floor(baseA[k] + bestRot) % ringLen].i;
+        });
       }
     } else {
       const assigned = assignSlotsOptimal(
@@ -1877,14 +2639,51 @@ export function updateUnitMovement(u: Unit, dt: number) {
   }
   const disorder = updateDisorder(u, dt);
   const routing = u.state === 'routing';
-  const halfWidth = unitWidth(u) / 2 + 1;
+  const halfWidth = getWidth() / 2 + 1;
   // Overhang fold frame (null unless this unit clearly out-frontages
   // the enemy it is fighting; see foldFrameForUnit). Computed once per
   // unit per tick from live men positions, so it tracks the enemy
   // footprint as flank men die and the wrap deepens.
-  const foldFrame = routing || walkFr ? null : foldFrameForUnit(u);
+  const foldFrame = routing || walkFr ? null : foldFrameForUnit(u, getWidth());
   const foldSpeed = Math.min(3.1, Math.max(2.1, u.def.speed * 1.75));
-  for (const m of aliveMenList) {
+  // Per-unit hoists for the men loop (all constant while it runs:
+  // centre/facing/formation/order do not change inside it).
+  const hashes = manHashes(u);
+  const destroyed = destroyedEarthworks();
+  const moveCls = moveClassOf(u);
+  const radius = soldierRadius(u);
+  const reachMounted = weaponReach(u.def.weapon, u.def.mounted);
+  const reachFoot = weaponReach(u.def.weapon);
+  const perimeter = isPerimeterFormation(u.formation) && !routing;
+  const idleFormed = !wantMove && !routing &&
+    (disorder <= .01 || bracedFormation(u.formation));
+  const deadband = idleFormed ? .28 : .03;
+  const seekGate = !routing && !walkFr && !u.def.artillery &&
+    (u.engaged || u.order === 'melee' ||
+      (u.order === 'attack' && !u.def.missile)) &&
+    !(u.def.mounted && u.speedNow > 3.1);
+  // slotWorld transform hoists (units.ts slotWorld, replicated
+  // arithmetic): sin/cos of facing and centre ground height are
+  // per-unit constants; the terrain bend still samples per slot.
+  const slotSin = Math.sin(u.facing), slotCos = Math.cos(u.facing);
+  const bendSlots = u.formation === 'line' || u.formation === 'loose';
+  const centreH = bendSlots ? groundH(u.x, u.z) : 0;
+  const slotW = { x: 0, z: 0 };
+  const slotWorldInto = (lx: number, lzIn: number) => {
+    let lz = lzIn;
+    if (bendSlots) {
+      const wx = u.x + lx * slotCos - lz * slotSin;
+      const wz = u.z + lx * slotSin + lz * slotCos;
+      const hDiff = groundH(wx, wz) - centreH;
+      lz += clamp(hDiff * .16, -.8, .8);
+    }
+    slotW.x = u.x + lx * slotCos - lz * slotSin;
+    slotW.z = u.z + lx * slotSin + lz * slotCos;
+    return slotW;
+  };
+  for (let mi = 0; mi < u.men.length; mi++) {
+    const m = u.men[mi];
+    if (!m.alive) continue;
     const s = slots[m.slotIdx] || slots[0] || {x:0,z:0};
     m.slotX = s.x; m.slotZ = s.z;
     // Contact seeking: a man with an enemy inside seek radius fights that
@@ -1898,10 +2697,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
     // seek: it ploughs
     // through on momentum until pressure stalls it, then seeks/wraps.
     const near = nearestEnemyState.get(m);
-    const canSeek = !routing && !walkFr && !u.def.artillery && near && near.enemy.alive &&
-      (u.engaged || u.order === 'melee' ||
-        (u.order === 'attack' && !u.def.missile)) &&
-      !(u.def.mounted && u.speedNow > 3.1);
+    const canSeek = seekGate && near && near.enemy.alive;
     // Overhang fold: a wing man past the enemy flank runs to his
     // perimeter target (flank/rear face) instead of holding his
     // dressed slot in empty air. Deliberately NOT gated on `near`:
@@ -1914,30 +2710,37 @@ export function updateUnitMovement(u: Unit, dt: number) {
     // owns him and he fights the man in front of his spot.
     let foldMan = false;
     if (foldFrame) {
-      const alongOffset = Math.min(s.z, 2.3) * .36 +
-        (hash01(m.phase * 91.3 + u.id * 7.7) - .5) * .35;
-      const slotW = slotWorld(u, s);
+      const alongOffset = Math.min(s.z, 2.3) * .36 + hashes[mi * 5 + 1];
+      const sw = slotWorldInto(s.x, s.z);
       const ft = overhangFoldTarget(m, foldFrame,
-        { reach: weaponReach(u.def.weapon), alongOffset,
-          dressedLat: foldLocal(foldFrame, slotW.x, slotW.z).lat });
+        { reach: reachFoot, alongOffset,
+          dressedLat: (sw.x - foldFrame.cx) * foldFrame.rightX +
+            (sw.z - foldFrame.cz) * foldFrame.rightZ });
       if (ft) {
         foldMan = true;
         if (Math.hypot(ft.x - m.x, ft.z - m.z) > .45) { // arrival: seek/spread owns him from here; .3 unreachable when his spot is taken, folders queue-push instead of interleaving
-          const manBody: CollisionBody = { x: m.x, z: m.z, y: m.y, r: soldierRadius(u),
-            invMass: 1, side: u.side, kind: 'man', weapon: u.def.weapon,
-            mounted: false, idx: m.renderIdx, corrX: 0, corrZ: 0 };
+          const manBody = seekManBody;
+          manBody.x = m.x; manBody.z = m.z; manBody.y = m.y; manBody.r = radius;
+          manBody.side = u.side; manBody.weapon = u.def.weapon;
+          manBody.mounted = false; manBody.idx = m.renderIdx;
+          manBody.reach = reachFoot; manBody.spread = undefined;
           const allyMan = nearestAllyState.get(m);
-          const allyBody: CollisionBody | undefined = allyMan && allyMan.alive
-            ? { x: allyMan.x, z: allyMan.z, y: allyMan.y, r: soldierRadius(allyMan.unit),
-                invMass: 1, side: u.side, kind: 'man', idx: allyMan.renderIdx, corrX: 0, corrZ: 0 }
-            : undefined;
+          let allyBody: CollisionBody | undefined;
+          if (allyMan && allyMan.alive) {
+            allyBody = seekAllyBody;
+            allyBody.x = allyMan.x; allyBody.z = allyMan.z; allyBody.y = allyMan.y;
+            allyBody.r = soldierRadius(allyMan.unit); allyBody.side = u.side;
+            allyBody.weapon = undefined; allyBody.mounted = undefined;
+            allyBody.idx = allyMan.renderIdx; allyBody.reach = undefined;
+            allyBody.spread = undefined;
+          }
           const stepped = foldStep(manBody, ft, foldFrame, dt, foldSpeed, allyBody);
           const prevFX = m.x, prevFZ = m.z;
           m.x = stepped.x; m.z = stepped.z;
-          guardImpassable(m, prevFX, prevFZ, moveClassOf(u));
+          guardImpassable(m, prevFX, prevFZ, moveCls, destroyed);
           if (nearBlocking || nearTrees)
             resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
-          m.y = groundH(m.x, m.z) + manStandH(u, m.x, m.z, s.z);
+          m.y = groundH(m.x, m.z) + manStandH(u, m.x, m.z, s.z, destroyed);
           continue;
         }
       }
@@ -1961,50 +2764,66 @@ export function updateUnitMovement(u: Unit, dt: number) {
     // perimeter that is out of his face, so rear/side men step to an
     // enemy on their face (and never chase one through the hollow
     // centre), and every perimeter man is his face's front rank.
-    const manFacing = soldierFacing(u, m);
-    const perimeter = isPerimeterFormation(u.formation) && !routing;
+    // soldierFacing is u.facing except on a perimeter formation
+    // (and routing, excluded by `perimeter`): skip the call otherwise.
+    const manFacing = perimeter ? soldierFacing(u, m) : u.facing;
     const arcDot = near && near.dist > .01
       ? ((near.enemy.x - m.x) * Math.sin(manFacing) -
          (near.enemy.z - m.z) * Math.cos(manFacing)) / near.dist : 0;
     if (canSeek && near.dist < (u.def.mounted ? 6.5 : 4.6) &&
         (foldMan || u.def.mounted || near.enemy.unit.state === 'routing' || arcDot > .2) &&
-        (perimeter || s.z < .6 || near.dist < weaponReach(u.def.weapon, u.def.mounted) + .65 || foldMan)) {
+        (perimeter || s.z < .6 || near.dist < reachMounted + .65 || foldMan)) {
       const e = near.enemy;
-      const manBody: CollisionBody = { x: m.x, z: m.z, y: m.y, r: soldierRadius(u),
-        invMass: 1, side: u.side, kind: 'man', weapon: u.def.weapon,
-        mounted: !!u.def.mounted, idx: m.renderIdx, corrX: 0, corrZ: 0,
-        spread: (hash01(m.phase * 53.7 + u.id * 3.1) - .5) * 2 };
-      const foeBody: CollisionBody = { x: e.x, z: e.z, y: e.y,
-        r: soldierRadius(e.unit), invMass: 1, side: e.unit.side, kind: 'man',
-        weapon: e.unit.def.weapon, mounted: !!e.unit.def.mounted,
-        idx: e.renderIdx, corrX: 0, corrZ: 0 };
+      const manBody = seekManBody;
+      manBody.x = m.x; manBody.z = m.z; manBody.y = m.y; manBody.r = radius;
+      manBody.side = u.side; manBody.weapon = u.def.weapon;
+      manBody.mounted = !!u.def.mounted; manBody.idx = m.renderIdx;
+      manBody.reach = reachMounted; manBody.spread = hashes[mi * 5];
+      const foeBody = seekFoeBody;
+      foeBody.x = e.x; foeBody.z = e.z; foeBody.y = e.y;
+      foeBody.r = soldierRadius(e.unit); foeBody.side = e.unit.side;
+      foeBody.weapon = e.unit.def.weapon; foeBody.mounted = !!e.unit.def.mounted;
+      foeBody.idx = e.renderIdx; foeBody.reach = undefined;
+      foeBody.spread = undefined;
       const foeRouting = e.unit.state === 'routing';
       const seekSpeed = (u.def.mounted ? 3.1 : Math.max(1.7, u.def.speed * 1.6)) *
         (foeRouting ? 1.55 : 1);
       const allyMan = nearestAllyState.get(m);
-      const allyBody: CollisionBody | undefined = allyMan && allyMan.alive
-        ? { x: allyMan.x, z: allyMan.z, y: allyMan.y, r: soldierRadius(allyMan.unit),
-            invMass: 1, side: u.side, kind: 'man', idx: allyMan.renderIdx, corrX: 0, corrZ: 0 }
-        : undefined;
+      let allyBody: CollisionBody | undefined;
+      if (allyMan && allyMan.alive) {
+        allyBody = seekAllyBody;
+        allyBody.x = allyMan.x; allyBody.z = allyMan.z; allyBody.y = allyMan.y;
+        allyBody.r = soldierRadius(allyMan.unit); allyBody.side = u.side;
+        allyBody.weapon = undefined; allyBody.mounted = undefined;
+        allyBody.idx = allyMan.renderIdx; allyBody.reach = undefined;
+        allyBody.spread = undefined;
+      }
       const stepped = seekContactStep(manBody, foeBody, dt, seekSpeed, foeRouting, allyBody);
       const prevSX = m.x, prevSZ = m.z;
       m.x = stepped.x; m.z = stepped.z;
-      guardImpassable(m, prevSX, prevSZ, moveClassOf(u));
+      guardImpassable(m, prevSX, prevSZ, moveCls, destroyed);
       if (nearBlocking || nearTrees) {
         if (u.def.mounted) resolveMountedCollision(m, u.facing, nearBlocking, nearTrees);
         else resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
       }
-      m.y = groundH(m.x, m.z) + manStandH(u, m.x, m.z, s.z);
+      m.y = groundH(m.x, m.z) + manStandH(u, m.x, m.z, s.z, destroyed);
       continue;
     }
     let lx = s.x, lz = s.z;
+    if (routing) {
+      // Formation dropped, not just scattered: dressed slots (square
+      // ring, shieldwall ranks, gun-crew posts) collapse toward the
+      // centre before the rout scatter/stringing below, so the unit
+      // reads as a fleeing crowd, not a block in step.
+      lx *= .45; lz *= .6;
+    }
     let speedFactor = 1;
     if (disorder > .01) {
       // per-man scatter seeded by phase: direction/radius fixed per man,
       // angle drifts slowly so the crowd mills instead of jittering in place
-      const h1 = hash01(m.phase * 127.1 + u.id * 17.3);
-      const h2 = hash01(m.phase * 311.7 + u.id * 29.1);
-      const h3 = hash01(m.phase * 74.7 + u.id * 7.7);
+      const h1 = hashes[mi * 5 + 2];
+      const h2 = hashes[mi * 5 + 3];
+      const h3 = hashes[mi * 5 + 4];
       const ang = h1 * Math.PI * 2 + G.battleTime * (h3 - .5) * .12 * disorder;
       // Engaged scatter is halved: contact men seek the ring above, and
       // rear men milling at full scatter was a main interpenetration
@@ -2029,14 +2848,16 @@ export function updateUnitMovement(u: Unit, dt: number) {
         }
       }
     }
-    const w = slotWorld(u, { x: lx, z: lz });
+    const w = slotWorldInto(lx, lz);
     if (walkFr) {
       const o = walkOffset(walkFr, w.x, w.z);
       const c = clamp(o * walkScale + walkShift, -walkFr.inner, walkFr.outer);
       w.x += walkFr.outX * (c - o); w.z += walkFr.outZ * (c - o);
     }
     const dx = w.x-m.x, dz = w.z-m.z, d = Math.hypot(dx,dz);
-    let maxStep = (u.def.speed * (wantRun?1.95:1.35) + d*.55) * dt * speedFactor;
+    // Slot chase must outrun the centre or the formation strings out
+    // behind it: mounted run chase x2.5 vs centre gallop x2.12.
+    let maxStep = (u.def.speed * (wantRun?(u.def.mounted&&!u.dismounted?2.5:1.95):1.35) + d*.55) * dt * speedFactor;
     // Halted dressing at double time, only in the seconds after a
     // march (lastMoveAt): after a wheel/about-face march the men
     // arrive lagging their (now stationary) slots; without this a
@@ -2060,14 +2881,11 @@ export function updateUnitMovement(u: Unit, dt: number) {
     //  - a slot inside a blocking feature is unreachable: hold at the
     //    face instead of seeking into the rect every tick;
     //  - a slot occupied by an ally's body: creep, don't ram.
-    const idleFormed = !wantMove && !routing &&
-      (disorder <= .01 || bracedFormation(u.formation));
-    const deadband = idleFormed ? .28 : .03;
     let slotBlocked = false;
     if (nearBlocking && !walkFr) {
       const rr = u.def.mounted ? MOUNTED_FEATURE_RADIUS : .5;
-      for (const f of G.features) {
-        if (f.destroyed || !BLOCKING.has(f.def.kind)) continue;
+      for (const f of featureLists().blocking) {
+        if (f.destroyed) continue;
         const fdx = w.x - f.def.x, fdz = w.z - f.def.z;
         if (Math.abs(fdx) > f.def.w/2 + rr || Math.abs(fdz) > f.def.d/2 + rr) continue;
         const rot = f.def.rot || 0, cos = Math.cos(-rot), sin = Math.sin(-rot);
@@ -2081,29 +2899,56 @@ export function updateUnitMovement(u: Unit, dt: number) {
       const ally = nearestAllyState.get(m);
       if (ally && ally.alive &&
           Math.hypot(w.x - ally.x, w.z - ally.z) <
-            soldierRadius(u) + soldierRadius(ally.unit) - .05)
+            radius + soldierRadius(ally.unit) - .05)
         maxStep *= .25;
       else if (near && near.enemy.alive &&
           Math.hypot(w.x - near.enemy.x, w.z - near.enemy.z) <
-            soldierRadius(u) + soldierRadius(near.enemy.unit) - .05)
+            radius + soldierRadius(near.enemy.unit) - .05)
         maxStep *= .25; // slot under an enemy body: creep, don't ram/jitter
     }
     if (!slotBlocked && d > deadband) {
       const st = Math.min(d, maxStep);
       const prevPX = m.x, prevPZ = m.z;
       m.x += dx/d*st; m.z += dz/d*st;
-      if (!walkFr) guardImpassable(m, prevPX, prevPZ, moveClassOf(u));
+      if (!walkFr) guardImpassable(m, prevPX, prevPZ, moveCls, destroyed);
     }
     if (walkFr) clampToWalk(walkFr, m); // never end a tick hanging off the slab
     else if (nearBlocking || nearTrees) {
       if (u.def.mounted) resolveMountedCollision(m, u.facing, nearBlocking, nearTrees);
       else resolveFeatureCollision(m, .5, nearBlocking, nearTrees);
     }
-    m.y = groundH(m.x, m.z) + manStandH(u, m.x, m.z, s.z);
+    m.y = groundH(m.x, m.z) + manStandH(u, m.x, m.z, s.z, destroyed);
   }
-  // guns follow battery slots
-  if (u.def.artillery) {
+  // Guns follow battery slots - unless the crew is routing: the
+  // pieces are abandoned where they stand (still drawn, unmanned)
+  // while the crew runs. A rallied crew re-mans them via the slot
+  // follow below.
+  if (u.def.artillery && u.state === 'routing') {
+    for (const gun of u.guns) {
+      gun.recoil = Math.max(0, gun.recoil - dt * 1.5);
+      gun.group.visible = unitVisible(u);
+    }
+  } else if (u.def.artillery) {
     const art = ARTILLERY[u.def.artillery];
+    // Bounded traverse (FAW arc discipline): each gun slews on its
+    // trail toward the fire target only inside BEHAVIOR.artilleryArc
+    // of the battery facing; the battery anchor/facing/slots (and
+    // crew slots) never twist to face a fire-at-will target. Outside
+    // the arc the guns rest on the battery facing and fire holds
+    // (combat holdReason) until an explicit attack re-lays them.
+    const ftId = peekCommandState(u)?.fireTargetId;
+    const ft = (u.order === 'attack' ? u.target : null)
+      ?? (ftId != null ? G.units.find(e => e.id === ftId) : null);
+    const wantTraverse = ft && u.fireAtWill
+      ? (fawAimOffset(u.facing,
+          Math.atan2(ft.x - u.x, -(ft.z - u.z)),
+          BEHAVIOR.artilleryArc) ?? 0)
+      : 0;
+    const prevTraverse = gunTraverse.get(u) ?? 0;
+    const traverse = prevTraverse + clamp(wantTraverse - prevTraverse,
+      -dt * BEHAVIOR.artilleryTurnRate, dt * BEHAVIOR.artilleryTurnRate);
+    gunTraverse.set(u, traverse);
+    const gunFacing = u.facing + traverse;
     u.guns.forEach((gun, gi) => {
       const local = { x: (gi-(art.guns-1)/2)*9, z: 0 };
       const w = slotWorld(u, local);
@@ -2116,18 +2961,18 @@ export function updateUnitMovement(u: Unit, dt: number) {
       resolveFeatureCollision(gun, 1.25);
       gun.recoil = Math.max(0, gun.recoil - dt*1.5);
       const back = gun.recoil * 1.15;
-      gun.group.position.set(gun.x - Math.sin(u.facing)*back, groundH(gun.x,gun.z) + Math.max(0, surfaceHAt(G.scenario.features, gun.x, gun.z, destroyedEarthworks())), gun.z + Math.cos(u.facing)*back);
-      gun.group.rotation.y = -u.facing;
-      gun.group.visible = aliveMen(u) > 2 && unitVisible(u);
+      gun.group.position.set(gun.x - Math.sin(gunFacing)*back, groundH(gun.x,gun.z) + Math.max(0, surfaceHAt(G.scenario.features, gun.x, gun.z, destroyed)), gun.z + Math.cos(gunFacing)*back);
+      gun.group.rotation.y = -gunFacing;
+      gun.group.visible = alive > 2 && unitVisible(u);
     });
   }
   if (u.banner) {
     const back = slotWorld(u, { x: 0, z: u.def.mounted ? 2 : 3.2 });
     if (walkFr) clampToWalk(walkFr, back); // banner pole stands on the slab too
-    u.banner.position.set(back.x, groundH(back.x,back.z) + manStandH(u, back.x, back.z) + (u.def.mounted?1.2:0), back.z);
+    u.banner.position.set(back.x, groundH(back.x,back.z) + manStandH(u, back.x, back.z, 0, destroyed) + (u.def.mounted?1.2:0), back.z);
     u.banner.rotation.y = -u.facing + Math.sin(G.battleTime*2.2+u.id)*.05;
     const own = u.side === G.playerSide && !G.aiVsAi;
-    u.banner.visible = G.flagMode !== 'off' && aliveMen(u) > 0 && unitVisible(u);
+    u.banner.visible = G.flagMode !== 'off' && alive > 0 && unitVisible(u);
     // Cloth stays small (Attila): mild zoom growth only, the floating
     // icon below carries readability at tactical zoom instead of giant
     // cloth. Shrink zoomed in so the pole does not swamp the men.
@@ -2135,13 +2980,26 @@ export function updateUnitMovement(u: Unit, dt: number) {
     const baseScale = (own ? 1.28 : 1.05) * (G.flagMode === 'subtle' ? .68 : 1);
     const bannerScale = baseScale * zoomScale;
     u.banner.scale.setScalar(bannerScale);
+    // Banner child refs cached per unit (getObjectByName walked the
+    // subtree 3-4x per unit per tick); keyed on banner identity so a
+    // rebuilt banner re-resolves.
+    let bannerRefs = bannerRefCache.get(u);
+    if (!bannerRefs || bannerRefs.banner !== u.banner) {
+      bannerRefs = {
+        banner: u.banner,
+        icon: u.banner.getObjectByName('bannerIcon') as THREE.Sprite | undefined,
+        cloth: u.banner.getObjectByName('cloth') as THREE.Mesh | undefined,
+        outline: u.banner.getObjectByName('flagOutline') as THREE.Mesh | undefined,
+      };
+      bannerRefCache.set(u, bannerRefs);
+    }
     // Floating faction icon: counter-scaled to a near-constant screen
     // size (world width grows with camera distance, capped both ends so
     // it neither balloons close up nor vanishes zoomed out), faded at
     // close zoom where the cloth itself is the read. Routing swaps in
     // the white flash chip on the same ~2Hz beat as the cloth flash;
     // wavering tints amber; missile melee-mode keeps its orange tell.
-    const icon = u.banner.getObjectByName('bannerIcon') as THREE.Sprite | undefined;
+    const icon = bannerRefs.icon;
     if (icon) {
       const iconMat = icon.material as THREE.SpriteMaterial;
       const worldW = clamp(G.cam.dist * .03, 1.7, 6.4) * (icon.userData.iconScale as number || 1)
@@ -2158,7 +3016,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
       iconMat.opacity = (own ? .97 : .88) * clamp((G.cam.dist - 30) / 45, .22, 1);
       icon.visible = u.banner.visible;
     }
-    const cloth = u.banner.getObjectByName('cloth') as THREE.Mesh | undefined;
+    const cloth = bannerRefs.cloth;
     if (cloth) {
       // Rig: cloth origin is its top edge on the horizontal crossbar.
       // NO roll (rotation.z) and no centre yaw ever - that skewed the
@@ -2179,7 +3037,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
         const amp = routing ? .022 : u.state==='wavering' ? .11 : .085;
         const phase = G.battleTime * (routing ? 2.6 : 5.4) + u.id * 2.1;
         for (const mesh of [cloth,
-          u.banner.getObjectByName('flagOutline') as THREE.Mesh | undefined]) {
+          bannerRefs.outline]) {
           if (!mesh) continue;
           const base = mesh.userData.base as Float32Array;
           const w = mesh.userData.clothW as number, h = mesh.userData.clothH as number;
@@ -2215,7 +3073,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
         mat.emissiveIntensity = .32; }
       else { mat.emissiveMap = null; mat.emissiveIntensity = 0; }
     }
-    const outline = u.banner.getObjectByName('flagOutline');
+    const outline = bannerRefs.outline;
     if (outline) outline.visible = G.flagMode === 'obvious';
     // (Pennant beacon retired: the floating banner icon above replaces
     // it, including routing flash and melee-mode tint.)

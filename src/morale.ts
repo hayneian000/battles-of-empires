@@ -1,9 +1,16 @@
 // morale.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
-import { moraleTarget, rallyRead, routReasons } from './ballistics';
-import { generalRadius, rallyReady } from './command';
+import {
+  moraleTarget, rallyRead, recentKillsStep, routReasons,
+  winningMeleeRead,
+} from './ballistics';
+import {
+  clearAmmoMode, generalRadius, rallyReady, routEdgeDistance,
+  routExitFor, routRallyGate,
+} from './command';
 import { nearestEnemy } from './combat';
-import { G, angDiff, clamp, traitMods, type Unit } from './core';
+import { G, clamp, traitMods, type Unit } from './core';
+import { threatContactRead } from './threat-contact';
 import { emitSound, emitToast } from './contracts/events';
 import { type Side } from './data/types';
 import { slopeAlong, terrainField } from './terrain';
@@ -66,26 +73,69 @@ export function generalOf(side: Side): Unit | null {
   return G.units.find(u => u.side === side && u.def.general) || null;
 }
 
+// Recent kills per unit (T2), sampled from the cumulative kills
+// counter and decayed on the recentCas clock - no core.ts contract
+// change, same WeakMap pattern as the rout reasons above. Feeds the
+// exchange-based winningMelee gate in ballistics.
+const recentKillsTrack = new WeakMap<Unit, { kills: number; recent: number }>();
+/** Enter rout: formation and weapons posture are dropped on the
+ *  spot, not carried to the back of the field. Orders/target/ammo
+ *  mode/ladder/wall manning are void, the reload drill is abandoned
+ *  (no aim/reload pose while broken - render poseFor already puts
+ *  'rout' first, this keeps the legacy path honest too), and the
+ *  braced-formation bonus clock is cleared (combat.effectiveFormation
+ *  reads routing as loose; movement gives routers full disorder and
+ *  no formation speed penalty). The formation LABEL is kept so a
+ *  rallied unit can be re-dressed by order/AI instead of silently
+ *  becoming a different unit. Shattered is sticky: once true, never
+ *  cleared here. */
+export function beginRout(u: Unit, shattered = false) {
+  u.state = 'routing'; G.routedEver = true; u.routSince = G.battleTime;
+  if (shattered) u.shattered = true;
+  u.hasDest = false; u.order = 'idle'; u.target = null;
+  u.destFacing = null; u.engaged = false; u.run = true;
+  u.ladderT = 0; u.climbed = 0;
+  u.onWall = false; u.wallSeg = null; u.wallPath = []; u.worksH = 0;
+  u.formationReadyAt = G.battleTime;
+  u.reloadTotal = undefined;
+  clearAmmoMode(u);
+}
+
 export function updateMorale(u: Unit, dt: number) {
   u.moraleTimer -= dt;
   u.recentCas = Math.max(0, u.recentCas - dt * 1.1);
+  let track = recentKillsTrack.get(u);
+  if (!track) { track = { kills: u.kills, recent: 0 }; recentKillsTrack.set(u, track); }
+  track.recent = recentKillsStep(track.recent, u.kills - track.kills, dt);
+  track.kills = u.kills;
+  const recentKills = track.recent;
   if (u.moraleTimer > 0) return;
   u.moraleTimer = .5;
   const alive = aliveMen(u);
   if (!alive) return;
-  let flank = false, rear = false, cavNear = false;
-  for (const e of G.units) {
-    if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped' || (e.hidden && !e.revealed)) continue;
-    const d = Math.hypot(e.x-u.x, e.z-u.z);
-    if (d < 62) {
-      const ang = Math.abs(angDiff(Math.atan2(e.x-u.x, -(e.z-u.z)), u.facing));
-      if (ang > 2.35) rear = true; else if (ang > 1.25) flank = true;
-      if (e.def.mounted && d < 72) cavNear = true;
-    }
-  }
+  // Tiered flank/rear threat (lane 2d, threat-contact.ts; supersedes
+  // tuning-longer's 48m proximity radius, same cascade-damping intent): full
+  // penalty only on actual contact or a charge at that face, small
+  // for a close unengaged enemy, none for an idle enemy further
+  // off (40m behind a fresh unit costs nothing). Routing enemies
+  // threaten nobody; cavNear keeps its full 72m radius. Contact =
+  // both engaged and linked by target, or point-blank both-engaged
+  // (surrounded); charge = attacking this unit at charge speed
+  // (mounted gallop 3.1, foot charge 2.2 - combat/movement gates).
+  const threat = threatContactRead(u,
+    G.units.filter(e => e.side !== u.side)
+      .map(e => ({ x: e.x, z: e.z, state: e.state,
+        mounted: !!e.def.mounted, hidden: e.hidden, revealed: e.revealed,
+        contact: u.engaged && e.engaged
+          && (e.target === u || u.target === e
+            || Math.hypot(e.x - u.x, e.z - u.z) <= 16),
+        chargingAtSelf: e.target === u
+          && (e.order === 'attack' || e.order === 'melee')
+          && e.speedNow > (e.def.mounted ? 3.1 : 2.2) })));
+  const cavNear = threat.cavNear;
   let nearbyRouting = 0;
   for (const f of G.units) if (f.side === u.side && f !== u && f.state === 'routing' &&
-      Math.hypot(f.x-u.x, f.z-u.z) < 66) nearbyRouting++;
+      Math.hypot(f.x-u.x, f.z-u.z) < 54) nearbyRouting++;
   const gen = generalOf(u.side);
   // One radius everywhere (command.ts): morale bonus, rally, HUD
   // tooltip and the rendered ring. A routing general steadies
@@ -97,48 +147,70 @@ export function updateMorale(u: Unit, dt: number) {
     && gen.state !== 'routing' && genDist < genRadius;
   const target = moraleTarget({
     base: u.def.morale, lossFraction: 1 - alive/u.initial, recentCasualties: u.recentCas, men: alive,
-    flankThreat: flank, rearThreat: rear, nearbyRouting,
+    flankThreat: threat.flankHit, rearThreat: threat.rearHit,
+    flankPenalty: threat.flankPenalty, rearPenalty: threat.rearPenalty,
+    nearbyRouting,
     generalNear: genNear,
     generalDead: !!gen?.generalDead, fatigue: u.fatigue,
-    winningMelee: u.engaged && u.morale > 55, inSquareVsCav: u.formation==='square' && cavNear,
+    winningMelee: winningMeleeRead({ engaged: u.engaged,
+      recentKills, recentCasualties: u.recentCas }),
+    inSquareVsCav: u.formation === 'square' && cavNear,
     terrainMorale: terrainMoraleFor(u).delta,
   });
   const lossFraction = 1 - alive/u.initial;
-  const rate = target < u.morale ? 2.6 : 1.15;
+  // Tuning-longer: morale falls at 3.4/s toward target, not 5.2/s -
+  // a shocked unit wavers long enough for reserves/general to matter
+  // before it breaks; recovery stays slower than collapse.
+  const rate = target < u.morale ? 1.7 : 1.0;
   u.morale += clamp(target - u.morale, -rate, rate);
   if (u.state !== 'routing' && u.state !== 'destroyed' && u.state !== 'escaped') {
     if (G.battleTime >= u.feignUntil && u.morale < 17 + (traitMods(u.side).routThreshold || 0) && alive > 3) {
-      u.state = 'routing'; G.routedEver = true; u.routSince = G.battleTime;
-      if (u.morale < 6 || alive < u.initial*.32) u.shattered = true;
-      u.hasDest = false; u.order = 'idle'; u.target = null;
+      beginRout(u, u.morale < 6 || alive < u.initial*.32);
       const reasons = routReasons({
         lossFraction, recentCasualties: u.recentCas, men: alive,
-        flankThreat: flank, rearThreat: rear, nearbyRouting,
+        flankThreat: threat.flankHit, rearThreat: threat.rearHit,
+        flankPenalty: threat.flankPenalty, rearPenalty: threat.rearPenalty,
+        flankHit: threat.flankHit, rearHit: threat.rearHit,
+        flankCharge: threat.flankCharge, rearCharge: threat.rearCharge,
+        nearbyRouting,
         generalDead: !!gen?.generalDead, fatigue: u.fatigue,
         terrainMorale: terrainMoraleFor(u).delta,
       });
       lastRoutReason.set(u, reasons.join(', '));
       const mine = u.side === G.playerSide && !G.aiVsAi;
-      emitToast(`${u.name} is routing${reasons.length ? ' - ' + reasons.join(', ') : ''}!`,
+      emitToast(`${u.name}: routing${reasons.length ? ' - ' + reasons.join(', ') : ''}!`,
         mine ? 'bad' : 'good');
       emitSound({ kind: 'bugle', good: !mine });
     } else u.state = u.morale < 38 ? 'wavering' : 'steady';
   } else if (u.state === 'routing') {
-    // Rally under the general's eye is sooner and surer (24s / morale
-    // 34 inside his radius vs 42s / 42 alone; command.ts rallyReady).
-    const rally = rallyReady({
-      routSeconds: G.battleTime - u.routSince, morale: u.morale,
-      generalNear: genNear, enemyNear: !!nearestEnemy(u, 78),
-      shattered: u.shattered, alive,
+    // Rally only before shatter/edge and only with the general at
+    // hand (command.ts routRallyGate): shattered never rallies, a
+    // router in the no-rally band at its own edge is leaving, and a
+    // router nobody rallies flees off and despawns instead of
+    // stopping at the back of the field and aiming. The general
+    // himself may rally his own escort. Timers/morale are the
+    // near-general values (24s / 34; command.ts rallyReady).
+    const exit = routExitFor(G.scenario.units, u.side);
+    const gate = routRallyGate({
+      shattered: u.shattered, generalNear: genNear,
+      isGeneral: !!u.def.general && !u.generalDead,
+      edgeDistanceM: routEdgeDistance(exit, u.x, u.z),
     });
-    if (rally.ready) {
-      u.state = 'wavering'; u.hasDest = false;
+    const rally = gate.allowed && rallyReady({
+      routSeconds: G.battleTime - u.routSince, morale: u.morale,
+      generalNear: true, enemyNear: !!nearestEnemy(u, 78),
+      shattered: u.shattered, alive,
+    }).ready;
+    if (rally) {
+      u.state = 'wavering'; u.hasDest = false; u.order = 'idle';
+      u.target = null; u.run = false;
       const why = rallyRead({ shattered: false,
         routForS: G.battleTime - u.routSince, morale: u.morale,
-        enemyNear: !!nearestEnemy(u, 78), generalNear: genNear }).text;
+        enemyNear: !!nearestEnemy(u, 78), generalNear: true }).text;
       lastRallyReason.set(u, why);
-      emitToast(genNear ? `${u.name} rallies under the general's eye!`
-                        : `${u.name} ${why}!`,
+      emitToast(u.def.general
+        ? `${u.name}: rallying his escort!`
+        : `${u.name}: rallying under the general's eye!`,
         u.side === G.playerSide && !G.aiVsAi ? 'good' : '');
     }
   }

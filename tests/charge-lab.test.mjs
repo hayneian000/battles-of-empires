@@ -64,10 +64,11 @@ test('60v120 square: cavalry pays, square barely bleeds', () => {
 });
 test('gaits, turn cap, cohesion inputs', () => {
   assert.equal(chargeGait(1, 80, false), 'walk');
-  assert.equal(chargeGait(6, 80, false), 'gallop');
-  assert.equal(chargeGait(6, 30, false), 'charge');
+  assert.equal(chargeGait(5, 80, false), 'canter'); // def.speed approach (lane N)
+  assert.equal(chargeGait(10.6, 80, false), 'gallop');
+  assert.equal(chargeGait(10.6, 30, false), 'charge');
   assert.equal(chargeGait(2, 10, true), 'charge'); // 15m lock
-  assert.ok(chargeTurnCap(6, true) < chargeTurnCap(2, true) / 2);
+  assert.ok(chargeTurnCap(10.6, true) < chargeTurnCap(3, true) / 2);
 });
 test('swept collision cannot tunnel a thin line', () => {
   const t = sweptChargeEntry(0, 20, 0, -20, 0, 0, Math.PI, 20, 2);

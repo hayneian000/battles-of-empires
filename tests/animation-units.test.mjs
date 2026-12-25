@@ -24,12 +24,12 @@ function parsePoseFreq() {
   return out;
 }
 function parseCycleW() {
-  const m = /const cycleW = pose === 'rout' \? ([\d.]+) : pose === 'melee' \? ([\d.]+) : pose === 'thrust' \? ([\d.]+)\s*\n?\s*: pose === 'charge' \? ([\d.]+) : pose === 'march' \? ([\d.]+) : 0;/
+  const m = /const cycleW = pose === 'rout' \? ([\d.]+) : pose === 'melee' \? ([\d.]+) : pose === 'thrust' \? ([\d.]+)\s*\n?\s*: pose === 'charge' \? ([\d.]+) : pose === 'march' \? \(u\.def\.mounted \? ([\d.]+) : ([\d.]+)\) : 0;/
     .exec(H.renderSrc);
   assert.ok(m, 'cycleW mapping in render.ts - update parser + thresholds together');
   // reload left the free-running cycle table in Lane H: its phase is
   // progress on the unit's actual reload timer (reload-animation.test.mjs)
-  return { rout: +m[1], melee: +m[2], thrust: +m[3], charge: +m[4], march: +m[5] };
+  return { rout: +m[1], melee: +m[2], thrust: +m[3], charge: +m[4], marchMounted: +m[5], march: +m[6] };
 }
 const POSE_FREQ = parsePoseFreq();
 const CYCLE_W = parseCycleW();
@@ -44,6 +44,10 @@ test('pose vocabulary + cycle frequencies agree across art.ts and render.ts', ()
   for (const pose of ['march', 'rout', 'melee', 'thrust'])
     assert.equal(CYCLE_W[pose], POSE_FREQ[pose], `${pose} cycleW ${CYCLE_W[pose]} != POSE_FREQ ${POSE_FREQ[pose]}`);
   assert.equal(CYCLE_W.charge, GALLOP_FREQ, 'charge cycleW must equal gallop freq');
+  // mounted march = canter/gallop approach: cycles faster than foot
+  // march, slower than the full charge gallop (lane N stride match)
+  assert.ok(CYCLE_W.marchMounted > CYCLE_W.march && CYCLE_W.marchMounted < CYCLE_W.charge,
+    `mounted march cycleW ${CYCLE_W.marchMounted} between foot march and charge`);
   // static poses have no cycle: geometry phase forced 0 in soldierGeometry
   for (const pose of ['stand', 'aim', 'fire', 'point', 'fall', 'seated'])
     assert.equal(POSE_FREQ[pose], undefined, `${pose} must stay static (no POSE_FREQ)`);
@@ -287,7 +291,8 @@ test('dead frozen: no pose cycle, facing captured at death, body does not move',
     .test(H.renderSrc), 'deadFacing captured once at death, per-man');
   assert.ok(/if \(m\.deadT < 1\) m\.deadT = Math\.min\(1, m\.deadT \+ dt\*2\.4\);/.test(H.simSrc),
     'deadT tip-over caps at 1');
-  assert.ok(/const aliveMenList = u\.men\.filter\(m => m\.alive\);/.test(H.movementSrc),
+  // Perf lane: men loop is index-based (hash cache) and skips dead.
+  assert.ok(/for \(let mi = 0; mi < u\.men\.length; mi\+\+\) \{\s*\n\s*const m = u\.men\[mi\];\s*\n\s*if \(!m\.alive\) continue;\s*\n\s*const s = slots\[m\.slotIdx\]/.test(H.movementSrc),
     'slot steering iterates alive men only');
   assert.ok(/if \(b\.kind === 'corpse'\) continue;/.test(H.movementSrc),
     'separation solver excludes corpses');
@@ -308,29 +313,19 @@ test('dead frozen: no pose cycle, facing captured at death, body does not move',
     .test(H.movementSrc), 'riderless horse waits for fall');
 });
 
-test('pause/speed clock: paused freezes sim+anim, speedMul scales both, substep cap', () => {
-  // main.ts contracts
-  assert.ok(/if \(G\.phase === 'battle' && !G\.paused\) \{/.test(H.mainSrc), 'paused gate');
-  assert.ok(/let simDt = frameDt \* G\.speedMul;/.test(H.mainSrc), 'simDt = frameDt * speedMul');
-  assert.ok(/const steps = Math\.max\(1, Math\.ceil\(simDt \/ \(1\/30\)\)\);/.test(H.mainSrc),
-    'substeps cap dt at 1/30');
-  assert.ok(/const sub = simDt\/steps;/.test(H.mainSrc), 'sub = simDt/steps');
+test('pause/speed clock: paused freezes sim+anim, speedMul scales both, fixed 1/20 ticks', () => {
+  // main.ts contracts (T1 fixed timestep; behavior in timestep.test.mjs)
+  assert.ok(/simClock\.advance\(rawDt, G\.speedMul, G\.paused,/.test(H.mainSrc),
+    'accumulator credited frameDt*speedMul, paused discards');
+  assert.ok(!/simDt\s*\/\s*steps/.test(H.mainSrc), 'no variable substep split');
+  assert.ok(/const dt = FIXED_DT;/.test(H.simSrc), 'every tick is FIXED_DT');
   assert.ok(/G\.battleTime \+= dt;/.test(H.simSrc), 'battleTime advances by sim dt (anim clock = sim clock)');
-  // mirror of the clock arithmetic
-  const frame = (frameDt, speedMul, paused) => {
-    if (paused) return { simDt: 0, steps: 0, sub: 0 };
-    const simDt = frameDt * speedMul;
-    const steps = Math.max(1, Math.ceil(simDt / (1 / 30)));
-    return { simDt, steps, sub: simDt / steps };
-  };
-  for (const speedMul of [.5, 1, 2, 4]) {
-    const f = frame(1 / 60, speedMul, false);
-    assert.ok(f.sub <= 1 / 30 + 1e-9, `speedMul ${speedMul} substep ${f.sub} exceeds 1/30 cap`);
-    assert.ok(Math.abs(f.steps * f.sub - f.simDt) < 1e-12, 'substeps sum to simDt');
-  }
-  assert.deepEqual(frame(1 / 60, 4, true), { simDt: 0, steps: 0, sub: 0 }, 'paused = no sim time');
   // anim bucket is a pure function of battleTime: pause freezes it,
-  // speedMul advances it proportionally, never backwards
+  // speedMul advances it proportionally, never backwards. Credited
+  // sim time per frame = frameDt*speedMul (0 paused); ticks quantize
+  // it to 1/20 in the accumulator without changing the total.
+  const frame = (frameDt, speedMul, paused) =>
+    ({ simDt: paused ? 0 : frameDt * speedMul });
   const bucket = (t, w) => Math.floor(t * w / (Math.PI * 2) * PHASE_GROUPS) % PHASE_GROUPS;
   let t = 3.7;
   const b0 = bucket(t, CYCLE_W.march);
@@ -344,5 +339,5 @@ test('pause/speed clock: paused freezes sim+anim, speedMul scales both, substep 
   const expected = 4 * CYCLE_W.march / (Math.PI * 2) * PHASE_GROUPS;
   assert.ok(Math.abs(advanced - expected) <= 1,
     `speedMul 2 bucket advances ${advanced} vs expected ${expected.toFixed(1)}`);
-  console.log(`[clock] substep cap ok, pause frozen, speedMul2 advances=${advanced} (expected ${expected.toFixed(1)})`);
+  console.log(`[clock] fixed tick ok, pause frozen, speedMul2 advances=${advanced} (expected ${expected.toFixed(1)})`);
 });

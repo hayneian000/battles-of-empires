@@ -3,10 +3,16 @@
 import { applyWeather, customFromPoints, ensureRapier, getBattleSeed, nextSeed, startBattle, takeControl } from './battle';
 import { playIntro } from './cinematic';
 import { $, G, clamp, doctrineText, isCoarse } from './core';
+import { countUnits } from './grammar';
 import { UNITS } from './data/units/index';
 import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
-import { ALL_SCENARIOS, HISTORY, ROMANIAN_IDS, introForScenario } from './data/index';
-import { clearSelection, observerActive, renderObserverPanels, syncModalStability, toast, tryLandscapeLock, updateRotateHint } from './hud';
+import { ALL_SCENARIOS, FACTION_IDS, HISTORY, MENU_SCENARIOS, ROMANIAN_IDS, introForScenario } from './data/index';
+import { FACTION_TRAITS, MEDIEVAL_CHAPTER } from './data/factions';
+import {
+  modsFromTraits, openStatCard, renderBriefingRoster, statCardButton,
+  type StatCardOpts,
+} from './stat-card'; // lane E stat card (modular; minimal hooks here)
+import { centerOnUnit, clearSelection, observerActive, offsetCameraForTray, renderObserverPanels, syncModalStability, toast, tryLandscapeLock, updateRotateHint } from './hud';
 import { showInfo } from './input';
 import { POINTS, unitValue } from './data/points';
 import { SIEGE, customBattleScenario } from './data/custom';
@@ -26,17 +32,56 @@ export function progressStars(id: string): number {
   catch { return 0; }
 }
 
+// Lane E: doctrine traits/mods for a scenario side, pre-battle.
+function statTraitsFor(scenarioId: string, side: 'a' | 'b') {
+  const ids = FACTION_IDS[scenarioId];
+  const fac = ids ? FACTION_TRAITS[side === 'a' ? ids.a : ids.b] : null;
+  return fac?.traits || [];
+}
+function statOptsFor(scenarioId: string, side: 'a' | 'b',
+                     extra: StatCardOpts = {}): StatCardOpts {
+  const traits = statTraitsFor(scenarioId, side);
+  return { factionTraits: traits, mods: modsFromTraits(traits), ...extra };
+}
+
+// Historical menu only: archived battles (registry ARCHIVED_BATTLE_IDS)
+// never render here; they stay loadable by debug/direct id.
 export function menuScenarios(): ScenarioDef[] {
   if (G.menuSort === 'chrono')
-    return [...ALL_SCENARIOS].sort((a,b) => parseInt(a.year) - parseInt(b.year));
-  return ALL_SCENARIOS;
+    return [...MENU_SCENARIOS].sort((a,b) => parseInt(a.year) - parseInt(b.year));
+  return MENU_SCENARIOS;
 }
 
 export function buildMenu() {
+  // Consequence ledger from the last results screen (hud.ts saves it):
+  // surviving regiments surface here, under Historical battles, so
+  // the chain battle -> aftermath -> menu is visible. Strength does
+  // not yet carry into the next battle (see
+  // docs/design-ui-consequence-chain.md for the contract proposal).
+  const ledgerEl = document.getElementById('consequenceLine');
+  if (ledgerEl) {
+    try {
+      const raw = localStorage.getItem('boe-consequence-ledger');
+      const led = raw ? JSON.parse(raw) : null;
+      if (led && Array.isArray(led.surviving)) {
+        const names = led.surviving.slice(0, 3)
+          .map((u: any) => `${u.name} (${u.alive}/${u.initial})`).join(', ');
+        ledgerEl.textContent =
+          `Last battle ledger - ${led.title}, ${led.year}: ${led.faction} ` +
+          `${led.won ? 'won' : 'lost'}, kills ${led.kills} / losses ${led.losses}. ` +
+          (led.surviving.length
+            ? `Surviving regiments that would march on: ${names}` +
+              `${led.surviving.length > 3 ? ` and ${led.surviving.length - 3} more` : ''}.`
+            : 'No regiment survived in fighting order.') +
+          (led.turningPoint ? ` Turning point: ${led.turningPoint.text}` : '');
+        ledgerEl.classList.remove('hidden');
+      } else ledgerEl.classList.add('hidden');
+    } catch { ledgerEl.classList.add('hidden'); }
+  }
   const list = $('scenarioList'); list.innerHTML = '';
   let lastChapter = '';
   const chapterOf = (sc: ScenarioDef) => ROMANIAN_IDS.includes(sc.id)
-    ? 'Romanian battles campaign' : 'Britain, France and the North';
+    ? 'Romanian battles campaign' : MEDIEVAL_CHAPTER;
   for (const sc of menuScenarios()) {
     const hist = HISTORY[sc.id];
     const stars = progressStars(sc.id);
@@ -114,7 +159,7 @@ export function drawDeployment(sc: ScenarioDef) {
 }
 
 export function openBriefing(id: string) {
-  const sc = ALL_SCENARIOS.find(s => s.id === id) || ALL_SCENARIOS[0];
+  const sc = ALL_SCENARIOS.find(s => s.id === id) || MENU_SCENARIOS[0];
   G.briefingScenario = sc; G.briefingSide = 'a'; G.phase = 'briefing';
   const hist = HISTORY[sc.id];
   $('briefTitle').textContent = `${sc.title} · ${sc.year}`;
@@ -162,6 +207,9 @@ export function openBriefing(id: string) {
       localStorage.getItem(`boe-intro-seen-${sc.id}`) ? '▶ Replay Intro' : '▶ Watch Intro';
   }
   drawDeployment(sc);
+  renderBriefingRoster(sc,
+    side => statTraitsFor(sc.id, side),
+    side => modsFromTraits(statTraitsFor(sc.id, side)));
   $('briefing').scrollTop = 0; $('briefing').scrollLeft = 0; syncModalStability();
 }
 
@@ -182,7 +230,7 @@ export function wireUI() {
     G.difficulty = 'normal';
     startBattle(customBattleScenario(1, 0, false, 1), 'a', false, undefined,
       { deploy: true, onExit: backToMenu });
-    toast('Test Battle: deploy first - drag units in the gold zone, dig earthworks with line infantry, then Start Battle.', 'good');
+    toast('Field Battle: deploy first - drag units in the gold zone, dig earthworks with line infantry, then Start Battle.', 'good');
   };
   // Observer entry: fresh random seed per watch (shown in toast /
   // pause / results); rematch same-seed reproduces it exactly,
@@ -198,15 +246,15 @@ export function wireUI() {
   $('siegeWatchBtn').addEventListener('click', () => startWatch(SIEGE, 'a'));
   $('sortToggle').addEventListener('click', () => {
     G.menuSort = G.menuSort === 'chapters' ? 'chrono' : 'chapters';
-    $('sortToggle').textContent = G.menuSort === 'chapters' ? 'Order: chapters' : 'Order: chronological (106-1877)';
+    $('sortToggle').textContent = G.menuSort === 'chapters' ? 'Order: chapters' : 'Order: chronological (1330-1877)';
     buildMenu();
   });
   $('testBtn').addEventListener('click', startTest);
   const startSiege = async (side: Side) => {
     G.audio.unlock(); void tryLandscapeLock(); await ensureRapier(); G.difficulty = 'normal';
     startBattle(SIEGE, side, false, undefined, { deploy: true, onExit: backToMenu });
-    toast(side==='a' ? 'Siege Test: deploy, then force the gate, ladder the walls (order infantry beyond them), or breach with ballistae.'
-                     : 'Siege Test: deploy the reserve, then man the parapet (55% cover, height bonus). Wall archers stay on the wall.', 'good');
+    toast(side==='a' ? 'Fortress Siege: deploy, then force the gate, ladder the walls (order infantry beyond them), or breach with ballistae.'
+                     : 'Fortress Siege: deploy the reserve, then man the parapet (55% cover, height bonus). Wall archers stay on the wall.', 'good');
   };
   $('siegeAtkBtn').addEventListener('click', () => startSiege('a'));
   $('siegeDefBtn').addEventListener('click', () => startSiege('b'));
@@ -221,7 +269,7 @@ export function wireUI() {
   $('zoomOutBtn').addEventListener('click', () => { G.cam.dist = clamp(G.cam.dist*1.38, 20, 340); });
   $('focusBtn').addEventListener('click', () => {
     const u = G.selected[0];
-    if (u) { G.cam.x = u.x; G.cam.z = u.z; G.cam.dist = clamp(Math.min(G.cam.dist, 70), 20, 340); showInfo(`Focused ${u.name}.`); }
+    if (u) { G.cam.dist = clamp(Math.min(G.cam.dist, 70), 20, 340); centerOnUnit(u); showInfo(`Focused ${u.name}.`); }
     else showInfo('Select a unit first, then tap focus.');
   });
   $('clearSelBtn').addEventListener('click', () => clearSelection());
@@ -241,7 +289,7 @@ export function wireUI() {
   $('boxesBtn').addEventListener('click', () => {
     G.showBoxes = !G.showBoxes;
     $('boxesBtn').classList.toggle('on', G.showBoxes);
-    toast(G.showBoxes ? 'Collision boxes ON: yellow = unit footprint, rings = soldier separation radius.' : 'Collision boxes off.');
+    toast(G.showBoxes ? 'Footprints ON: yellow marks each unit\'s ground footprint.' : 'Footprints off.');
   });
   $('restartBtn').addEventListener('click', async () => {
     await ensureRapier();
@@ -293,10 +341,18 @@ export function wireUI() {
         if (d.artillery && art >= POINTS.artilleryCap) { showInfo('Max 3 artillery.'); return; }
         builderArmy[k] = (builderArmy[k]||0)+1; renderBuilder();
       });
+      const sb = statCardButton(k, () => statOptsFor('custom',
+        G.customOpts.side === 'blue' ? 'b' : 'a', {
+          factionLabel: G.customOpts.side === 'blue' ? 'Bluecoats' : 'Redcoats',
+          menScale: G.menScale,
+          menNote: `at ${G.menScale}x troops per unit`,
+        }));
+      sb.style.width = 'auto'; sb.style.minWidth = '54px'; sb.style.fontSize = '12px';
+      row.appendChild(sb);
       rows.appendChild(row);
     }
     $('builderTotal').textContent = builderCount()
-      ? `Your army: ${builderCount()} units, ${builderPoints()} / ${BUILDER_BUDGET} points. Start uses this army.`
+      ? `Your army: ${countUnits(builderCount())}, ${builderPoints()} / ${BUILDER_BUDGET} points. Start uses this army.`
       : 'No units picked: Start uses the preset line of battle.';
   };
   $('customBtn').addEventListener('click', () => { renderBuilder();
@@ -459,6 +515,20 @@ export function wireUI() {
   const optQuality = document.getElementById('optQuality');
   if (optQuality?.parentElement) optQuality.parentElement.after(menSegRow('Troops per unit'));
   syncMenSegs();
+  // Army builder DOM (lane E): index.html carries the builder CSS and
+  // renderBuilder/buildCustom are wired, but the rows container was
+  // lost from the setup card - inject it here (shared-file hotspot
+  // stays untouched) so the builder and its stat cards are reachable.
+  if (!document.getElementById('builderRows')) {
+    const wrap = document.createElement('div');
+    wrap.id = 'builderWrap';
+    wrap.innerHTML = '<h3 style="color:var(--brass);font-variant:small-caps;' +
+      'margin:14px 0 4px">Army builder (1800 pts) - Stats opens the unit card</h3>' +
+      '<div id="builderRows"></div><div id="builderTotal" class="brief-note"></div>';
+    const startBtn = document.getElementById('startBtn');
+    if (startBtn?.parentElement) startBtn.parentElement.insertBefore(wrap, startBtn);
+    renderBuilder();
+  }
   // UI diet: these controls live only in the pause sheet (statically in
   // index.html); re-appending orders them after the range/advisor/flags
   // toggles above, with Exit to Main Menu last and full-width.
@@ -555,6 +625,8 @@ export function cycleSpeed() {
 
 export function backToMenu() {
   arenaActive = false;
+  document.body.classList.remove('arena-on');
+  const ap = document.getElementById('arenaPanel'); if (ap) ap.style.display = 'none';
   clearDeployment();
   G.phase = 'menu'; G.winner = null; G.paused = false; G.speedMul = 1;
   G.selected = []; G.panelStructSig = '';
@@ -597,6 +669,9 @@ export async function startArena(raw: Partial<ArenaOpts> = {}): Promise<ArenaOpt
   startBattle(scenario, opts.side === 'ai' ? 'a' : opts.side,
     opts.side === 'ai', opts.seed);
   arenaActive = true;
+  // Lane C: arena stats replace the hint (body.arena-on hides it)
+  document.body.classList.add('arena-on');
+  $('hint').classList.add('hidden');
   // Frame both units: centre between spawns, behind the player's side.
   const [ua, ub] = G.units;
   if (ua && ub) {
@@ -604,6 +679,7 @@ export async function startArena(raw: Partial<ArenaOpts> = {}): Promise<ArenaOpt
     G.cam.dist = clamp(Math.hypot(ua.x - ub.x, ua.z - ub.z) * 1.15, 70, 230);
     G.cam.yaw = opts.side === 'b' ? Math.PI : 0;
     G.cam.pitch = 0.8;
+    offsetCameraForTray();
   }
   showArenaPanel();
   if (!opts.map) {
@@ -661,22 +737,33 @@ const ARENA_BTN = 'background:#3a2c14;color:#f3e9d2;border:1px solid #c9a227;' +
 const ARENA_INPUT = 'background:#1d1608;color:#f3e9d2;border:1px solid #8a6d2f;' +
   'border-radius:6px;padding:6px;font:inherit;max-width:100%';
 
+function arenaCardOpts(u: (typeof G.units)[number]): StatCardOpts {
+  return statOptsFor(G.scenario.id, u.side, {
+    name: u.name,
+    factionLabel: u.side === 'a' ? G.scenario.factionA : G.scenario.factionB,
+    live: {
+      menAlive: u.men.filter(m => m.alive).length, menInitial: u.initial,
+      morale: u.morale, fatigue: u.fatigue, kills: u.kills,
+      casualties: u.casualties,
+      ammo: (u.def.missile || u.def.artillery) ? u.ammo : undefined,
+      ammoMax: u.def.artillery ? 40 : undefined,
+      formation: u.formation, state: u.state,
+    },
+  });
+}
+
 function showArenaPanel() {
   let panel = document.getElementById('arenaPanel');
   if (!panel) {
-    panel = arenaEl('div',
-      'position:fixed;right:12px;bottom:118px;z-index:34;width:320px;' +
-      'max-width:calc(100vw - 24px);background:rgba(24,20,14,.94);' +
-      'border:1px solid #c9a227;border-radius:11px;padding:10px 12px;' +
-      'color:#f3e9d2;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.6)');
+    // Lane C: layout in index.html #arenaPanel (clears tray/hint/panel)
+    panel = arenaEl('div', '');
     panel.id = 'arenaPanel';
-    if (isCoarse()) panel.style.right = '70px';
-    const title = arenaEl('div', 'font-weight:bold;margin-bottom:6px', 'Test Arena');
+    const title = arenaEl('div', '', 'Test Arena');
     title.id = 'arenaPanelTitle';
-    const stats = arenaEl('pre',
-      'white-space:pre-wrap;margin:0 0 8px;font-size:12px;line-height:1.45');
+    const stats = arenaEl('pre', '');
     stats.id = 'arenaStats';
-    const row = arenaEl('div', 'display:flex;flex-wrap:wrap;gap:6px');
+    const row = arenaEl('div', '');
+    row.className = 'arena-row';
     const mkBtn = (label: string, fn: () => void) => {
       const b = arenaEl('button', ARENA_BTN, label);
       b.addEventListener('click', fn);
@@ -688,6 +775,8 @@ function showArenaPanel() {
       void startArena({ seed: nextSeed(arenaOpts.seed) });
     });
     mkBtn('Setup / Map', () => openArenaSetup());
+    mkBtn('Card A', () => { const u = G.units[0]; if (u) openStatCard(u.defKey, arenaCardOpts(u)); });
+    mkBtn('Card B', () => { const u = G.units[1]; if (u) openStatCard(u.defKey, arenaCardOpts(u)); });
     mkBtn('Stats on/off', () => {
       const st = document.getElementById('arenaStats');
       if (st) st.style.display = st.style.display === 'none' ? '' : 'none';
@@ -805,6 +894,7 @@ function buildArenaSetup() {
   const card = arenaEl('div',
     'background:rgba(24,20,14,.97);border:1px solid #c9a227;border-radius:14px;' +
     'max-width:760px;width:100%;padding:20px 22px;color:#f3e9d2');
+  card.className = 'arena-card';
   const h = arenaEl('h2', 'margin:0 0 4px;color:#e8c96a', 'Test Arena');
   const sub = arenaEl('div', 'color:#cbbd97;margin-bottom:14px;font-size:14px',
     'Any two units, instant 1v1. Pick defs, formations, your side and ' +
@@ -812,7 +902,7 @@ function buildArenaSetup() {
   card.append(h, sub);
 
   const grid = arenaEl('div',
-    'display:grid;grid-template-columns:1fr 1fr;gap:12px');
+    'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px');
   const field = (label: string, control: HTMLElement, id?: string) => {
     const wrap = arenaEl('label', 'display:block;font-size:13px;color:#cbbd97');
     wrap.append(arenaEl('div', 'margin-bottom:4px', label), control);
@@ -866,6 +956,15 @@ function buildArenaSetup() {
     field('Separation (m)', sep, 'arenaSep'),
     field('Unit size', scale, 'arenaScale'));
   card.appendChild(row2);
+  // Lane E: full stat card for each picked def (current selection).
+  sumA.after(statCardButton(() => defA.value, () => ({
+    factionLabel: 'Arena unit A', menScale: Number(scale.value) || 1,
+    menNote: `at ${scale.value}x arena scale, formation ${formA.value}`,
+  }), 'Unit A stat card'));
+  sumB.after(statCardButton(() => defB.value, () => ({
+    factionLabel: 'Arena unit B', menScale: Number(scale.value) || 1,
+    menNote: `at ${scale.value}x arena scale, formation ${formB.value}`,
+  }), 'Unit B stat card'));
 
   // Minimal map editor: JSON textarea + validate/import/export.
   const mapH = arenaEl('h3', 'margin:18px 0 6px;color:#e8c96a',

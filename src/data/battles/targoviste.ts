@@ -18,7 +18,7 @@ export default defineBattle({
       textA:'Raid the camp: find and strike the sultan\u2019s tent (one of the grand tents), burn supplies, then get Vlad out north, back toward the hills, before the alarm overwhelms you.',
       textB:'Protect the sultan, raise the alarm, and destroy or drive off the raiders before dawn. Historically the vizirs\u2019 tents were hit and Mehmed lived; killing him is alternate history.' },
     signature:'Night, torches and campfires, stealth and an alarm meter, decoy grand tents, a raid not a set-piece battle.',
-    aiNotes:'Ottoman camp sleeps/low-alert until alarm rises (stay-in-tents discipline = delayed muster); then janissaries rally to the sultan and hunt raiders north. Gales second force is hesitant/decoy from the south unless the player orders it in.',
+    aiNotes:'Pickets awake north of the guard line shoot and fall back; camp sleeps/low-alert until alarm rises in staged waves (guard 25, infantry 50, reserve cavalry 75, full hunt 100); raiders must fight through pickets, guard-line infantry and the tent guard, and tents burn only under an unengaged raider. Gales second force is hesitant/decoy from the south unless the player orders it in.',
     // Geography batch 2: camp SOUTH of the capital, Vlad strikes southward
     // from the Targoviste/mountain side and retires north; Ialomita down the
     // east edge (town/camp on its west bank); no pre-built palisade (the deep
@@ -36,7 +36,7 @@ export default defineBattle({
       {kind:'supply',x:-125,z:-30,w:18,d:12,tag:'supply',label:'Artillery park'},
       {kind:'campfire',x:-30,z:6,w:4,d:4},{kind:'campfire',x:46,z:14,w:4,d:4},{kind:'campfire',x:0,z:-38,w:4,d:4},
       {kind:'campfire',x:-84,z:46,w:4,d:4},{kind:'campfire',x:82,z:54,w:4,d:4},
-      {kind:'stakes',x:-40,z:-78,w:70,d:3,label:'Camp guard line'},{kind:'stakes',x:70,z:-78,w:64,d:3},
+      {kind:'stakes',x:-32,z:-78,w:86,d:3,label:'Camp guard line'},{kind:'stakes',x:63,z:-78,w:66,d:3}, // Dec 25: gap narrowed 43m -> 19m (x 11..30), a funnel in front of the grand tents, infantry on both flanks
       {kind:'woods',x:-170,z:-60,w:76,d:100},{kind:'woods',x:150,z:-110,w:70,d:80},
       {kind:'woods',x:-168,z:95,w:80,d:90},
       {kind:'building',x:-150,z:-125,w:30,d:20,label:'Târgoviște edge'},{kind:'building',x:-112,z:-132,w:24,d:16},
@@ -66,13 +66,13 @@ export default defineBattle({
       {def:'voivode',side:'a',x:-60,z:-138,facing:S,plan:'raid',scale:1.3,name:'Vlad Țepeș & Guard',tag:'general'},
       {def:'janissaryBow',side:'b',x:24,z:-42,facing:N,plan:'defend',scale:0.87,name:'Sultan\u2019s Janissaries'},
       {def:'janissaryBow',side:'b',x:-58,z:-24,facing:N,plan:'hold',scale:0.87},
-      {def:'ottomanInf',side:'b',x:-88,z:16,facing:S,plan:'hold',scale:1.14},
-      {def:'ottomanInf',side:'b',x:66,z:14,facing:S,plan:'hold',scale:1.14},
+      {def:'ottomanInf',side:'b',x:-16,z:-70,facing:N,plan:'hold',scale:1.14,name:'Camp guard (west)'}, // Dec 25: guard-line blocker west of the stakes gap (was asleep in the south camp)
+      {def:'ottomanInf',side:'b',x:52,z:-70,facing:N,plan:'hold',scale:1.14,name:'Camp guard (east)'}, // Dec 25: guard-line blocker east of the gap
       {def:'azap',side:'b',x:-24,z:42,facing:S,plan:'hold',scale:1.14},
       {def:'azap',side:'b',x:44,z:48,facing:S,plan:'hold',scale:1.14},
-      {def:'sipahi',side:'b',x:-118,z:-18,facing:N,plan:'reserve',scale:1.05},
-      {def:'sipahi',side:'b',x:124,z:-12,facing:N,plan:'reserve',scale:1.05},
-      {def:'akinci',side:'b',x:0,z:74,facing:S,plan:'screen',scale:1.28,name:'Camp pickets'},
+      {def:'sipahi',side:'b',x:-78,z:-40,facing:N,plan:'reserve',scale:1.05}, // Dec 25: within intercept distance of tent/north exit once awake
+      {def:'sipahi',side:'b',x:108,z:-34,facing:N,plan:'reserve',scale:1.05},
+      {def:'akinci',side:'b',x:14,z:-94,facing:N,plan:'screen',scale:1.28,name:'Camp pickets'}, // Dec 25: pickets north of the guard line covering the gap (was z=74, south behind the camp, irrelevant to a north raid)
       {def:'sultanGuard',side:'b',x:24,z:-68,facing:N,plan:'defend',name:'Mehmed II & Guard',tag:'general'},
     ],
   },
@@ -81,6 +81,7 @@ export default defineBattle({
       title: "The Night Attack at Târgoviște",
       year: "1462",
       era: "Vlad Țepeș against Mehmed II",
+      protagonistSide: 'a',
       hook: "Ride into the sultan's camp at night and find his tent.",
       briefing: [
         "Vlad III Țepeș, Vlad the Impaler, had stopped paying tribute to the Ottomans, killed Mehmed II's envoys, and in winter 1461-62 raided deep into Ottoman Bulgaria. His own letter to Matthias Corvinus claimed 23,844 killed. Mehmed, the conqueror of Constantinople, answered in spring 1462 with a major invasion.",
@@ -91,7 +92,7 @@ export default defineBattle({
       forces: "Contemporary claims put Mehmed at 90,000 to 300,000; a modern estimate is nearer 34,000-39,000, still much larger than Vlad's roughly 22,000-30,000 in total. The night raiding force itself is given as 7,000-10,000 horsemen, or up to 24,000 in other accounts.",
       whatHappened: "On the night of 16/17 June 1462, by most accounts, Vlad's horsemen tore through the camp for hours, killing men, horses, and camels, but struck the tents of the vizirs Mahmud and Isaak, not Mehmed's. Janissaries and camp guards rallied and drove the raiders out. Mehmed then occupied an evacuated Târgoviște, found the famous forest of impaled victims outside it, burned Brăila on the way out, and withdrew to Adrianople by 11 July, leaving Vlad's brother Radu to take the throne with boyar support.",
       whyItMatters: "The raid did not save Vlad's throne, but it showed how far a small principality would go against an empire, and it fed the Dracula legend for five centuries. The impalements were real policy and real terror; the vampire is fiction layered on later.",
-      aftermathWin: "You found the sultan's tent. Vlad did not. That makes this a genuine alternate-history branch: Mehmed dead in 1462 changes Ottoman, Hungarian, and Wallachian history at a stroke, which is exactly why it is fun and exactly why it must be labeled.",
+      aftermathWin: "The raid strikes home and Vlad gets out, doing more than the historical night attack managed. In 1462 the raiders hit the vizirs' tents, never found Mehmed, and were driven off; a raid that finds the sultan's tent is a genuine alternate-history branch, which is exactly why it must be labeled.",
       aftermathLose: "The camp wakes, the janissaries hold, and the raiders are driven into the dark, as happened in 1462. Even so, Mehmed soon withdrew and used Radu, not annexation, to settle Wallachia. A failed raid was not the same as a conquered country.",
       uncertainty: "Numbers are legendary and inflated on both sides, casualty claims range from insignificant to 15,000 Ottoman dead, the date is given as the night of 16/17 or 17/18 June, and the exact camp site and layout are unknown. Galeș failing to press, Vlad scouting the camp disguised as a Turk, and the impaled forest turning Mehmed back by horror alone are chronicle colour, plausible but not certain; hunger, scorched earth, heat, and logistics did the practical work.",
       commanders: { a: "Vlad III Țepeș of Wallachia", b: "Mehmed II, Ottoman sultan" },

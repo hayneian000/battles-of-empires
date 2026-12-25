@@ -43,19 +43,26 @@ test('stallLevel: quiet clock thresholds, approach march never arms early', () =
   console.log(`[stall] level1=${STALL_LEVEL1_S}s quiet, level2=${STALL_LEVEL2_S}s quiet`);
 });
 
-test('pressureAction: mobile plans commit at L1, holders only at L2', () => {
+test('pressureAction: attacking/even armies commit at L1, designated defender never', () => {
   const { pressureAction } = ai;
-  for (const plan of ['advance', 'flank', 'screen', 'skirmish', 'reserve', 'counterattack'])
-    assert.equal(pressureAction(plan, 1, false), 'advance', `${plan} L1`);
+  // Lane Q posture: hold/defend plans of an attacking or even-terms
+  // army are line troops and advance at L1 with the mobile plans.
+  for (const plan of ['advance', 'flank', 'screen', 'skirmish', 'reserve',
+    'counterattack', 'hold', 'defend'])
+    for (const posture of ['attacker', 'even'])
+      assert.equal(pressureAction(plan, 1, false, posture), 'advance',
+        `${posture} ${plan} L1`);
   for (const plan of ['assault', 'ladder'])
     assert.equal(pressureAction(plan, 1, false), 'objective', `${plan} L1`);
-  // defenders keep crest/wall through the first lull, move at L2
-  assert.equal(pressureAction('hold', 1, false), 'none');
-  assert.equal(pressureAction('defend', 1, false), 'none');
-  assert.equal(pressureAction('wall', 1, false), 'none');
-  assert.equal(pressureAction('hold', 2, false), 'advance');
-  assert.equal(pressureAction('defend', 2, false), 'advance');
-  assert.equal(pressureAction('wall', 2, false), 'sally');
+  assert.equal(pressureAction('wall', 1, false, 'attacker'), 'none');
+  assert.equal(pressureAction('wall', 2, false, 'attacker'), 'sally');
+  // A scenario-designated defender is never dragged off crest/wall/
+  // works by the quiet clock: an idle attacker loses to the timer.
+  for (const plan of ['hold', 'defend', 'wall', 'advance', 'flank',
+    'reserve', 'counterattack', 'screen', 'skirmish'])
+    for (const level of [1, 2])
+      assert.equal(pressureAction(plan, level, false, 'defender'), 'none',
+        `defender ${plan} L${level}`);
 });
 
 test('pressureAction: objective plans and generals are never overridden', () => {
@@ -109,7 +116,7 @@ test('anti-stall wiring: AI-only, gate-aware, sally via stairs', () => {
   // pressure only ever runs inside updateAI's aiControlled guard:
   // player units get no movement/formation/ammo automation from this lane
   assert.match(aiSrc, /if \(!aiControlled\(u\)/);
-  assert.match(aiSrc, /applyPressure\(u, enemy, level\)/);
+  assert.match(aiSrc, /applyPressure\(u, enemy, level, posture\)/);
   // earthworks lane: leaveWorksTo = wall stairs or earthwork rear slope
   assert.match(aiSrc, /leaveWorksTo\(u, tx, tz\)/);
   assert.match(aiSrc, /gateBetween\(u, tx, tz\)/);

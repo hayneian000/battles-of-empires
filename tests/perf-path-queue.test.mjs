@@ -230,28 +230,46 @@ test('perf ceilings: measured isolated numbers, headroom documented', () => {
   // once under load pre-lane); the device budget (bake <150ms,
   // ~2ms/frame queue) is gated on Ian's iPhone 17 / MacBook retest,
   // not asserted here.
-  const f = bakeTerrainField({
-    id: 'hastings',
-    heightAt: prepareMacroHeight({ id: 'hastings', kind: 'fields' }),
-  });
-  prebuildPathGrids(f);
-  let bestMs = Infinity, expansions = 0;
+  // BOE-067 / Ian Dec 25: wall-clock ceilings flaked under parallel
+  // suite load. This suite now runs alone (scripts/run-tests.mjs)
+  // and every timing below is the MEDIAN of several runs. Ceilings
+  // unchanged - not raised.
+  const median = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  const bakeSamples = [];
+  let f;
   for (let i = 0; i < 5; i++) {
+    f = bakeTerrainField({
+      id: 'hastings',
+      heightAt: prepareMacroHeight({ id: 'hastings', kind: 'fields' }),
+    });
+    bakeSamples.push(f.bakeMs);
+  }
+  const bakeMs = median(bakeSamples);
+  prebuildPathGrids(f);
+  const crossSamples = [];
+  let expansions = 0;
+  for (let i = 0; i < 7; i++) {
     const t0 = performance.now();
     const r = findPath(f, -200, -140, 200, 140, { cls: 'foot', width: 40 });
-    bestMs = Math.min(bestMs, performance.now() - t0);
+    crossSamples.push(performance.now() - t0);
     expansions = r.expansions;
   }
-  console.log(`[perfq ceiling] hastings cross-map warm min=${bestMs.toFixed(1)}ms exp=${expansions}; bake=${f.bakeMs.toFixed(0)}ms (headless VM)`);
+  const bestMs = median(crossSamples);
+  console.log(`[perfq ceiling] hastings cross-map warm median=${bestMs.toFixed(1)}ms exp=${expansions}; bake median=${bakeMs.toFixed(0)}ms (headless VM, suite run alone)`);
   assert.ok(expansions < 40000, 'expansions bounded');
-  assert.ok(bestMs < 450, `warm cross-map ${bestMs.toFixed(1)}ms regression ceiling`);
-  assert.ok(f.bakeMs < 900, `bake ${f.bakeMs.toFixed(0)}ms regression ceiling`);
-  // Queue tick cost: one budget slice of the worst search.
-  const job = createPathJob(f, -200, -140, 200, 140, { cls: 'foot', width: 40 });
-  const t0 = performance.now();
-  const used = job.step(PATH_BUDGET_PER_TICK);
-  const sliceMs = performance.now() - t0;
-  console.log(`[perfq ceiling] one tick slice=${sliceMs.toFixed(2)}ms for ${used} units (budget ${PATH_BUDGET_PER_TICK})`);
+  assert.ok(bestMs < 450, `warm cross-map median ${bestMs.toFixed(1)}ms regression ceiling`);
+  assert.ok(bakeMs < 900, `bake median ${bakeMs.toFixed(0)}ms regression ceiling`);
+  // Queue tick cost: median budget slice of the worst search.
+  const sliceSamples = [];
+  let used = 0;
+  for (let i = 0; i < 7; i++) {
+    const job = createPathJob(f, -200, -140, 200, 140, { cls: 'foot', width: 40 });
+    const t0 = performance.now();
+    used = job.step(PATH_BUDGET_PER_TICK);
+    sliceSamples.push(performance.now() - t0);
+  }
+  const sliceMs = median(sliceSamples);
+  console.log(`[perfq ceiling] tick slice median=${sliceMs.toFixed(2)}ms for ${used} units (budget ${PATH_BUDGET_PER_TICK})`);
   assert.ok(used <= PATH_BUDGET_PER_TICK + 10, 'slice respects budget');
-  assert.ok(sliceMs < 60, `tick slice ${sliceMs.toFixed(1)}ms regression ceiling`);
+  assert.ok(sliceMs < 60, `tick slice median ${sliceMs.toFixed(1)}ms regression ceiling`);
 });

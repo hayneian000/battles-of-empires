@@ -133,7 +133,7 @@ test('attack ack: melee/fire/range state named', () => {
 test('preview blocked reason names the cause', () => {
   const feats = [{ kind: 'wall', x: 0, z: -70, w: 200, d: 6, destroyed: false },
     { kind: 'supply', x: 50, z: 50, w: 10, d: 10, destroyed: true }];
-  assert.equal(ord.blockedReasonAt(10, -70, feats, false), 'wall');
+  assert.equal(ord.blockedReasonAt(10, -70, feats, false), 'the wall');
   assert.equal(ord.blockedReasonAt(50, 50, feats, false), null,
     'destroyed feature does not block');
   assert.equal(ord.blockedReasonAt(0, 0, feats, true), 'deep water');
@@ -146,9 +146,10 @@ test('rout reasons: top named factors by moraleTarget weight', () => {
     flankThreat: false, rearThreat: false, nearbyRouting: 0,
     generalDead: false, fatigue: 0, terrainMorale: 0 };
   assert.deepEqual(routReasons({ ...base, rearThreat: true, lossFraction: 0.6 }),
-    ['heavy losses', 'hit in the rear'], 'losses 33 > rear 24');
+    ['heavy losses', 'hit in the rear'], 'losses 28.8 > rear 24 (tuning-longer)');
   assert.deepEqual(routReasons({ ...base, flankThreat: true, nearbyRouting: 2 }),
-    ['friends routing nearby', 'flanked']);
+    ['flanked', 'friends routing nearby'],
+    'damped cascade: flank 14 > 2 routing neighbours 10 (tuning-longer)');
   assert.deepEqual(routReasons({ ...base, generalDead: true, fatigue: 80 }),
     ['general fallen', 'exhausted']);
   assert.deepEqual(routReasons(base), [], 'no adverse factor, no invented cause');
@@ -174,7 +175,7 @@ test('rally read mirrors the rally gate, blockers named', () => {
 });
 
 test('wiring: AI latches, ack surfaces, rout reason toast/journal/panel', () => {
-  assert.match(aiSrc, /reserveCommits\(u\.committed, friendsEngaged, strengthRatio, dEnemy\)/);
+  assert.match(aiSrc, /reserveCommits\(u\.committed, reserveEngaged, strengthRatio, dEnemy\)/, 'tuning-longer engaged-share reserve gate');
   assert.match(aiSrc, /counterattackCommits\(u\.committed, dEnemy,/);
   assert.match(aiSrc, /stickyTargetId\(cands,/);
   assert.match(aiSrc, /bracedWanted\(u\.formation === 'square', cavDist, 88, 118\)/);
@@ -185,11 +186,11 @@ test('wiring: AI latches, ack surfaces, rout reason toast/journal/panel', () => 
   assert.match(input, /BLOCKED: ' \+ blockedWhy/);
   // rout reason computed at transition, stored, toasted
   assert.match(morale, /lastRoutReason\.set\(u, reasons\.join\(', '\)\)/);
-  assert.match(morale, /is routing\$\{reasons\.length/);
+  assert.match(morale, /: routing\$\{reasons\.length/);
   assert.match(morale, /lastRallyReason\.set\(u, why\)/);
   // journal + panel + card read the same stored reason
   assert.match(hud, /routReason: routReasonFor\(u\), rallyReason: rallyReasonFor\(u\)/);
-  assert.match(hud, /breaks and routs\$\{u\.routReason/);
+  assert.match(hud, /breaking and routing\$\{u\.routReason/);
   assert.match(hud, /const routWhy = u\.state === 'routing' \? routReasonFor\(u\) : ''/);
   assert.ok(hud.includes('${rally.text}'), 'rally blocker in panel');
   assert.ok(hud.includes('order: moving,'), 'order read in panel');

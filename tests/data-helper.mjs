@@ -18,6 +18,10 @@ for (const f of battleFiles) modules[f] = await import(join(battlesDir, f));
 
 export const REGISTRY = buildRegistry(modules);
 export const ALL_SCENARIOS = REGISTRY.scenarios;
+export const MENU_SCENARIOS = REGISTRY.menuScenarios;
+export const ARCHIVED_SCENARIOS = REGISTRY.archivedScenarios;
+export const MENU_IDS = REGISTRY.menuIds;
+export const ARCHIVED_IDS = REGISTRY.archivedIds;
 export const SCENARIOS = ALL_SCENARIOS.filter(s => REGISTRY.romanianIds.includes(s.id));
 export const MEDIEVAL_SCENARIOS = ALL_SCENARIOS.filter(s => REGISTRY.westernIds.includes(s.id));
 export const HISTORY = REGISTRY.history;
