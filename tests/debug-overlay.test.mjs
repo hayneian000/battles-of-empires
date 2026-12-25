@@ -181,6 +181,8 @@ test('no duplicates: overlay, style and pause toggle are id-guarded', async () =
 
 test('additive __game probes for the harness', async () => {
   await app.battle('custom');
+  assert.deepEqual(await app.eval(() => ['debugOverlay', 'debugSnapshot', 'setDebugOverlay',
+    'exportDebugSnapshot'].filter(k => typeof window.__game[k] !== 'function')), [], 'missing probes');
   assert.deepEqual(await app.eval(() => { const g = window.__game;
     const on = g.setDebugOverlay(true), off = g.setDebugOverlay(false);
     return [on.enabled, off.enabled, g.debugOverlay().enabled, g.debugSnapshot().schema, g.exportDebugSnapshot().schema,

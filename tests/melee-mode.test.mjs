@@ -3,20 +3,20 @@
 // exclusion, fire-at-will suppression while ON (idle/moving too),
 // bayonet attack closing instead of stopping to shoot.
 // Pure core extracted from hud.ts and exercised exactly as the game
-// runs it; DOM/combat wiring asserted as static contract (hud/combat
-// cannot be imported by node). Live seeded behaviour:
-// scripts/qa-melee-mode.mjs.
-import { test } from 'node:test';
+// runs it; panel, card and M key asserted on the running app
+// (tests/app-harness.mjs). The combat/orders/movement half is still a
+// source check: sim code, outside the UI conversion. Live seeded
+// behaviour: scripts/qa-melee-mode.mjs.
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { closeApp, openApp } from './app-harness.mjs';
 import { UNITS } from '../src/data/units/index.ts';
 
 const hud = readFileSync(new URL('../src/hud.ts', import.meta.url), 'utf8');
 const combat = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
-const input = readFileSync(new URL('../src/input.ts', import.meta.url), 'utf8');
 const orders = readFileSync(new URL('../src/orders.ts', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
 function extract(src, begin, end) {
   const a = src.indexOf(begin), b = src.indexOf(end);
@@ -130,47 +130,90 @@ test('combat suppresses fire-at-will in melee mode, reload still ticks', () => {
   assert.ok(fire.indexOf('u.meleeMode') < fire.indexOf('fireVolley(u, target)'));
 });
 
-test('panel/card/M wiring: whole selection, scoped toggles, explained n/a', () => {
-  // panel controls derive from the whole selection, never selected[0]
-  assert.match(hud, /const meleeSum = meleeModeSummary\(sel\)/);
-  assert.match(hud, /meleeSum\.eligible\) grp\.fire \+= btn\('meleemode',[\s\S]*?meleeModeLabel\(meleeSum\)\)/);
-  assert.ok(!hud.includes("if (w && !art) btns += btn('meleemode'"),
-    'old selected[0]-keyed toggle gone');
-  assert.ok(!hud.includes('!list[0].meleeMode'), 'toggle not keyed to first unit');
-  assert.ok(!hud.includes('!list[0].fireAtWill'), 'hold-fire not keyed to first unit');
-  // unambiguous labels, no bare Melee/Fire
-  assert.ok(!hud.includes("'\\u2694 Melee'"), 'ambiguous Melee label gone');
-  assert.ok(!hud.includes("'\\u2694 Fire'"), 'ambiguous Fire label gone');
-  // artillery explained in panel, toast and help; M changes nothing for guns
-  assert.match(hud, /Melee mode: n\/a \(artillery\)/);
-  assert.match(hud, /Artillery has no melee mode: guns never charge and M does not affect them/);
-  assert.match(html, /Artillery and melee troops have no melee mode/);
-  // toggle touches eligible units only and retargets their live attack
-  const handler = hud.slice(hud.indexOf("act === 'meleemode'"),
-    hud.indexOf("act === 'melee')"));
-  assert.match(handler, /if \(!isMeleeModeEligible\(u\)\) continue;/);
-  assert.match(handler, /u\.order = v \? 'melee' : 'attack';/);
-  assert.match(handler, /no fire at will while ON/);
-  assert.match(handler, /fire at will resumes/);
-  // V charge excludes artillery, sets stance only on ranged troops
-  const charge = hud.slice(hud.indexOf("act === 'melee')"),
-    hud.indexOf("act.startsWith('form:')"));
-  assert.match(charge, /if \(u\.def\.artillery\) \{ guns\+\+; continue; \}/);
-  assert.match(charge, /if \(isMeleeModeEligible\(u\)\) u\.meleeMode = true;/);
-  // persistent card badge, sig-diffed, styled
-  assert.match(hud, /class="uc-mode hidden"/);
-  assert.match(hud, /const badge = meleeModeBadge\(u\)/);
-  assert.ok(hud.includes("|${badge || ''}"), 'card sig includes badge');
-  assert.match(html, /\.uc-mode\{/);
-  assert.match(html, /\.obtn\.mixed\{/);
-  // state word never claims firing while melee mode suppresses it
-  assert.match(hud, /return 'Melee mode - no fire'/);
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
+/** Select units of the custom battle by arm, e.g. ['gun', 'line']. */
+const pick = arms => app.eval(list => { const { G, hud } = window.T, used = new Set();
+  const is = { gun: u => u.def.artillery, line: u => u.def.missile && !u.def.mounted, cav: u => u.def.mounted && !u.def.missile && !u.def.general };
+  hud.selectUnits(list.map(k => { const u = G.units.find(x => x.side === 'a' && is[k](x) && !used.has(x)); used.add(u); return u; }));
+}, arms);
+const sel = keys => app.eval(ks => window.T.G.selected.map(u => ks.map(k => u[k])), keys);
+const button = act => app.eval(a => { const b = document.querySelector(`#selPanel button[data-act="${a}"]`);
+  return b && { text: b.textContent, aria: b.getAttribute('aria-label'), mixed: b.classList.contains('mixed'),
+    dashed: getComputedStyle(b).borderStyle }; }, act);
+const lastToast = () => app.eval(() => [...document.querySelectorAll('.toast')].at(-1)?.textContent);
+
+test('panel/card/M wiring: whole selection, scoped toggles, explained n/a', async () => {
+  // a gun picked first must not hide or steer the toggle
+  await app.battle('custom'); await pick(['gun', 'line', 'line', 'cav']);
+  assert.equal((await button('meleemode')).aria, '⚔ Melee mode: OFF (fire mode) (0/2)');
+  await app.eval(() => { window.T.G.selected[1].meleeMode = true; window.T.hud.updateSelPanel(); });
+  const mixed = await button('meleemode');
+  assert.deepEqual([mixed.text, mixed.aria, mixed.mixed, mixed.dashed],
+    ['⚔ Melee 1/2', '⚔ Melee mode: MIXED (1/2 on)', true, 'dashed'], 'mixed stance is visible as mixed');
+  await app.key('m');
+  assert.deepEqual((await sel(['meleeMode'])).flat(), [false, true, true, false], 'M turns every ranged unit ON first');
+  assert.match(await lastToast(), /ON for 2 ranged units: no fire at will while ON;.*2 artillery\/melee units unaffected/);
+  await app.key('m');
+  assert.deepEqual((await sel(['meleeMode'])).flat(), [false, false, false, false], 'then all OFF');
+  assert.match(await lastToast(), /fire at will resumes/);
+
+  // H is scoped the same way: a melee unit's flag is never touched
+  await app.eval(() => { window.T.G.selected[0].fireAtWill = false; window.T.G.selected[3].fireAtWill = false; });
+  await app.key('h');
+  assert.deepEqual((await sel(['fireAtWill'])).flat(), [true, true, true, false], 'mixed fire unifies ON, not keyed to the first unit');
+
+  // a live attack follows the stance at once
+  await pick(['line']);
+  await app.eval(() => { const { G, orders } = window.T;
+    orders.orderAttack(G.selected[0], G.units.find(u => u.side === 'b'), false, true); });
+  await app.key('m'); assert.deepEqual(await sel(['order', 'meleeMode']), [['melee', true]]);
+  await app.key('m'); assert.deepEqual(await sel(['order', 'meleeMode']), [['attack', false]]);
+
+  // no ranged unit: the button explains itself, M changes nothing
+  await pick(['gun', 'gun']);
+  assert.equal((await button('meleemode')).aria, '⚔ Melee mode: n/a (artillery)');
+  await app.key('m');
+  assert.deepEqual((await sel(['meleeMode'])).flat(), [false, false]);
+  assert.match(await lastToast(), /Artillery has no melee mode: guns never charge and M does not affect them/);
+  await pick(['cav']);
+  assert.equal((await button('meleemode')).aria, '⚔ Melee mode: n/a (melee troops)');
+  assert.match(await app.eval(() => document.querySelector('#help .card').textContent),
+    /Artillery and melee troops have no melee mode/);
+
+  // V charges with the foot and leaves the guns alone
+  await pick(['gun', 'line', 'cav']); await app.key('v');
+  assert.deepEqual(await sel(['order', 'meleeMode']), [['idle', false], ['melee', true], ['melee', false]]);
+  assert.match(await lastToast(), /Charge! 1 artillery unit excluded/);
+
+  // persistent card badge, whatever the unit is doing
+  await app.battle('custom'); await pick(['line']); await app.key('m');
+  const card = () => app.eval(() => { window.T.hud.updateHUD(true);
+    const u = window.T.G.selected[0], b = document.querySelector(`.unit-card[data-unit-id="${u.id}"] .uc-mode`);
+    return [b.checkVisibility(), b.textContent, window.T.hud.unitStateWord(u)]; });
+  assert.deepEqual((await card()).slice(0, 2), [true, '⚔ MELEE MODE']);
+  const marching = await app.eval(() => { Object.assign(window.T.G.selected[0], { order: 'move', hasDest: true, speedNow: 0, volleyAt: 0 }); })
+    ?? await card();
+  assert.deepEqual(marching, [true, '⚔ MELEE MODE', 'Melee mode - no fire'], 'never claims to be firing');
+  await app.key('m');
+  assert.equal((await card())[0], false, 'and it goes with the mode');
 });
 
-test('attack orders: bayonet closes, fire mode stops, guns advance to range', () => {
-  assert.match(input, /orderAttack\(u, enemy, attackOrderIsMelee\(u\)\)/);
-  assert.ok(!input.includes('u.meleeMode || !u.def.missile'),
-    'old flag-trusting attack order gone');
+test('attack orders: bayonet closes, fire mode stops, guns advance to range', async () => {
+  // the same click on an enemy, per stance; a stray flag on a gun is inert
+  for (const [arm, meleeMode, want] of [['line', false, 'attack'], ['line', true, 'melee'],
+    ['cav', false, 'melee'], ['gun', false, 'attack'], ['gun', true, 'attack']]) {
+    await app.battle('custom');
+    await app.eval(() => { window.__game.simulate(2); window.T.G.simming = true; }); // spot the enemy line
+    await pick([arm]);
+    const got = await app.eval(on => { const { G, input, units } = window.T;
+      const e = G.units.find(u => u.side === 'b' && units.unitVisible(u));
+      G.selected[0].meleeMode = on; input.issueOrderAt(e.x, e.z);
+      return [G.selected[0].order, G.selected[0].target?.side]; }, meleeMode);
+    assert.deepEqual(got, [want, 'b'], `${arm}, melee mode ${meleeMode}`);
+  }
+  assert.deepEqual(app.errors, []);
   assert.match(orders, /closing to melee - will not stop to fire/);
   // movement: melee order stop distance is contact, attack+missile
   // stops at 80% weapon range (the bayonet charge does not stop)
