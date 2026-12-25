@@ -63,6 +63,7 @@ export const CMD = {
   // Foot never charge on their own account: they carry no shock in this
   // game, and walking into volleys lost battles that shooting won.
   RECEIVE_SPEED: 0.45, RECEIVE_WAIT_S: 25, // he attacks: stand and shoot
+  STEP_LIMIT_M: 45,      // never step out further than this past his line
   UNMASK_S: 12,          // friends in the way this long: step to the open flank
   STAND_FIRE_M: 118,     // on the defence, shoot from here rather than close
   RESERVE_JOIN_S: 15,    // reserve extends the firing line after this
@@ -149,11 +150,19 @@ export function anchorLine(a: ArmyState, front: CUnit[], main: CUnit[]) {
 
 /** Friends keep blocking this unit's shots: give it the open end of the
  *  line nearest to it. */
-export function stepOut(a: ArmyState, u: CUnit) {
+export function stepOut(a: ArmyState, u: CUnit, foes: CUnit[]): boolean {
   const others = [...a.lanes].filter(([id]) => id !== u.id).map(([, t]) => t);
-  if (!others.length) return;
-  const lo = Math.min(...others), hi = Math.max(...others), t = toFrame(a, u.x, u.z).t - a.laneShift;
-  a.lanes.set(u.id, t > (lo + hi) / 2 ? hi + CMD.LANE_M : lo - CMD.LANE_M);
+  const his = foes.filter(f => f.able && f.role !== 'general').map(f => toFrame(a, f.x, f.z).t - a.laneShift);
+  if (!others.length || !his.length) return false;
+  const lo = Math.min(...others) - CMD.LANE_M, hi = Math.max(...others) + CMD.LANE_M;
+  const t = toFrame(a, u.x, u.z).t - a.laneShift;
+  // Only where there is still someone to shoot at, or the line would
+  // walk itself off the field one step at a time.
+  const open = [lo, hi].filter(p => p >= Math.min(...his) - CMD.STEP_LIMIT_M && p <= Math.max(...his) + CMD.STEP_LIMIT_M)
+    .sort((p, q) => Math.abs(p - t) - Math.abs(q - t));
+  if (!open.length) return false;
+  a.lanes.set(u.id, open[0]);
+  return true;
 }
 
 export function isWeak(f: CUnit): boolean {

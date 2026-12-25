@@ -134,7 +134,16 @@ test('enemy comes on: stop, dress and receive him; he stops far off: attack', ()
 
 test('a unit whose shots stay blocked is given the open end of the line', () => {
   const A = own(), a = formArmy(A, foes(), false, 0);
-  stepOut(a, A[1]);
+  assert.equal(stepOut(a, A[1], foes()), true);
   const t = a.lanes.get(2), rest = [a.lanes.get(1), a.lanes.get(3)];
   assert.ok(t > Math.max(...rest) || t < Math.min(...rest));
+});
+
+test('stepping out never walks the line off past the enemy', () => {
+  const A = own(), F = foes(), a = formArmy(A, F, false, 0);
+  const his = mainBody(F).map(f => toFrame(a, f.x, f.z).t - a.laneShift);
+  for (let i = 0; i < 30; i++) stepOut(a, A[i % 3], F);
+  for (const t of a.lanes.values()) {
+    assert.ok(t <= Math.max(...his) + CMD.STEP_LIMIT_M + 1e-9 && t >= Math.min(...his) - CMD.STEP_LIMIT_M - 1e-9);
+  }
 });

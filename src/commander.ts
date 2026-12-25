@@ -201,8 +201,8 @@ export function commanderTick(u: Unit, known: (u: Unit, e: Unit) => boolean): bo
       const since = c.masked.get(u.id) ?? G.battleTime;
       c.masked.set(u.id, since);
       if (G.battleTime - since > CMD.UNMASK_S) {
-        c.masked.set(u.id, G.battleTime + 20); // time to get there
-        stepOut(a, snap(u));
+        if (stepOut(a, snap(u), c.foes)) c.masked.set(u.id, G.battleTime + 20); // time to get there
+        else c.masked.delete(u.id);
       }
     } else if ((c.masked.get(u.id) ?? 0) <= G.battleTime) c.masked.delete(u.id);
     if ((c.masked.get(u.id) ?? 0) > G.battleTime) {
