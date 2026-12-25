@@ -3,8 +3,9 @@
 // strings (src/data/battles/*.ts) to that faction's own flag -
 // never the generic red/blue of the custom 1700s battle. Ian Dec 21 2026:
 // "If I am england, my flag should be the medieval english flag".
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { closeApp, openApp } from './app-harness.mjs';
 import { FLAG_INFO, flagKeyFor } from '../src/flags.ts';
 import { SCENARIOS, MEDIEVAL_SCENARIOS } from './data-helper.mjs';
 import { SIEGE, customBattleScenario } from '../src/data/custom.ts';
@@ -139,45 +140,87 @@ test('every FlagKey is reachable from a shipped scenario side', () => {
 // outline: a SOLID white plane offset behind the cloth, which from the
 // front sits in front of the cloth and covers it. Pin the fix: rim-only
 // frame texture (transparent centre, alphaTest), cloth DoubleSide for
-// every faction, and white flash gated on routing in movement.ts.
-import { readFileSync } from 'node:fs';
-const sceneSrc = readFileSync(new URL('../src/scene.ts', import.meta.url), 'utf8');
-const movementSrc = readFileSync(new URL('../src/movement.ts', import.meta.url), 'utf8');
-const deploymentSrc = readFileSync(new URL('../src/deployment.ts', import.meta.url), 'utf8');
+// every faction, and white flash only while routing - read off the live
+// scene graph (tests/app-harness.mjs).
+let app;
+before(async () => { app = await openApp({ before: () => { // what canvases were asked to write
+    const real = CanvasRenderingContext2D.prototype.fillText; window.written = [];
+    CanvasRenderingContext2D.prototype.fillText = function (t, ...r) { window.written.push(t); return real.call(this, t, ...r); };
+  } }); });
+after(closeApp);
 
-test('own-flag outline is a rim-only frame, never a solid white plane', () => {
-  assert.match(sceneSrc, /flagOutlineTexture\(\)/);
-  assert.match(sceneSrc, /alphaTest: \.5, side: THREE\.DoubleSide/);
-  assert.doesNotMatch(sceneSrc,
-    /flagOutline[\s\S]{0,200}MeshBasicMaterial\(\{ color: 0xffffff, side: THREE\.DoubleSide \}\)/);
-  // frame texture: border drawn, centre cleared (transparent)
-  assert.match(sceneSrc, /clearRect\(0, 0, 256, 192\)/);
+test('own-flag outline is a rim-only frame, never a solid white plane', async () => {
+  await app.battle('custom');
+  const f = await app.eval(() => { const { G, THREE } = window.T;
+    const outline = u => u.banner.getObjectByName('flagOutline'), o = outline(G.units.find(u => u.side === 'a'));
+    const im = o.material.map.image, px = im.getContext('2d').getImageData(0, 0, im.width, im.height).data;
+    const alpha = (x, y) => px[(Math.round(y * (im.height - 1)) * im.width + Math.round(x * (im.width - 1))) * 4 + 3];
+    let clear = 0; for (let i = 3; i < px.length; i += 4) if (px[i] < 128) clear++;
+    return { centre: alpha(.5, .5), rim: [alpha(.5, 0), alpha(.5, 1), alpha(0, .5), alpha(1, .5)],
+      clear: clear / (px.length / 4), cut: o.material.alphaTest, both: o.material.side === THREE.DoubleSide,
+      enemy: !!outline(G.units.find(u => u.side === 'b')) }; });
+  assert.equal(f.centre, 0, 'the cloth shows through the middle');
+  assert.deepEqual(f.rim, [255, 255, 255, 255], 'white on all four edges');
+  assert.ok(f.clear > 0.6, `${Math.round(f.clear * 100)}% of the frame is open`);
+  assert.ok(f.cut > 0 && f.both, 'the open part is discarded, from either face');
+  assert.equal(f.enemy, false, 'only your own flags carry it');
 });
 
-test('faction cloth is DoubleSide (front and back, all factions)', () => {
-  assert.match(sceneSrc, /mat\.side = THREE\.DoubleSide;/);
-  const equip = readFileSync(new URL('../src/art/equipment.ts', import.meta.url), 'utf8');
-  assert.match(equip, /map: tex, side: THREE\.DoubleSide/);
+test('faction cloth is DoubleSide (front and back, all factions)', async () => {
+  for (const id of ['posada', 'targoviste', 'calugareni', 'plevna', 'agincourt', 'custom', 'siege']) {
+    await app.battle(id);
+    const c = await app.eval(() => { const { G, THREE, scene } = window.T;
+      return G.units.map(u => { const m = u.banner.getObjectByName('cloth').material;
+        return [m.side === THREE.DoubleSide, m.map === scene.flagTexture(scene.sideFlagKey(u.side))]; }); });
+    assert.ok(c.length && c.every(([both, own]) => both && own), `${id}: every banner, its own faction, both faces`);
+  }
+  assert.ok(await app.eval(() => { const { THREE } = window.T, b = window.T['art/equipment'].buildBanner('cross', 0x884422);
+    return b.getObjectByName('cloth').material.side === THREE.DoubleSide; }), 'also straight from the art builder');
 });
 
-test('blank-white flash is routing-only (cloth + icon)', () => {
-  // cloth white emissive only inside routing branches; steady own
-  // restores the faction emissiveMap
-  assert.match(movementSrc, /u\.state==='routing' && u\.shattered/);
-  assert.match(movementSrc, /else if \(own\) \{ mat\.emissiveMap = mat\.map;/);
-  assert.match(movementSrc, /const routingIcon = u\.state === 'routing';/);
-  assert.match(movementSrc, /flashOn \? icon\.userData\.flashMap : icon\.userData\.normalMap/);
+test('blank-white flash is routing-only (cloth + icon)', async () => {
+  await app.battle('custom');
+  const flag = (side, state, t, shattered = false) => app.eval((sd, st, at, sh) => { const { G, movement } = window.T;
+    const u = G.units.find(x => x.side === sd); Object.assign(u, { state: st, shattered: sh, morale: 80 }); G.battleTime = at;
+    movement.updateUnitMovement(u, 0);
+    const m = u.banner.getObjectByName('cloth').material, icon = u.banner.getObjectByName('bannerIcon');
+    return { mapped: m.emissiveMap === m.map, glow: +m.emissiveIntensity.toFixed(2), white: icon.material.map === icon.userData.flashMap }; },
+  side, state, t, shattered);
+  const own = { mapped: true, glow: 0.32, white: false };
+  for (let t = 10; t < 11; t += 0.25) assert.deepEqual(await flag('a', 'steady', t), own, 'steady: faction colours, always');
+  const beat = [];
+  for (let t = 10; t < 12; t += 0.25) { const f = await flag('a', 'routing', t);
+    assert.equal(f.mapped, false); assert.equal(f.white, f.glow > 1, 'cloth and icon flash together'); beat.push(f.white); }
+  assert.ok(beat.includes(true) && beat.includes(false), 'routing blinks');
+  for (let t = 10; t < 11; t += 0.25) assert.equal((await flag('a', 'routing', t, true)).white, true, 'shattered stays white');
+  assert.deepEqual(await flag('a', 'steady', 12), own, 'a rally restores the flag');
+  assert.deepEqual(await flag('b', 'steady', 12), { mapped: false, glow: 0, white: false }, 'enemy cloth never glows when steady');
 });
 
-test('canopy colour is instance HSL only (no double-darkening), deployment fades canopy', () => {
-  assert.doesNotMatch(sceneSrc, /pineMat = new THREE\.MeshStandardMaterial\(\{ color: 0x3d5a34/);
-  assert.doesNotMatch(sceneSrc, /leafMat = new THREE\.MeshStandardMaterial\(\{ color: 0x55703c/);
-  assert.match(sceneSrc, /export function setCanopyDeploymentFade/);
-  assert.match(deploymentSrc, /setCanopyDeploymentFade\(true\)/);
-  assert.match(deploymentSrc, /setCanopyDeploymentFade\(false\)/);
+test('canopy colour is instance HSL only (no double-darkening), deployment fades canopy', async () => {
+  const trees = () => app.eval(() => { const { G, THREE } = window.T;
+    return ['treePines', 'treeLeafs'].map(n => { const m = G.worldGroup.getObjectByName(n), c = new THREE.Color();
+      m.getColorAt(0, c); return { base: m.material.color.getHex(), instance: c.getHSL({}).s > .05,
+        opacity: m.material.opacity, solid: m.material.depthWrite }; }); });
+  await app.eval(() => window.T.menu.backToMenu());
+  await app.click('#testBtn');
+  await app.waitFor(() => window.T.G.phase === 'deployment');
+  for (const t of await trees()) assert.deepEqual(t, { base: 0xffffff, instance: true, opacity: .45, solid: false },
+    'deploying: see your men through the crowns');
+  await app.click('#deployStartBtn');
+  for (const t of await trees()) assert.deepEqual(t, { base: 0xffffff, instance: true, opacity: 1, solid: true }, 'battle: solid again');
 });
 
-test('deployment zone marker is labelled', () => {
-  assert.match(deploymentSrc, /YOUR DEPLOYMENT ZONE/);
-  assert.match(deploymentSrc, /deployZoneLabel/);
+test('deployment zone marker is labelled', async () => {
+  await app.eval(() => { window.T.menu.backToMenu(); window.written.length = 0; });
+  await app.click('#testBtn');
+  await app.waitFor(() => window.T.G.phase === 'deployment');
+  const label = () => app.eval(() => { const l = window.T.G.worldGroup.getObjectByName('deployZoneLabel');
+    return l && { visible: l.visible, above: l.position.y - window.T.terrain.groundH(l.position.x, l.position.z),
+      text: window.written.includes('YOUR DEPLOYMENT ZONE') }; });
+  const l = await label();
+  assert.ok(l?.visible && l.text && l.above > 2, JSON.stringify(l));
+  await app.click('#deployStartBtn');
+  assert.ok(!(await label()), 'and it leaves with the zone');
+  assert.deepEqual(app.errors, []);
 });

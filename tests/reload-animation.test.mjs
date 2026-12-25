@@ -2,9 +2,10 @@
 // reload timer, per era variant, desynced per man, with front-rank kneel
 // for 1700s line infantry. Pure tables/pose sampling imported for real;
 // poseFor is the real extracted units.ts code via move-anim-harness.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { closeApp, openApp } from './app-harness.mjs';
 import {
   RELOAD_PHASES, RAM_STROKES, reloadVariantFor, reloadProgress,
   groupOffset, manProgress, phaseAt, kneelsFrontRank,
@@ -12,6 +13,24 @@ import {
 import { sampleReloadPose, presentPose, propsFor } from '../src/art/reload-pose.ts';
 import { WEAPONS, ARTILLERY } from '../src/data/weapons/index.ts';
 import * as H from './move-anim-harness.mjs';
+
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
+/** Freeze one musket line mid-drill and read what is drawn. */
+const drill = (reload, battleTime, formation = 'line') => app.eval((r, t, f) => { const { G, combat, THREE } = window.T;
+  const u = G.units.find(x => x.side === 'a' && x.defKey === 'lineInfRed');
+  G.units.forEach(x => { if (x !== u) { x.x = -230; x.men.forEach(m => { m.x = -230; }); } }); u.x = 0; G.cam.x = 0; G.cam.z = u.z; G.cam.dist = 60;
+  if (u.formation !== f) { u.formation = f; u.slotsCache = null; const s = window.T.units.formationSlots(u);
+    u.men.forEach((m, i) => { m.slotX = s[i].x; m.slotZ = s[i].z; }); }
+  Object.assign(u, { reload: r, reloadTotal: 26, volleyAt: t - 9, engaged: false, speedNow: 0 }); G.battleTime = t;
+  window.T.frame();
+  const um = G.unitMeshes.get(u.id), kneel = [];
+  um.aliveIms[0].parent.children.forEach(o => { if (o instanceof THREE.InstancedMesh && o.visible
+    && o.material === um.aliveIms[0].material && !um.aliveIms.includes(o) && o !== um.deadIm) kneel.push(...window.T.drawn(o)); });
+  const here = kneel.filter(p => p.x > -200); // the material is shared with other units, parked at -230
+  return { pose: um.aliveIms.map(i => i.geometry.uuid).join(), standing: um.aliveIms.flatMap(window.T.drawn).length,
+    kneeling: here.length, front: u.men.filter(m => m.slotZ < .6).length, men: u.men.length }; }, reload, battleTime, formation);
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 
@@ -55,7 +74,7 @@ test('phase tables are contiguous, cover [0,1], and name the drill', () => {
       assert.equal(phaseAt(variant, (ph.from + ph.to) / 2).name, ph.name);
 });
 
-test('progress is tied to the actual timer, not a free-running loop', () => {
+test('progress is tied to the actual timer, not a free-running loop', async () => {
   // musket: 26 s timer, half spent = half the drill, whatever the clock
   assert.equal(reloadProgress(26, 26), 0);
   assert.equal(reloadProgress(13, 26), .5);
@@ -68,14 +87,15 @@ test('progress is tied to the actual timer, not a free-running loop', () => {
   // overrun/underrun clamp
   assert.equal(reloadProgress(-2, 26), 1);
   assert.equal(reloadProgress(30, 26), 0);
-  // source contracts: combat records the denominator at both shot sites,
-  // render derives phase from u.reload (pause/speed scale via sim dt)
-  const combat = src('../src/combat.ts'), render = src('../src/render.ts');
+  // kept as a source check (sim code): the denominator at both shot sites
+  const combat = src('../src/combat.ts');
   assert.equal((combat.match(/u\.reloadTotal = u\.reload/g) ?? []).length, 2,
     'combat sets reloadTotal for volleys and artillery');
-  assert.ok(/manProgress\(u\.reload, u\.reloadTotal, g, reloadVariant\)/.test(render),
-    'render phase = manProgress(u.reload, u.reloadTotal, group)');
-  assert.ok(!/pose === 'reload' \? 5/.test(render), 'no free-running reload cycleW');
+  // on the field: the drawn pose follows u.reload, never the clock
+  await app.battle('custom');
+  const mid = await drill(13, 40);
+  assert.equal((await drill(13, 43.7)).pose, mid.pose, 'same timer, later: same pose');
+  assert.notEqual((await drill(6, 43.7)).pose, mid.pose, 'timer moved on: next step of the drill');
 });
 
 test('desync: neighbours in different phase groups never drill in lockstep', () => {
@@ -185,16 +205,19 @@ test('props follow the drill: ramrod, cartridge, bolt, arrow, shot', () => {
   assert.ok(Math.max(...ys) - Math.min(...ys) > .2, `ramrod travel ${ys}`);
 });
 
-test('front-rank kneel only where the formation supports it', () => {
+test('front-rank kneel only where the formation supports it', async () => {
   assert.ok(kneelsFrontRank('musket', 'line', 0));
   assert.ok(!kneelsFrontRank('musket', 'line', 1.15), 'second rank stands');
   assert.ok(!kneelsFrontRank('musket', 'loose', 0), 'loose order: no kneel drill');
   assert.ok(!kneelsFrontRank('musket', 'square', 0));
   assert.ok(!kneelsFrontRank('arquebus', 'line', 0), 'matchlock era: standing ranks');
   assert.ok(!kneelsFrontRank('rifle1877', 'line', 0));
-  const render = src('../src/render.ts');
-  assert.ok(/kneelsFrontRank\(reloadVariant, u\.formation, m\.slotZ\)/.test(render),
-    'render routes front-rank men to kneel meshes by slot');
+  await app.battle('custom');
+  const line = await drill(13, 40), loose = await drill(13, 41, 'loose');
+  assert.ok(line.front > 20 && line.front < line.men);
+  assert.deepEqual([line.kneeling, line.standing], [line.front, line.men - line.front], 'front rank kneels, the rest stand');
+  assert.deepEqual([loose.kneeling, loose.standing], [0, loose.men], 'nobody kneels in loose order');
+  assert.deepEqual(app.errors, []);
 });
 
 test('artillery crew roles differ: sponge, load, ram, prime', () => {
