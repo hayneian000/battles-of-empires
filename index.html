@@ -1095,6 +1095,148 @@
   #webglError h1{margin:0 0 10px;font-size:28px;letter-spacing:1px;
     color:var(--brass);font-variant:small-caps}
   #webglError p{color:var(--ink-dim);line-height:1.55;font-size:15px}
+
+  /* ---------- phone defects PR5 D01-D04/D08/D11/D12/D18/D19/D24 ----------
+     One geometry contract: every tray control has a named grid area,
+     order groups stack full-width (never 3 squeezed columns), the
+     deployment Start button is a pinned footer outside the scroll
+     area, briefing/results actions stick to the card bottom. */
+  .deploy-scroll{overflow-y:auto;overscroll-behavior:contain;min-height:0}
+  #deployPanel{display:flex;flex-direction:column;overflow:hidden}
+  #deployPanel.hidden{display:none!important}
+  #deployStartBtn{position:static;flex:none}
+  .brief-actions{position:fixed;left:50%;transform:translateX(-50%);width:min(720px,calc(100vw - 24px));bottom:calc(8px + env(safe-area-inset-bottom));z-index:60;text-align:center;
+    background:var(--panel);padding:8px 4px calc(8px + env(safe-area-inset-bottom));
+    margin-top:16px;border-top:1px solid #4a3a1c}
+  #briefing{scroll-padding-bottom:110px;padding-bottom:120px}
+  #results .card{display:flex;flex-direction:column;overflow:hidden}
+  #resTable{overflow-y:auto;min-height:0}
+  .res-actions{flex:none;text-align:center;padding-top:6px;
+    border-top:1px solid #4a3a1c;background:var(--panel)}
+  @media (pointer:coarse){
+    .sc-chip{min-height:44px}
+    #briefing .seg button{min-height:44px}
+    /* D01: groups stack; buttons share the full panel width */
+    body #orderBtns{display:block}
+    body .sc-order-group{display:block;margin-top:7px}
+    body .sc-order-label{display:block;width:auto;margin-bottom:3px}
+    body .sc-order-btns{display:grid;gap:5px;
+      grid-template-columns:repeat(auto-fit,minmax(92px,1fr))}
+    body #selPanel.sc-panel .obtn{min-width:44px;min-height:44px;
+      padding:7px 6px;font-size:12.5px;line-height:1.2;white-space:normal;
+      overflow-wrap:anywhere}
+    body #selPanel #selStats{flex:0 1 auto;min-height:40px}
+    body .form-dd{grid-template-columns:minmax(0,1fr)}
+    body .form-dd select{width:100%;min-width:0}
+    /* D11: toasts never cover an open selected panel */
+    body:has(#selPanel:not(.hidden)) #toasts{display:none}
+    /* D12: topbar height reserved, objective row cannot collapse it */
+    #objectiveBar{min-height:32px}
+    #balText{white-space:nowrap;overflow:hidden}
+    #balText span{overflow:hidden;text-overflow:ellipsis}
+  }
+  @media (max-width:760px) and (orientation:portrait){
+    body{--tray-h:246px}
+    body.tray-collapsed{--tray-h:112px}
+    .tray-scroll{min-height:128px}
+    .unit-card{height:118px;min-height:118px}
+    .uc-portrait{flex:none;height:30px;min-height:30px}
+    .unit-card .bar{height:5px;flex:none}
+    /* D04: two control rows + tabs; nothing shares a cell */
+    .tray-foot{grid-template-columns:auto auto minmax(0,1fr);
+      grid-template-areas:"left med clear" "cam tabs tabs";
+      row-gap:4px}
+    .tray-foot-cam{grid-area:cam}
+    .tray-medallion{grid-area:med;justify-self:start}
+    .tray-clear{grid-area:clear;justify-self:end}
+    #unitCards.tray-collapsed .tray-foot{
+      grid-template-areas:"left med clear"}
+    body #selPanel.sc-panel{left:calc(8px + env(safe-area-inset-left));
+      right:calc(8px + env(safe-area-inset-right));width:auto;max-width:none;
+      bottom:calc(var(--tray-h) + 10px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:calc(100dvh - var(--tray-h) - 176px)}
+    #deployPanel{max-height:calc(100dvh - var(--tray-h) - 150px)}
+  }
+  @media (max-width:760px) and (max-height:760px) and (orientation:portrait){
+    body{--tray-h:222px}
+    body.tray-collapsed{--tray-h:112px}
+    .tray-scroll{min-height:104px}
+    .unit-card{height:96px;min-height:96px}
+    .uc-portrait{height:24px;min-height:24px}
+    body #selPanel.sc-panel{max-height:calc(100dvh - var(--tray-h) - 150px)}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    body{--tray-h:134px}
+    body.tray-collapsed{--tray-h:58px}
+    /* D02: tray full width, foot one row with every named area */
+    #unitCards{left:calc(8px + env(safe-area-inset-left));
+      right:calc(8px + env(safe-area-inset-right))}
+    .tray-frame{display:block;padding:4px 6px}
+    .tray-scroll{min-height:74px}
+    .tray-foot{display:grid;align-content:center;gap:0 6px;margin-top:4px;
+      grid-template-columns:auto auto auto minmax(0,1fr) auto;
+      grid-template-areas:"left cam med tabs clear";min-height:44px}
+    .tray-foot-l{grid-area:left}
+    .tray-foot-cam{grid-area:cam}
+    .tray-medallion{grid-area:med}
+    .tray-foot-r{grid-area:tabs}
+    .tray-clear{grid-area:clear}
+    .tray-tabs{max-width:none}
+    #unitCards.tray-collapsed .tray-foot{display:grid;
+      grid-template-columns:auto auto auto minmax(0,1fr) auto;
+      grid-template-areas:"left cam med tabs clear"}
+    #unitCards.tray-collapsed .tray-foot-r{display:flex}
+    .unit-card .bar{height:5px}
+    .uc-portrait{min-height:40px}
+    body #selPanel.sc-panel{left:calc(8px + env(safe-area-inset-left));
+      right:auto;width:min(320px,calc(100vw - 16px));
+      max-width:min(320px,calc(100vw - 16px));
+      bottom:calc(var(--tray-h) + 8px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:calc(100dvh - var(--tray-h) - 84px)}
+    #objectiveBar{min-height:18px}
+    /* D03: panel above tray, Start pinned below its scroll area */
+    #deployPanel{left:calc(8px + env(safe-area-inset-left));width:320px;
+      max-width:calc(100vw - 16px);
+      bottom:calc(var(--tray-h) + 8px + env(safe-area-inset-bottom) + var(--vv-bottom,0px));
+      max-height:calc(100dvh - var(--tray-h) - 16px)}
+    #deployPanel .obtn{min-height:44px;min-width:44px}
+    #results .card{max-height:calc(100dvh - 16px)}
+    #results .big-btn,#results .ghost-btn{min-height:44px;margin-top:4px}
+  }
+
+  @media (pointer:coarse) and (max-height:760px){
+    /* short phones: flatten order groups into one 3-column grid,
+       labels hidden, so compact panel fits above the tray */
+    body #orderBtns{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+    body .sc-order-group{display:contents}
+    body .sc-order-label{display:none}
+    body .sc-order-btns{display:contents}
+    body #orderBtns .form-dd{grid-column:1 / span 2}
+    body #selPanel.sc-panel{max-height:calc(100dvh - var(--tray-h) - 64px)}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    body:has(#selPanel:not(.hidden)) #topbar{left:calc(50% + 96px);width:min(360px,44vw)}
+    body #selPanel.sc-panel{max-height:calc(100dvh - var(--tray-h) - 16px)}
+  }
+
+  @media (orientation:portrait) and (pointer:coarse){
+    body .tray-foot{gap:4px}
+    body .tray-foot-cam{gap:4px}
+    body .tray-foot-cam .tray-round{width:36px}
+    body .tray-foot-r{justify-content:flex-start;min-width:0}
+    body .tray-tabs{gap:3px}
+    body .tray-tab{padding:0 4px;font-size:10.5px}
+  }
+
+  @media (orientation:portrait) and (pointer:coarse){
+    /* collapsed tray keeps the same named grid; medallion is a cell,
+       never absolutely positioned over the expand button */
+    body #unitCards.tray-collapsed .tray-foot{display:grid;
+      grid-template-columns:auto auto minmax(0,1fr);
+      grid-template-areas:"left med clear" "cam tabs tabs"}
+    body .tray-medallion{position:static}
+    body #selPanel #selStats{padding-right:52px}
+  }
 </style>
 </head>
 <body>
@@ -1167,7 +1309,7 @@
         <button data-v="normal" class="on" data-tip="As designed. Underdogs win by their historical mechanism">Normal</button>
         <button data-v="hard" data-tip="Enemy: 15% more men, +15% accuracy and morale, fast reactions">Hard</button>
       </div>
-      <div style="text-align:center;margin-top:16px">
+      <div class="brief-actions">
         <button id="briefStart" class="big-btn" style="font-size:21px;padding:13px 38px">To Battle</button>
         <button id="briefWatchBtn" class="ghost-btn" data-tip="Both armies AI-controlled on even terms. Free camera, inspect any unit, graphs and journal in pause, take control of either side mid-battle, rematch same or new seed">Watch AI vs AI</button>
         <button id="briefBack" class="ghost-btn">Back to Main Menu</button>
@@ -1314,7 +1456,7 @@
     <div class="obs-legend"><span id="resObsLegendA"></span><span id="resObsLegendB"></span></div>
     <div id="resObsJournal" class="obs-journal" aria-label="Battle event journal"></div>
   </div>
-  <div style="text-align:center">
+  <div class="res-actions">
     <button class="big-btn" id="rematchBtn">Rematch</button>
     <button class="ghost-btn hidden" id="resRematchSameBtn" data-tip="Watch the same battle again: same seed, from deployment">Rematch AI vs AI (same seed)</button>
     <button class="ghost-btn hidden" id="resRematchNewBtn" data-tip="Watch again from deployment with a new seed">Rematch (new seed)</button>

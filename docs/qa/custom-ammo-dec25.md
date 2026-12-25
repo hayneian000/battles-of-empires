@@ -26,25 +26,35 @@ neither able to finish the other.
 Casualties/min median by minute: 79.5, 63, 84.5, 85, 80.5, 73,
 58, 60.5, 41, 56, 45.5, 29.
 
-## Proposal (Ian decision Dec 25)
-Primary: commander orders bayonet charge / melee when ammo runs
-out. Commander agent owns commander files; spec for them:
-- Trigger per unit: ammo <=1 volley (not 0; endAmmo=1 is the
-  common stall state, 76/300 ended exactly there) AND unit not
-  routing, men >= 40% of start, morale not wavering.
-- Target: nearest known enemy infantry/artillery within 160m,
-  prefer units also low/dry or already engaged; no charge into
-  formed cavalry front, no charge uphill into guns with canister
-  unspent if avoidable.
-- Army condition: only when at least half the line is low/dry or
-  battle time > 420s, so early single-unit dry does not suicide.
+## Proposal (Ian decision Dec 25, refined same day)
+Primary: role switch at EMPTY ammo, not at <=1 volley. A unit
+with one volley left is still a firing unit; only at zero does
+it change role. Commander agent owns commander files; spec:
+- Trigger per unit: ammo == 0 exactly. From that moment the
+  commander treats the unit as normal melee infantry: no missile
+  fire orders, no fire-at-will, no holding for a volley that
+  cannot come. It is planned, positioned and committed like any
+  other melee unit in the army.
+- Charge only with a reason: local superiority at the point of
+  contact, or the target is low on men, wavering, or already
+  engaged, and there is no formed cavalry able to counter-charge
+  the flank and no uncommitted support behind the target.
+- Otherwise the dry unit does not charge: it becomes reserve,
+  guard (guns, general, flank, objective) or holds its ground
+  in formation. Standing formed is a valid end state; a
+  pointless charge into a steady line is not.
 - Keep one formed reserve uncommitted if available. Artillery
   keeps firing; cavalry covers flanks / pursues routers.
-- Player side: same rule only via advisor one-tap, never auto,
-  formation/artillery stay manual per Ian boundary.
-Expected: converts 720s cutoff tail into a melee decision inside
-5-10 min, target cutoff <1/20. Risk: charges into steady lines
-die; morale/men gates above are the guard.
+- Player side: advisor one-tap only ("X is out of ammunition:
+  charge / hold?"), never auto. Formation and artillery shot
+  type stay manual per Ian boundary.
+Expected: converts the 720s cutoff tail into a melee decision
+inside 5-10 min where the local fight favours it, target cutoff
+<1/20, without suicide charges where it does not. Note the
+measurement caveat: only 24/300 units reached exactly zero, so
+the switch fires rarely per battle; if cutoff stays >=1/20 in
+QA, revisit whether the last volley is being hoarded (units
+ending at 1) rather than moving the trigger earlier by default.
 
 Secondary options compared:
 a. More rounds/man (16 -> 24): dry median moves past battle end,
