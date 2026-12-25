@@ -18,5 +18,6 @@ Presentation only; Agincourt only apart from the tilt limit (`src/scene.ts`, new
 - Cost at the same camera: +1 draw call, +87k tris low / +347k high.
 - Camera: tilt limit raised from 1.25 to 1.50 rad in every battle (Ian approved),
   so the funnel reads from above. Start frames keep their old limits.
-- Gaps: the Rambures horn is still hidden in the western wood (concealment
-  rule); minimap still draws the woods as circles; French are small on phones.
+- Both mounted horns show during deployment (`units.unitVisible`, Ian approved);
+  the concealment rule in battle and unit positions are unchanged.
+- Gaps: minimap still draws the woods as circles; French are small on phones.
