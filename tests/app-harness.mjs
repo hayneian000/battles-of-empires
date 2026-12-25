@@ -25,9 +25,9 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const MODULES = ['audio', 'battle', 'combat', 'command', 'core', 'debug-overlay',
-  'deployment', 'hud', 'input', 'menu', 'morale', 'orders', 'render', 'scene',
-  'sim', 'units'];
+const MODULES = ['art/equipment', 'battle', 'combat', 'command', 'core',
+  'deployment', 'earthworks', 'hud', 'input', 'menu', 'movement', 'orders', 'render', 'scene',
+  'sim', 'terrain', 'units'];
 
 // ---------------------------------------------------------------- build
 const ENTRY = `
@@ -36,8 +36,15 @@ import * as THREE from 'three';
 ${MODULES.map((m, i) => `import * as m${i} from '/src/${m}.ts';`).join('\n')}
 window.T = { THREE, ${MODULES.map((m, i) => `${JSON.stringify(m)}: m${i}`).join(', ')} };
 window.T.G = window.T.core.G;
+/** Instances an InstancedMesh really draws: position, scale, axes. */
+window.T.drawn = im => { const out = [], m = new THREE.Matrix4(), p = new THREE.Vector3(),
+  q = new THREE.Quaternion(), s = new THREE.Vector3();
+  for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); m.decompose(p, q, s);
+    if (Math.abs(s.x) > 1e-6) out.push({ i, x: p.x, y: p.y, z: p.z, sx: s.x, sy: s.y, sz: s.z,
+      up: new THREE.Vector3(0, 1, 0).applyQuaternion(q).toArray() }); }
+  return out; };
 /** Draw one frame of the current state without advancing the battle. */
-window.T.frame = () => { window.T.scene.applyCamera(); window.T.render.renderMen();
+window.T.frame = () => { window.T.scene.applyCamera(); window.T.render.renderMen(); window.T.render.updateBoxOverlay();
   window.T.scene.renderer.render(window.T.scene.scene, window.T.scene.camera); };
 `;
 const THREE_STUB = `

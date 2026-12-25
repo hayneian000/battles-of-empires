@@ -5,10 +5,11 @@
 // still cast them: shadow horses, no bodies).
 // Pure core lives in src/movement.ts between PURE RIDERLESS markers;
 // extract + transpile + simulate the exact code the game runs.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { closeApp, openApp } from './app-harness.mjs';
 
 const movementSrc = readFileSync(new URL('../src/movement.ts', import.meta.url), 'utf8');
 const renderSrc = readFileSync(new URL('../src/render.ts', import.meta.url), 'utf8');
@@ -154,13 +155,39 @@ test('cull sphere follows the horses, not the unit (shadow-horse fix)', () => {
   assert.ok(one.r >= 3, 'single horse sphere has body margin');
 });
 
-test('render/movement contracts: gone draws nothing, no unit-centred horse cull', () => {
-  assert.ok(!/setCullSphere\(um\.deadHorseIm/.test(renderSrc),
-    'deadHorseIm never gets the unit-centred cull sphere again');
-  assert.ok(/riderlessHorseCullSphere\(\s*drawnHorsePts/.test(renderSrc),
-    'horse cull sphere built from drawn horse positions');
-  assert.ok(/rh\?\.gone \|\| \(!rh && u\.dismounted\)/.test(renderSrc),
-    'gone/dismounted horse zeroed in instanced path, no anchor fallback');
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
+test('render: horses stay visible wherever they wandered, gone draws nothing', async () => {
+  await app.battle('custom');
+  const h = await app.eval(() => { const { G, combat, movement } = window.T;
+    const u = G.units.find(x => x.side === 'a' && x.def.mounted && !x.def.general);
+    G.units.filter(x => x.side === 'b').forEach(x => { x.x = -220; x.z = -165; });
+    u.men.slice(0, 6).forEach(m => combat.killSoldier(m, null));
+    window.__game.simulate(3); G.simming = true;
+    u.x += 90; u.men.filter(m => m.alive).forEach(m => { m.x += 90; }); // the unit charges on
+    window.T.frame();
+    const im = G.unitMeshes.get(u.id).deadHorseIm, live = u.men.map(movement.riderlessHorse).filter(r => r && !r.gone);
+    const s = im.boundingSphere, at = p => `${p.x.toFixed(1)},${p.z.toFixed(1)}`, drawn = window.T.drawn(im);
+    const out = { live: live.map(at).sort(), drawn: drawn.map(at).sort(), visible: im.visible, culls: im.frustumCulled,
+      covers: drawn.every(p => Math.hypot(p.x - s.center.x, p.z - s.center.z) <= s.radius),
+      unitDist: Math.hypot(u.x - s.center.x, u.z - s.center.z) };
+    live[0].gone = true; window.T.frame(); out.left = window.T.drawn(im).length;
+    live.forEach(r => { r.gone = true; }); window.T.frame(); out.end = [window.T.drawn(im).length, im.visible];
+    return out; });
+  assert.equal(h.live.length, 6, 'fixture: six loose horses');
+  assert.deepEqual(h.drawn, h.live, 'each drawn where it is');
+  assert.ok(h.visible && h.culls && h.covers, 'the cull sphere holds all of them');
+  assert.ok(h.unitDist > 60, `and is not centred on the unit (${h.unitDist.toFixed(0)}m away)`);
+  assert.equal(h.left, 5, 'a despawned horse is not drawn, not even at the corpse');
+  assert.deepEqual(h.end, [0, false]);
+  assert.deepEqual(app.errors, []);
+});
+
+// Kept as source checks: the legacy parts path is only taken when a unit
+// has no instanced mesh, which no shipped battle produces; the last two
+// read movement.ts (sim code).
+test('render/movement contracts: legacy path, separation solver, spawn cap', () => {
   assert.ok(/!rhDead\?\.gone/.test(renderSrc),
     'gone horse zeroed in legacy parts path too');
   assert.ok(/if \(!h \|\| h\.gone\) continue; \/\/ despawned\/cap-refused: no body/.test(movementSrc),
