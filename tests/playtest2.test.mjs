@@ -15,10 +15,11 @@
 // through parapets. 3l: cut-off destinations said only "destination
 // is cut off". 3m: "unit(s)" plurals, "1 charges/climbers", and
 // singular verbs after plural unit names ("Azaps is routing").
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import ts from 'typescript';
+import { closeApp, openApp } from './app-harness.mjs';
 import { ALL_SCENARIOS, HISTORY } from './data-helper.mjs';
 import { againstHistory, countMen, countNoun, countUnits }
   from '../src/grammar.ts';
@@ -40,13 +41,17 @@ const ord = extract('../src/orders.ts',
   '// === PURE ORDER ACK CORE BEGIN ===', '// === PURE ORDER ACK CORE END ===');
 const read = f => readFileSync(new URL(f, import.meta.url), 'utf8');
 const hud = read('../src/hud.ts');
-const input = read('../src/input.ts');
 const combat = read('../src/combat.ts');
 const siege = read('../src/siege.ts');
 const ai = read('../src/ai.ts');
+// Screens and clicks run on the real app; the source checks left below
+// read sim code (combat, siege, ai, movement) or scan for a wording.
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
 
 // ---------------------------------------------------------------- 3i
-test('3i: every historical battle, both winners, neutral text', () => {
+test('3i: every historical battle, both winners, neutral text', async () => {
   assert.equal(ALL_SCENARIOS.length, 12);
   for (const sc of ALL_SCENARIOS) {
     const h = HISTORY[sc.id];
@@ -87,13 +92,24 @@ test('3i: every historical battle, both winners, neutral text', () => {
   // No history (custom/siege/arena) -> no row, never a crash.
   assert.equal(againstHistory(undefined, 'a', 'X', 'Y'), null);
   assert.equal(againstHistory(null, 'b', 'X', 'Y'), null);
-  // HUD uses the shared selector, no hardcoded protagonist.
-  assert.match(hud, /againstHistory\(HISTORY\[G\.scenario\.id\], G\.winner/);
-  assert.doesNotMatch(hud, /sarmizegetusa' \? 'b' : 'a'/);
+  // The results screen says the same to either side and to a spectator.
+  const row = (id, side, winner) => app.battle(id, side).then(() => app.eval(w => {
+    window.__game.finishBattle(w);
+    return [...document.querySelectorAll('#resTable tr')].map(r => r.textContent.trim())
+      .find(t => /^Against history/.test(t)) ?? null; }, winner));
+  for (const id of ['posada', 'targoviste', 'calugareni', 'plevna', 'agincourt']) {
+    const sc = ALL_SCENARIOS.find(x => x.id === id);
+    for (const winner of ['a', 'b']) {
+      const want = againstHistory(HISTORY[id], winner, sc.factionA, sc.factionB);
+      for (const side of ['a', 'b', 'ai'])
+        assert.equal(await row(id, side, winner), `${want.label}: ${want.text}`, `${id} won by ${winner}, seen by ${side}`);
+    }
+  }
+  assert.equal(await row('custom', 'a', 'a'), null, 'no invented history for a custom battle');
 });
 
 // ---------------------------------------------------------------- 3k
-test('3k: cavalry cannot melee/order-charge men on wall or parapet', () => {
+test('3k: cavalry cannot melee/order-charge men on wall or parapet', async () => {
   const cav = { mounted: true, dismounted: false, onWall: false };
   assert.equal(ord.canMeleeTarget(cav, { onWall: true }), false,
     'ground cavalry vs parapet/wall defender: no melee');
@@ -114,10 +130,21 @@ test('3k: cavalry cannot melee/order-charge men on wall or parapet', () => {
   // AI flank target pick.
   assert.match(read('../src/orders.ts'),
     /if \(melee && !canMeleeTarget\(/, 'orderAttack rejects melee charge');
-  assert.match(input, /if \(seg\) \{ \/\/ cavalry\/guns are rejected/,
-    'wall click with cavalry-only selection no longer falls through');
-  assert.match(input, /if \(eseg\) \{ \/\/ as wall segments/,
-    'parapet click with cavalry-only selection no longer falls through');
+  // A click on the works with only cavalry picked is refused with a
+  // reason; it must not fall through to a march or a charge.
+  for (const [id, side, list, reason] of [['siege', 'a', 'wallSegments', /cavalry/i], ['plevna', 'a', 'earthSegments', /cavalry/i]]) {
+    await app.battle(id, side);
+    const got = await app.eval(key => { const { G, hud, input } = window.T;
+      const cav = G.units.find(u => u.side === G.playerSide && u.def.mounted);
+      const s = G[key].find(x => G.units.some(u => u.side !== G.playerSide && u.wallSeg === x.id)) ?? G[key][0];
+      document.getElementById('toasts').innerHTML = ''; hud.selectUnits([cav]);
+      const was = [cav.order, cav.hasDest, cav.destX, cav.destZ];
+      input.issueOrderAt(s.cx, s.cz);
+      return { was, now: [cav.order, cav.hasDest, cav.destX, cav.destZ], toast: document.getElementById('toasts').textContent };
+    }, list);
+    assert.deepEqual(got.now, got.was, `${id}: no order given`);
+    assert.match(got.toast, reason, `${id}: ${got.toast}`);
+  }
   assert.match(combat, /cavVsWorks\(a, b\) \|\| cavVsWorks\(b, a\)\) continue/,
     'combat pair excluded: no charge impact, grind or engaged flag');
   assert.match(siege, /meleeRejectText\(u\.name, seg\.kind === 'gatehouse'/,
@@ -127,7 +154,7 @@ test('3k: cavalry cannot melee/order-charge men on wall or parapet', () => {
 });
 
 // ---------------------------------------------------------------- 3l
-test('3l: no-route reasons name the obstacle', () => {
+test('3l: no-route reasons name the obstacle', async () => {
   const feats = [
     { kind: 'redoubt', x: 0, z: -50, w: 80, d: 36, label: 'Grivita 1', destroyed: false },
     { kind: 'wall', x: 0, z: 60, w: 200, d: 6, destroyed: false },
@@ -172,11 +199,22 @@ test('3l: no-route reasons name the obstacle', () => {
     'deep water');
   assert.equal(obstacleOnLine(field, 0, 0, 0, 10, 'mounted'), null);
   // Preview label uses the route reason, never a bare "no route".
-  assert.doesNotMatch(input, /\? 'no route' : 'partly blocked'/);
+  await app.battle('plevna');
+  const label = (f, z) => app.eval((kind, dz) => { const { G, hud, input } = window.T;
+    hud.selectUnits([G.units.find(u => u.side === 'a' && u.def.missile)]);
+    const at = kind ? G.scenario.features.find(x => x.kind === kind) : { x: G.selected[0].x, z: G.selected[0].z };
+    for (let i = 0; i < 40; i++) input.updateFormationPreview(at.x, at.z + dz, 0, 20); // the route search is sliced
+    const l = document.getElementById('formationDragLabel');
+    return [l.textContent, l.classList.contains('invalid'), at.label]; }, f, z);
+  const [blocked, red, name] = await label('building', 0);
+  assert.ok(red && blocked.includes(`BLOCKED: ${name}`), blocked);
+  assert.doesNotMatch(blocked, /BLOCKED: no route/);
+  const [open, ok] = await label(null, 12);
+  assert.ok(!ok && !/BLOCKED/.test(open), open);
 });
 
 // ---------------------------------------------------------------- 3m
-test('3m: pluralisation and verb agreement in player text', () => {
+test('3m: pluralisation and verb agreement in player text', async () => {
   assert.equal(countUnits(1), '1 unit');
   assert.equal(countUnits(3), '3 units');
   assert.equal(countMen(1), '1 man');
@@ -205,9 +243,21 @@ test('3m: pluralisation and verb agreement in player text', () => {
       /\$\{(u|cav)\.name\} (is routing|routs|springs|wakes|panics|rallies|checks|breaks|charges|climbs)\b/,
       `${name} unit-name verb agreement`);
   }
-  assert.match(hud, /countNoun\(G\.stats\.charges, 'charge'\)/,
-    'results charges pluralised');
+  await app.battle('custom');
+  const stats = n => app.eval(k => { const { G } = window.T; G.winner = null; G.phase = 'battle';
+    G.stats = { shotsFired: k, cannonFired: k, charges: k }; window.__game.finishBattle('a');
+    return document.querySelector('#resTable').innerText.match(/\d+ m[ae]n fired.*/)[0]; }, n);
+  assert.equal(await stats(1), '1 man fired · 1 cannon shot · 1 charge');
+  assert.equal(await stats(2), '2 men fired · 2 cannon shots · 2 charges');
 });
+
+// The scan above lists four nouns; this one slipped past it.
+test('3m: results screen has no "(s)" plural either',
+  { todo: 'BUG: aftermath ledger says "1 regiment(s) destroyed or fled"' }, async () => {
+    await app.battle('custom');
+    assert.doesNotMatch(await app.eval(() => { const { G } = window.T; G.units[0].state = 'destroyed';
+      window.__game.finishBattle('a'); return document.querySelector('#resTable').innerText; }), /\w\(s\)/);
+  });
 
 test('3j: Vaslui Boyars spawn clear of hidden archers, sidestep can fire', () => {
   // Seed-5 observer trace (overnight artifact): east Boyar Cavalry
