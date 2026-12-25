@@ -7,29 +7,48 @@
 //  - mud polygons lobed (many points, concave), scene edge wobble +
 //    interior wet breakup
 //  - schiltron filled grid slots, levelled 'point' pose outward
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { closeApp, openApp } from './app-harness.mjs';
 import * as H from './move-anim-harness.mjs';
 import { planTrees } from '../src/woods.ts';
 
 const srcOf = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
-const unitsSrc = H.unitsSrc, sceneSrc = srcOf('../src/scene.ts');
+const sceneSrc = srcOf('../src/scene.ts');
 const agincourt = H.ALL_BATTLES.find(s => s.id === 'agincourt');
 
-test('deployment: weak evidence confirms at once, cache does not freeze it', () => {
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
+
+test('deployment: weak evidence confirms at once, cache does not freeze it', async () => {
   // battleTime is frozen at 0 in deployment, so the 0.6s confirm
   // dwell + 4Hz cache keyed on battleTime hid every enemy unit.
-  assert.match(unitsSrc, /const deploying = G\.phase === 'deployment';/);
-  assert.match(unitsSrc, /if \(!deploying && hit && now - hit\.at < 0\.25/);
-  assert.match(unitsSrc, /if \(deploying && evidence === 'weak'\) evidence = 'strong';/);
+  const field = (id, side) => app.eval(async (i, s) => { const { G } = window.T;
+    await window.__game.startScenario(i, s, 7); G.simming = true;
+    G.phase = 'deployment'; G.battleTime = 0; window.T.frame(); window.T.frame();
+    return G.units.filter(u => u.side !== s).map(u => ({ name: u.name, ambush: !!u.hidden && !u.revealed,
+      woods: window.T.units.isConcealed(u),
+      drawn: G.unitMeshes.get(u.id).aliveIms.some(im => im.visible && im.count > 0) })); }, id, side);
+  const french = await field('agincourt', 'a');
+  assert.ok(french.length > 5);
+  assert.deepEqual(french.filter(u => !u.drawn && !u.woods).map(u => u.name), [], 'you deploy in sight of the French');
+  assert.ok(french.filter(u => u.drawn).length > french.length * .75, 'only a horn behind the trees may be missing');
+  // The clock stands still, the answer must not: march a regiment up to
+  // the horn in the trees and it is seen on the next frame.
+  const horn = await app.eval(() => { const { G } = window.T; const u = G.units.find(x => x.side === 'b' && window.T.units.isConcealed(x));
+    const seen = () => { window.T.frame(); return G.unitMeshes.get(u.id).aliveIms.some(im => im.visible); };
+    const before = seen(); G.units.find(x => x.side === 'a').x = u.x; G.units.find(x => x.side === 'a').z = u.z + 6;
+    return [before, seen()]; });
+  assert.deepEqual(horn, [false, true]);
   // Scripted-hidden ambush still wins over deployment visibility.
-  const hiddenAt = unitsSrc.indexOf("if (u.hidden && !u.revealed) { visStates.delete(u); return false; }");
-  const deployAt = unitsSrc.indexOf("const deploying = G.phase === 'deployment';");
-  assert.ok(hiddenAt > 0 && deployAt > hiddenAt, 'hidden check precedes deployment confirm');
+  const wallachians = await field('posada', 'b');
+  assert.ok(wallachians.some(u => u.ambush) && wallachians.some(u => !u.ambush));
+  assert.deepEqual(wallachians.filter(u => u.ambush && u.drawn).map(u => u.name), [], 'the ambush stays secret');
 });
 
-test('agincourt funnel woods: authored density, tree plan fills the funnel', () => {
+test('agincourt funnel woods: authored density, tree plan fills the funnel', async () => {
   const woods = agincourt.features.filter(f => f.kind === 'woods');
   assert.equal(woods.length, 6);
   for (const f of woods) {
@@ -47,7 +66,12 @@ test('agincourt funnel woods: authored density, tree plan fills the funnel', () 
   assert.ok(plan.trees.length > bare.trees.length * 1.25, 'density plants materially more trees');
   assert.ok(plan.scrub.length > bare.scrub.length * 1.4, 'undergrowth scrub up');
   // Scene canopy widening is the visual half of the same fix.
-  assert.match(sceneSrc, /: 1\.38;/, 'leaf canopy wide multiplier');
+  await app.battle('agincourt');
+  const crowns = await app.eval(() => window.T.drawn(window.T.G.worldGroup.getObjectByName('treeLeafs'))
+    .map(t => t.sx / t.sy));
+  assert.ok(crowns.length > 100, `${crowns.length} leaf crowns`);
+  const broad = crowns.filter(r => r > 1.2).length / crowns.length;
+  assert.ok(broad > .9, `oak and beech crowns are wider than tall (${broad})`);
 });
 
 test('agincourt mud: lobed polygons, not ovals; scene breaks the edge', () => {
@@ -68,6 +92,7 @@ test('agincourt mud: lobed polygons, not ovals; scene breaks the edge', () => {
     // has both signs, a convex oval only one.
     assert.ok(reflex > 0 && reflex < p.length, `mud polygon reflex mix ${reflex}/${p.length}`);
   }
+  // Kept as source checks: ground colour and shader text need a GPU to see.
   assert.match(sceneSrc, /const wobble = \(px: number, pz: number\) =>/);
   assert.match(sceneSrc, /mudRaw > -30 \? mudRaw \+ wobble\(x, z\) : mudRaw/);
   assert.match(sceneSrc, /float wetPatch = sin\(wxz\.x \* 0\.16/);
@@ -94,16 +119,24 @@ test('schiltron: filled grid slots, no hollow centre', () => {
   assert.equal(Math.max(...after.map(s => Math.abs(s.x))) * 2, width, 'block does not shrink');
 });
 
-test('schiltron/square ground contact: men stand on groundH, no float', () => {
+test('schiltron/square ground contact: men stand on groundH, no float', async () => {
   // Parent note Dec 24: square corner floating canopy is flag-trees
   // lane; this lane's proof must show schiltron/square men grounded.
-  // Spawn dressing puts every man at groundH(slot)+worksH (worksH 0
-  // off works) and render draws at m.y+bob (bob <= .09 moving, idle
-  // sway only) - no formation-dependent lift for perimeter men.
-  assert.match(unitsSrc, /m\.y = groundH\(w\.x, w\.z\) \+ u\.worksH;/);
-  const renderSrc = srcOf('../src/render.ts');
-  assert.match(renderSrc, /dummy\.position\.set\(interpScratch\.x \+ offX, interpScratch\.y \+ bob, interpScratch\.z \+ offZ\);/, 'T1 interpolation of grounded m.y, no lift');
-  assert.doesNotMatch(renderSrc, /perimeter[^\n]*\n[^\n]*dummy\.position\.set\(m\.x \+ offX, m\.y \+ [1-9]/);
+  // Men are drawn at their ground height plus a small bob (<= .09
+  // moving, idle sway only): no lift for perimeter men.
+  await app.battle('custom');
+  for (const formation of ['line', 'square', 'schiltron']) {
+    const gap = await app.eval(f => { const { G, units, terrain, deployment } = window.T;
+      const u = G.units.find(x => x.side === 'a' && x.defKey === 'lineInfRed');
+      u.formation = f; u.slotsCache = null; const s = units.formationSlots(u);
+      u.men.forEach((m, i) => { m.slotX = s[i].x; m.slotZ = s[i].z; });
+      deployment.dressUnitAtSpawn(u); window.T.frame();
+      const g = G.unitMeshes.get(u.id).aliveIms.flatMap(window.T.drawn).map(p => p.y - terrain.groundH(p.x, p.z));
+      return { men: g.length, all: u.men.length, low: Math.min(...g), high: Math.max(...g) }; }, formation);
+    assert.equal(gap.men, gap.all, `${formation}: everyone drawn`);
+    assert.ok(gap.low > -.15 && gap.high < .15, `${formation}: feet on the ground ${JSON.stringify(gap)}`);
+  }
+  assert.deepEqual(app.errors, []);
 });
 
 test('schiltron: pikes levelled outward standing and advancing', () => {

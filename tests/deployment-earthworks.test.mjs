@@ -4,7 +4,7 @@
 // artillery/musket, NO melee or arced protection, minimal cavalry
 // check, destructible, points/limits, AI defender use, zone rules.
 // Pure core only (deployment-core.ts) + authored scenario data.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEPLOYABLES, aiDeploymentMoves, aiPlanVariant, bestDeployableCover,
@@ -14,8 +14,11 @@ import {
   rectsOverlap, tooCloseToEnemy,
 } from '../src/deployment-core.ts';
 import { readFileSync } from 'node:fs';
+import { DESKTOP, PORTRAIT, closeApp, openApp } from './app-harness.mjs';
 import { ALL_SCENARIOS } from './data-helper.mjs';
 import { customBattleScenario } from '../src/data/custom.ts';
+
+after(closeApp);
 
 const pct = (f) => `${Math.round(f * 100)}%`;
 // Defender line at origin facing north (0); work 5.5m in front.
@@ -231,13 +234,31 @@ test('AI defender digs within budget; attacker never digs; deterministic', () =>
   assert.equal(hist.moves.length, 0, 'historical variant keeps authored deployment');
 });
 
-test('wiring pins: tap-select does not self-cancel, rubble stays visible', () => {
-  const input = readFileSync(new URL('../src/input.ts', import.meta.url), 'utf8');
-  const combat = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
+test('wiring pins: tap-select does not self-cancel, rubble stays visible', async () => {
   // Press selects for the deployment drag; release only deselects
   // when the press began on the sole selected unit.
-  assert.match(input, /wasSoleSelected: G\.selected\.length === 1/);
-  assert.match(input, /!p\.deployDrag\.moved && p\.deployDrag\.wasSoleSelected/);
+  for (const touch of [false, true]) {
+    const app = await openApp(touch ? PORTRAIT : DESKTOP);
+    await app.click('#testBtn');
+    await app.waitFor(() => window.T.G.phase === 'deployment');
+    const at = await app.eval(() => { const { G, THREE, scene, input } = window.T; window.T.frame();
+      return G.units.filter(u => u.side === G.playerSide && !u.onWall).map(u => {
+        const v = new THREE.Vector3(u.x, window.T.terrain.groundH(u.x, u.z) + 1, u.z).project(scene.camera);
+        const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight;
+        return { id: u.id, x, y, free: document.elementFromPoint(x, y)?.tagName === 'CANVAS',
+          picked: input.unitAtScreen(x, y, G.playerSide, 64)?.u.id }; })
+        .filter(p => p.free && p.picked === p.id).slice(0, 2); });
+    assert.equal(at.length, 2, 'two regiments of yours in reach');
+    const tap = async p => { await (touch ? app.tapAt(p.x, p.y) : app.clickAt(p.x, p.y));
+      return app.eval(() => window.T.G.selected.map(u => u.id)); };
+    const [a, b] = at, how = touch ? 'tap' : 'click';
+    assert.deepEqual(await tap(a), [a.id], `${how} selects and stays selected`);
+    assert.deepEqual(await tap(b), [b.id], `${how} on another switches`);
+    assert.deepEqual(await tap(b), [], `${how} again on the only selected one lets go`);
+    assert.deepEqual(app.errors, []); await app.close();
+  }
+  // Below: kept as source checks, combat.ts is sim code.
+  const combat = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
   // Destroyed earthwork/gabion slumps to a visible rubble bank;
   // the generic hide branch must not hide it again.
   assert.match(combat, /f\.def\.kind !== 'earthwork' && f\.def\.kind !== 'gabion'/);
