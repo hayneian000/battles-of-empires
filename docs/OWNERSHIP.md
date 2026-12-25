@@ -23,7 +23,7 @@ conflict source.
 | src/woods.ts | terrain/geography | Lane C species/density data + pure woods math (cover/conceal/spotting/charge/speed, tree plan); type-only import from data/types |
 | src/heightmap.ts | terrain/geography | pure heightmap math (unit-tested, imports nothing) |
 | src/cinematic.ts | rendering/art | cinematic intro camera + sound design |
-| src/contracts/*.ts | integrator (contract) | typed event bus etc.; imports nothing, additive-only between batches |
+| src/contracts/*.ts | integrator (contract) | typed event bus, fixed-timestep clock + render interpolation (timestep.ts); imports nothing, additive-only between batches |
 | src/scene.ts | rendering/art | renderer/camera, textures, terrain/feature/tree building, soldier meshes, guns, banners |
 | src/render.ts | rendering/art | per-frame renderMen, box overlay |
 | src/engine-lod.ts | rendering/art | pure render LOD quality profile (distance gates, particle stride, cull radius; unit-tested) |
@@ -35,6 +35,7 @@ conflict source.
 | src/combat.ts | combat | kill/cover/LOS, volleys, artillery, physics bodies, fire discipline, melee/charges, casualties |
 | src/movement.ts | movement/collision | feature collision, separation, unit movement, terrain speed |
 | src/morale.ts | morale | side strength, general, morale update |
+| src/threat-contact.ts | morale (pure) | flank/rear threat tiers: full only contact/charge, small close-unengaged, none at range; hit-wording gates (imports nothing, unit-tested) |
 | src/ai.ts | AI | enemy/AI-vs-AI decisions + player default-behavior glue |
 | src/behavior.ts | sim (pure) | player default-behavior matrix (guard/chase/skirmish/return-fire), stance state; imports nothing, unit-tested |
 | src/command.ts | combat/morale (Lane Q) | pure target switch/hold + friendly-fire hold, ammo choices/resupply, general radius/rally/death, army-rout collapse; shared per-unit command state (imports nothing) |
@@ -54,6 +55,7 @@ conflict source.
 | src/input.ts | input/gestures | pointer/keyboard, tap/box select, formation drag preview, camera pan |
 | src/gestures.ts | input/gestures | pure gesture classification (unit-tested) |
 | src/debug.ts | QA/debug | window.__game QA API. Additive only; never rename/remove a probe without integrator OK (QA scripts depend on it). |
+| src/debug-overlay.ts | QA/debug | lane L diagnostics overlay (?debug=1 session / pause-toggle remembered opt-in, default off), snapshot JSON export; owns its DOM/CSS, one side-effect import in main.ts |
 | src/audio.ts | audio | synthesized WebAudio |
 | src/flags.ts | flags/factions | historical flag drawing + faction flag keys |
 | src/data/battles/*.ts | data (one battle per file) | scenario + history + cinematic shots per battle; glob-registered, validated by src/data/registry.ts. Edit only your battle's file. |

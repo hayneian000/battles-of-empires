@@ -77,6 +77,7 @@ export default defineBattle({
       title: "Posada",
       year: "1330",
       era: "Founding of Wallachia",
+      protagonistSide: 'a',
       hook: "A king rides into a Carpathian pass and barely rides out.",
       briefing: [
         "Basarab I had united the lands south of the Carpathians into Wallachia and stopped behaving like a loyal vassal of Hungary. In autumn 1330 King Charles I, also called Charles Robert of Anjou, invaded to put him back in his place, took Severin, and rejected Basarab's offer of silver, the fortress, and a hostage son.",
@@ -87,8 +88,8 @@ export default defineBattle({
       forces: "Hungarian strength is often given as about 30,000, probably inflated; Basarab's force was smaller, often put under 10,000. Neither figure is secure, but the imbalance and the terrain are the point of every account.",
       whatHappened: "From 9 to 12 November 1330 the trapped royal army was shot and crushed in the pass, then cut up in hand-to-hand fighting as it tried to break out. Charles escaped only after, by the chronicle account, swapping his royal robes with a captain who died in his place. He reached home in plain clothes with a handful of men.",
       whyItMatters: "Posada secured Wallachia as an independent principality, the first durable medieval Romanian state. Hungary kept claiming suzerainty, but after 1330 it could not simply absorb Wallachia.",
-      aftermathWin: "The pass does its work, as it did in November 1330. Note the historical limit: Charles himself escaped, even though his army was wrecked. Killing the king in the gorge goes beyond the record.",
-      aftermathLose: "The column forces the pass and Wallachia's founding victory never happens. Historically Basarab destroyed the invasion here and Charles fled in disguise, so a Hungarian win likely means a Wallachia swallowed by the Hungarian crown.",
+      aftermathWin: "The pass does its work and the king does not get out. That goes beyond November 1330: historically Charles escaped, even though his army was wrecked, so a dead or captured king in the gorge is alternate history with a Hungarian succession crisis attached.",
+      aftermathLose: "Charles gets out, as he did in November 1330, fleeing in disguise while his army is wrecked in the pass. The king escaping is the historical result; Wallachia's founding victory is that the invasion was destroyed around him, not that he died in the gorge.",
       uncertainty: "The exact pass is still debated: Loviștea-Perișani in the Olt valley (the version mapped here), the Rucăr-Bran route, and, in Neagu Djuvara's argument, the Oltenia-Severin border. Army sizes (about 30,000 vs under 10,000), the robe-swap escape, and claimed Cuman aid are chronicle tradition, not settled fact.",
       commanders: { a: "Basarab I of Wallachia", b: "Charles I of Hungary" },
       unitNotes: {

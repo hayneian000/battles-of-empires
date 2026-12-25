@@ -105,6 +105,7 @@ export default defineBattle({
       title: 'Hastings',
       year: '1066',
       era: 'Medieval',
+      protagonistSide: 'a',
       hook: 'A shieldwall on a ridge, and the man who talked it downhill.',
       briefing: [
         'Harold Godwinson had destroyed a Norwegian invasion at Stamford Bridge on 25 September 1066, then force-marched south. William of Normandy landed at Pevensey on 28 September and ravaged Sussex to draw him down. Harold took position on the Senlac ridge astride the London road, with the Weald forest behind him, and waited.',

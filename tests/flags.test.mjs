@@ -132,3 +132,52 @@ test('every FlagKey is reachable from a shipped scenario side', () => {
   assert.deepEqual([...reached].sort(), [...FLAG_KEYS].sort(),
     'no dead flag keys, and no scenario side resolves outside the union');
 });
+
+// Ian, test deployment (British line from the front): own banner was a
+// blank white rectangle under a correct Union Jack icon. Root cause was
+// NOT the cloth texture - cloth is DoubleSide - but the own-flag
+// outline: a SOLID white plane offset behind the cloth, which from the
+// front sits in front of the cloth and covers it. Pin the fix: rim-only
+// frame texture (transparent centre, alphaTest), cloth DoubleSide for
+// every faction, and white flash gated on routing in movement.ts.
+import { readFileSync } from 'node:fs';
+const sceneSrc = readFileSync(new URL('../src/scene.ts', import.meta.url), 'utf8');
+const movementSrc = readFileSync(new URL('../src/movement.ts', import.meta.url), 'utf8');
+const deploymentSrc = readFileSync(new URL('../src/deployment.ts', import.meta.url), 'utf8');
+
+test('own-flag outline is a rim-only frame, never a solid white plane', () => {
+  assert.match(sceneSrc, /flagOutlineTexture\(\)/);
+  assert.match(sceneSrc, /alphaTest: \.5, side: THREE\.DoubleSide/);
+  assert.doesNotMatch(sceneSrc,
+    /flagOutline[\s\S]{0,200}MeshBasicMaterial\(\{ color: 0xffffff, side: THREE\.DoubleSide \}\)/);
+  // frame texture: border drawn, centre cleared (transparent)
+  assert.match(sceneSrc, /clearRect\(0, 0, 256, 192\)/);
+});
+
+test('faction cloth is DoubleSide (front and back, all factions)', () => {
+  assert.match(sceneSrc, /mat\.side = THREE\.DoubleSide;/);
+  const equip = readFileSync(new URL('../src/art/equipment.ts', import.meta.url), 'utf8');
+  assert.match(equip, /map: tex, side: THREE\.DoubleSide/);
+});
+
+test('blank-white flash is routing-only (cloth + icon)', () => {
+  // cloth white emissive only inside routing branches; steady own
+  // restores the faction emissiveMap
+  assert.match(movementSrc, /u\.state==='routing' && u\.shattered/);
+  assert.match(movementSrc, /else if \(own\) \{ mat\.emissiveMap = mat\.map;/);
+  assert.match(movementSrc, /const routingIcon = u\.state === 'routing';/);
+  assert.match(movementSrc, /flashOn \? icon\.userData\.flashMap : icon\.userData\.normalMap/);
+});
+
+test('canopy colour is instance HSL only (no double-darkening), deployment fades canopy', () => {
+  assert.doesNotMatch(sceneSrc, /pineMat = new THREE\.MeshStandardMaterial\(\{ color: 0x3d5a34/);
+  assert.doesNotMatch(sceneSrc, /leafMat = new THREE\.MeshStandardMaterial\(\{ color: 0x55703c/);
+  assert.match(sceneSrc, /export function setCanopyDeploymentFade/);
+  assert.match(deploymentSrc, /setCanopyDeploymentFade\(true\)/);
+  assert.match(deploymentSrc, /setCanopyDeploymentFade\(false\)/);
+});
+
+test('deployment zone marker is labelled', () => {
+  assert.match(deploymentSrc, /YOUR DEPLOYMENT ZONE/);
+  assert.match(deploymentSrc, /deployZoneLabel/);
+});

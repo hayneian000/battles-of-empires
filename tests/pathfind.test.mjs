@@ -169,7 +169,7 @@ test('unreachable: deep-water target explains, nearest reachable, no orbit', () 
     'route ends at the offered point - the unit stops there');
 });
 
-test('unreachable: enclosed target (walls, no gate) explains cut off', () => {
+test('unreachable: enclosed target (walls, no gate) names the obstacle', () => {
   const f = flat({
     features: [
       { kind: 'wall', x: 0, z: -40, w: 90, d: 5 },
@@ -181,7 +181,7 @@ test('unreachable: enclosed target (walls, no gate) explains cut off', () => {
   const r = findPath(f, 0, 120, 0, 0, { cls: 'foot', width: 12 });
   console.log(`[pathfind enclosed] dest=${JSON.stringify(r.destination)} "${r.reason}"`);
   assert.equal(r.status, 'unreachable');
-  assert.match(r.reason, /cut off/i);
+  assert.match(r.reason, /wall or building blocks the way/i); // lane 3l: name it, not 'cut off'
   assert.ok(Math.abs(r.destination.z) > 40
     || Math.abs(r.destination.x) > 45, 'offered point is outside the walls');
 });

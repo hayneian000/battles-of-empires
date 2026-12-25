@@ -723,8 +723,10 @@ export function buildHorse(kit: Kit, opts: { rider?: boolean; seed?: number; rid
         // hind pair -> front pair -> suspension: hind phase leads by ~2.2 rad.
         // Front knee (carpus) flexes shin-back (negative), hind hock flexes
         // cannon-forward (positive), both during the forward swing.
-        // Stride ~3.2 units/cycle at w=9 -> translate ~4.6 units/s to match.
-        const ph = t * 9;
+        // Stride match (lane N): cycle w=14 (2.23 Hz); at the 10.6 m/s
+        // gallop that is a 4.8 m extended stride. Old w=9 matched
+        // ~4.6 m/s, so legs ran in slow motion under an 8.3 m/s gallop.
+        const ph = t * 14;
         legs.forEach((l, i) => {
           const p = ph - (l.front ? 0 : 2.2) + (i % 2) * 0.35;                                       // slight lead-leg offset
           l.hip.rotation.x = -Math.sin(p) * 0.72;
@@ -788,7 +790,7 @@ const _geoCache = new Map<string, THREE.BufferGeometry>();
 const POSE_FREQ: Partial<Record<Pose, number>> = {
   march: 7.5, rout: 11, melee: 7, thrust: 6, idle: 1.7,
 };
-const GALLOP_FREQ = 9;
+const GALLOP_FREQ = 14; // = render charge cycleW; stride-matched to 10.6 m/s gallop (lane N)
 /** Whole-soldier merged geometry for a kit+pose at a cycle-fraction phase.
  *  Static poses (stand/aim/fire/point/fall/charge-on-foot/seated) ignore
  *  phase and share one cached geometry across phase groups. */

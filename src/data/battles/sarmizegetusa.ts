@@ -77,6 +77,7 @@ export default defineBattle({
       title: "Sarmizegetusa",
       year: "106 AD",
       era: "Dacia and Rome",
+      protagonistSide: 'b',
       hook: "Trajan comes for the mountain capital of Decebalus.",
       briefing: [
         "Dacia, roughly modern Romania, was rich in gold and had humiliated Rome before. In 101-102 Trajan forced King Decebalus into a harsh peace. Decebalus rearmed, broke the terms, and in 105 Trajan came back to finish the job, crossing the Danube on Apollodorus of Damascus's great stone bridge at Drobeta.",
@@ -87,7 +88,7 @@ export default defineBattle({
       forces: "Roman forces in the second war ran to many legions plus auxiliaries, perhaps well over 100,000 men in theatre; only part besieged the capital, including II Adiutrix, IV Flavia Felix, and a detachment of VI Ferrata. Dacian defenders at the capital were far fewer, likely under 20,000, but no firm count survives.",
       whatHappened: "Roman columns reduced the ring of Dacian fortresses, enveloped Sarmizegetusa, bombarded it, built siege works and a circumvallation, and cut its water supply. The first assault was repelled, but by late summer 106 the capital capitulated and burned. Decebalus fled into the mountains, was hunted down, and killed himself rather than be paraded in Rome.",
       whyItMatters: "The fall of the capital broke organized Dacian resistance. Most of Dacia became a Roman province, its gold flowed to Rome, and Latin speech took root north of the Danube. That Roman layer is one root of the Romanian language.",
-      aftermathWin: "You held the terraces where history did not. In 106 the water was cut, the city burned, and Decebalus fled to die by his own hand, so a Dacian win here rewrites the birth of Roman Dacia. Enjoy it as alternate history, not as the record.",
+      aftermathWin: "The Dacians hold the terraces where history did not. In 106 the water was cut, the city burned, and Decebalus fled to die by his own hand, so a Dacian win here rewrites the birth of Roman Dacia. Enjoy it as alternate history, not as the record.",
       aftermathLose: "The capital falls, as it did in 106. Decebalus escapes the city only to be cornered later and kill himself, and Dacia becomes a province. Rome wins by engineering, supply, and numbers, not by a heroic single combat.",
       uncertainty: "The main sources are Cassius Dio, surviving in abridgment, and Trajan's Column, which is imperial propaganda in stone. Siege details, army sizes, gate positions, and the exact sequence on the hill are reconstructed, not eyewitness reporting. The story that a treacherous nobleman revealed the water pipes is tradition. Elevation is cited as about 1,030 m; one article text says 1,200 m and contradicts itself.",
       commanders: { a: "Decebalus, king of Dacia", b: "Trajan, emperor of Rome" },

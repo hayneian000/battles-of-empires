@@ -94,6 +94,7 @@ export default defineBattle({
       title: 'Crécy',
       year: '1346',
       era: 'Late Medieval',
+      protagonistSide: 'a',
       hook: 'Rain, Genoese crossbows, and fifteen charges into an arrow storm.',
       briefing: [
         'Edward III had forced the Blanchetaque tidal ford on the Somme on 24 August 1346 and rested a day on a slope between Crecy and Wadicourt, men-at-arms dismounted in three battles, longbowmen in herse salients on the wings, pits dug before the position, the sixteen-year-old Prince of Wales commanding the right.',
@@ -104,7 +105,7 @@ export default defineBattle({
       forces: 'English 7,000-15,000 in modern estimates, three dismounted battles with longbow wings. French 20,000-30,000, including about 8,000 mounted men-at-arms and 2,000-6,000 Genoese crossbowmen; chronicler totals of 72,000-120,000 are inflated. Small numbers of early guns, ribauldequins and bombards, were present.',
       whatHappened: 'The Genoese duel was brief and one-sided. French mounted charges followed piecemeal into arrow storms on wet, pitted ground; the Prince\u2019s sector was hard-pressed at one point and Edward refused aid. John of Bohemia was killed, Philip was wounded and led off, the oriflamme was unfurled meaning no quarter, and by dark the French army had broken itself against the slope. The English did not pursue at night and marched on to besiege Calais.',
       whyItMatters: 'The longbow and dismounted men-at-arms system was validated against the greatest chivalry in Europe. Calais fell in 1347 and stayed English for two centuries; French noble losses were generational.',
-      aftermathWin: 'The slope holds to nightfall, as it did on 26 August 1346. In the morning the field is yours, the road to Calais is open, and France has spent a generation of knights learning about longbows.',
+      aftermathWin: 'The slope holds to nightfall, as it did on 26 August 1346. In the morning the field is England\u2019s, the road to Calais is open, and France has spent a generation of knights learning about longbows.',
       aftermathLose: 'A French division breaks the Prince\u2019s battle or reaches Edward, and the chevauchee ends in Picardy. Historically that needed French patience, which is exactly the counter-plan this scenario rewards.',
       uncertainty: 'The site is disputed: the traditional slope between Crecy-en-Ponthieu and Wadicourt is used here for recognisability, but a serious modern case places the battle over 5 km south near Domvast, and no decisive archaeology settles it. Rain-soaked crossbow strings are one chronicle explanation and disputed; \u2018let the boy win his spurs\u2019 is Froissart tradition, not a transcript.',
       commanders: { a: 'Edward III of England, Prince of Wales on the right', b: 'Philip VI of France' },

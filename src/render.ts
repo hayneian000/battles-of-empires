@@ -3,15 +3,17 @@
 import { soldierGeometry, type Pose } from './art/art';
 import { reloadVariantFor, manProgress, kneelsFrontRank } from './art/reload';
 import { contactDepth, contactRank, contactRole, knockdownPitch, matchedKillAnimation, meleePoseFor, strikeCycle } from './ballistics';
-import { generalRadius } from './command';
+import { BEHAVIOR, fawAimOffset } from './behavior';
+import { generalRadius, peekCommandState } from './command';
 import { G, angDiff, clamp, traitMods, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
-import { soldierRadius, riderlessHorse } from './movement';
+import { soldierRadius, riderlessHorse, riderlessHorseCullSphere } from './movement';
 import { camera, scene, treePlan } from './scene';
-import { ringFadeAt } from './earthworks';
+import { ringFadeAt, surfaceHAt } from './earthworks';
 import { groundH } from './terrain';
 import { PHASE_GROUPS, aliveMen, formationSlots, isPerimeterFormation, poseFor, slotWorld, soldierFacing, turnManFacingToward, unitGhost, unitVisible, unitWidth } from './units';
 import { lodGate, particleStride, qualityProfile, unitCullRadius } from './engine-lod';
+import { interpFacingOf, interpPos, interpStoredFacingOf, interpStoredPos } from './contracts/timestep';
 import * as THREE from 'three';
 
 // ============================================================ objectives
@@ -76,6 +78,9 @@ export function setPart(mesh: THREE.InstancedMesh, idx: number, lx:number,ly:num
 // may be flung away from it); there is no contract field for that, so the
 // anchor is captured render-side the first frame the dead man is drawn.
 const horseAnchors = new WeakMap<Soldier, { x: number; y: number; z: number }>();
+// Flat [x,z,...] of the riderless horses actually drawn for the unit
+// being rendered; feeds riderlessHorseCullSphere after the men loop.
+const drawnHorsePts: number[] = [];
 function deadFacingOf(m: Soldier): number {
   // Per-man: a rear-face man falls facing out of the rear face, not
   // frozen pointing the unit's way through his own square.
@@ -253,13 +258,39 @@ function fallVarOf(m: Soldier): FallVar {
 // Attila footage feedback, replacing giant rings: (1) a thin ground line
 // from each selected unit to its move/attack destination with a small
 // destination footprint + facing tick, (2) small gold foot triangles on
-// the front rank of selected units only. Pooled, module-local (no G
+// EVERY living man of every selected unit (Ian, Dec 24: a two-rank unit
+// showed only half its triangles under the old front-rank band, which
+// read as half the unit unselected). Pooled, module-local (no G
 // contract change); re-parented to the battle group each frame so a new
 // battle never inherits stale overlays.
 const ORDER_LINE_CAP = 20;      // multi-select: one line per unit, capped
 const ORDER_SEGMENTS = 28;      // terrain-hugging samples along the line
 const FOOTPRINT_POINTS = 40;
-const FOOT_MARKER_CAP = 900;
+// Every-man markers: the pool must cover a whole-army multi-select at
+// HUGE (2x) troop scale, not just front ranks - 8192 instances is a
+// 512KB matrix buffer, allocated once.
+const FOOT_MARKER_CAP = 8192;
+
+/** Visit every living man of every selected unit, in selection order,
+ *  up to `cap` markers; returns how many were visited. No rank,
+ *  formation, or state filter: a selected man's triangle is the
+ *  selection read, so rear ranks, square rear faces, wedge tails and
+ *  routing men all count - only the dead drop out. Pure (no THREE/G)
+ *  so tests/select-markers.test.mjs drives the real function. */
+export function visitSelectedFootMarkers(
+  selected: readonly Unit[], cap: number,
+  visit: (u: Unit, m: Soldier) => void): number {
+  let n = 0;
+  for (const u of selected) {
+    for (const m of u.men) {
+      if (!m.alive) continue;
+      if (n >= cap) return n;
+      visit(u, m);
+      n++;
+    }
+  }
+  return n;
+}
 
 interface OrderLineEntry {
   line: THREE.Line; footprint: THREE.Line; tick: THREE.Line;
@@ -404,29 +435,20 @@ function updateOrderOverlays() {
     orderPool[i].footprint.visible = false;
     orderPool[i].tick.visible = false;
   }
-  // --- gold foot triangles: front rank of selected units only.
-  // Front rank = smallest slotZ band (wedge gets a deeper band so its
-  // point is not a lone marker; square/schiltron mark the whole perimeter
-  // via a wide band). One instanced draw for every selected unit.
+  // --- gold foot triangles: EVERY living man of every selected unit,
+  // every rank and formation (visitSelectedFootMarkers). One instanced
+  // draw for the whole selection; each triangle points the way its man
+  // faces (square rear face points rearward, out of his face).
   if (footMarkers) {
     const scale = clamp(G.cam.dist / 165, .8, 1.9);
     let n = 0;
-    for (const u of selected) {
-      if (n >= FOOT_MARKER_CAP) break;
-      if (u.state === 'routing') continue; // routing men get no gold
-      let minSlotZ = 1e9;
-      for (const m of u.men) if (m.alive && m.slotZ < minSlotZ) minSlotZ = m.slotZ;
-      const band = u.formation === 'square' || u.formation === 'schiltron' ? 1e9
-        : u.formation === 'wedge' ? 2.1 : .65;
-      for (const m of u.men) {
-        if (!m.alive || m.slotZ > minSlotZ + band || n >= FOOT_MARKER_CAP) continue;
-        dummy.position.set(m.x, m.y + .16, m.z);
-        dummy.rotation.set(0, -(m.facing ?? soldierFacing(u, m)), 0); // perimeter: triangle points out of his face
-        dummy.scale.setScalar(scale * (u.def.mounted ? 1.35 : 1));
-        dummy.updateMatrix();
-        footMarkers.setMatrixAt(n++, dummy.matrix);
-      }
-    }
+    visitSelectedFootMarkers(selected, FOOT_MARKER_CAP, (u, m) => {
+      dummy.position.set(m.x, m.y + .16, m.z);
+      dummy.rotation.set(0, -(m.facing ?? soldierFacing(u, m)), 0);
+      dummy.scale.setScalar(scale * (u.def.mounted ? 1.35 : 1));
+      dummy.updateMatrix();
+      footMarkers!.setMatrixAt(n++, dummy.matrix);
+    });
     footMarkers.count = n;
     footMarkers.visible = n > 0;
     if (n > 0) {
@@ -495,10 +517,49 @@ function updateGhostMarker(u: Unit) {
   ring.visible = true;
 }
 
+/** Non-battle gun dressing (deployment, menu backdrop, briefing):
+ *  no sim tick runs there, so movement.ts never positions the gun
+ *  groups and crews stood gunless while the pieces sat at the world
+ *  origin. Dress each piece on its battery slot (9m spacing, same
+ *  layout as crew slots and placeUnit) every frame in those phases;
+ *  battle/results leave guns to movement (recoil, limbering). */
+function dressGunsOutsideBattle(u: Unit, visible: boolean) {
+  if (!u.def.artillery || !u.guns.length) return;
+  u.guns.forEach((gun, gi) => {
+    const w = slotWorld(u, { x: (gi - (u.guns.length - 1) / 2) * 9, z: 0 });
+    gun.x = w.x; gun.z = w.z; gun.recoil = 0;
+    gun.group.position.set(w.x,
+      groundH(w.x, w.z) + Math.max(0, surfaceHAt(G.scenario.features, w.x, w.z)), w.z);
+    gun.group.rotation.y = -u.facing;
+    gun.group.visible = visible && aliveMen(u) > 2;
+    gun.group.userData.dressed = true;
+  });
+}
+
+// Render interpolation scratch (contracts/timestep.ts): prev-tick ->
+// curr at the accumulator alpha, read-only w.r.t. sim state.
+const interpScratch = { x: 0, y: 0, z: 0 };
+
 export function renderMen() {
   if (!G.parts.torso) return;
+  const simOwnsGuns = G.phase === 'battle' || G.phase === 'results';
+  // Banner/gun/physics meshes: positions are written by the tick;
+  // interpolate the stored prev->curr pair (repeatable, no drift).
+  for (const u of G.units) {
+    if (u.banner && interpStoredPos(u.banner, interpScratch)) {
+      u.banner.position.set(interpScratch.x, interpScratch.y, interpScratch.z);
+      u.banner.rotation.y = interpStoredFacingOf(u.banner, u.banner.rotation.y);
+    }
+    if (simOwnsGuns) for (const gun of u.guns)
+      if (interpStoredPos(gun.group, interpScratch))
+        gun.group.position.set(interpScratch.x, interpScratch.y, interpScratch.z);
+  }
+  for (const pb of G.physBodies)
+    if (interpStoredPos(pb, interpScratch))
+      pb.mesh.position.set(interpScratch.x, interpScratch.y, interpScratch.z);
   for (const u of G.units) {
     const visible = unitVisible(u);
+    if (!simOwnsGuns) dressGunsOutsideBattle(u, visible);
     updateGhostMarker(u);
     const um = G.unitMeshes.get(u.id);
     if (um) {
@@ -554,8 +615,13 @@ export function renderMen() {
       poseOpts.enemyMounted = enemyMounted; poseOpts.variant = false; poseOpts.block = false;
       const fightPose = meleePoseFor(poseOpts) as Pose;
       if (contactSplit) pose = fightPose;
+      // Stride match (lane N): gallop leg cycle must cover ground at
+      // gallop speed. Old w=9 (1.43 Hz) at 8.3 m/s implied a 5.8 m
+      // stride - legs in slow motion, a big part of 'far too slow'.
+      // Charge w=14 (2.23 Hz) at 10.8 m/s = 4.8 m extended stride;
+      // mounted march (canter 5.1 / gallop approach) w=11 vs foot 7.5.
       const cycleW = pose === 'rout' ? 11 : pose === 'melee' ? 7 : pose === 'thrust' ? 6
-        : pose === 'charge' ? 9 : pose === 'march' ? 7.5 : 0;
+        : pose === 'charge' ? 14 : pose === 'march' ? (u.def.mounted ? 11 : 7.5) : 0;
       const phaseBucket = cycleW ? Math.floor(G.battleTime * cycleW / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS : 0;
       // Reload-cycle poses (Lane H): geometry phase is progress on the
       // unit's actual reload timer (u.reload/u.reloadTotal, so pause and
@@ -591,14 +657,20 @@ export function renderMen() {
         const aliveR = unitCullRadius(w, false), deadR = unitCullRadius(w, true);
         for (const im of um.aliveIms) setCullSphere(im, u, aliveR);
         setCullSphere(um.deadIm, u, deadR);
-        if (um.deadHorseIm) setCullSphere(um.deadHorseIm, u, deadR);
+        // deadHorseIm cull sphere is set from the drawn horses after
+        // the men loop (below), NOT from the unit centre: the unit
+        // charges on and leaves dead horses behind, and a unit-centred
+        // sphere culled their bodies when zoomed in on them while the
+        // shadow pass still cast them (shadow horses, no bodies).
       }
       if (!visible || !contactSplit) hideRoleMeshes(u);
       if (!visible || !kneeling) hideKneelMeshes(u);
       if (!visible) { const rs = roleMeshes.get(u); if (rs) rs.litter.visible = false; }
       if (visible) {
         const moving2 = u.speedNow > .25;
-        const idle = !moving2 && (pose === 'stand' || pose === 'seated');
+        // 'point' included: a stationary schiltron's levelled pikes
+        // sway/breathe per man instead of freezing as one statue.
+        const idle = !moving2 && (pose === 'stand' || pose === 'seated' || pose === 'point');
         const scale = u.def.general ? 1.38 : 1.3;
         // hit-event tracking for flinch / knockdown
         let hit = hitEvents.get(u);
@@ -611,6 +683,7 @@ export function renderMen() {
         const roles = contactSplit ? ensureRoleMeshes(u, um) : null;
         roleCounts.alt = roleCounts.block = roleCounts.supportA =
           roleCounts.supportB = roleCounts.ready = 0;
+        drawnHorsePts.length = 0;
         kneelCounts[0] = kneelCounts[1] = kneelCounts[2] = kneelCounts[3] = 0;
         const kneelSet = kneeling ? ensureKneelMeshes(u, um) : null;
         if (kneelSet) for (let g = 0; g < PHASE_GROUPS; g++)
@@ -655,6 +728,22 @@ export function renderMen() {
           t.maxProj = maxProj; t.bearing = Math.atan2(dx, -dz);
         }
         threats.length = enemies.length;
+        // Individual FAW aim: men bend toward the fire target inside
+        // the firing arc; the formation anchor/facing/slots do not
+        // move (Ian). Outside the arc there is no aim bend and no
+        // fire (combat hold) - men keep facing the ordered way.
+        let aimOffset = 0;
+        if (u.def.missile && !u.def.artillery && u.fireAtWill
+            && !u.meleeMode && !u.engaged
+            && (pose === 'aim' || pose === 'fire')
+            && !isPerimeterFormation(u.formation)) {
+          const ftId = peekCommandState(u)?.fireTargetId;
+          const ft = (u.order === 'attack' ? u.target : null)
+            ?? (ftId != null ? G.units.find(e => e.id === ftId) : null);
+          if (ft) aimOffset = fawAimOffset(u.facing,
+            Math.atan2(ft.x - u.x, -(ft.z - u.z)),
+            BEHAVIOR.fireArc) ?? 0;
+        }
         u.men.forEach((m, i) => {
           const g = um.aliveGroupOf[i], slot = um.aliveIndexOf[i];
           if (m.alive) {
@@ -672,7 +761,8 @@ export function renderMen() {
             // elsewhere. Contact may bend it toward the opponent below.
             const baseFacing = soldierFacing(u, m);
             const perimeter = isPerimeterFormation(u.formation) && u.state !== 'routing';
-            let targetFacing = baseFacing;
+            // aimOffset is per-man only: slots/footprint unchanged.
+            let targetFacing = baseFacing + aimOffset;
             let yaw = -baseFacing + yawJitter;
             let offX = 0, offZ = 0;
             let dest: THREE.InstancedMesh | null = null;
@@ -810,7 +900,8 @@ export function renderMen() {
               m.pose = u.speedNow > 2.2 ? 'charge-strike' : 'melee-strike';
               m.poseT = G.battleTime;
             }
-            dummy.position.set(m.x + offX, m.y + bob, m.z + offZ);
+            interpPos(m, m.x, m.y, m.z, interpScratch);
+            dummy.position.set(interpScratch.x + offX, interpScratch.y + bob, interpScratch.z + offZ);
             dummy.rotation.set(swayPitch, yaw, swayRoll, 'YXZ');
             dummy.scale.setScalar(scale);
             dummy.updateMatrix();
@@ -834,10 +925,11 @@ export function renderMen() {
             const fv = fallVarOf(m);
             const facing = u.def.mounted ? deadFacingOf(m) : fv.facing;
             const side = u.def.mounted ? .85 * m.deadT : 0;
+            interpPos(m, m.x, m.y, m.z, interpScratch);
             dummy.position.set(
-              m.x + Math.cos(facing) * side,
-              m.y + .12 * m.deadT,
-              m.z + Math.sin(facing) * side);
+              interpScratch.x + Math.cos(facing) * side,
+              interpScratch.y + .12 * m.deadT,
+              interpScratch.z + Math.sin(facing) * side);
             dummy.rotation.set(
               (u.def.mounted ? -Math.PI/2 * .94 : fv.pitch * Math.PI/2) * m.deadT,
               -facing, fv.roll * m.deadT, 'YXZ');
@@ -847,17 +939,25 @@ export function renderMen() {
             um.aliveIms[g].setMatrixAt(slot, ZERO_MAT);
             if (um.deadHorseIm) {
               const rh = riderlessHorse(m);
-              if (rh) {
-                dummy.position.set(rh.x, groundH(rh.x, rh.z), rh.z);
-                dummy.rotation.set(0, -rh.heading, 0, 'YXZ');
+              if (rh?.gone || (!rh && u.dismounted)) {
+                // Despawned / cap-refused / led away: draw nothing.
+                // No anchor fallback, or the horse reappears standing
+                // at the corpse (and casts its shadow) forever.
+                um.deadHorseIm.setMatrixAt(i, ZERO_MAT);
               } else {
-                const a = horseAnchorOf(m);
-                dummy.position.set(a.x, a.y, a.z);
-                dummy.rotation.set(0, -deadFacingOf(m), 0, 'YXZ');
+                if (rh) {
+                  dummy.position.set(rh.x, groundH(rh.x, rh.z), rh.z);
+                  dummy.rotation.set(0, -rh.heading, 0, 'YXZ');
+                } else { // rider still falling: horse stands at body
+                  const a = horseAnchorOf(m);
+                  dummy.position.set(a.x, a.y, a.z);
+                  dummy.rotation.set(0, -deadFacingOf(m), 0, 'YXZ');
+                }
+                dummy.scale.setScalar(scale);
+                dummy.updateMatrix();
+                um.deadHorseIm.setMatrixAt(i, dummy.matrix);
+                drawnHorsePts.push(dummy.position.x, dummy.position.z);
               }
-              dummy.scale.setScalar(scale);
-              dummy.updateMatrix();
-              um.deadHorseIm.setMatrixAt(i, dummy.matrix);
             }
           }
         });
@@ -910,7 +1010,24 @@ export function renderMen() {
         }
         for (const im of um.aliveIms) im.instanceMatrix.needsUpdate = true;
         um.deadIm.instanceMatrix.needsUpdate = true;
-        if (um.deadHorseIm) um.deadHorseIm.instanceMatrix.needsUpdate = true;
+        if (um.deadHorseIm) {
+          um.deadHorseIm.instanceMatrix.needsUpdate = true;
+          // Body and shadow share this sphere, centred on the horses
+          // themselves: visible at every zoom wherever they wandered,
+          // culled only when the horses (not the unit) are off-screen.
+          const sphere = riderlessHorseCullSphere(
+            drawnHorsePts, drawnHorsePts.length / 2);
+          um.deadHorseIm.visible = !!sphere;
+          if (sphere) {
+            if (!um.deadHorseIm.boundingSphere)
+              um.deadHorseIm.boundingSphere =
+                new THREE.Sphere(new THREE.Vector3(), sphere.r);
+            um.deadHorseIm.boundingSphere.center.set(
+              sphere.x, groundH(sphere.x, sphere.z) + 1, sphere.z);
+            um.deadHorseIm.boundingSphere.radius = sphere.r;
+            um.deadHorseIm.frustumCulled = true;
+          }
+        }
       }
     }
     const moving = u.speedNow > .25;
@@ -928,7 +1045,8 @@ export function renderMen() {
       // swing; mounted riders topple sideways off the frozen horse.
       const facing = m.alive ? (m.facing ?? soldierFacing(u, m)) : deadFacingOf(m);
       const side = !m.alive && u.def.mounted ? .85 * fall : 0;
-      dummy.position.set(m.x + Math.cos(facing)*side, m.y + bob, m.z + Math.sin(facing)*side);
+      interpPos(m, m.x, m.y, m.z, interpScratch);
+      dummy.position.set(interpScratch.x + Math.cos(facing)*side, interpScratch.y + bob, interpScratch.z + Math.sin(facing)*side);
       dummy.rotation.set(-fall*Math.PI/2*.94, -facing, 0, 'YXZ');
       dummy.scale.setScalar(1.16);
       dummy.updateMatrix();
@@ -969,14 +1087,16 @@ export function renderMen() {
       const shKey = 'shield_' + u.def.shieldType;
       if (u.formation==='testudo' && m.alive) setPart(G.parts[shKey]||G.parts.shield_none, i, 0, 1.78, -.12, -Math.PI/2.25);
       else setPart(G.parts[shKey]||G.parts.shield_none, i, -.42, .12, -.22);
-      // horse (riderless horses remain standing where the rider fell).
-      // Dead rider: horse parts use their own base matrix frozen at the
-      // death facing/position - sharing the body's baseMat tipped and
-      // rotated the horse with the falling rider and the turning unit.
-      if (u.def.mounted && (m.alive || dead)) {
-        const gallop = m.alive && moving ? Math.sin(G.battleTime*9+m.phase)*.55 : 0;
+      // horse: dead rider's horse stands at the body while he falls,
+      // then mills briefly and flees (movement.ts); gone = draw nothing.
+      // Horse parts use their own base matrix - sharing the body's
+      // baseMat tipped and rotated the horse with the falling rider.
+      const rhDead = dead && u.def.mounted ? riderlessHorse(m) : null;
+      if (u.def.mounted && (m.alive
+          || (dead && !rhDead?.gone && !(!rhDead && u.dismounted)))) {
+        const gallop = m.alive && moving ? Math.sin(G.battleTime*14+m.phase) /* stride-matched gallop w=14 (lane N) */*.55 : 0;
         if (dead) {
-          const rh = riderlessHorse(m);
+          const rh = rhDead;
           if (rh) {
             dummy.position.set(rh.x, groundH(rh.x, rh.z), rh.z);
             dummy.rotation.set(0, -rh.heading, 0, 'YXZ');
@@ -990,7 +1110,7 @@ export function renderMen() {
           baseMat.copy(dummy.matrix);
         }
         setPart(G.parts.horseBody, i, 0, 0, 0);
-        setPart(G.parts.horseNeck, i, 0, 1.32, -.95, (dead ? -.25 : -.72) + (m.alive&&moving?Math.sin(G.battleTime*9+m.phase)*.07:0));
+        setPart(G.parts.horseNeck, i, 0, 1.32, -.95, (dead ? -.25 : -.72) + (m.alive&&moving?Math.sin(G.battleTime*14+m.phase)*.07:0));
         setPart(G.parts.horseLegF, i, -.2, 1.02, -.68, gallop);
         setPart(G.parts.horseLegB, i, .2, 1.02, .68, -gallop);
         setPart(G.parts.saddle, i, 0, 0, 0);
@@ -998,13 +1118,13 @@ export function renderMen() {
         G.parts.horseBody.setMatrixAt(i, ZERO_MAT); G.parts.horseNeck.setMatrixAt(i, ZERO_MAT);
         G.parts.horseLegF.setMatrixAt(i, ZERO_MAT); G.parts.horseLegB.setMatrixAt(i, ZERO_MAT);
         G.parts.saddle.setMatrixAt(i, ZERO_MAT);
-        if (u.def.mounted && dead) { /* rider falls, horse gone (fled) - acceptable abstraction */ }
+        // dead mounted + gone/dismounted: horse fled, parts stay zero
       }
     }
     // Own-unit base marker (subtle footprint ellipse, faction-tinted) is
     // kept for unselected own units; the giant bright selection ellipse
-    // is retired - selection now reads from the gold front-rank foot
-    // triangles + order line (updateOrderOverlays), Attila-style. The
+    // is retired - selection now reads from the gold foot triangles on
+    // every living man + order line (updateOrderOverlays), Attila-style. The
     // base ring also hides on the selected unit so the two never stack.
     const isSelected = G.selected.includes(u);
     const showBase = !!u.baseRing && !isSelected && u.side === G.playerSide && !G.aiVsAi &&
@@ -1021,6 +1141,8 @@ export function renderMen() {
       const rx = Math.max(2.8, (maxX-minX)/2 + 1.1);
       const rz = Math.max(2.7, (maxZ-minZ)/2 + 1.3);
       const center = slotWorld(u, { x: (minX+maxX)/2, z: (minZ+maxZ)/2 });
+      interpPos(u, u.x, 0, u.z, interpScratch);
+      center.x += interpScratch.x - u.x; center.z += interpScratch.z - u.z;
       const gy = groundH(center.x, center.z);
       if (u.baseRing) {
         // routing pulse preserved, but footprint-sized: small scale breathe
@@ -1028,7 +1150,7 @@ export function renderMen() {
         // fainter now that banner icons carry unit identity
         const pulse = routing ? 1 + Math.sin(G.battleTime*6)*.035 : 1;
         ellipseRing(u.baseRing, rx*pulse, rz*pulse, .3);
-        u.baseRing.rotation.set(-Math.PI/2, 0, -u.facing);
+        u.baseRing.rotation.set(-Math.PI/2, 0, -interpFacingOf(u, u.facing));
         u.baseRing.position.set(center.x, gy+.22, center.z);
         const mat = u.baseRing.material as THREE.MeshBasicMaterial;
         mat.color.set(u.side === 'a' ? G.scenario.colorA : G.scenario.colorB).lerp(RING_WHITE, .08);
@@ -1068,7 +1190,8 @@ export function renderMen() {
     const n = Math.ceil(Math.min(G.particles.length, 9000) / stride);
     for (let i = 0; i < n; i++) {
       const p = G.particles[i * stride];
-      pos.setXYZ(i, p.x, p.y, p.z);
+      interpPos(p, p.x, p.y, p.z, interpScratch);
+      pos.setXYZ(i, interpScratch.x, interpScratch.y, interpScratch.z);
       const fade = clamp(p.life / p.maxLife, 0, 1);
       if (p.kind === 0) col.setXYZ(i, .82*fade+.2, .8*fade+.2, .76*fade+.2);       // smoke
       else if (p.kind === 1) col.setXYZ(i, .62, .52, .38);                          // dust

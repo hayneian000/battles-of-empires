@@ -59,26 +59,27 @@ test('matrix precedence: explicit orders and incapacitated states win', () => {
   }
 });
 
-test('seeded: ranged unit return-fires, turning to a flank threat first', () => {
+test('seeded: FAW flank threat holds arc - formation never twists', () => {
+  // Ian: fire-at-will must not turn the whole formation to face its
+  // target. Flank/rear enemy inside range but outside the firing
+  // arc: hold position/facing, no fire, out-of-arc state word.
+  // Turning to answer is an explicit attack/move order.
   for (let seed = 1; seed <= 24; seed++) {
     const rng = mulberry32(seed * 7919);
-    // Enemy archers appear on the flank/rear inside bow range.
     const bearing = (1.4 + rng() * 1.6) * (rng() < .5 ? -1 : 1);
     const dist = 70 + rng() * 80; // inside 165m bow range
-    let facing = 0, firedAt = null;
+    const facing = 0;
     for (let tick = 0; tick < 20 * 12; tick++) {
       const d = defaultBehavior(base({
         hasMissile: true, missileRange: 165,
         threat: threat({ dist, angleAbs: Math.abs(angDiff(bearing, facing)),
                          missile: true, name: 'Enemy Archers' }),
       }));
-      if (d.action === 'return-fire') { firedAt = tick / 20; break; }
-      assert.equal(d.action, 'face-threat', `seed ${seed}: ${d.action}`);
-      facing += Math.max(-BEHAVIOR.faceTurnRate / 20,
-        Math.min(BEHAVIOR.faceTurnRate / 20, angDiff(bearing, facing)));
+      assert.equal(d.action, 'hold-arc', `seed ${seed}: ${d.action}`);
+      assert.equal(d.word, 'Holding fire - out of arc');
+      // Glue applies no facing write for hold-arc: bit-identical.
+      assert.equal(facing, 0);
     }
-    assert.ok(firedAt !== null && firedAt < 4,
-      `seed ${seed}: return fire by ${firedAt}s`);
   }
   // In-arc threat: immediate return fire, no turn.
   assert.equal(defaultBehavior(base({

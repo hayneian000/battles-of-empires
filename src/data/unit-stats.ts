@@ -130,7 +130,7 @@ export const UNIT_STATS_SCHEMA: {
   { table: 'units', field: 'source', type: 'string', meaning: 'Era file under src/data/units/ the def is authored in' },
   { table: 'units', field: 'role', type: 'enum', meaning: 'Derived: general|artillery|mounted-missile|mounted|missile|melee' },
   { table: 'units', field: 'men', type: 'int > 0', meaning: 'Men at scale 1 (spawn scale/difficulty multiply)' },
-  { table: 'units', field: 'speed', type: 'number > 0', meaning: 'Walk speed m/s; run x1.95 foot / x1.62 mounted (movement.ts)' },
+  { table: 'units', field: 'speed', type: 'number > 0', meaning: 'Walk speed m/s; run x1.95 foot / x2.12 mounted (canter->gallop) (movement.ts)' },
   { table: 'units', field: 'morale', type: '0..100', meaning: 'Starting morale before trait/difficulty mods' },
   { table: 'units', field: 'quality', type: 'number > 0', meaning: 'Accuracy/melee skill multiplier (~1 = regular)' },
   { table: 'units', field: 'armor', type: '0..1', meaning: 'Armor protection fraction' },

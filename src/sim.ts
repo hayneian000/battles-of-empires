@@ -10,6 +10,10 @@ import { updateSiegeSystems } from './siege';
 import { groundH } from './terrain';
 import { aliveMen } from './units';
 import * as THREE from 'three';
+import {
+  FIXED_DT, FixedStepAccumulator, setInterpAlpha, snapshotCurrPos,
+  snapshotPrevPos, snapshotPrevStored,
+} from './contracts/timestep';
 
 export const WALL_H = 5.4;
 
@@ -19,10 +23,65 @@ const flameCache = new WeakMap<FeatureRT, THREE.Object3D | null>();
 
 export function perfMark(name: string, t0: number) { perfMs[name] = (perfMs[name]||0) + performance.now()-t0; return performance.now(); }
 
-export function stepSim(dt: number) {
+// The live loop's accumulator (main.ts) and the shared fixed stepper
+// below are the only ways battle time advances: every tick is exactly
+// FIXED_DT, so seed+orders determine the battle, not frame rate,
+// speedMul or fast-forward (contracts/timestep.ts).
+export const simClock = new FixedStepAccumulator();
+
+export function resetSimClock() {
+  simClock.reset();
+  setInterpAlpha(1); // render curr exactly until ticks resume
+}
+
+function snapshotPrev() {
+  for (const u of G.units) {
+    snapshotPrevPos(u, u.x, 0, u.z, u.facing);
+    for (const m of u.men) snapshotPrevPos(m, m.x, m.y, m.z);
+    if (u.banner) snapshotPrevStored(u.banner, u.banner.position.x,
+      u.banner.position.y, u.banner.position.z, u.banner.rotation.y);
+    for (const gun of u.guns) snapshotPrevStored(gun.group,
+      gun.group.position.x, gun.group.position.y, gun.group.position.z);
+  }
+  for (const p of G.particles) snapshotPrevPos(p, p.x, p.y, p.z);
+  for (const pb of G.physBodies) snapshotPrevStored(pb, pb.mesh.position.x,
+    pb.mesh.position.y, pb.mesh.position.z);
+}
+
+/** Run up to `count` fixed ticks, stopping at the winner (simulate()
+ *  semantics, now also live). Snapshots prev-tick positions before
+ *  the final tick for render interpolation. Returns false when the
+ *  battle has ended, so the accumulator stops the batch. */
+export function stepFixed(count: number, onStep?: () => void,
+                          opts: { snapshot?: boolean } = {}): boolean {
+  const snap = opts.snapshot !== false;
+  for (let i = 0; i < count; i++) {
+    if (G.winner) break;
+    if (snap && i === count - 1) snapshotPrev();
+    stepSim();
+    if (snap && i === count - 1) snapshotCurrVisuals();
+    onStep?.();
+    if (G.winner) { setInterpAlpha(1); return false; }
+  }
+  return !G.winner;
+}
+
+// Post-tick curr for banner/gun/physics meshes (see timestep.ts).
+function snapshotCurrVisuals() {
+  for (const u of G.units) {
+    if (u.banner) snapshotCurrPos(u.banner, u.banner.position.x,
+      u.banner.position.y, u.banner.position.z, u.banner.rotation.y);
+    for (const gun of u.guns) snapshotCurrPos(gun.group,
+      gun.group.position.x, gun.group.position.y, gun.group.position.z);
+  }
+  for (const pb of G.physBodies) snapshotCurrPos(pb, pb.mesh.position.x,
+    pb.mesh.position.y, pb.mesh.position.z);
+}
+
+export function stepSim() {
+  const dt = FIXED_DT;
   let _pt = performance.now();
   if (G.phase !== 'battle' && G.phase !== 'results') return;
-  if (G.winner) dt = Math.min(dt, .02);
   G.battleTime += dt;
   // ambush / hidden reveal by proximity
   for (const u of G.units) {

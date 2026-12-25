@@ -133,7 +133,7 @@ test('combat suppresses fire-at-will in melee mode, reload still ticks', () => {
 test('panel/card/M wiring: whole selection, scoped toggles, explained n/a', () => {
   // panel controls derive from the whole selection, never selected[0]
   assert.match(hud, /const meleeSum = meleeModeSummary\(sel\)/);
-  assert.match(hud, /meleeSum\.eligible\) btns \+= btn\('meleemode', meleeModeLabel\(meleeSum\)/);
+  assert.match(hud, /meleeSum\.eligible\) grp\.fire \+= btn\('meleemode',[\s\S]*?meleeModeLabel\(meleeSum\)\)/);
   assert.ok(!hud.includes("if (w && !art) btns += btn('meleemode'"),
     'old selected[0]-keyed toggle gone');
   assert.ok(!hud.includes('!list[0].meleeMode'), 'toggle not keyed to first unit');

@@ -1,0 +1,975 @@
+{
+ "mode": "perf",
+ "seed": 7,
+ "loadavg": [
+  2.23,
+  16.73,
+  27.53
+ ],
+ "errors": [],
+ "rows": [
+  {
+   "config": "6x64",
+   "kind": "matrix",
+   "unitsPerSide": 6,
+   "menPerUnit": 64,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 6,
+    "spacing": 30,
+    "width": 26.24,
+    "files": 32,
+    "ranks": 2
+   },
+   "initialMen": 768,
+   "menA": 384,
+   "menB": 384,
+   "units": 12,
+   "simS": 60,
+   "winner": null,
+   "endMen": 617,
+   "casualties": 151,
+   "nan": false,
+   "cpuMsPerTickMedian": 117.338,
+   "cpuMsPerTickP95": 966.732,
+   "cpuMsPerTickContact": 117.338,
+   "cpuMsPerTickMaxBlock": 966.732,
+   "wallMsPerTickMedian": 114.587,
+   "phasesMsPerTick": {
+    "pre": 0.125,
+    "aiMorale": 0.86,
+    "movement": 58.944,
+    "separation": 28.982,
+    "fire": 0.268,
+    "melee": 244.007,
+    "physics": 1.896,
+    "rest": 0.445
+   },
+   "renderMenMsStart": 10,
+   "renderMenMsEnd": 6.25,
+   "glRenderMs": 1298.6,
+   "calls": 119,
+   "tris": 4076112,
+   "heapBeforeMB": 50,
+   "heapStartMB": 63.3,
+   "heapEndMB": 66.6,
+   "geometries": 331,
+   "textures": 21,
+   "programs": 23,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 12,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 86.563,
+     "wall": 86.012,
+     "men": 768,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 966.732,
+     "wall": 964.618,
+     "men": 757,
+     "eng": 12
+    },
+    {
+     "t": 30,
+     "cpu": 732.85,
+     "wall": 731.495,
+     "men": 722,
+     "eng": 12
+    },
+    {
+     "t": 40,
+     "cpu": 117.338,
+     "wall": 114.587,
+     "men": 686,
+     "eng": 12
+    },
+    {
+     "t": 50,
+     "cpu": 82.877,
+     "wall": 81.892,
+     "men": 650,
+     "eng": 12
+    },
+    {
+     "t": 60,
+     "cpu": 37.55,
+     "wall": 37.108,
+     "men": 617,
+     "eng": 12
+    }
+   ],
+   "wallS": 417.5,
+   "load": [
+    26.01,
+    60.31,
+    64.78
+   ]
+  },
+  {
+   "config": "12x64",
+   "kind": "matrix",
+   "unitsPerSide": 12,
+   "menPerUnit": 64,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 12,
+    "spacing": 30,
+    "width": 26.24,
+    "files": 32,
+    "ranks": 2
+   },
+   "initialMen": 1536,
+   "menA": 768,
+   "menB": 768,
+   "units": 24,
+   "simS": 60,
+   "winner": null,
+   "endMen": 1237,
+   "casualties": 299,
+   "nan": false,
+   "cpuMsPerTickMedian": 82.577,
+   "cpuMsPerTickP95": 87.693,
+   "cpuMsPerTickContact": 86.087,
+   "cpuMsPerTickMaxBlock": 87.693,
+   "wallMsPerTickMedian": 81.986,
+   "phasesMsPerTick": {
+    "pre": 0.001,
+    "aiMorale": 0.316,
+    "movement": 42.4,
+    "separation": 28.234,
+    "fire": 0.017,
+    "melee": 2.611,
+    "physics": 0.349,
+    "rest": 0.171
+   },
+   "renderMenMsStart": 9.315,
+   "renderMenMsEnd": 5.845,
+   "glRenderMs": 268.3,
+   "calls": 227,
+   "tris": 8024664,
+   "heapBeforeMB": 58.2,
+   "heapStartMB": 74.4,
+   "heapEndMB": 76,
+   "geometries": 414,
+   "textures": 23,
+   "programs": 23,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 24,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 46.857,
+     "wall": 46.395,
+     "men": 1536,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 61.981,
+     "wall": 61.886,
+     "men": 1517,
+     "eng": 24
+    },
+    {
+     "t": 30,
+     "cpu": 86.087,
+     "wall": 86.022,
+     "men": 1444,
+     "eng": 24
+    },
+    {
+     "t": 40,
+     "cpu": 87.693,
+     "wall": 87.441,
+     "men": 1369,
+     "eng": 24
+    },
+    {
+     "t": 50,
+     "cpu": 82.448,
+     "wall": 81.434,
+     "men": 1298,
+     "eng": 24
+    },
+    {
+     "t": 60,
+     "cpu": 82.577,
+     "wall": 81.986,
+     "men": 1237,
+     "eng": 24
+    }
+   ],
+   "wallS": 373.3,
+   "load": [
+    4.09,
+    32.69,
+    52.02
+   ]
+  },
+  {
+   "config": "6x128",
+   "kind": "matrix",
+   "unitsPerSide": 6,
+   "menPerUnit": 128,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 6,
+    "spacing": 30,
+    "width": 26.24,
+    "files": 32,
+    "ranks": 4
+   },
+   "initialMen": 1536,
+   "menA": 768,
+   "menB": 768,
+   "units": 12,
+   "simS": 60,
+   "winner": null,
+   "endMen": 1392,
+   "casualties": 144,
+   "nan": false,
+   "cpuMsPerTickMedian": 180.091,
+   "cpuMsPerTickP95": 1896.642,
+   "cpuMsPerTickContact": 277.977,
+   "cpuMsPerTickMaxBlock": 1896.642,
+   "wallMsPerTickMedian": 179.632,
+   "phasesMsPerTick": {
+    "pre": 0.002,
+    "aiMorale": 1.035,
+    "movement": 143.083,
+    "separation": 51.967,
+    "fire": 0.266,
+    "melee": 244.526,
+    "physics": 1.035,
+    "rest": 0.537
+   },
+   "renderMenMsStart": 9.89,
+   "renderMenMsEnd": 1.63,
+   "glRenderMs": 370.3,
+   "calls": 119,
+   "tris": 8014416,
+   "heapBeforeMB": 50.3,
+   "heapStartMB": 74.4,
+   "heapEndMB": 71.3,
+   "geometries": 331,
+   "textures": 21,
+   "programs": 23,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 12,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 57.981,
+     "wall": 57.585,
+     "men": 1536,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 98.996,
+     "wall": 98.549,
+     "men": 1526,
+     "eng": 12
+    },
+    {
+     "t": 30,
+     "cpu": 151.237,
+     "wall": 151.072,
+     "men": 1496,
+     "eng": 12
+    },
+    {
+     "t": 40,
+     "cpu": 180.091,
+     "wall": 179.632,
+     "men": 1466,
+     "eng": 12
+    },
+    {
+     "t": 50,
+     "cpu": 1896.642,
+     "wall": 1895.605,
+     "men": 1428,
+     "eng": 12
+    },
+    {
+     "t": 60,
+     "cpu": 277.977,
+     "wall": 274.031,
+     "men": 1392,
+     "eng": 12
+    }
+   ],
+   "wallS": 540.5,
+   "load": [
+    45.51,
+    62.16,
+    35.12
+   ]
+  },
+  {
+   "config": "24x64",
+   "kind": "matrix",
+   "unitsPerSide": 24,
+   "menPerUnit": 64,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 12,
+    "spacing": 30,
+    "width": 26.24,
+    "files": 32,
+    "ranks": 2
+   },
+   "initialMen": 3072,
+   "menA": 1536,
+   "menB": 1536,
+   "units": 48,
+   "simS": 45,
+   "winner": "a",
+   "endMen": 2836,
+   "casualties": 236,
+   "nan": false,
+   "cpuMsPerTickMedian": 232.931,
+   "cpuMsPerTickP95": 310.935,
+   "cpuMsPerTickContact": 252.658,
+   "cpuMsPerTickMaxBlock": 310.935,
+   "wallMsPerTickMedian": 232.418,
+   "phasesMsPerTick": {
+    "pre": 0.015,
+    "aiMorale": 1.493,
+    "movement": 125.308,
+    "separation": 90.649,
+    "fire": 0.212,
+    "melee": 5.88,
+    "physics": 1.623,
+    "rest": 0.325
+   },
+   "renderMenMsStart": 47.41,
+   "renderMenMsEnd": 19.79,
+   "glRenderMs": 3081.2,
+   "calls": 443,
+   "tris": 15922328,
+   "heapBeforeMB": 48.1,
+   "heapStartMB": 77.6,
+   "heapEndMB": 69.5,
+   "geometries": 170,
+   "textures": 13,
+   "programs": 13,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 9.03,
+   "engagedMax": 48,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 232.931,
+     "wall": 232.418,
+     "men": 3072,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 202.257,
+     "wall": 199.883,
+     "men": 3054,
+     "eng": 24
+    },
+    {
+     "t": 30,
+     "cpu": 252.658,
+     "wall": 251.96,
+     "men": 2980,
+     "eng": 29
+    },
+    {
+     "t": 40,
+     "cpu": 310.935,
+     "wall": 310.068,
+     "men": 2891,
+     "eng": 44
+    },
+    {
+     "t": 45,
+     "cpu": 135.802,
+     "wall": 134.523,
+     "men": 2836,
+     "eng": 48
+    }
+   ],
+   "wallS": 246.9,
+   "load": [
+    6.41,
+    35.87,
+    48.9
+   ]
+  },
+  {
+   "config": "12x128",
+   "kind": "matrix",
+   "unitsPerSide": 12,
+   "menPerUnit": 128,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 12,
+    "spacing": 30,
+    "width": 26.24,
+    "files": 32,
+    "ranks": 4
+   },
+   "initialMen": 3072,
+   "menA": 1536,
+   "menB": 1536,
+   "units": 24,
+   "simS": 60,
+   "winner": null,
+   "endMen": 2778,
+   "casualties": 294,
+   "nan": false,
+   "cpuMsPerTickMedian": 349.256,
+   "cpuMsPerTickP95": 1002.087,
+   "cpuMsPerTickContact": 704.393,
+   "cpuMsPerTickMaxBlock": 1002.087,
+   "wallMsPerTickMedian": 344.929,
+   "phasesMsPerTick": {
+    "pre": 0.007,
+    "aiMorale": 1.105,
+    "movement": 319.309,
+    "separation": 118.802,
+    "fire": 0.038,
+    "melee": 17.035,
+    "physics": 1.221,
+    "rest": 0.471
+   },
+   "renderMenMsStart": 32.75,
+   "renderMenMsEnd": 119.86,
+   "glRenderMs": 57001.2,
+   "calls": 227,
+   "tris": 15901272,
+   "heapBeforeMB": 50.1,
+   "heapStartMB": 84.5,
+   "heapEndMB": 56.1,
+   "geometries": 94,
+   "textures": 12,
+   "programs": 13,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 24,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 105.517,
+     "wall": 105.41,
+     "men": 3072,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 290.124,
+     "wall": 288.115,
+     "men": 3051,
+     "eng": 24
+    },
+    {
+     "t": 30,
+     "cpu": 315.01,
+     "wall": 313.61,
+     "men": 2992,
+     "eng": 24
+    },
+    {
+     "t": 40,
+     "cpu": 349.256,
+     "wall": 344.929,
+     "men": 2928,
+     "eng": 24
+    },
+    {
+     "t": 50,
+     "cpu": 704.393,
+     "wall": 702.344,
+     "men": 2856,
+     "eng": 24
+    },
+    {
+     "t": 60,
+     "cpu": 1002.087,
+     "wall": 994.538,
+     "men": 2778,
+     "eng": 24
+    }
+   ],
+   "wallS": 631.6,
+   "load": [
+    49.32,
+    31.1,
+    17.5
+   ]
+  },
+  {
+   "config": "16x128",
+   "kind": "matrix",
+   "unitsPerSide": 16,
+   "menPerUnit": 128,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 16,
+    "spacing": 27.5,
+    "width": 25.5,
+    "files": 31,
+    "ranks": 5
+   },
+   "initialMen": 4096,
+   "menA": 2048,
+   "menB": 2048,
+   "units": 32,
+   "simS": 30,
+   "winner": null,
+   "endMen": 3984,
+   "casualties": 112,
+   "nan": false,
+   "cpuMsPerTickMedian": 1135.292,
+   "cpuMsPerTickP95": 5165.705,
+   "cpuMsPerTickContact": 5165.705,
+   "cpuMsPerTickMaxBlock": 5165.705,
+   "wallMsPerTickMedian": 1130.878,
+   "phasesMsPerTick": {
+    "pre": 0.011,
+    "aiMorale": 2.211,
+    "movement": 719.049,
+    "separation": 452.898,
+    "fire": 1.295,
+    "melee": 796.398,
+    "physics": 9.262,
+    "rest": 3.448
+   },
+   "renderMenMsStart": 30.56,
+   "renderMenMsEnd": 58.64,
+   "glRenderMs": 253618,
+   "calls": 299,
+   "tris": 21159976,
+   "heapBeforeMB": 46.9,
+   "heapStartMB": 78.4,
+   "heapEndMB": 59.3,
+   "geometries": 118,
+   "textures": 12,
+   "programs": 13,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 32,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 326.454,
+     "wall": 325.038,
+     "men": 4096,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 1135.292,
+     "wall": 1130.878,
+     "men": 4068,
+     "eng": 32
+    },
+    {
+     "t": 30,
+     "cpu": 5165.705,
+     "wall": 4511.524,
+     "men": 3984,
+     "eng": 32
+    }
+   ],
+   "wallS": 1726.4,
+   "load": [
+    42.42,
+    49.85,
+    48.93
+   ]
+  },
+  {
+   "config": "8x256",
+   "kind": "matrix",
+   "unitsPerSide": 8,
+   "menPerUnit": 256,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 8,
+    "spacing": 30,
+    "width": 26.24,
+    "files": 32,
+    "ranks": 8
+   },
+   "initialMen": 4096,
+   "menA": 2048,
+   "menB": 2048,
+   "units": 16,
+   "simS": 30,
+   "winner": null,
+   "endMen": 4044,
+   "casualties": 52,
+   "nan": false,
+   "cpuMsPerTickMedian": 416.567,
+   "cpuMsPerTickP95": 1005.528,
+   "cpuMsPerTickContact": 1005.528,
+   "cpuMsPerTickMaxBlock": 1005.528,
+   "wallMsPerTickMedian": 413.973,
+   "phasesMsPerTick": {
+    "pre": 0.001,
+    "aiMorale": 0.448,
+    "movement": 365.394,
+    "separation": 158.479,
+    "fire": 0.14,
+    "melee": 3.057,
+    "physics": 1.23,
+    "rest": 0.174
+   },
+   "renderMenMsStart": 47.19,
+   "renderMenMsEnd": 42.66,
+   "glRenderMs": 9018.1,
+   "calls": 155,
+   "tris": 21145752,
+   "heapBeforeMB": 48.3,
+   "heapStartMB": 79.9,
+   "heapEndMB": 57.2,
+   "geometries": 70,
+   "textures": 12,
+   "programs": 13,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 16,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 172.745,
+     "wall": 172.039,
+     "men": 4096,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 416.567,
+     "wall": 413.973,
+     "men": 4083,
+     "eng": 16
+    },
+    {
+     "t": 30,
+     "cpu": 1005.528,
+     "wall": 1001.513,
+     "men": 4044,
+     "eng": 16
+    }
+   ],
+   "wallS": 345.8,
+   "load": [
+    19.1,
+    17.74,
+    7.97
+   ]
+  },
+  {
+   "config": "12x256",
+   "kind": "matrix",
+   "unitsPerSide": 12,
+   "menPerUnit": 256,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 12,
+    "spacing": 30,
+    "width": 26.24,
+    "files": 32,
+    "ranks": 8
+   },
+   "initialMen": 6144,
+   "menA": 3072,
+   "menB": 3072,
+   "units": 24,
+   "simS": 30,
+   "winner": null,
+   "endMen": 6068,
+   "casualties": 76,
+   "nan": false,
+   "cpuMsPerTickMedian": 3773.112,
+   "cpuMsPerTickP95": 5985.157,
+   "cpuMsPerTickContact": 5985.157,
+   "cpuMsPerTickMaxBlock": 5985.157,
+   "wallMsPerTickMedian": 3769.076,
+   "phasesMsPerTick": {
+    "pre": 0.774,
+    "aiMorale": 13.152,
+    "movement": 1916.253,
+    "separation": 1206.947,
+    "fire": 2.633,
+    "melee": 230.412,
+    "physics": 8.233,
+    "rest": 1.827
+   },
+   "renderMenMsStart": 52.58,
+   "renderMenMsEnd": 38.55,
+   "glRenderMs": null,
+   "calls": null,
+   "tris": null,
+   "heapBeforeMB": 43.2,
+   "heapStartMB": 84.8,
+   "heapEndMB": 66.3,
+   "geometries": 0,
+   "textures": 0,
+   "programs": 0,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 24,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 410.783,
+     "wall": 406.214,
+     "men": 6144,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 5985.157,
+     "wall": 5982.036,
+     "men": 6123,
+     "eng": 24
+    },
+    {
+     "t": 30,
+     "cpu": 3773.112,
+     "wall": 3769.076,
+     "men": 6068,
+     "eng": 24
+    }
+   ],
+   "wallS": 2058.5,
+   "load": [
+    17.43,
+    36.28,
+    38.79
+   ]
+  },
+  {
+   "config": "16x256",
+   "kind": "matrix",
+   "unitsPerSide": 16,
+   "menPerUnit": 256,
+   "defA": "normanInfantry",
+   "defB": "englishInfantry1314",
+   "rep": 0,
+   "seed": 7,
+   "meta": {
+    "perRow": 16,
+    "spacing": 27.5,
+    "width": 25.5,
+    "files": 31,
+    "ranks": 9
+   },
+   "initialMen": 8192,
+   "menA": 4096,
+   "menB": 4096,
+   "units": 32,
+   "simS": 30,
+   "winner": null,
+   "endMen": 8086,
+   "casualties": 106,
+   "nan": false,
+   "cpuMsPerTickMedian": 1080.807,
+   "cpuMsPerTickP95": 2765.749,
+   "cpuMsPerTickContact": 2765.749,
+   "cpuMsPerTickMaxBlock": 2765.749,
+   "wallMsPerTickMedian": 1077.918,
+   "phasesMsPerTick": {
+    "pre": 0.002,
+    "aiMorale": 0.976,
+    "movement": 966.154,
+    "separation": 357.075,
+    "fire": 0.158,
+    "melee": 14.475,
+    "physics": 0.945,
+    "rest": 0.535
+   },
+   "renderMenMsStart": 11.76,
+   "renderMenMsEnd": 48.69,
+   "glRenderMs": null,
+   "calls": null,
+   "tris": null,
+   "heapBeforeMB": 49.4,
+   "heapStartMB": 99.6,
+   "heapEndMB": 73.2,
+   "geometries": 0,
+   "textures": 0,
+   "programs": 0,
+   "particles": 0,
+   "overlap0Per100": 0,
+   "overlap1Per100": 0,
+   "engagedMax": 32,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 188.031,
+     "wall": 187.931,
+     "men": 8192,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 1080.807,
+     "wall": 1077.918,
+     "men": 8162,
+     "eng": 32
+    },
+    {
+     "t": 30,
+     "cpu": 2765.749,
+     "wall": 2756.694,
+     "men": 8086,
+     "eng": 32
+    }
+   ],
+   "wallS": 826.1,
+   "load": [
+    20.23,
+    10.16,
+    6.1
+   ]
+  },
+  {
+   "config": "anchor:custom-std",
+   "kind": "anchor",
+   "unitsPerSide": null,
+   "menPerUnit": null,
+   "defA": null,
+   "defB": null,
+   "rep": 0,
+   "seed": 7,
+   "meta": {},
+   "initialMen": 2805,
+   "menA": 1227,
+   "menB": 1578,
+   "units": 30,
+   "simS": 60,
+   "winner": null,
+   "endMen": 2752,
+   "casualties": 53,
+   "nan": false,
+   "cpuMsPerTickMedian": 314.491,
+   "cpuMsPerTickP95": 446.766,
+   "cpuMsPerTickContact": 309.366,
+   "cpuMsPerTickMaxBlock": 446.766,
+   "wallMsPerTickMedian": 313.465,
+   "phasesMsPerTick": {
+    "pre": 0.075,
+    "aiMorale": 7.553,
+    "movement": 152.403,
+    "separation": 145.076,
+    "fire": 5.849,
+    "melee": 1.608,
+    "physics": 3.015,
+    "rest": 1.086
+   },
+   "renderMenMsStart": 26.76,
+   "renderMenMsEnd": 57.71,
+   "glRenderMs": 18296.4,
+   "calls": 376,
+   "tris": 13666002,
+   "heapBeforeMB": 48.3,
+   "heapStartMB": 81.5,
+   "heapEndMB": 91.3,
+   "geometries": 281,
+   "textures": 15,
+   "programs": 20,
+   "particles": 33,
+   "overlap0Per100": 1.14,
+   "overlap1Per100": 0.11,
+   "engagedMax": 5,
+   "blocks": [
+    {
+     "t": 10,
+     "cpu": 365.267,
+     "wall": 364.359,
+     "men": 2793,
+     "eng": 0
+    },
+    {
+     "t": 20,
+     "cpu": 314.491,
+     "wall": 313.465,
+     "men": 2782,
+     "eng": 0
+    },
+    {
+     "t": 30,
+     "cpu": 309.366,
+     "wall": 308.085,
+     "men": 2781,
+     "eng": 0
+    },
+    {
+     "t": 40,
+     "cpu": 220.639,
+     "wall": 219.851,
+     "men": 2773,
+     "eng": 0
+    },
+    {
+     "t": 50,
+     "cpu": 254.877,
+     "wall": 253.469,
+     "men": 2760,
+     "eng": 0
+    },
+    {
+     "t": 60,
+     "cpu": 446.766,
+     "wall": 442.535,
+     "men": 2752,
+     "eng": 5
+    }
+   ],
+   "wallS": 426.5,
+   "load": [
+    2.42,
+    17.02,
+    27.68
+   ]
+  }
+ ]
+}

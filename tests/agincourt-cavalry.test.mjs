@@ -334,17 +334,17 @@ test('seeded sim: lane, check, repulse, disorder, rally, no circles', () => {
 
 test('wiring: horn machine owns horns before pressure/generic flank', () => {
   const hornCall = aiSrc.indexOf('if (updateAgincourtHorn(u)) return;');
-  const pressure = aiSrc.indexOf('if (level >= 1 && applyPressure(u, enemy, level)) return;');
-  const flank = aiSrc.indexOf("case 'flank':");
+  const pressure = aiSrc.indexOf('if (level >= 1 && applyPressure(u, enemy, level, posture)) return;');
+  const flank = aiSrc.indexOf("case 'flank':", pressure);
   assert.ok(hornCall > 0 && pressure > hornCall && flank > pressure,
     'horns bypass anti-stall pressure and generic flank scoring');
   assert.ok(aiSrc.includes("orderMove(u, p.x, p.z, facing, 0, true, { direct: true })"),
     'direct lane legs: router cannot cut the mud centre');
-  assert.ok(aiSrc.includes('panics back through the French front, disordering'),
+  assert.ok(aiSrc.includes('panicking back through the French front, disordering'),
     'named disorder toast');
-  assert.ok(aiSrc.includes('breaks on the stakes and longbow fire'),
+  assert.ok(aiSrc.includes('breaking on the stakes and longbow fire'),
     'named repulse toast');
-  assert.ok(aiSrc.includes('rallies and reforms behind the French line'));
+  assert.ok(aiSrc.includes('rallying and reforming behind the French line'));
   assert.ok(aiSrc.includes('hornRoutingTick(u)'),
     'routing horn still disorders the front it passes');
   assert.ok(aiSrc.includes('hornStates.clear()'), 'state reset per battle');

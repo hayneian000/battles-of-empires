@@ -1,0 +1,195 @@
+# Bug ledger - Battles of Empires (Ian reports, Dec 21-24 2026)
+
+Owner: lane P (agent/bug-ledger); integrator updates Dec 24 review batch.
+Base: main 64ebda3; review branch agent/review-dec24 (not live).
+Scope: every Ian-reported bug/defect Dec 21-24 found in the records
+available to this lane: docs/GAPS.md, docs/QA_PROCESS.md,
+docs/ROLLING_CHANGELOG.md, docs/changelog/*, docs/qa/*, git history
+(218 commits, root 9f40803 Dec 22 - Dec 21 work predates this repo
+history; hashes 380b160/c033776 cited in GAPS/memory are NOT objects
+in this repo and are marked pre-split/unverifiable), and the Dec 23
+evening Ian direction list relayed in memory, plus external-playtest
+items relayed Dec 24 (BOE-071..080, lanes Q/R/S fixing; not landed on
+base 64ebda3, detail beyond the relayed titles was not supplied to
+this lane and is not invented here). If Ian reported a bug
+only in chat and no lane recorded it, it is not here - that absence is
+itself a process gap (see BOE-070). Add rows; never delete rows.
+
+## Closure rule (enforced by tests/bug-ledger.test.mjs)
+
+- `CLOSED` requires ALL of: a regression test that was shown red
+  before / green after where feasible (token `RG` in Proof), visual
+  or integration proof (token `VIS` or `INT`), and a commit hash in
+  this repo. Device-dependent bugs also need Ian's device retest
+  (token `DEVICE`) before CLOSED.
+- `VERIFIED` = fix landed + regression test + visual/integration
+  proof on record, but red-green or Ian acceptance not documented.
+- `FIXED-UNVERIFIED` = fix landed, proof incomplete. This is the
+  honest status of most Dec 21-23 fixes: they shipped in rolling
+  batches with gate-green + screenshots claimed in lane reports, but
+  red-green was rarely recorded. Do not promote without evidence.
+- `OPEN` = known, not fixed (or fix reverted/insufficient).
+- `REJECTED` = Ian ruled it out. `FEATURE-*` = Ian-directed gap, not
+  a bug; tracked here so it is not lost, counted separately.
+- Every row: root cause (or `unknown`), regression test (or `NONE`),
+  proof tokens (or `NONE`/`OWED`), commit (or `NONE`/`pre-split`),
+  and what is still owed. A row with `OWED` cannot be CLOSED.
+
+## Dec 21 2026 - first dogfood (mobile, UI, facing, siege)
+
+| ID | Bug (Ian) | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-001 | Mobile UI broken, hard to pan/order, buggy; laptop must be solid too | FIXED-UNVERIFIED | Synthetic-touch QA bypassed real touch pipeline; gesture arbitration bugs | tests/gestures.test.mjs (16) | INT double-QA A+B harness; DEVICE owed | pre-split | Ian iPhone 17 retest is ground truth; no DEVICE token yet |
+| BOE-002 | UI blips/stutter | FIXED-UNVERIFIED | HUD rebuilt DOM per frame | tests/ui-diet.test.mjs, ui-card-tray geometry | VIS DOM harness | pre-split | Device frame check owed |
+| BOE-003 | Hard to deselect | FIXED-UNVERIFIED | No panel X / tap-again / clear-selection paths | tests/ui-card-tray.test.mjs (tap again) | INT card-tray harness | effdb59 merge | Device confirm owed |
+| BOE-004 | Selected-unit pop too big / cluttered HUD | FIXED-UNVERIFIED | Panel carried full detail by default | tests/ui-diet.test.mjs, modal-stable | VIS diet geometry | a1111e1, 050253e | Ian called pass 2 cluttered but much better; tray landed Dec 23, device owed |
+| BOE-005 | Charge button unwanted; attack should auto-charge | FIXED-UNVERIFIED | Manual charge order contradicted automation boundary | NONE direct (orders contracts in melee-mode/ai-order-feedback) | INT QA scripts | pre-split | Direct regression test owed |
+| BOE-006 | Formation must be manual dropdown, never auto for player | FIXED-UNVERIFIED | Automation boundary (Ian Dec 21) | tests/invariants-integration.test.mjs (aiControlled guard, default behavior sets no formation) | INT | this lane | RG: break guard turns test red (see TEST_AUDIT) |
+| BOE-007 | Artillery shot type/ammo manual; range ring must be ammo-aware | FIXED-UNVERIFIED | Automation boundary; ring ignored round vs canister | tests/target-ammo-general.test.mjs (ammo choices) | VIS ring fade in earthworks tests | 6064e3b | Ring visual on device owed |
+| BOE-008 | Flags not obvious; routing flag must flash white | FIXED-UNVERIFIED | Own-flag outline was solid white plane covering cloth from front | tests/flags.test.mjs rim-only outline | INT gate; VIS integrator sweep owed | 0247fdc | Ian device flag closeup owed |
+| BOE-009 | Dragoons/ranged troops need melee mode | FIXED-UNVERIFIED | Ranged units always stopped to fire | tests/melee-mode.test.mjs (6) | INT qa-melee-mode | 47e7dc7 | Device confirm owed |
+| BOE-010 | Models walk/fight backwards, all eras | FIXED-UNVERIFIED | Integration yaw off by PI | tests/animation-units.test.mjs facing contracts | VIS proof clips | pre-split batch 1 | Per-era visual sweep owed; Ian kept catching backward models Dec 22-23 |
+| BOE-011 | Roman melee wrong (gladius thrust pose) | FIXED-UNVERIFIED | Generic pose for Roman kit | tests/animation-units.test.mjs pose legality | VIS owed | pre-split | Roman closeup owed |
+| BOE-012 | Siege wall orders broken; gate must be sealed | FIXED-UNVERIFIED | No wall segment graph; gate junction leak | tests/walls.test.mjs (gateLeaks, stairs) | INT qa-siege-walls (timed out Dec 21, waiver S2) | 69b2da5, 77003b2 | Full siege-wall browser run owed |
+| BOE-013 | No exit to main menu | FIXED-UNVERIFIED | Missing pause-sheet exit + confirm | NONE direct | INT qa-siege-walls Esc path | pre-split | Direct test owed |
+| BOE-014 | Fire-at-will must default ON, labelled | FIXED-UNVERIFIED | Default off / ambiguous label | tests/melee-mode.test.mjs fire suppression semantics | INT | 47e7dc7 | - |
+| BOE-015 | Max zoom too far; closer zoom wanted (34 to 20m) | FIXED-UNVERIFIED | Camera min distance | NONE direct | VIS qa-siege-walls closest zoom | pre-split | Direct test owed |
+| BOE-016 | Formation drag preview + cancel missing | FIXED-UNVERIFIED | No ghost/slot dots/readout/Esc cancel | tests/formation-move.test.mjs (preview contracts) | INT | 0684ea7 | Device long-press-drag owed |
+| BOE-017 | Swords/march/gallop direction wrong in integration | FIXED-UNVERIFIED | Same yaw family as BOE-010 | tests/animation-units.test.mjs phase sign | VIS proof clips | pre-split | RG sign-flip proof recorded Dec 22 for phase/facing contracts |
+| BOE-018 | Melee stall: units stopped 11m apart, no contact | FIXED-UNVERIFIED | Centre-distance stopAt vs footprint contact | tests/collision.test.mjs, combat.test.mjs | INT melee proof clips | c95ad9b, ce1e7b2 | Ian footage match still top priority, not closed |
+| BOE-019 | No soldier separation; men interpenetrate | FIXED-UNVERIFIED | No separation solver | tests/collision.test.mjs (blob overlap 0.003m) | INT | c95ad9b | Browser eyeball owed at merge; proof clips later |
+| BOE-020 | Intent/stance orders, pause-on-contact pacing | REJECTED | Ian Dec 21: direct orders only, no slow-mo | NONE | NONE | NONE | Do not re-add |
+| BOE-021 | Custom AI-vs-AI never resolved | FIXED-UNVERIFIED | No rout threshold / dusk cap | tests/observer.test.mjs | INT observer matrix | 4498cf5 | - |
+
+## Dec 22 2026 - dogfood batch 2 (movement, walls, terrain, geography)
+
+| ID | Bug (Ian) | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-022 | Walk was player default; run must be default, walk a toggle | FIXED-UNVERIFIED | Default gait inverted vs Ian boundary | tests/movement-units.test.mjs gait/foot-slide | INT | c6d8c81 | - |
+| BOE-023 | Dead troops follow slots, bob, rotate | FIXED-UNVERIFIED | Corpses kept in slot steering/render bob | tests/animation-units.test.mjs dead-frozen STRICT | VIS | 8c181a5, 8ff5711 | - |
+| BOE-024 | Riderless horse vanishes / rider falls wrong | FIXED-UNVERIFIED | Riderless horses wandered forever, uncapped, unit-centred cull sphere | tests/riderless-horses.test.mjs cap/flee/cull | INT gate | ee862b7 | Visual flee sweep owed |
+| BOE-025 | Wall archers float beside wall, not on walk | FIXED-UNVERIFIED | Slab top not at WALL_H; no on-wall clamp | tests/walls.test.mjs, invariants WALL_H single-source | VIS owed | 69b2da5 | Screenshot proof owed |
+| BOE-026 | Stair in gate passage; one curtain had no stair | VERIFIED | Gatehouse segment got stair at gate centre | tests/walls.test.mjs stair placement pin | INT | 77003b2 | RG not recorded; hence not CLOSED |
+| BOE-027 | Cavalry clip into wall face | FIXED-UNVERIFIED | Point collision vs oriented capsule | tests/collision.test.mjs feature blocking | INT | 77003b2 | - |
+| BOE-028 | Flags roll/skew; cloth pivot wrong | FIXED-UNVERIFIED | Outline plane + canopy discs hid cloth/units | tests/flags.test.mjs | INT gate; VIS owed | 0247fdc | Device closeup owed |
+| BOE-029 | No right-drag camera tilt | FIXED-UNVERIFIED | Missing input path | tests/gestures.test.mjs | INT scripted pointer QA owed | 400e626 | Camera-tilt scripted QA owed |
+| BOE-030 | Hastings houses float/sink; terrain two-color seam (screenshot) | FIXED-UNVERIFIED | Foundation at centre height; apron different texture/UV | tests/terrain-surface.test.mjs | VIS contact sheet partial | 4a1c192, b01b6da | Contact sheet incomplete (Crecy/Grunwald/Agincourt/test/siege starts) |
+| BOE-031 | Hastings Senlac relief too flat | FIXED-UNVERIFIED | Height profile under-scaled | tests/terrain.test.mjs, heightmap | INT numeric height proof | 7c328c2 | Balance recheck after relief owed then; observer later mixed |
+| BOE-032 | Idle units circle/shoulder (Agincourt) | VERIFIED | Friendly avoidance orbited overlapping pairs | tests/idle-circles.test.mjs, movement-units idle STRICT | RG sign-flip proof Dec 22; INT | c4c2bae, c813a97 | Ian device confirm owed for CLOSED |
+| BOE-033 | Coincident men flung by separation solver | VERIFIED | Zero-length split direction, unbounded correction | tests/movement-units.test.mjs max fling 0.6m STRICT | RG todo-to-strict flip; INT | c813a97 | - |
+| BOE-034 | slotWorld depth inverted (rear rank in front); square twist | VERIFIED | Local +z sign inverted in slotWorld + mirrors | tests/movement-units.test.mjs slotWorld STRICT | RG; INT | c813a97 | - |
+| BOE-035 | Portrait HUD overlap; mobile start framing wrong | FIXED-UNVERIFIED | HUD stack not below topbar in portrait | tests/qa-b-fix.test.mjs, ui-diet geometry | VIS | 2d966f7 | Device owed |
+| BOE-036 | Plevna parapet ribbons, house proportions, river/road tone (QA-B) | FIXED-UNVERIFIED | Earthwork rendered as flat ribbons | tests/qa-b-fix.test.mjs | VIS | ea0442b | Superseded by earthworks rebuild BOE-052 |
+| BOE-037 | Geography wrong: Targoviste axis, Bannockburn river, Sarmizegetusa, Vaslui, Calugareni, Posada, Rovine, Crecy | FIXED-UNVERIFIED | Authored data vs spec audit | tests/geo-bannock-crecy, ro-late, romanian-early, medieval | INT numeric proof; VIS sweep owed | 51f6504, 6af050d, 25c4a00 | Screenshot sweep + Ian gate owed |
+| BOE-038 | Silently-unrun test suites | VERIFIED | Hand-maintained tests/index.mjs registry drift | scripts/run-tests.mjs glob + suite floor | RG discovery floor fails on deletion; INT | 5d0ef16, 4ab8079 | Floor is 30 vs 58 suites now; raise floor (integrator) |
+| BOE-039 | Modal slips on rotate/resize | FIXED-UNVERIFIED | vh units + no visualViewport pinning | tests/modal-stable.test.mjs (8) | VIS geometry harness | f75c50d | Device rotate owed |
+| BOE-040 | AI stalls; battles hang unresolved | FIXED-UNVERIFIED | No anti-stall pressure; state not reset between battles | tests/ai-stall.test.mjs, observer determinism | INT observer 66/66 resolved Dec 24 | 9a1c42a | Stuck/circling WARNs remain (BOE-066) |
+| BOE-041 | Charge depth ignored; ranks did not matter | FIXED-UNVERIFIED | chargeImpact took no defender ranks; speed saturated | tests/combat.test.mjs, charge-lab.test.mjs monotonic depth | INT charge lab | ce1e7b2, b6e1487 | Flank vs steady+general still not routing (BOE-060) |
+| BOE-042 | Square hedge grind sign; per-face fire missing | FIXED-UNVERIFIED | Sign error; fire from unit facing only | tests/square-facing.test.mjs, combat | INT | 71341bf, 86ff469 | - |
+| BOE-043 | Morale read opaque (27 shown as Ready) | FIXED-UNVERIFIED | Label thresholds vs vocabulary mismatch | tests/hud-morale.test.mjs (7) | VIS panel/cards | d190890 | - |
+| BOE-044 | Wide unit does not wrap narrow block (overhang) | FIXED-UNVERIFIED | Seek gate held formation discipline too rigidly | tests/overhang-fold.test.mjs (5) | INT contactMen 1.58-1.62x | 5119e0c | In-game proof clip owed |
+
+## Dec 23 2026 - observer, earthworks, Agincourt, evening direction
+
+| ID | Bug (Ian) | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-045 | Observer inversions: Plevna/Hastings robust, Vaslui/Grunwald coin flips (8/12) | OPEN | Systemic path-timing: provisional-leg marching flipped assault battles | tests/path-timing-lever.test.mjs, observer.test.mjs | INT observer recheck 36/36 resolved | 2027fc2, 07fd154 | Lever restored Plevna/Vaslui; Hastings/Grunwald/Vaslui still inverted at n=6 Dec 24; full-table rerun + decision owed |
+| BOE-046 | AI objective failures: Posada king escape, Targoviste raid exit | VERIFIED | flipNS did not mirror exitZ; raid alarm saturated before tents | tests/ai-objective.test.mjs red-green verified | RG; INT Posada 3/3, Targoviste 3/3 | feefe97, b792890 | - |
+| BOE-047 | Agincourt layout wrong vs Ian maps; cavalry movement wrong | FIXED-UNVERIFIED | Deployment visibility, funnel woods, mud oval, schiltron fill | tests/agincourt-readability.test.mjs | INT gate; VIS integrator Agincourt shot | 7f3b3aa | Ian Agincourt gate approval NOT given; cinematic lock still gated |
+| BOE-048 | Earthworks are mud piles; shots pass through forts | FIXED-UNVERIFIED | Whole-rectangle cover stamp, no parapet LOS band | tests/earthworks.test.mjs raycast absorbed/clears | VIS earthworks screenshots; INT | 988c660 | Plevna shape still wrong Dec 24 (BOE-062), partly fixed BOE-063 |
+| BOE-049 | Stakes/abatis face wrong way | FIXED-UNVERIFIED | Stakes angled toward defender | tests/earthworks.test.mjs stakes outward audit all battles | VIS | 988c660, 43e5d09 | - |
+| BOE-050 | Troops phase through earthworks | FIXED-UNVERIFIED | No solid parapet collision per class | tests/earthworks.test.mjs bake per-class + pathing | INT manning probe | 988c660 | Device/visual phase check owed |
+| BOE-051 | Square faces all point one way (screenshot) | FIXED-UNVERIFIED | Per-man facing = unit facing for perimeter | tests/square-facing.test.mjs dot min 0.743/1.000 | VIS close screenshots in lane report | 86ff469 | RG not recorded |
+| BOE-052 | Turkish units flicker in/out at Plevna (video t~2:13) | FIXED-UNVERIFIED | Binary spotting on thresholds; 6s firing reveal shorter than 7.5s rifle reload | tests/visibility-hysteresis.test.mjs (11) | INT | a5d8b41 | Visual flicker proof on device owed |
+| BOE-053 | Musket troops have no melee mode | FIXED-UNVERIFIED | Toggle keyed to selected[0], mixed state unlabelled, artillery hit | tests/melee-mode.test.mjs whole UNITS table | INT qa-melee-mode | 47e7dc7 | Same row family as BOE-009; kept separate as Dec 23 re-report |
+| BOE-054 | Reloading animation absent/wrong vs Ian video | FIXED-UNVERIFIED | 6s free-running ramming loop, not tied to reload timer | tests/reload-animation.test.mjs (10) | VIS docs/qa/reload-animation.md | 49ef3c2 | Ian video match confirm owed |
+| BOE-055 | Bottom bar not Attila-like | FIXED-UNVERIFIED | Tray covered bottom quarter; panel controls below fold mobile | tests/ui-tray-fix.test.mjs + geometry; design-ui | INT gate; VIS integrator tray shots | 1776c4a, de848f1 | Ian iPhone tray confirm owed |
+| BOE-056 | Pikes everywhere / wrong battles; Bannockburn only, keep historical | FIXED-UNVERIFIED | Pike model not scoped to evidence | tests/pikes.test.mjs (7) audit all 12+siege+custom | INT | 4ce641b | - |
+| BOE-057 | More troops per unit wanted if performance permits | FIXED-UNVERIFIED | Fixed men per unit | tests/troop-density.test.mjs (14) opt-in Large/Huge | INT bench; DEVICE owed | 30be5cf, e0b6fc8 | Default stays Standard pending device gate |
+| BOE-058 | Order feedback silent; AI commits flip-flop; rout unexplained | FIXED-UNVERIFIED | No ack/preview blocked reason; no commit hysteresis; no rout reason | tests/ai-order-feedback.test.mjs (10) | INT | 982c6f5 | - |
+| BOE-059 | Deployment phase missing; deployable earthworks missing | FIXED-UNVERIFIED | Phase 1 feature, quality debt first | tests/deployment-earthworks.test.mjs (12) | VIS proof package; INT | 7e10754 | Panel CSS bug BOE-064 hid it Dec 24 |
+| BOE-060 | Charge flank does not rout steady unit with general (charge lab) | OPEN | Impact/morale model insufficient vs steady+general | tests/charge-lab.test.mjs (31 lab tests at merge) | INT lab matrix: rear routs 8.75s 3/3, front holds, square cav loses | 097f3dc | Model decision owed; do not tune blind |
+| BOE-061 | Battles too short / collapse in ~2 min (Agincourt 150-192s, Targoviste 22-24s) | FIXED-UNVERIFIED | Rout cascade: morale stack + early army adjudication + reserves commit at first contact | tests/tuning-longer.test.mjs pure A/B | INT pure-model only; observer after-table OWED | 99c536f | Observer unverified: priority spot check in baseline-dec24; full table owed |
+
+## Dec 24 2026 - overnight observer + morning proof package
+
+| ID | Bug (Ian) | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-062 | Rovine flips 0/6; Plevna garrison annihilated by fire, no melee contact; Hastings/Vaslui inverted at n=6 | OPEN | Rovine systemic attacker swing; Plevna cover broken (BOE-063); Hastings/Vaslui unresolved | NONE battle-shape band test | INT observer-overnight 10/12 seeds1-3, 66/66 resolved | 48d5dc6 report | Global tuning decision; do not buff Rovine alone to mask systemic effect |
+| BOE-063 | Parapet cover destroyed in seconds: one round shot dealt ~10 feature hits | VERIFIED | Feature damage charged every physics step inside whole expanded rectangle | tests/earthworks.test.mjs parapet volley + one-ball-cannot-breach | INT observer rerun Plevna 239-379s, contact 160-250s | 84ed96d | RG not recorded; full-table rerun owed |
+| BOE-064 | Deployment panel unstyled; Start Battle unreachable in panel | VERIFIED | Unclosed prefers-reduced-motion media query swallowed deployPanel CSS | tests/invariants-integration.test.mjs CSS brace/media-scope (this lane) | VIS real-browser panel shot; INT gate 506/506 | 64ebda3 | RG: removing brace turns new test red (TEST_AUDIT) |
+| BOE-065 | Duplicate id customCard x3 in index.html (found this lane) | OPEN | Three menu cards share one id; CSS id selector styles all, getElementById would return first only; no JS refs today | tests/invariants-integration.test.mjs known-bad ceiling exactly 3, no other dupes | NONE | NONE | Fix in index.html lane (outside lane P ownership): class + unique ids, then tighten ceiling to 0 |
+| BOE-066 | Stuck/circling units in observer games (51 stuck, 125 circling / 66 games) | OPEN | Wall/gate routing (Sarmizegetusa), missile units (Hastings Norman), Vaslui worst | tests/movement-units ceilings; NONE stuck-episode gate | INT observer-overnight WARN table | 48d5dc6 report | Per-battle routing fixes; ceilings are tripwires not approval |
+| BOE-067 | Perf gate flakes under VM load (bake/tick ceilings) | OPEN | Wall-clock ceilings measured under parallel-lane contention | tests/perf-path-queue.test.mjs | INT isolated reruns pass | NONE | Gate definition must separate load flake from regression (TEST_AUDIT) |
+| BOE-068 | Siege test collapses fast (defenders 3/3, s2 90s); Sarmizegetusa stuck at walls | OPEN | Walls perhaps too strong; wall routing WARN | tests/walls.test.mjs | INT observer-overnight | 48d5dc6 report | Balance/shape decision owed |
+| BOE-069 | Cinematic intros must not lock before geography/troops right | OPEN | Ian gate: Agincourt epic intro after layout approval | tests/cinematic.test.mjs gate shape | VIS owed | 5cec69f | Ian Agincourt approval owed (BOE-047) |
+| BOE-070 | Bugs reported in chat with no ledger row (process) | OPEN | No single ledger until this file; lane reports scattered | tests/bug-ledger.test.mjs schema + closure rule | INT this lane | this lane | Integrator: every Ian bug gets a row same day |
+
+## Dec 24 2026 - external playtest (relayed titles; lanes Q/R/S fixing)
+
+Status OPEN for all: fixes are in lanes Q/R/S, none landed on base
+64ebda3, so no root cause, regression test, proof, or commit can be
+recorded yet. The fixing lane must fill root/test/proof/commit in its
+own row before merge; closure rule above applies unchanged. Titles
+are the relayed playtest wording; interpretation notes are marked
+as such and must be corrected by the fixing lane if wrong.
+
+| ID | Bug (external playtest) | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-071 | AI passivity: idle player wins (AI does not press the battle) | FIXED-UNVERIFIED | No posture: defenders/attackers both sat; idle player won | tests/ai-posture.test.mjs; scripts/qa-idle-player.mjs | INT gate; idle spot in baseline-dec24 | bf753bc | Full idle matrix + Ian confirm owed |
+| BOE-072 | Withdraw goes north (wrong direction / wrong exit) | FIXED-UNVERIFIED | Withdraw direction hard-coded per scenario, wrong for side/tag | tests/playtest-bugs.test.mjs withdrawPlan | INT gate | acd5cae | In-game withdraw per battle confirm owed |
+| BOE-073 | Objective ring on the Sultan (ring/marker attached to wrong unit or objective) | FIXED-UNVERIFIED | Raid objective ring drawn on sultan tent unit | tests/playtest-bugs.test.mjs objectiveMarkerVisible | INT gate | acd5cae | Visual Targoviste confirm owed |
+| BOE-074 | Alarm behaviour wrong (ambush/alarm trigger or read) | FIXED-UNVERIFIED | Alarm waking was flat threshold, no staged waves/hunting | tests/playtest-bugs.test.mjs alarmAwake/alarmHuntRadius | INT gate | acd5cae | Targoviste duration/shape still Ian question (measure4 24s) |
+| BOE-075 | Advisor square suggestion wrong (timing, target, or player-formation boundary) | FIXED-UNVERIFIED | Square advisor took first threatened unit, unnamed | tests/playtest-bugs.test.mjs squareThreatScore | INT gate | acd5cae | Confirm no player auto-formation path (advisor only) |
+| BOE-076 | WebGL dead menu (menu unusable when WebGL fails/unavailable) | FIXED-UNVERIFIED | No WebGL fallback; module died on renderer creation | tests/playtest-bugs.test.mjs webgl panel | INT gate | acd5cae | Forced-WebGL-failure browser proof owed |
+| BOE-077 | Ctrl+A broken (select-all army shortcut) | FIXED-UNVERIFIED | Ctrl+A not wired to army select | tests/playtest-bugs.test.mjs | INT gate | acd5cae | Browser keyboard proof owed |
+| BOE-078 | HUD shifts (layout jumps during battle) | FIXED-UNVERIFIED | Speed/pause/clock resized with label; tray/panel geometry shifts | tests/playtest-bugs.test.mjs, ui-tray-fix geometry | INT gate; VIS integrator shots | acd5cae, 1776c4a | Device layout confirm owed |
+| BOE-079 | Dev text visible to player (debug/developer wording in UI) | FIXED-UNVERIFIED | Dev wording (test/siege test/boxes) in player UI | tests/playtest-bugs.test.mjs, playtest2 grammar | INT gate | acd5cae, eed0922 | Copy sweep on device owed |
+| BOE-080 | Design items from external playtest (unspecified in relay) | FIXED-UNVERIFIED | Design bucket split: camera tray/aggregate/results (S), stat card (E), tray geometry (C) | tests/design-ui.test.mjs, stat-card.test.mjs | INT gate; VIS integrator shots | de848f1, dbf60f7, 1776c4a | Ian design gate owed; do not close as bucket |
+
+| BOE-081 | Orphan CSS declarations + extra closing brace at index.html:55 (found lane P) | OPEN | .unit-card background/border/padding declarations orphaned after .uc-name rule closed; browsers drop them, later .unit-card rules mask visual impact | tests/invariants-integration.test.mjs known-bad CSS depth ceiling -1 | NONE | NONE | Fix in index.html lane: restore selector or delete orphans, then tighten CSS test depth to 0 |
+
+## Ian-directed features/gaps Dec 23 (not bugs, tracked so not lost)
+
+| ID | Item | Status | Root cause | Regression test | Proof | Commit | Owed |
+|---|---|---|---|---|---|---|---|
+| BOE-101 | Unit stats in data files / spreadsheet, not code | FEATURE-DONE-UNVERIFIED | Ian engine spec addition | tests/unit-stats.test.mjs (7) | INT export docs/unit-stats.json+csv | 701355e | - |
+| BOE-102 | Default unit behaviour without orders (no babysitting) | FEATURE-DONE-UNVERIFIED | Ian spec addition | tests/default-behavior.test.mjs (8) | INT | 701355e, 4724c6e | Ian objection check on proposed defaults owed |
+| BOE-103 | Target selection/switching + friendly-fire hold | FEATURE-DONE-UNVERIFIED | Ian spec addition | tests/target-ammo-general.test.mjs (18) | INT qa-target-ammo | 6064e3b | - |
+| BOE-104 | Limited ammo fight-or-withdraw + resupply | FEATURE-DONE-UNVERIFIED | Ian spec addition | tests/target-ammo-general.test.mjs | INT | 6064e3b | - |
+| BOE-105 | General command radius / rally / death penalty | FEATURE-DONE-UNVERIFIED | Ian spec addition | tests/target-ammo-general.test.mjs | INT | 6064e3b | - |
+| BOE-106 | Army collapse when most broken | FEATURE-DONE-UNVERIFIED | Ian spec addition; contributes to BOE-061 duration | tests/target-ammo-general.test.mjs | INT observer collapse shape | 6064e3b | Duration tuning owed |
+| BOE-107 | Test arena any two units; map format/editor; shared skeleton | FEATURE-DONE-UNVERIFIED | Ian spec additions; editor is format v1 + converters, not full editor UI | tests/arena-map.test.mjs (8), asset-skeleton (6) | INT qa-arena | 099281b | Map editor UI still owed if Ian wants it |
+| BOE-108 | Waypoints, guard order, replay | FEATURE-OPEN | TW parity missing rows; deployment phase landed, these did not | NONE | NONE | NONE | Ian priority call |
+| BOE-109 | Rank-fire / massed-fire ripple animation (stretch, after melee) | FEATURE-OPEN | Ian Dec 22 footage stretch | tests/reload-animation.test.mjs partial | VIS owed | 49ef3c2 partial | Per-rank states + smoke timing owed |
+| BOE-110 | Siege focus deferred; field battles first | REJECTED | Ian Dec 21-23: focus battles, sieges later | NONE | NONE | NONE | Do not prioritise siege over field melee |
+
+## Dec 24 2026 - review batch lanes (integrator, agent/review-dec24)
+
+| BOE-082 | Fire-at-will twists formation to target | FIXED-UNVERIFIED | FAW wrote facing/anchor; no arc discipline | tests/faw-arc.test.mjs | INT gate | 63c96d3 | Visual arc proof owed |
+| BOE-083 | Selection triangles only front rank / floating squares | FIXED-UNVERIFIED | Markers drawn per front-rank slot only | tests/select-markers.test.mjs | INT gate | 6f46df7 | Visual sweep owed |
+| BOE-084 | Artillery guns missing in deployment | FIXED-UNVERIFIED | No sim tick in deployment, guns at origin | tests/artillery-deployment.test.mjs | INT gate; VIS integrator arty shot | f782bb2 | Device confirm owed |
+| BOE-085 | Cavalry slow/weak vs artillery; crews stand vs charge | FIXED-UNVERIFIED | Gallop under-scaled; crew used formed-foot impact model | tests/cav-speed.test.mjs, cav-arty.test.mjs | INT gate | 33d4867, 2671790 | Proof clip / balance confirm owed |
+| BOE-086 | Routed units linger, rally anywhere, aim at back of field | FIXED-UNVERIFIED | Rout stopped at rear; rally ungated | tests/rout-flee.test.mjs | INT gate | 472c6ce | Observer rout shape owed |
+| BOE-087 | Messy UI needs debug mode | FIXED-UNVERIFIED | No default-off diagnostics overlay | tests/debug-overlay.test.mjs | INT gate; VIS integrator debug shot | eb385b1 | Ian debug UX confirm owed |
+| BOE-088 | No stat-card comparison (Ian asked, answered Partly) | FIXED-UNVERIFIED | Panel text wall, no comparable stat model | tests/stat-card.test.mjs | INT gate; VIS lane screenshots + integrator | dbf60f7 | Ian stat-card gate owed |
+| BOE-089 | Pather routes through placed works; reload/square proof owed | FIXED-UNVERIFIED | Works snapshot not in path cost | tests/path-works.test.mjs | INT gate | 0fd6196 | Proof clips eyeball owed |
+| BOE-090 | Variable timestep: live vs simulate diverge | FIXED-UNVERIFIED | Frame-dt substeps capped 1/30 | tests/timestep.test.mjs | INT gate | f5531f6 | Determinism observer rerun owed |
+| BOE-091 | Rear-threat morale with no contact (72/91 routs) | FIXED-UNVERIFIED | Proximity-only flank/rear penalty 62m | tests/threat-contact.test.mjs, morale-threats.test.mjs | INT gate | 5e6bf7b, d4f5d48 | Observer morale shape owed |
+| BOE-092 | Movement/separation 81-93% sim time; FPS counter floor 10 | FIXED-UNVERIFIED | Per-man scans/allocs; fps accumulated capped dt | tests/perf-movement.test.mjs golden hash | INT gate | 4344e78 | Device fps + worker decision owed |
+| BOE-093 | Playtest2: against-history, Vaslui Boyars, cav vs parapet, no-route naming, grammar | FIXED-UNVERIFIED | Multiple lane 3i-3m defects | tests/playtest2.test.mjs | INT gate | eed0922 | Visual results/Vaslui confirm owed |
+| BOE-094 | Scaling limits unknown (max troops/side) | FIXED-UNVERIFIED | No bench matrix/thresholds | docs/SCALING.md, scripts/qa-scaling-bench.mjs | INT bench on VM | 10048c5 | Device thresholds owed |
+| BOE-095 | Battles collapse too fast is systemic, Posada column exits intact 47s | OPEN | measure4: friends-routing cliff; fences delay king 1-2s | docs/qa/measure-4b4c-pacing-posada.md n=20x6 | INT measure4 120 games | 13f177c | Ian pacing/Posada decisions (baseline-dec24 questions) |
+
+## Counts (Dec 24 review batch, agent/review-dec24)
+
+Bugs BOE-001..095: 95 rows. OPEN 11,
+REJECTED 1, VERIFIED 8,
+CLOSED 0, FIXED-UNVERIFIED 75.
+Zero CLOSED remains the honest headline: Dec 24 lanes landed with
+regression tests and gate proof, but red-green + Ian device proof
+did not keep up. Tuning-longer (BOE-061) is observer-unverified.
+Features BOE-101..110 counted separately.
+tests/bug-ledger.test.mjs recounts statuses from this table; if this
+paragraph and the test disagree, the test wins and this paragraph is
+the bug.

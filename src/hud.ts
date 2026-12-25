@@ -2,7 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { meleeMoraleRead } from './ballistics';
 import { rallyRead } from './ballistics'; // lane O rally blocker read
-import { isFallingBack, stanceOf, toggleStance } from './behavior';
+import { BEHAVIOR, OUT_OF_ARC_WORD, fawAimOffset, isFallingBack, stanceOf, toggleStance } from './behavior';
 import { onGameEvent, requestTakeControl, type SoundCue } from './contracts/events';
 import {
   ammoChoice, collapseThreshold, commandState, generalRadius,
@@ -14,12 +14,19 @@ import {
   releaseRocks, setFormation, wagonStandPoint,
 } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
+import { threatContactRead } from './threat-contact';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { FLAG_INFO } from './flags';
-import { HISTORY } from './data/index';
+import { FACTION_IDS, HISTORY } from './data/index';
+import { FACTION_TRAITS } from './data/factions';
+import {
+  bindStatCardTips, compactStatHTML, ensureStatCardStyles, statCardHTML,
+  statCardModel, updateCompactLive, updateStatCardLive, type StatCardOpts,
+} from './stat-card'; // lane E stat card + compact panel (modular hooks)
+import { againstHistory, countNoun, countUnits } from './grammar';
 import { showInfo } from './input';
 import { generalOf, rallyReasonFor, routReasonFor, sideStrength, terrainMoraleFor } from './morale';
-import { objectiveText } from './objectives';
+import { objectiveMarkerVisible, objectiveText, withdrawPlan } from './objectives';
 import { haltUnit, lastPathFor, orderAttack, orderMove } from './orders';
 import { type Side } from './data/types';
 import { camera, sideFlagKey } from './scene';
@@ -178,6 +185,46 @@ export async function tryLandscapeLock() {
   } catch { /* unsupported: portrait layout still works */ }
 }
 
+// === PURE ADVISOR CORE BEGIN ===
+// Pure so tests/playtest-bugs.test.mjs can extract and exercise it
+// exactly as run (hud.ts cannot be imported by node).
+export interface SquareThreat {
+  id: number; name: string;
+  cavName: string; cavDist: number; cavMen: number;
+  flank: number;   // 0 frontal, 1 flank, 2 rear (bearing vs facing)
+  morale: number; men: number;
+}
+
+/** The unit most threatened by cavalry, for the square advice. The
+ *  old advisor took the FIRST threatened unit in spawn order, so it
+ *  named (and squared) a unit with cavalry 79m away in front while
+ *  another was about to take a rear charge at 25m. Score: closeness
+ *  dominates, then flank/rear approach, cavalry mass, and the
+ *  victim's own shakiness. Only candidates inside SQUARE_ADVISE_M
+ *  count; ties break to the closer cavalry, then lower id (stable). */
+export const SQUARE_ADVISE_M = 80;
+export function squareThreatScore(t: SquareThreat): number {
+  return (SQUARE_ADVISE_M - t.cavDist) * 2
+    + t.flank * 26
+    + Math.min(40, t.cavMen) * .5
+    + Math.max(0, 60 - t.morale) * .4;
+}
+export function mostThreatenedSquare(
+    cands: SquareThreat[]): SquareThreat | null {
+  let best: SquareThreat | null = null;
+  for (const c of cands) {
+    if (c.cavDist >= SQUARE_ADVISE_M) continue;
+    if (!best
+      || squareThreatScore(c) > squareThreatScore(best)
+      || (squareThreatScore(c) === squareThreatScore(best)
+        && (c.cavDist < best.cavDist
+          || (c.cavDist === best.cavDist && c.id < best.id))))
+      best = c;
+  }
+  return best;
+}
+// === PURE ADVISOR CORE END ===
+
 export function advise(text: string, action: () => void) {
   if (G.battleTime < G.advisorCooldownUntil || G.battleTime < G.advisorDismissedUntil) return;
   if (G.phase !== 'battle' || G.aiVsAi || !G.advisorOn) return;
@@ -276,27 +323,27 @@ export function diffObserverEvents(
     if (!p) continue;
     if (u.generalDead && !p.generalDead)
       out.push({ t, kind: 'general', side: u.side,
-        text: `${u.name} is down - the ${u.side === 'a' ? factionA : factionB} general has fallen (-16 morale nearby, -6 far off, no rally bonus).` });
+        text: `${u.name}: down - the ${u.side === 'a' ? factionA : factionB} general has fallen (-16 morale nearby, -6 far off, no rally bonus).` });
     else if (u.state === 'destroyed' && p.state !== 'destroyed')
       out.push({ t, kind: 'banner', side: u.side,
-        text: `${u.name} is destroyed - its banner falls.` });
+        text: `${u.name}: destroyed, its banner falls.` });
     else if (u.state === 'escaped' && p.state !== 'escaped')
-      out.push({ t, kind: 'escaped', side: u.side, text: `${u.name} escapes the field.` });
+      out.push({ t, kind: 'escaped', side: u.side, text: `${u.name}: escaped from the field.` });
     else if (u.state === 'routing' && p.state !== 'routing')
       out.push({ t, kind: 'rout', side: u.side,
-        text: `${u.name} breaks and routs${u.routReason ? ' - ' + u.routReason : ''}${u.general ? ' - the general flees!' : ''}.` });
+        text: `${u.name}: breaking and routing${u.routReason ? ' - ' + u.routReason : ''}${u.general ? ' - the general flees!' : ''}.` });
     else if (p.state === 'routing' && (u.state === 'wavering' || u.state === 'steady'))
       out.push({ t, kind: 'rally', side: u.side,
-        text: u.nearGeneral ? `${u.name} rallies under the general's eye.`
-          : u.rallyReason ? `${u.name} ${u.rallyReason}.` : `${u.name} rallies.` });
+        text: u.nearGeneral ? `${u.name}: rallying under the general's eye.`
+          : u.rallyReason ? `${u.name}: ${u.rallyReason}.` : `${u.name}: rallying.` });
     if (u.ammoMode && u.ammoMode !== p.ammoMode)
       out.push({ t, kind: 'ammo', side: u.side,
         text: u.ammoMode === 'resupply'
-          ? `${u.name} falls back to the wagons to resupply.`
-          : `${u.name}, out of ammunition, withdraws on the general.` });
+          ? `${u.name}: falling back to the wagons to resupply.`
+          : `${u.name}: out of ammunition, withdrawing on the general.` });
     if (u.shattered && !p.shattered && u.state === 'routing')
       out.push({ t, kind: 'shattered', side: u.side,
-        text: `${u.name} is shattered and will not rally.` });
+        text: `${u.name}: shattered, will not rally.` });
   }
   if (prevWorld) {
     if (currWorld.engagedAny && !prevWorld.engagedAny)
@@ -340,6 +387,101 @@ export function observerGraphPoints(samples: ObserverSample[],
 }
 // === PURE OBSERVER CORE END ===
 
+// === PURE DESIGN CORE BEGIN ===
+// Lane S design: multi-select aggregate, results kills/losses,
+// turning point, surviving-regiment consequence ledger. Pure so
+// tests/design-ui.test.mjs extracts and exercises it exactly as run.
+export interface SelAggInput { name: string; alive: number; initial: number;
+  morale: number; fatigue: number; kills: number; casualties: number;
+  state: string; arm: 'melee' | 'missile' | 'cav' }
+export interface SelAgg { count: number; alive: number; initial: number;
+  morale: number; fatigue: number; kills: number; losses: number;
+  routing: number; wavering: number; melee: number; missile: number;
+  cav: number; weakest: string | null }
+export function aggregateSelection(list: SelAggInput[]): SelAgg {
+  const a: SelAgg = { count: list.length, alive: 0, initial: 0, morale: 0,
+    fatigue: 0, kills: 0, losses: 0, routing: 0, wavering: 0,
+    melee: 0, missile: 0, cav: 0, weakest: null };
+  let mSum = 0, fSum = 0, weakFrac = 2;
+  for (const u of list) {
+    a.alive += u.alive; a.initial += u.initial; a.kills += u.kills;
+    a.losses += u.casualties; a[u.arm]++;
+    mSum += u.morale * Math.max(1, u.alive);
+    fSum += u.fatigue * Math.max(1, u.alive);
+    if (u.state === 'routing') a.routing++;
+    else if (u.state === 'wavering' || u.morale < 32) a.wavering++;
+    const frac = u.alive / Math.max(1, u.initial);
+    if (frac < weakFrac) { weakFrac = frac; a.weakest = u.name; }
+  }
+  const w = Math.max(1, a.alive);
+  a.morale = Math.round(mSum / w); a.fatigue = Math.round(fSum / w);
+  return a;
+}
+export function selectionAggregateText(a: SelAgg): string {
+  if (a.count < 2) return '';
+  const arms = [a.melee ? `${a.melee} melee` : '',
+    a.missile ? `${a.missile} missile` : '', a.cav ? `${a.cav} cav` : '']
+    .filter(Boolean).join(' \u00b7 ');
+  const state = [a.routing ? `${a.routing} routing` : '',
+    a.wavering ? `${a.wavering} wavering` : ''].filter(Boolean).join(' \u00b7 ');
+  return `${a.count} units \u00b7 ${arms} \u00b7 kills ${a.kills} / lost ${a.losses}` +
+    ` \u00b7 fatigue ${a.fatigue}` + (state ? ` \u00b7 ${state}` : ' \u00b7 steady') +
+    (a.weakest ? ` \u00b7 weakest: ${a.weakest}` : '');
+}
+export interface ResultUnitInput { name: string; alive: number;
+  initial: number; kills: number; casualties: number; state: string }
+export interface SideResult { kills: number; losses: number; regiments: number;
+  surviving: { name: string; alive: number; initial: number; frac: number }[];
+  destroyed: string[]; best: string | null; bestKills: number;
+  hardest: string | null; hardestLosses: number }
+export function sideResultSummary(list: ResultUnitInput[]): SideResult {
+  const r: SideResult = { kills: 0, losses: 0, regiments: list.length,
+    surviving: [], destroyed: [], best: null, bestKills: 0,
+    hardest: null, hardestLosses: 0 };
+  for (const u of list) {
+    r.kills += u.kills; r.losses += u.casualties;
+    if (u.kills > r.bestKills) { r.bestKills = u.kills; r.best = u.name; }
+    if (u.casualties > r.hardestLosses) {
+      r.hardestLosses = u.casualties; r.hardest = u.name; }
+    if (u.alive > 0 && u.state !== 'destroyed' && u.state !== 'escaped')
+      r.surviving.push({ name: u.name, alive: u.alive, initial: u.initial,
+        frac: u.alive / Math.max(1, u.initial) });
+    else r.destroyed.push(u.name);
+  }
+  r.surviving.sort((x, y) => y.frac - x.frac);
+  return r;
+}
+export function turningPoint(
+    events: { t: number; kind: string; text: string }[]):
+    { t: number; text: string } | null {
+  const weight: Record<string, number> = { general: 100, shattered: 70,
+    banner: 60, objective: 55, rout: 40, rally: 30, escaped: 20,
+    ammo: 10, contact: 5 };
+  let best: { t: number; text: string } | null = null, bestW = 0;
+  for (const e of events) {
+    const w = weight[e.kind] || 0;
+    if (!w) continue;
+    // Later equal-weight breaks decide more of the outcome.
+    if (w > bestW || (w === bestW && best && e.t > best.t)) {
+      bestW = w; best = { t: e.t, text: e.text }; }
+  }
+  return best;
+}
+export function consequenceText(r: SideResult, faction: string): string {
+  const march = r.surviving.slice(0, 4)
+    .map(u => `${u.name} (${u.alive}/${u.initial})`).join(', ');
+  const more = r.surviving.length > 4
+    ? ` and ${r.surviving.length - 4} more` : '';
+  const gone = r.destroyed.length
+    ? ` ${r.destroyed.length} regiment(s) destroyed or fled would need rebuilding: ${r.destroyed.slice(0, 3).join(', ')}${r.destroyed.length > 3 ? '\u2026' : ''}.`
+    : ' No regiment was destroyed.';
+  return march
+    ? `${faction} regiments that would march on: ${march}${more}.${gone}`
+    : `No ${faction} regiment survives in fighting order.${gone}`;
+}
+// === PURE DESIGN CORE END ===
+
+
 interface ObserverSession { active: boolean; seed: number;
   samples: ObserverSample[]; events: ObserverEvent[];
   prevUnits: ObserverUnitSnap[]; prevWorld: ObserverWorldSnap | null;
@@ -347,7 +489,15 @@ interface ObserverSession { active: boolean; seed: number;
 const obs: ObserverSession = { active: false, seed: 0, samples: [], events: [],
   prevUnits: [], prevWorld: null, lastSampleT: -99, lastEventT: -99, takenSide: null };
 
+// Results journal: same diff as the observer journal, kept for every
+// battle (not just AI vs AI) so results can name a turning point.
+// Reset rides resetObserver, which battle.ts calls at every start.
+const resJournal: { events: ObserverEvent[]; prevUnits: ObserverUnitSnap[];
+  prevWorld: ObserverWorldSnap | null; lastT: number } =
+  { events: [], prevUnits: [], prevWorld: null, lastT: -99 };
 export function resetObserver(seed: number, active: boolean) {
+  resJournal.events = []; resJournal.prevUnits = [];
+  resJournal.prevWorld = null; resJournal.lastT = -99;
   obs.active = active; obs.seed = seed >>> 0; obs.samples = []; obs.events = [];
   obs.prevUnits = []; obs.prevWorld = null;
   obs.lastSampleT = -99; obs.lastEventT = -99; obs.takenSide = null;
@@ -405,7 +555,24 @@ function sideMorale(side: Side): number {
 /** Sample graphs (every 2 sim-s) + journal transitions (every 0.5
  *  sim-s). Cheap: ~30 units. No-op outside an observer session, so
  *  normal battles pay one boolean check per HUD tick. */
+function sampleResultsJournal(force = false) {
+  if (G.phase !== 'battle' && G.phase !== 'results') return;
+  const t = G.battleTime;
+  if (!force && t - resJournal.lastT < .5) return;
+  const units = observerUnitSnaps(), world = observerWorldSnap();
+  if (resJournal.prevUnits.length) {
+    const fresh = diffObserverEvents(resJournal.prevUnits, units,
+      resJournal.prevWorld, world, Math.round(t),
+      G.scenario.factionA, G.scenario.factionB);
+    resJournal.events.push(...fresh);
+    if (resJournal.events.length > 240)
+      resJournal.events.splice(0, resJournal.events.length - 240);
+  }
+  resJournal.prevUnits = units; resJournal.prevWorld = world;
+  resJournal.lastT = t;
+}
 export function sampleObserver(force = false) {
+  sampleResultsJournal(force);
   if (!obs.active || (G.phase !== 'battle' && G.phase !== 'results')) return;
   const t = G.battleTime;
   if (force || t - obs.lastEventT >= .5) {
@@ -580,7 +747,7 @@ if (typeof window !== 'undefined') {
         clearSelection(`${u.name} deselected.`);
       else {
         selectUnits([u]);
-        showInfo(`Inspecting ${u.name} (${u.side === 'a' ? G.scenario.factionA : G.scenario.factionB}): ${aliveMen(u)}/${u.initial} men, morale ${Math.round(u.morale)}. No orders while watching.`);
+        showInfo(`Inspecting ${u.name} (${u.side === 'a' ? G.scenario.factionA : G.scenario.factionB}): ${aliveMen(u)}/${u.initial} ${u.initial === 1 ? 'man' : 'men'}, morale ${Math.round(u.morale)}. No orders while watching.`);
       }
     } else if (p.type === 'touch') {
       swallow();
@@ -739,8 +906,16 @@ export function unitStateWord(u: Unit): string {
     if (!u.fireAtWill) return 'Holding fire';
     if (u.ammo <= 0) return 'Out of ammo';
     const t = pickArtilleryTarget(u);
-    if (t) return G.battleTime-u.lastFiredAt < 4
-      ? `Firing at ${t.name}` : `Engaging ${t.name}`;
+    if (t) {
+      // Bounded traverse: outside the arc FAW holds, battery facing
+      // kept - the word must not claim Engaging (combat holds too).
+      if (fawAimOffset(u.facing, Math.atan2(t.x-u.x, -(t.z-u.z)),
+          BEHAVIOR.artilleryArc) === null
+          && !(u.order === 'attack' && u.target === t))
+        return OUT_OF_ARC_WORD;
+      return G.battleTime-u.lastFiredAt < 4
+        ? `Firing at ${t.name}` : `Engaging ${t.name}`;
+    }
     return 'No target in range';
   }
   if (u.def.missile && u.ammo<=0 && !u.meleeMode) return 'Out of ammo';
@@ -757,7 +932,9 @@ export function unitStateWord(u: Unit): string {
     if (bracedFormation(u.formation)) return 'Braced';
     if (u.def.missile && !u.meleeMode) {
       const foe = nearestEnemy(u, WEAPONS[u.def.missile].range, true);
-      if (foe) return 'Return fire';
+      if (foe) return fawAimOffset(u.facing,
+          Math.atan2(foe.x-u.x, -(foe.z-u.z)), BEHAVIOR.fireArc) !== null
+        ? 'Return fire' : OUT_OF_ARC_WORD;
       return u.formation==='loose' && u.autoRetreat && !u.def.mounted
         ? 'Skirmishing' : 'Guarding';
     }
@@ -836,22 +1013,26 @@ export interface MoraleRead {
   inCombat: boolean; exchange: { kills: number; cas: number };
 }
 
-// Flank/rear threat mirrors morale.ts (enemy within 62m off the front
-// face); a ring formation has no flank. Display only calls it
-// "Flanked" when engaged or the threat is close, so a distant unit
-// off the flank never masks a Charging read.
+// Flank/rear read mirrors morale.ts tiers (lane 2d,
+// threat-contact.ts): "Flanked" only when a flank/rear penalty is
+// actually being paid - contact, an incoming charge, or a close
+// unengaged enemy. An idle enemy 40m+ off the flank/rear (even
+// while this unit is engaged frontally) no longer reads Flanked,
+// and routing enemies threaten nobody. A ring formation has no
+// flank. Contact/charge flags mirror morale.ts exactly.
 function flankedNow(u: Unit): boolean {
   if (u.formation === 'square' || u.formation === 'schiltron') return false;
-  let nearest = Infinity;
-  for (const e of G.units) {
-    if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped' ||
-        (e.hidden && !e.revealed)) continue;
-    const d = Math.hypot(e.x-u.x, e.z-u.z);
-    if (d >= 62) continue;
-    const ang = Math.abs(angDiff(Math.atan2(e.x-u.x, -(e.z-u.z)), u.facing));
-    if (ang > 1.25) nearest = Math.min(nearest, d);
-  }
-  return u.engaged ? nearest < 62 : nearest < 34;
+  const threat = threatContactRead(u,
+    G.units.filter(e => e.side !== u.side)
+      .map(e => ({ x: e.x, z: e.z, state: e.state,
+        mounted: !!e.def.mounted, hidden: e.hidden, revealed: e.revealed,
+        contact: u.engaged && e.engaged
+          && (e.target === u || u.target === e
+            || Math.hypot(e.x - u.x, e.z - u.z) <= 16),
+        chargingAtSelf: e.target === u
+          && (e.order === 'attack' || e.order === 'melee')
+          && e.speedNow > (e.def.mounted ? 3.1 : 2.2) })));
+  return threat.flankPenalty > 0 || threat.rearPenalty > 0;
 }
 
 export function moraleRead(u: Unit): MoraleRead | null {
@@ -998,6 +1179,20 @@ export function trayGroupKeys(groups: Record<string, unknown[]>): string[] {
   return Object.keys(groups)
     .filter(k => Array.isArray(groups[k]) && groups[k].length > 0)
     .sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+}
+
+/** Lane C: metres to shift the camera target toward the camera so
+ *  the centred unit / own line sits in the visible band above the
+ *  bottom tray instead of behind it. Proportional to camera
+ *  distance and the tray's share of viewport height; zero when the
+ *  tray is hidden, capped so a huge tray share cannot fling the
+ *  target. Factor tuned against projected unit positions in
+ *  tests/ui-tray-fix-geometry.mjs (unit lands near the centre of
+ *  the band above the tray at desktop and phone sizes). */
+export function trayCameraOffset(dist: number, trayH: number, vh: number): number {
+  if (!(dist > 0) || !(trayH > 0) || !(vh > 0)) return 0;
+  const frac = Math.min(0.3, trayH / vh);
+  return dist * frac * 0.62;
 }
 
 export type EraBucket = 'ancient' | 'medieval' | 'gunpowder' | 'rifle';
@@ -1209,6 +1404,52 @@ export function cardUnits(): Unit[] {
 let trayFilter: TrayFilter = 'all';
 let trayCollapsed = false;
 let trayGroupSig = '';
+// Lane C initial framing: battle.ts centres the camera between the
+// armies, which puts the player's own line behind the bottom tray.
+// Shift the target toward the camera once per battle (new units
+// array) so the own line starts in the visible band. Fine pointer:
+// immediately (scene.ts keeps the battle camera). Coarse: scene.ts
+// reframes on the first applyCamera, so wait until the camera has
+// moved from the build-time snapshot (or a short deadline) and
+// offset that framing instead - never yank a camera the player
+// has already panned (take-control reuses the units array, so it
+// never re-frames).
+let trayFramedUnits: Unit[] | null = null;
+let trayFramePending: { units: Unit[]; x: number; z: number;
+                        dist: number; yaw: number; until: number } | null = null;
+function trayHeightPx(): number {
+  const tray = document.getElementById('unitCards');
+  if (!tray || tray.classList.contains('hidden')) return 0;
+  return tray.getBoundingClientRect().height;
+}
+export function offsetCameraForTray() {
+  const off = trayCameraOffset(G.cam.dist, trayHeightPx(), window.innerHeight);
+  if (!off) return;
+  // toward the camera horizontally (scene.ts applyCamera:
+  // camera sits at target + (-sin yaw, +cos yaw) * cos pitch * dist)
+  G.cam.x -= Math.sin(G.cam.yaw) * off;
+  G.cam.z += Math.cos(G.cam.yaw) * off;
+}
+function maybeOffsetInitialCamera() {
+  if (G.aiVsAi || trayFramedUnits === G.units) return;
+  trayFramedUnits = G.units;
+  if (!isCoarse()) { offsetCameraForTray(); return; }
+  trayFramePending = { units: G.units, x: G.cam.x, z: G.cam.z,
+    dist: G.cam.dist, yaw: G.cam.yaw, until: performance.now() + 900 };
+}
+function consumePendingTrayFrame() {
+  const p = trayFramePending;
+  if (!p) return;
+  if (p.units !== G.units || G.phase === 'menu' || G.phase === 'briefing') {
+    trayFramePending = null; return;
+  }
+  const reframed = Math.abs(G.cam.x - p.x) > 0.5 || Math.abs(G.cam.z - p.z) > 0.5 ||
+    Math.abs(G.cam.dist - p.dist) > 0.5 || Math.abs(G.cam.yaw - p.yaw) > 0.01;
+  if (reframed || performance.now() > p.until) {
+    trayFramePending = null;
+    offsetCameraForTray();
+  }
+}
 
 const hexCol = (n: number) => `#${(n >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
 
@@ -1239,6 +1480,14 @@ export function syncTrayChrome() {
   }
   const clear = tray.querySelector('.tray-clear') as HTMLButtonElement | null;
   if (clear) clear.disabled = G.selected.length === 0;
+  const box = tray.querySelector('.tray-box') as HTMLButtonElement | null;
+  if (box) {
+    box.classList.toggle('on', G.boxMode);
+    box.classList.toggle('hidden', G.aiVsAi); // box select is an order tool
+    box.setAttribute('aria-pressed', String(G.boxMode));
+  }
+  const focus = tray.querySelector('.tray-focus') as HTMLButtonElement | null;
+  if (focus) focus.disabled = G.selected.length === 0;
   const selName = tray.querySelector('.tray-selname');
   if (selName) {
     const u = G.selected[0];
@@ -1270,7 +1519,7 @@ export function syncTrayChrome() {
         const chip = document.createElement('button');
         chip.className = 'tray-tab tray-group';
         chip.textContent = `G${k}`;
-        chip.title = `Recall control group ${k} (${G.groups[k].length} units, key ${k})`;
+        chip.title = `Recall control group ${k} (${countUnits(G.groups[k].length)}, key ${k})`;
         chip.setAttribute('aria-label', chip.title);
         chip.addEventListener('click', () => {
           pokeHud();
@@ -1325,11 +1574,20 @@ export function buildUnitCards() {
       `<div class="tray-empty hidden"></div></div>` +
     `<div class="tray-foot">` +
       `<div class="tray-foot-l">` +
-        `<button class="tray-round tray-pause" title="Pause / resume (Space). Pause sheet holds sound, quality, help, boxes, restart and exit">&#10073;&#10073;</button>` +
-        `<button class="tray-round tray-speed" title="Battle speed: 0.5x, 1x, 2x, 3x">1x</button>` +
+        `<button class="tray-round tray-pause" aria-label="Pause battle" title="Pause / resume (Space). Pause sheet holds sound, quality, help, footprints, restart and exit">&#10073;&#10073;</button>` +
+        `<button class="tray-round tray-speed" aria-label="Battle speed" title="Battle speed: 0.5x, 1x, 2x, 3x">1x</button>` +
         `<button class="tray-round tray-collapse" aria-expanded="${!trayCollapsed}" ` +
           `aria-label="${trayCollapsed ? 'Expand unit tray' : 'Collapse unit tray'}" ` +
           `title="${trayCollapsed ? 'Expand unit tray' : 'Collapse unit tray'}">${trayCollapsed ? '&#9650;' : '&#9660;'}</button>` +
+      `</div>` +
+      // Camera cluster integrated into the tray (lane S): the floating
+      // touch column is gone; these proxy the menu-wired camera/box
+      // controls, exactly like tray pause/speed proxy theirs.
+      `<div class="tray-foot-cam" role="group" aria-label="Camera">` +
+        `<button class="tray-round tray-zoom-out" aria-label="Zoom out" title="Zoom out (wheel / pinch also zoom)">&minus;</button>` +
+        `<button class="tray-round tray-focus" aria-label="Focus selected unit" title="Focus camera on the selected unit" disabled>&#9673;</button>` +
+        `<button class="tray-round tray-zoom-in" aria-label="Zoom in" title="Zoom in (wheel / pinch also zoom)">+</button>` +
+        `<button class="tray-round tray-box" aria-label="Box select mode" aria-pressed="false" title="Box select: drag a rectangle to select several units">&#9634;</button>` +
       `</div>` +
       `<button class="tray-medallion" style="background:${factionCol}">${bannerGlyphSvg(banner)}</button>` +
       `<div class="tray-foot-r">` +
@@ -1338,8 +1596,8 @@ export function buildUnitCards() {
           tab('all', 'All') + tab('melee', 'Melee') + tab('missile', 'Missile') + tab('cav', 'Cav') +
           `<span class="tray-groups"></span>` +
         `</div>` +
-        `<button class="tray-round tray-clear" aria-label="Deselect unit" title="Deselect (Esc)" disabled>&#10005;</button>` +
       `</div>` +
+      `<button class="tray-round tray-clear" aria-label="Deselect unit" title="Deselect (Esc)" disabled>&#10005;</button>` +
     `</div></div>`;
   const scroll = wrap.querySelector('.tray-scroll') as HTMLElement;
   // Drag-scroll must not end in a card/tab tap: suppress the click in
@@ -1422,6 +1680,14 @@ export function buildUnitCards() {
     .addEventListener('click', () => { pokeHud(); $('speedBtn').click(); syncTrayChrome(); });
   (wrap.querySelector('.tray-clear') as HTMLButtonElement)
     .addEventListener('click', () => { if (G.selected.length) clearSelection(); });
+  // Camera tray proxies (menu.ts owns zoom/focus/box wiring + state).
+  const proxy = (sel: string, id: string) =>
+    (wrap.querySelector(sel) as HTMLButtonElement)
+      .addEventListener('click', () => { pokeHud(); $(id).click(); syncTrayChrome(); });
+  proxy('.tray-zoom-in', 'zoomInBtn');
+  proxy('.tray-zoom-out', 'zoomOutBtn');
+  proxy('.tray-focus', 'focusBtn');
+  proxy('.tray-box', 'boxBtn');
   (wrap.querySelector('.tray-collapse') as HTMLButtonElement)
     .addEventListener('click', (ev) => {
       pokeHud();
@@ -1447,6 +1713,7 @@ export function buildUnitCards() {
     });
   applyTrayFilter();
   syncTrayChrome();
+  maybeOffsetInitialCamera();
   updateHUD(true);
 }
 
@@ -1483,7 +1750,10 @@ export function selectUnits(list: Unit[]) {
   }
 }
 
-export function centerOnUnit(u: Unit) { G.cam.x = u.x; G.cam.z = u.z; }
+export function centerOnUnit(u: Unit) {
+  G.cam.x = u.x; G.cam.z = u.z;
+  offsetCameraForTray();
+}
 
 export function setText(id: string, v: string) {
   if (G.hudCache[id] === v) return; G.hudCache[id] = v; $(id).textContent = v;
@@ -1495,13 +1765,41 @@ export function setWidth(id: string, pct: number) {
 }
 
 export function updateHUD(force = false) {
+  consumePendingTrayFrame();
   // advisor: at most one suggestion per 45s, dismissible for 3 min
   if (G.phase === 'battle' && !G.aiVsAi && G.battleTime > 12) {
-    const threatened = G.units.find(u => isPlayer(u) && !u.def.mounted && !u.def.artillery &&
-      u.def.formations.includes('square') && u.formation !== 'square' && u.state !== 'routing' &&
-      G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
-        Math.hypot(e.x-u.x, e.z-u.z) < 80));
-    if (threatened) advise(`Advisor: cavalry near ${threatened.name}. Form square?`,
+    // Most threatened unit, not first in spawn order (pure core
+    // above); only cavalry the player can actually see counts.
+    const squareCands: (SquareThreat & { unit: Unit })[] = [];
+    for (const u of G.units) {
+      if (!isPlayer(u) || u.def.mounted || u.def.artillery
+        || !u.def.formations.includes('square') || u.formation === 'square'
+        || u.state === 'routing' || u.state === 'destroyed'
+        || u.state === 'escaped') continue;
+      let cav: Unit | null = null, cavDist = Infinity;
+      for (const e of G.units) {
+        if (e.side === u.side || !e.def.mounted || e.state === 'routing'
+          || e.state === 'destroyed' || e.state === 'escaped'
+          || !unitVisible(e)) continue;
+        const d = Math.hypot(e.x - u.x, e.z - u.z);
+        if (d < cavDist) { cavDist = d; cav = e; }
+      }
+      if (!cav || cavDist >= SQUARE_ADVISE_M) continue;
+      const bearing = Math.atan2(cav.x - u.x, -(cav.z - u.z));
+      const off = Math.abs(angDiff(bearing, u.facing));
+      squareCands.push({
+        id: u.id, name: u.name, unit: u,
+        cavName: cav.name, cavDist, cavMen: aliveMen(cav),
+        flank: off > 2.2 ? 2 : off > 1.1 ? 1 : 0,
+        morale: u.morale, men: aliveMen(u),
+      });
+    }
+    const threat = mostThreatenedSquare(squareCands);
+    const threatened = threat
+      ? squareCands.find(c => c.id === threat.id)?.unit : undefined;
+    if (threat && threatened) advise(
+      `Advisor: ${threat.cavName} ${Math.round(threat.cavDist)}m from ${threat.name}`
+      + `${threat.flank === 2 ? ', on its rear' : threat.flank === 1 ? ', on its flank' : ''}. Form square?`,
       () => { setFormation(threatened, 'square'); selectUnits([threatened]); });
     else {
       const gun = G.units.find(u => isPlayer(u) && u.def.artillery && u.artilleryMode === 'round' &&
@@ -1665,6 +1963,24 @@ function setNodeText(el: Element | null, v: string) {
   if (el && el.textContent !== v) el.textContent = v;
 }
 
+// Lane E stat card opts for a live unit (shared by panel build + diff).
+function statCardOptsFor(u: Unit): StatCardOpts {
+  const ids = FACTION_IDS[G.scenario.id];
+  const fac = ids ? FACTION_TRAITS[u.side === 'a' ? ids.a : ids.b] : null;
+  return {
+    name: u.name,
+    factionLabel: u.side === 'a' ? G.scenario.factionA : G.scenario.factionB,
+    factionTraits: fac?.traits, mods: traitMods(u.side),
+    live: {
+      menAlive: aliveMen(u), menInitial: u.initial, morale: u.morale,
+      fatigue: u.fatigue, kills: u.kills, casualties: u.casualties,
+      ammo: (u.def.missile || u.def.artillery) ? u.ammo : undefined,
+      ammoMax: (u.def.missile || u.def.artillery) ? maxAmmo(u) : undefined,
+      formation: u.formation, state: u.state,
+    },
+  };
+}
+
 function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
   // Toggle labels read the WHOLE selection, not selected[0]: a mixed
   // pick (ranged + guns/melee, or ranged in different stances) must
@@ -1677,9 +1993,17 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
   const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
   const read = moraleRead(u);
   const q = (k: string) => panel.querySelector(`[data-ss="${k}"]`);
-  setNodeText(panel.querySelector('#selName'), u.name + extra);
-  setNodeText(q('men'), `${alive}/${u.initial}`);
-  setNodeText(q('morale'), String(Math.round(u.morale)));
+  setNodeText(panel.querySelector('#selName'), sel.length > 1
+    ? `${sel.length} units selected` : u.name + extra);
+  const agg = aggregateSelection(sel.map(x => ({ name: x.name,
+    alive: aliveMen(x), initial: x.initial, morale: x.morale,
+    fatigue: x.fatigue, kills: x.kills, casualties: x.casualties,
+    state: x.state, arm: trayBucket(x.def) })));
+  setNodeText(q('aggregate'), selectionAggregateText(agg));
+  setNodeText(q('men'), sel.length > 1
+    ? `${agg.alive}/${agg.initial}` : `${alive}/${u.initial}`);
+  setNodeText(q('morale'), String(sel.length > 1
+    ? agg.morale : Math.round(u.morale)));
   setNodeText(q('moraleWord'), moraleWord(u));
   setNodeText(q('state'), unitStateWord(u));
   setNodeText(q('behavior'), behaviorLine(u));
@@ -1693,8 +2017,12 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
   const combCls = read && read.inCombat ? `morale-read read-${read.combat}` : 'morale-read';
   if (comb && comb.className !== combCls) comb.className = combCls;
   setNodeText(q('aiPlan'),
-    `${u.side==='a'?G.scenario.factionA:G.scenario.factionB} \u00b7 AI plan: ${u.plan}` +
-    ` \u00b7 order: ${u.order}${u.target ? ' \u2192 ' + u.target.name : ''}` +
+    `${u.side==='a'?G.scenario.factionA:G.scenario.factionB}` +
+    ` \u00b7 ${u.order === 'idle' ? 'holding position'
+      : u.order === 'move' ? 'on the march'
+      : u.order === 'attack' ? 'advancing to engage'
+      : u.order === 'melee' ? 'closing to fight hand to hand' : u.order}` +
+    `${u.target ? ' \u2192 ' + u.target.name : ''}` +
     ` \u00b7 kills ${u.kills} / lost ${u.casualties}`);
   setNodeText(q('fatigue'), String(Math.round(u.fatigue)));
   setNodeText(q('formation'), formationLabel(u.formation));
@@ -1781,54 +2109,78 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
       : `${meleeModeLabel(meleeSum)}${meleeSum.state === 'on' || meleeSum.state === 'mixed'
             ? ' - no fire at will while ON' : ' - attack orders stop in range and shoot'}` +
         (meleeSum.excluded
-          ? ` \u00b7 ${meleeSum.excluded} selected unit(s) unaffected (artillery/melee troops)` : ''));
-  const setBtn = (act: string, label: string, on: boolean, mixed = false) => {
+          ? ` \u00b7 ${countNoun(meleeSum.excluded, 'selected unit')} unaffected (artillery/melee troops)` : ''));
+  // Compact icon toggles: short visible label, full unambiguous
+  // wording in aria-label (title/data-tip carries the explanation).
+  const setBtn = (act: string, label: string, on: boolean, mixed = false,
+                  aria = label) => {
     const b = panel.querySelector(`button[data-act="${act}"]`) as HTMLElement | null;
     if (b) { if (b.textContent !== label) b.textContent = label;
+      if (b.getAttribute('aria-label') !== aria) b.setAttribute('aria-label', aria);
       b.classList.toggle('on', on); b.classList.toggle('mixed', mixed); }
   };
-  setBtn('run', u.run ? 'Run: ON (default)' : 'Run: OFF (walk)', u.run);
-  setBtn('meleemode', meleeSum.state === 'none'
+  setBtn('run', u.run ? '\u00bb Run' : '\u00bb Walk', u.run, false,
+    u.run ? 'Run: ON (default)' : 'Run: OFF (walk)');
+  setBtn('meleemode', meleeSum.state === 'none' ? '\u2694 Melee n/a'
+      : meleeSum.state === 'mixed' ? `\u2694 Melee ${meleeSum.on}/${meleeSum.eligible}`
+      : meleeSum.state === 'on' ? '\u2694 Melee ON' : '\u2694 Melee OFF',
+    meleeSum.state === 'on', meleeSum.state === 'mixed',
+    meleeSum.state === 'none'
       ? (sel.some(x => x.def.artillery) ? '\u2694 Melee mode: n/a (artillery)'
                                         : '\u2694 Melee mode: n/a (melee troops)')
-      : meleeModeLabel(meleeSum),
-    meleeSum.state === 'on', meleeSum.state === 'mixed');
+      : meleeModeLabel(meleeSum));
   if (fireSum.eligible)
-    setBtn('fire', fireAtWillLabel(fireSum), fireSum.state === 'on',
-      fireSum.state === 'mixed');
+    setBtn('fire', fireSum.state === 'mixed'
+        ? `\u25ce Fire ${fireSum.on}/${fireSum.eligible}`
+        : fireSum.state === 'on' ? '\u25ce Fire ON' : '\u25ce Hold fire',
+      fireSum.state === 'on', fireSum.state === 'mixed',
+      fireAtWillLabel(fireSum));
   const skirmishSum = toggleSummary(sel, isMeleeModeEligible, x => x.autoRetreat);
   if (skirmishSum.eligible)
     setBtn('skirmish', skirmishSum.state === 'mixed'
+        ? `\u21a9 Retreat ${skirmishSum.on}/${skirmishSum.eligible}`
+        : skirmishSum.state === 'on' ? '\u21a9 Retreat ON' : '\u21a9 Retreat OFF',
+      skirmishSum.state === 'on', skirmishSum.state === 'mixed',
+      skirmishSum.state === 'mixed'
         ? `Auto-retreat: MIXED (${skirmishSum.on}/${skirmishSum.eligible} on)`
-        : skirmishSum.state === 'on' ? 'Auto-retreat: ON' : 'Auto-retreat: OFF',
-      skirmishSum.state === 'on', skirmishSum.state === 'mixed');
+        : skirmishSum.state === 'on' ? 'Auto-retreat: ON' : 'Auto-retreat: OFF');
   const drillSum = toggleSummary(sel,
     x => isMeleeModeEligible(x) && WEAPONS[x.def.missile!].smoke > 0,
     x => x.fireDrill === 'platoon');
   if (drillSum.eligible)
     setBtn('drill', drillSum.state === 'mixed'
+        ? `\u224b Drill ${drillSum.on}/${drillSum.eligible}`
+        : drillSum.state === 'on' ? '\u224b Platoon' : '\u224b Volley',
+      drillSum.state === 'on', drillSum.state === 'mixed',
+      drillSum.state === 'mixed'
         ? `Fire drill: MIXED (${drillSum.on}/${drillSum.eligible} platoon)`
-        : drillSum.state === 'on' ? 'Platoon fire' : 'Volley fire',
-      drillSum.state === 'on', drillSum.state === 'mixed');
+        : drillSum.state === 'on' ? 'Platoon fire' : 'Volley fire');
   const ammoSum = toggleSummary(sel,
     x => !!x.def.artillery && !!ARTILLERY[x.def.artillery].canisterRange,
     x => x.artilleryMode === 'canister');
   if (ammoSum.eligible)
     setBtn('ammo', ammoSum.state === 'mixed'
+        ? `\u25cf Ammo ${ammoSum.on}/${ammoSum.eligible}`
+        : ammoSum.state === 'on' ? '\u25cf Canister' : '\u25cf Round',
+      ammoSum.state === 'on', ammoSum.state === 'mixed',
+      ammoSum.state === 'mixed'
         ? `Ammo: MIXED (${ammoSum.on}/${ammoSum.eligible} canister)`
-        : ammoSum.state === 'on' ? 'Canister' : 'Round shot',
-      ammoSum.state === 'on', ammoSum.state === 'mixed');
-  setBtn('stance', stanceOf(u)==='chase' ? '➤ Stance: Chase' : '◆ Stance: Guard',
-    stanceOf(u)==='chase');
+        : ammoSum.state === 'on' ? 'Canister' : 'Round shot');
+  setBtn('stance', stanceOf(u)==='chase' ? '➤ Chase' : '◆ Guard',
+    stanceOf(u)==='chase', false,
+    stanceOf(u)==='chase' ? 'Stance: Chase' : 'Stance: Guard');
   const formSel = panel.querySelector('#formSelect') as HTMLSelectElement | null;
   if (formSel && document.activeElement !== formSel && formSel.value !== u.formation)
     formSel.value = u.formation;
+  if (G.selExpanded) updateStatCardLive(panel, u.defKey, statCardOptsFor(u));
+  else updateCompactLive(panel, u.defKey, statCardOptsFor(u), unitStateWord(u), extra);
 }
 
 export function updateSelPanel() {
   const panel = $('selPanel');
   const u = G.selected[0];
-  if (!u || G.phase !== 'battle') { panel.classList.add('hidden'); G.selSig = ''; G.panelStructSig = ''; return; }
+  panel.classList.toggle('expanded', G.selExpanded);
+  if (!u || G.phase !== 'battle') { panel.classList.add('hidden'); panel.classList.remove('sc-open', 'sc-panel'); G.selSig = ''; G.panelStructSig = ''; return; }
   const w = u.def.missile ? WEAPONS[u.def.missile] : null;
   const art = u.def.artillery ? ARTILLERY[u.def.artillery] : null;
   const extra = G.selected.length > 1 ? ` +${G.selected.length-1} more selected` : '';
@@ -1849,8 +2201,11 @@ export function updateSelPanel() {
   const inspectOnly = G.aiVsAi || u.side !== G.playerSide;
   const cavNear = G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
     Math.hypot(e.x-u.x, e.z-u.z) < 95);
+  // Fixed geometry: the cavalry hint rides the label tooltip, never
+  // the label text - appending it widened the label, shrank the
+  // dropdown, and (via structSig) rebuilt the panel mid-press.
   const formHint = cavNear && u.def.formations.includes('square') && u.formation !== 'square'
-    ? ' (cavalry near - square?)' : '';
+    ? 'Cavalry near - consider square' : 'Formation (manual; never changes on its own)';
   // Structure signature: only rebuild the DOM when the set of controls
   // changes. Stats/labels update in place below, so a finger resting on a
   // button or the formation dropdown is never orphaned mid-press (the old
@@ -1861,18 +2216,23 @@ export function updateSelPanel() {
     u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, u.def.mounted?1:0, G.scenario.id,
     meleeSum.eligible, fireSum.eligible, anyArtillery?1:0, anyCanister?1:0,
     anySmoke?1:0,
-    formHint, inspectOnly?'inspect':'orders', G.aiVsAi?'ai':'',
+    inspectOnly?'inspect':'orders', G.aiVsAi?'ai':'',
     ammoLow ? 'ammolow' : '', wagon ? wagon.label : 'nowagon',
     peekCommandState(u)?.ammoMode || ''].join('|');
   // Stats skeleton: fixed data-ss spans filled by diffSelPanel.
   // Rebuilt only with the panel structure (selection/expand/controls),
   // never per tick.
   const readLine = `<div><span data-ss="readMain" class="morale-read"></span><span data-ss="readCombat" class="morale-read"></span></div>`;
+  // Compact panel: header + bars + stat grid ONLY (stat-card.ts).
+  // The read/behaviour/mode/ground text wall lives in Details
+  // (expanded) - never duplicated in compact, where the tray card
+  // already carries the morale/activity read.
   const statsSkeleton = G.selExpanded ? `
-      <div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> (<span data-ss="moraleWord"></span>)</div>
+      <div data-ss="aggregate" class="sel-aggregate"></div>
+      <div data-sc-slot></div>
+      <div class="sc-details"><h4>Details</h4>
       ${readLine}
       <div data-ss="behavior"></div>
-      <div>Fatigue <b data-ss="fatigue"></b> \u00b7 Formation <b data-ss="formation"></b> \u00b7 <span data-ss="state"></span></div>
       ${w ? '<div data-ss="weapon"></div>' : ''}
       ${art ? '<div data-ss="artillery"></div>' : ''}
       <div data-ss="mode"></div>
@@ -1880,9 +2240,8 @@ export function updateSelPanel() {
       <div data-ss="ground"></div>
       <div data-ss="factors"></div>
       ${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}
-      <div style="font-style:italic">${u.def.note}</div>`
-    : `<div><b data-ss="men"></b> men \u00b7 Morale <b data-ss="morale"></b> \u00b7 <span data-ss="state"></span></div>
-      ${readLine}<div data-ss="behavior"></div><div data-ss="mode"></div><div data-ss="general"></div><div data-ss="ground"></div>${inspectOnly ? '<div data-ss="aiPlan"></div>' : ''}`;
+      </div>`
+    : `<div data-ss="aggregate" class="sel-aggregate"></div><div data-sc-slot></div>`;
   if (structSig === G.panelStructSig && !panel.classList.contains('hidden')) {
     diffSelPanel(panel, u, extra);
     return;
@@ -1890,9 +2249,12 @@ export function updateSelPanel() {
   G.panelStructSig = structSig;
   G.panelBuilds++;
   panel.classList.remove('hidden');
-  let btns = '';
-  const btn = (id:string,label:string,tip:string,on=false,dis=false) =>
-    `<button class="obtn ${on?'on':''}" data-act="${id}" data-tip="${tip}" ${dis?'disabled':''}>${label}</button>`;
+  // Orders grouped Move / Fire / Formation (+ Special when a
+  // scenario grants one): icon toggles, full wording in aria-label
+  // and data-tip. data-act values unchanged for handleOrderButton.
+  const grp = { move: '', fire: '', form: '', special: '' };
+  const btn = (id:string,label:string,tip:string,on=false,dis=false,aria=label) =>
+    `<button class="obtn ${on?'on':''}" data-act="${id}" data-tip="${tip}" aria-label="${aria}" ${dis?'disabled':''}>${label}</button>`;
   // Numbers verified against movement.ts: run speed x1.95 foot / x1.62
   // mounted (x1.5 on wall walks; guns capped at 1.5 m/s); fatigue per
   // second running .8 foot / 1.05 mounted vs .16 walking (terrain scales
@@ -1904,58 +2266,57 @@ export function updateSelPanel() {
     : 'Foot run is 95% faster than walk (50% on wall walks); fatigue +0.8/s running vs +0.16/s walking'}. Walk is deliberate and persists per unit until toggled back`;
   let formSelect = '';
   if (inspectOnly) {
-    if (G.aiVsAi) btns += btn('takecontrol',
+    if (G.aiVsAi) grp.special += btn('takecontrol',
       `Take control: ${u.side==='a'?G.scenario.factionA:G.scenario.factionB}`,
       'Stop the AI for this side and command it yourself from here. Current orders stand until you countermand them');
   } else {
-  btns += btn('run', u.run?'Run: ON (default)':'Run: OFF (walk)', runTip, u.run);
-  btns += btn('halt', 'Halt', 'Halt and face the nearest enemy');
+  grp.move += btn('run', u.run?'\u00bb Run':'\u00bb Walk', runTip, u.run, false, u.run?'Run: ON (default)':'Run: OFF (walk)');
+  grp.move += btn('halt', '\u25a0 Halt', 'Halt and face the nearest enemy');
   // Melee mode button is ALWAYS present so its absence never reads
   // as a bug: with no ranged unit selected it explains itself (and
   // clicking / pressing M toasts the same, changing nothing).
-  if (meleeSum.eligible) btns += btn('meleemode', meleeModeLabel(meleeSum),
-    `Melee mode (M) for the ${meleeSum.eligible} ranged unit(s) selected` +
-    (meleeSum.excluded ? `; ${meleeSum.excluded} artillery/melee unit(s) are unaffected` : '') +
+  if (meleeSum.eligible) grp.fire += btn('meleemode', meleeSum.state==='mixed'?`\u2694 Melee ${meleeSum.on}/${meleeSum.eligible}`:meleeSum.state==='on'?'\u2694 Melee ON':'\u2694 Melee OFF',
+    `Melee mode (M) for the ${countNoun(meleeSum.eligible, 'ranged unit')} selected` +
+    (meleeSum.excluded ? `; ${countNoun(meleeSum.excluded, 'artillery/melee unit')} ${meleeSum.excluded === 1 ? 'is' : 'are'} unaffected` : '') +
     `. ON: no fire at will in any order (idle, moving or attacking) and attack orders close to bayonet/melee instead of stopping to shoot. OFF (fire mode): attack orders advance into range and shoot, fire at will resumes. ` +
     (meleeSum.state === 'mixed' ? 'Mixed selection: next toggle turns melee mode ON for all ranged units, then OFF. ' : '') +
-    'Dragoons start ON; every other ranged unit starts OFF', meleeSum.state === 'on');
-  else btns += btn('meleemode',
-    anyArtillery ? '\u2694 Melee mode: n/a (artillery)' : '\u2694 Melee mode: n/a (melee troops)',
+    'Dragoons start ON; every other ranged unit starts OFF', meleeSum.state === 'on', false, meleeModeLabel(meleeSum));
+  else grp.fire += btn('meleemode', '\u2694 Melee n/a',
     anyArtillery
       ? 'Artillery has no melee mode: guns never charge and M does not affect them. Use Fire at will / Hold fire (H) and Round shot / Canister (C); pick ranged troops (line, grenadiers, rifles, Janissaries, archers, dragoons) for melee mode'
-      : 'Melee troops have no melee mode: they already close to fight on an attack order. Melee mode (M) is the ranged-troop stance (line, grenadiers, rifles, Janissaries, archers, dragoons): stop shooting and close with the bayonet');
-  if (fireSum.eligible) btns += btn('fire', fireAtWillLabel(fireSum),
-    `Fire at will is ON by default (H toggles hold fire) for the ${fireSum.eligible} shooting unit(s) selected. ${w ? `${w.name}: range ${w.range}m, reload ${w.reload}s. ` : ''}Volleys hold to effective range automatically; holding fire for point-blank can break a charge. Ranged units in melee mode do not fire even with fire at will ON - turn melee mode OFF (M) and they resume`, fireSum.state === 'on');
-  if (G.selExpanded && meleeSum.eligible) btns += btn('skirmish', 'Auto-retreat: ON',
-    'Skirmisher auto-retreat: loose missile troops fall back from melee threat. Applies to the ranged units selected', false);
-  if (G.selExpanded && anySmoke) btns += btn('drill', 'Volley fire',
-    'Fire drill: Volley = 68% of men every ~26s. Platoon = half the shooters every ~9s, steady ripple, less shock. Applies to the gunpowder ranged units selected', false);
+      : 'Melee troops have no melee mode: they already close to fight on an attack order. Melee mode (M) is the ranged-troop stance (line, grenadiers, rifles, Janissaries, archers, dragoons): stop shooting and close with the bayonet', false, false, anyArtillery ? '\u2694 Melee mode: n/a (artillery)' : '\u2694 Melee mode: n/a (melee troops)');
+  if (fireSum.eligible) grp.fire += btn('fire', fireSum.state==='mixed'?`\u25ce Fire ${fireSum.on}/${fireSum.eligible}`:fireSum.state==='on'?'\u25ce Fire ON':'\u25ce Hold fire',
+    `Fire at will is ON by default (H toggles hold fire) for the ${countNoun(fireSum.eligible, 'shooting unit')} selected. ${w ? `${w.name}: range ${w.range}m, reload ${w.reload}s. ` : ''}Volleys hold to effective range automatically; holding fire for point-blank can break a charge. Ranged units in melee mode do not fire even with fire at will ON - turn melee mode OFF (M) and they resume`, fireSum.state === 'on', false, fireAtWillLabel(fireSum));
+  if (meleeSum.eligible) grp.fire += btn('skirmish', '\u21a9 Retreat ON',
+    'Skirmisher auto-retreat: loose missile troops fall back from melee threat. Applies to the ranged units selected', false, false, 'Auto-retreat');
+  if (anySmoke) grp.fire += btn('drill', '\u224b Volley',
+    'Fire drill: Volley = 68% of men every ~26s. Platoon = half the shooters every ~9s, steady ripple, less shock. Applies to the gunpowder ranged units selected', false, false, 'Fire drill: Volley / Platoon');
   // Stance toggle (default behavior): pure melee units get it in the
   // compact row; missile units in the expanded row (governs melee
   // mode). Artillery has no stance (traverse + manual ammo instead).
-  if (!w && !art) btns += btn('stance', stanceOf(u)==='chase' ? '➤ Stance: Chase' : '◆ Stance: Guard',
-    'Guard (default): hold this ground, face flank threats, fight contact, no pursuit. Chase: idle unit auto-attacks the nearest enemy within 72m and pursues routers. Explicit orders always win', stanceOf(u)==='chase');
-  if (G.selExpanded && w && !art) btns += btn('stance', stanceOf(u)==='chase' ? '➤ Stance: Chase' : '◆ Stance: Guard',
-    'Stance for melee mode: Guard (default) holds ground and faces flank threats; Chase auto-attacks the nearest enemy within 72m when idle', stanceOf(u)==='chase');
+  if (!art) grp.form += btn('stance', stanceOf(u)==='chase' ? '➤ Chase' : '◆ Guard',
+    w ? 'Stance for melee mode: Guard (default) holds ground and faces flank threats; Chase auto-attacks the nearest enemy within 72m when idle'
+      : 'Guard (default): hold this ground, face flank threats, fight contact, no pursuit. Chase: idle unit auto-attacks the nearest enemy within 72m and pursues routers. Explicit orders always win',
+    stanceOf(u)==='chase', false, stanceOf(u)==='chase' ? 'Stance: Chase' : 'Stance: Guard');
   // Ammunition choices, contextual when low/dry (manual for the
   // player; the AI makes the same choice itself - command.ts).
   if ((w || art) && ammoLow) {
-    btns += btn('resupply',
-      wagon ? `Resupply: ${wagon.label}` : 'Resupply: no wagons',
+    grp.fire += btn('resupply',
+      wagon ? '\u21ba Resupply' : '\u21ba No wagons',
       wagon
         ? `Fall back to ${wagon.label.toLowerCase()} (${Math.round(wagon.dist)}m) and refill to ${maxAmmo(u)} volleys over time beside the wagons. Halt or a fresh order cancels`
         : 'No intact wagons or baggage of yours on this field: fight in melee or withdraw instead',
-      peekCommandState(u)?.ammoMode === 'resupply', !wagon);
-    btns += btn('ammomelee', 'Fight in melee',
-      'Close with sidearms (bayonets, hatchets, swords) instead of shooting dry');
-    btns += btn('ammowithdraw', 'Withdraw dry',
+      peekCommandState(u)?.ammoMode === 'resupply', !wagon, wagon ? `Resupply: ${wagon.label}` : 'Resupply: no wagons');
+    grp.fire += btn('ammomelee', '\u2694 Fight',
+      'Close with sidearms (bayonets, hatchets, swords) instead of shooting dry', false, false, 'Fight in melee');
+    grp.fire += btn('ammowithdraw', '\u21a9 Withdraw',
       'Fall back on the general in good order; rally radius steadies them there',
-      peekCommandState(u)?.ammoMode === 'withdraw');
+      peekCommandState(u)?.ammoMode === 'withdraw', false, 'Withdraw dry');
   }
   // no Charge button: attack order auto-charges at proper distance
   // formation is a manual dropdown (Ian decision), never auto-changed
   formSelect = u.def.formations.length > 1
-    ? `<label class="form-dd"><span>Formation${formHint}</span><select id="formSelect" aria-label="Formation">` +
+    ? `<label class="form-dd" title="${formHint}"><span>Formation</span><select id="formSelect" aria-label="Formation">` +
       u.def.formations.map(f => {
         const short: Record<string,string> = u.def.missile
           ? { line:'68% fire', column:'+12% march, 40% fire',
@@ -1973,21 +2334,44 @@ export function updateSelPanel() {
   if (anyCanister) {
     const canisterRange = Math.max(...sel.filter(x => x.def.artillery)
       .map(x => ARTILLERY[x.def.artillery!].canisterRange || 0));
-    btns += btn('ammo', 'Round shot',
-      `Switch ammunition (C) for the artillery selected. Round shot bounces through ranks at range; canister is a giant shotgun under ${canisterRange}m`, false);
+    grp.fire += btn('ammo', '\u25cf Round',
+      `Switch ammunition (C) for the artillery selected. Round shot bounces through ranks at range; canister is a giant shotgun under ${canisterRange}m`, false, false, 'Ammo: Round shot / Canister');
   }
   if (G.scenario.id==='posada' && G.playerSide==='a' && G.features.some(f=>f.def.tag==='rocks'&&!f.destroyed))
-    btns += btn('rocks', 'Release rocks!', 'Drop rockfalls and logs into the pass now, wherever the column is');
+    grp.special += btn('rocks', '\u25b2 Rocks!', 'Drop rockfalls and logs into the pass now, wherever the column is');
   if (G.scenario.id==='vaslui' && G.playerSide==='a')
-    btns += btn('decoy', 'Sound decoy trumpets', 'Trumpets and drums in the fog draw the Ottomans toward your chosen ground');
-  if ((G.scenario.id==='calugareni' || G.scenario.id==='targoviste') && G.playerSide==='a')
-    btns += btn('withdraw', G.scenario.id==='calugareni' ? 'Withdraw north' : 'Withdraw south', 'Order selected units to retire in good order toward home');
+    grp.special += btn('decoy', '\u266a Decoys', 'Trumpets and drums in the fog draw the Ottomans toward your chosen ground');
+  // Withdraw direction comes from the objective + side (objectives.ts
+  // withdrawPlan), per selected unit: Targoviste main force north
+  // through the raid exit, Gales south the way he entered, defenders
+  // and the Calugareni Ottomans toward their own rear. Mixed picks
+  // read 'Withdraw home' because each unit retires its own way.
+  {
+    const plans = sel.map(x => withdrawPlan(G.scenario.objective, x.side, x.tag));
+    if (plans.some(p => p)) {
+      const dirs = new Set(plans.filter(p => p).map(p => p!.dirZ));
+      const label = dirs.size === 1
+        ? plans.find(p => p)!.label : 'Withdraw home';
+      grp.special += btn('withdraw', label,
+        'Order selected units to retire in good order toward home, each by its own exit');
+    }
   }
+  }
+  const orderGroup = (label: string, inner: string) => inner
+    ? `<div class="sc-order-group"><span class="sc-order-label">${label}</span><div class="sc-order-btns">${inner}</div></div>` : '';
+  const ordersHTML = inspectOnly
+    ? orderGroup('Special', grp.special)
+    : orderGroup('Move', grp.move) + orderGroup('Fire', grp.fire) +
+      orderGroup('Formation', `<div class="form-wrap">${formSelect}</div>` + grp.form) +
+      orderGroup('Special', grp.special);
   panel.innerHTML = `
     <button id="selClose" data-act="deselect" aria-label="Deselect unit" data-tip="Deselect (Esc)">&#10005;</button>
     <div id="selName">${u.name}${extra}</div>
     <div id="selStats">${statsSkeleton}</div>
-    <div>${formSelect}</div><div id="orderBtns">${btns}<button class="obtn" data-act="${G.selExpanded?'collapse':'expand'}" data-tip="${G.selExpanded?'Compact panel':'More orders and details'}">${G.selExpanded?'Less':'More'}</button></div>`;
+    <div class="sc-orders" id="orderBtns">${ordersHTML}
+      <div class="sc-order-group"><span class="sc-order-label">Details</span>
+      <div class="sc-order-btns"><button class="obtn" data-act="${G.selExpanded?'collapse':'expand'}" aria-label="${G.selExpanded?'Less detail':'More: full stat card and details'}" data-tip="${G.selExpanded?'Compact panel':'Full unit stat card and details'}">\u24d8 ${G.selExpanded?'Less':'More'}</button></div></div>
+    </div>`;
   panel.querySelectorAll('button[data-act]').forEach(b => {
     b.addEventListener('click', () => handleOrderButton((b as HTMLElement).dataset.act!));
   });
@@ -1997,6 +2381,20 @@ export function updateSelPanel() {
     formSel.blur();
     updateSelPanel();
   });
+  // Lane E: compact header/grid, or full stat card + Details (More).
+  ensureStatCardStyles();
+  panel.classList.add('sc-panel');
+  panel.classList.toggle('sc-open', G.selExpanded);
+  {
+    const slot = panel.querySelector('[data-sc-slot]');
+    const model = statCardModel(u.defKey,
+      { ...statCardOptsFor(u), name: u.name + extra });
+    if (slot && model) {
+      slot.innerHTML = G.selExpanded ? statCardHTML(model)
+        : compactStatHTML(model, unitStateWord(u));
+      bindStatCardTips(slot);
+    }
+  }
   diffSelPanel(panel, u, extra);
 }
 
@@ -2039,8 +2437,8 @@ export function handleOrderButton(act: string) {
     } else {
       const v = sum.next;
       for (const u of list) if (isFireAtWillEligible(u)) u.fireAtWill = v;
-      toast(v ? `Fire at will ON for ${sum.eligible} shooting unit(s). Ranged units in melee mode still hold until melee mode is OFF (M).`
-              : `Hold fire: ${sum.eligible} shooting unit(s) save it for point-blank.`);
+      toast(v ? `Fire at will ON for ${countNoun(sum.eligible, 'shooting unit')}. Ranged units in melee mode still hold until melee mode is OFF (M).`
+              : `Hold fire: ${countNoun(sum.eligible, 'shooting unit')} ${sum.eligible === 1 ? 'saves' : 'save'} it for point-blank.`);
     }
   }
   else if (act === 'skirmish') {
@@ -2049,8 +2447,8 @@ export function handleOrderButton(act: string) {
     else {
       const v = sum.next;
       for (const u of list) if (isMeleeModeEligible(u)) u.autoRetreat = v;
-      toast(v ? `Skirmisher auto-retreat ON (${sum.eligible} ranged unit(s)).`
-              : `Skirmisher auto-retreat OFF (${sum.eligible} ranged unit(s)): they will stand.`);
+      toast(v ? `Skirmisher auto-retreat ON (${countNoun(sum.eligible, 'ranged unit')}).`
+              : `Skirmisher auto-retreat OFF (${countNoun(sum.eligible, 'ranged unit')}): ${sum.eligible === 1 ? 'it' : 'they'} will stand.`);
     }
   }
   else if (act === 'stance') {
@@ -2068,8 +2466,8 @@ export function handleOrderButton(act: string) {
     else {
       const v = sum.next ? 'platoon' : 'volley';
       for (const u of list) if (eligible(u)) u.fireDrill = v;
-      toast(v === 'platoon' ? `Platoon fire (${sum.eligible} unit(s)): steady ripple, half the men every ~9s.`
-                            : `Volley fire (${sum.eligible} unit(s)): full crash every ~26s.`);
+      toast(v === 'platoon' ? `Platoon fire (${countUnits(sum.eligible)}): steady ripple, half the men every ~9s.`
+                            : `Volley fire (${countUnits(sum.eligible)}): full crash every ~26s.`);
     }
   }
   else if (act === 'meleemode') {
@@ -2094,9 +2492,9 @@ export function handleOrderButton(act: string) {
           u.order = v ? 'melee' : 'attack';
       }
       const excluded = sum.excluded
-        ? ` ${sum.excluded} artillery/melee unit(s) unaffected.` : '';
-      toast(v ? `Melee mode ON for ${sum.eligible} ranged unit(s): no fire at will while ON; attack orders close to bayonet/melee, no stopping to fire.${excluded}`
-              : `Melee mode OFF (fire mode) for ${sum.eligible} ranged unit(s): fire at will resumes; attack orders advance into range and shoot.${excluded}`);
+        ? ` ${countNoun(sum.excluded, 'artillery/melee unit')} unaffected.` : '';
+      toast(v ? `Melee mode ON for ${countNoun(sum.eligible, 'ranged unit')}: no fire at will while ON; attack orders close to bayonet/melee, no stopping to fire.${excluded}`
+              : `Melee mode OFF (fire mode) for ${countNoun(sum.eligible, 'ranged unit')}: fire at will resumes; attack orders advance into range and shoot.${excluded}`);
     }
     updateSelPanel();
   }
@@ -2111,7 +2509,7 @@ export function handleOrderButton(act: string) {
       const e = nearestEnemy(u, 900, false);
       if (e && orderAttack(u, e, true)) any = true;
     }
-    if (any) { toast(guns ? `Charge! ${guns} artillery unit(s) excluded - guns do not charge.` : 'Charge!');
+    if (any) { toast(guns ? `Charge! ${countNoun(guns, 'artillery unit')} excluded - guns do not charge.` : 'Charge!');
       G.audio.drum(); }
     else if (guns) toast('Artillery cannot charge: guns have no melee mode. Order them to attack and they advance into gun range and shoot.', 'bad');
     updateSelPanel();
@@ -2131,8 +2529,8 @@ export function handleOrderButton(act: string) {
     else {
       const v = sum.next ? 'canister' : 'round';
       for (const u of list) if (eligible(u)) u.artilleryMode = v;
-      toast(v === 'canister' ? `Canister loaded (${sum.eligible} gun unit(s)). Wait until they are close.`
-                             : `Round shot loaded (${sum.eligible} gun unit(s)).`);
+      toast(v === 'canister' ? `Canister loaded (${countNoun(sum.eligible, 'gun unit')}). Wait until they are close.`
+                             : `Round shot loaded (${countNoun(sum.eligible, 'gun unit')}).`);
     }
   }
   else if (act === 'rocks') {
@@ -2193,10 +2591,22 @@ export function handleOrderButton(act: string) {
     G.selSig=''; updateSelPanel();
   }
   else if (act === 'withdraw') {
-    const wz = G.scenario.id==='calugareni' ? -158 : 158;
+    // Per-unit plan from objective + side + tag (withdrawPlan): the
+    // old hardcoded z sent Targoviste raiders south through the camp
+    // while the objective checks Vlad out north.
     // Deliberate walk despite run being the default: good order, not a rout.
-    for (const u of list) { orderMove(u, u.x*.6, wz, wz<0?0:Math.PI, 0, true); u.run = false; }
-    toast('Withdrawing in good order. Keep the enemy off your backs.');
+    let ordered = 0;
+    const dirs = new Set<number>();
+    for (const u of list) {
+      const p = withdrawPlan(G.scenario.objective, u.side, u.tag);
+      if (!p) continue;
+      const destX = p.destX === null ? u.x * .6 : u.x * .6 + p.destX * .4;
+      orderMove(u, destX, p.destZ, p.dirZ < 0 ? 0 : Math.PI, 0, true);
+      u.run = false; ordered++; dirs.add(p.dirZ);
+    }
+    toast(ordered
+      ? `Withdrawing ${dirs.size === 1 ? (dirs.has(-1) ? 'north' : 'south') : 'home'} in good order. Keep the enemy off your backs.`
+      : 'No withdrawal route is marked in this battle.', ordered ? '' : 'bad');
   }
   updateSelPanel();
 }
@@ -2220,7 +2630,9 @@ export function drawMinimap() {
     if (g.fillStyle !== 'rgba(0, 0, 0, 0)') g.fillRect(mx(f.def.x-f.def.w/2), mz(f.def.z-f.def.d/2), f.def.w/460*W, Math.max(2,f.def.d/340*H));
   }
   const o = G.scenario.objective;
-  if (o.x!==undefined && o.z!==undefined) {
+  // No minimap ring on a raid: it would mark the sultan's tent among
+  // the decoys (objectives.ts objectiveMarkerVisible).
+  if (o.x!==undefined && o.z!==undefined && objectiveMarkerVisible(o)) {
     g.strokeStyle = '#ffd98a'; g.lineWidth = 2;
     g.beginPath(); g.arc(mx(o.x), mz(o.z), (o.r||24)/460*W, 0, 7); g.stroke();
   }
@@ -2254,13 +2666,11 @@ export function drawMinimap() {
 export function showResults(playerWon: boolean, stars: number, menFrac: number, foe: {total:number}) {
   sampleObserver(true);
   const mine = sideStrength(G.playerSide);
-  const hist = HISTORY[G.scenario.id];
-  const protagonist: Side = G.scenario.id==='sarmizegetusa' ? 'b' : 'a';
-  let aftermath = '';
-  if (hist) {
-    const protagonistWon = G.winner === protagonist;
-    aftermath = protagonistWon ? hist.aftermathWin : hist.aftermathLose;
-  }
+  // Against history (lane 3i): protagonist-side data, same text for
+  // a player on either side and for neutral AI-vs-AI; label names
+  // the actual winner. No history (custom/siege) = no row.
+  const aftermath = againstHistory(HISTORY[G.scenario.id], G.winner,
+    G.scenario.factionA, G.scenario.factionB);
   $('resTitle').textContent = G.aiVsAi ? `${G.winner==='a'?G.scenario.factionA:G.scenario.factionB} wins` :
     playerWon ? 'Victory' : 'Defeat';
   $('resSub').textContent = `${G.scenario.title}, ${G.scenario.year}. ${G.winReason}`;
@@ -2270,14 +2680,51 @@ export function showResults(playerWon: boolean, stars: number, menFrac: number, 
   const resFoeInit = obs.active ? G.initialMen.b : G.initialMen[G.playerSide==='a'?'b':'a'];
   const myCas = resMineInit - resMine.total;
   const foeCas = resFoeInit - resFoe.total;
+  // Kills credited / losses / surviving regiments per side, from the
+  // same per-unit counters the cards and panel read. Kills credited
+  // need not equal enemy losses (rout, escape, uncredited fire).
+  const mineSide: Side = obs.active ? 'a' : G.playerSide;
+  const foeSide: Side = mineSide === 'a' ? 'b' : 'a';
+  const sumOf = (side: Side) => sideResultSummary(G.units
+    .filter(u => u.side === side)
+    .map(u => ({ name: u.name, alive: aliveMen(u), initial: u.initial,
+      kills: u.kills, casualties: u.casualties, state: u.state })));
+  const mySum = sumOf(mineSide), foeSum = sumOf(foeSide);
+  const myFaction = mineSide === 'a' ? G.scenario.factionA : G.scenario.factionB;
+  const foeFaction = foeSide === 'a' ? G.scenario.factionA : G.scenario.factionB;
+  const tp = turningPoint(obs.active && obs.events.length
+    ? obs.events : resJournal.events);
+  const consequence = consequenceText(mySum, myFaction);
+  // Consequence ledger (lightweight chain): surviving regiments are
+  // saved locally and surfaced on the menu; carrying their strength
+  // into a next battle needs a battle-setup contract (proposal doc).
+  try {
+    localStorage.setItem('boe-consequence-ledger', JSON.stringify({
+      scenario: G.scenario.id, title: G.scenario.title,
+      year: G.scenario.year, faction: myFaction,
+      won: obs.active ? G.winner === mineSide : playerWon,
+      kills: mySum.kills, losses: myCas,
+      surviving: mySum.surviving.map(u =>
+        ({ name: u.name, alive: u.alive, initial: u.initial })),
+      destroyed: mySum.destroyed,
+      turningPoint: tp ? { t: tp.t, text: tp.text } : null,
+      at: Date.now(),
+    }));
+  } catch { /* private mode: ledger is best-effort */ }
   $('resTable').innerHTML = `
     <tr><th></th><th>${obs.active ? G.scenario.factionA : `You (${G.playerSide==='a'?G.scenario.factionA:G.scenario.factionB})`}</th><th>${obs.active ? G.scenario.factionB : 'Enemy'}</th></tr>
     <tr><td>Men remaining</td><td>${resMine.total} / ${resMineInit}</td><td>${resFoe.total} / ${resFoeInit}</td></tr>
-    <tr><td>Casualties</td><td>${myCas}</td><td>${foeCas}</td></tr>
+    <tr><td>Losses</td><td>${myCas}</td><td>${foeCas}</td></tr>
+    <tr><td>Kills credited</td><td>${mySum.kills}</td><td>${foeSum.kills}</td></tr>
+    <tr><td>Regiments surviving</td><td>${mySum.surviving.length} / ${mySum.regiments}</td><td>${foeSum.surviving.length} / ${foeSum.regiments}</td></tr>
+    ${mySum.best ? `<tr><td>Deadliest regiment</td><td colspan="2">${escapeHtml(mySum.best)} - ${mySum.bestKills} kills${mySum.hardest ? ` \u00b7 hardest hit: ${escapeHtml(mySum.hardest)} (${mySum.hardestLosses} lost)` : ''}</td></tr>` : ''}
+    ${tp ? `<tr><td>Turning point</td><td colspan="2" style="text-align:left;line-height:1.5"><b>${fmtTime(tp.t)}</b> - ${escapeHtml(tp.text)}</td></tr>` : ''}
+    <tr><td>Aftermath ledger</td><td colspan="2" style="text-align:left;line-height:1.5">${escapeHtml(consequence)} <i>Saved on this device; see the menu.</i></td></tr>
+    <tr><td>Enemy aftermath</td><td colspan="2" style="text-align:left;line-height:1.5">${escapeHtml(consequenceText(foeSum, foeFaction))}</td></tr>
     <tr><td>Battle time</td><td colspan="2">${fmtTime(G.battleTime)}</td></tr>
-    <tr><td>Volleys / cannon shots / charges</td><td colspan="2">${G.stats.shotsFired} men fired · ${G.stats.cannonFired} guns · ${G.stats.charges} charges</td></tr>
+    <tr><td>Volleys / cannon shots / charges</td><td colspan="2">${countNoun(G.stats.shotsFired, 'man', 'men')} fired · ${countNoun(G.stats.cannonFired, 'cannon shot')} · ${countNoun(G.stats.charges, 'charge')}</td></tr>
     ${!G.aiVsAi && G.scenario.id!=='custom' ? `<tr><td>Rating</td><td colspan="2"><span class="stars" style="font-size:24px">${'★'.repeat(stars)}${'☆'.repeat(3-stars)}</span></td></tr>` : ''}
-    ${aftermath ? `<tr><td colspan="3" style="text-align:left;line-height:1.55"><b style="color:var(--brass)">Against history:</b> ${aftermath}</td></tr>` : ''}`;
+    ${aftermath ? `<tr><td colspan="3" style="text-align:left;line-height:1.55"><b style="color:var(--brass)">${aftermath.label}:</b> ${aftermath.text}</td></tr>` : ''}`;
   setTimeout(() => {
     syncModalStability();
     const card = $('results').querySelector('.card'); if (card) card.scrollTop = 0;

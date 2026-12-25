@@ -73,12 +73,18 @@ test('square: every man faces out of his own face, corners diagonal', () => {
     dot(vec(F.soldierFacing(u, m)), vec(u.facing)) < -.99), 'rear face still points unit way');
 });
 
-test('schiltron: ring radial, not four dressed lines', () => {
+test('schiltron: filled block radial, not four dressed lines', () => {
   for (const facing of [0, Math.PI / 2, -1.3]) {
     const u = H.makeUnit('schiltronSpearman', { formation: 'schiltron', count: 80, facing, seed: 6 });
     let minDot = 1;
     const distinct = new Set();
     for (const m of u.men) {
+      // Filled grid (Dec 24) has a centre man with no outward
+      // direction; he faces the unit way. Everyone else radial.
+      if (Math.abs(m.slotX) < 1e-6 && Math.abs(m.slotZ) < 1e-6) {
+        assert.equal(F.soldierFacing(u, m), facing, 'centre man faces unit way');
+        continue;
+      }
       const rd = radialDot(u, m);
       minDot = Math.min(minDot, rd);
       assert.ok(rd > .999, `schiltron man slot (${m.slotX},${m.slotZ}) dot(facing,radial)=${rd.toFixed(3)}`);
@@ -173,10 +179,12 @@ test('wiring contracts: render/movement/combat read per-man facing', () => {
   assert.ok(!/let yaw = -u\.facing/.test(renderSrc), 'no all-men-unit-facing yaw left');
   // Movement: seek arc + front-rank gate per face; square<->schiltron
   // keeps slots (no re-match round the ring).
-  assert.ok(/const manFacing = soldierFacing\(u, m\);[\s\S]{0,300}?Math\.sin\(manFacing\)/.test(movementSrc),
+  // Perf lane: soldierFacing(u,m) is exactly u.facing off-perimeter
+  // (routing or perimeterFacing null), so the call is perimeter-gated.
+  assert.ok(/const manFacing = perimeter \? soldierFacing\(u, m\) : u\.facing;[\s\S]{0,300}?Math\.sin\(manFacing\)/.test(movementSrc),
     'seek front arc reads own facing');
   assert.ok(/\(perimeter \|\| s\.z < \.6 \|\|/.test(movementSrc), 'perimeter men are face front rank');
-  assert.ok(/const keepSlots = isPerimeterFormation\(prevFormation \?\? ''\) &&/.test(movementSrc),
+  assert.ok(/let keepSlots = isPerimeterFormation\(prevFormation \?\? ''\) &&/.test(movementSrc),
     'square<->schiltron keeps man on his face');
   // Combat: volley shooters + smoke from the bearing face, shield and
   // flank reads per face, braced spears on every face.
@@ -191,4 +199,51 @@ test('wiring contracts: render/movement/combat read per-man facing', () => {
     'braced spears brace on every face');
   assert.ok(/m\.deadFacing = m\.facing \?\? soldierFacing\(m\.unit, m\)/.test(combatSrc),
     'kill freezes per-man facing');
+});
+
+// Ian: whole square floating above ground/canopy. Root cause was
+// manStandH's unconditional `- slotZ * 0.3`: square front-face slots
+// sit at slotZ = -side/2, so stand height was +side/2*0.3 (~3.7m)
+// with no works at all. Feet must equal per-man terrain height in
+// every formation (corners included); only a manned work or an
+// earthwork profile may lift a man, and canopy is never a platform.
+import { standHeight, surfaceHAt } from '../src/earthworks.ts';
+
+test('feet contact: every formation, sampled vs terrain, no float', () => {
+  const ground = (x, z) => Math.sin(x * .05) * 3 + Math.cos(z * .04) * 2 + x * .01;
+  for (const formation of ['line', 'column', 'loose', 'wedge', 'square',
+                           'schiltron', 'shieldwall', 'testudo']) {
+    for (const facing of [0, .7, Math.PI]) {
+      const u = H.makeUnit('lineInfRed', { formation, count: 96, facing, seed: 3 });
+      u.x = 40; u.z = -25;
+      let corners = 0;
+      for (const m of u.men) {
+        const w = H.unitsFns.slotWorld(u, { x: m.slotX, z: m.slotZ });
+        const feet = ground(w.x, w.z) + standHeight(0, 0, 0, m.slotZ);
+        assert.ok(Math.abs(feet - ground(w.x, w.z)) < 1e-9,
+          `${formation} facing ${facing} slot (${m.slotX},${m.slotZ}) floats ${feet - ground(w.x, w.z)}m`);
+        if (isCorner(m)) corners++;
+      }
+      if (formation === 'square') assert.ok(corners >= 4, 'square corners sampled');
+    }
+  }
+});
+
+test('standHeight: manning step tapers by rank depth, never by face coordinate', () => {
+  assert.equal(standHeight(0, 0, 0, -12.5), 0, 'square front face, no works: ground');
+  assert.equal(standHeight(0, 0, 1, -12.5), 0, 'wallBlend without worksH: ground');
+  assert.equal(standHeight(0, 2, 1, 0), 2, 'front rank on the step');
+  assert.ok(Math.abs(standHeight(0, 2, 1, 2.3) - (2 - .69)) < 1e-9, 'rear rank lower step');
+  assert.equal(standHeight(0, 2, 1, -12.5), 2, 'negative slotZ never adds above the step');
+  assert.equal(standHeight(0, 2, 1, 30), 0, 'taper floors at ground');
+  assert.equal(standHeight(1.4, 0, 0, -12.5), 1.4, 'earthwork profile still stands');
+  assert.equal(standHeight(-.8, 0, 0, 0), -.8, 'ditch bottom still sinks');
+});
+
+test('canopy is not a platform: woods features give no surface height', () => {
+  const woods = [{ kind: 'woods', x: 0, z: 0, w: 80, d: 80 }];
+  assert.equal(surfaceHAt(woods, 0, 0), 0);
+  assert.equal(surfaceHAt(woods, 30, -30), 0);
+  assert.match(movementSrc, /return standHeight\(prof, u\.worksH, u\.wallBlend, slotZ\);/);
+  assert.doesNotMatch(movementSrc, /worksH \* u\.wallBlend - slotZ/);
 });

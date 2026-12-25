@@ -81,6 +81,7 @@ export default defineBattle({
       title: "The Night Attack at Târgoviște",
       year: "1462",
       era: "Vlad Țepeș against Mehmed II",
+      protagonistSide: 'a',
       hook: "Ride into the sultan's camp at night and find his tent.",
       briefing: [
         "Vlad III Țepeș, Vlad the Impaler, had stopped paying tribute to the Ottomans, killed Mehmed II's envoys, and in winter 1461-62 raided deep into Ottoman Bulgaria. His own letter to Matthias Corvinus claimed 23,844 killed. Mehmed, the conqueror of Constantinople, answered in spring 1462 with a major invasion.",
@@ -91,7 +92,7 @@ export default defineBattle({
       forces: "Contemporary claims put Mehmed at 90,000 to 300,000; a modern estimate is nearer 34,000-39,000, still much larger than Vlad's roughly 22,000-30,000 in total. The night raiding force itself is given as 7,000-10,000 horsemen, or up to 24,000 in other accounts.",
       whatHappened: "On the night of 16/17 June 1462, by most accounts, Vlad's horsemen tore through the camp for hours, killing men, horses, and camels, but struck the tents of the vizirs Mahmud and Isaak, not Mehmed's. Janissaries and camp guards rallied and drove the raiders out. Mehmed then occupied an evacuated Târgoviște, found the famous forest of impaled victims outside it, burned Brăila on the way out, and withdrew to Adrianople by 11 July, leaving Vlad's brother Radu to take the throne with boyar support.",
       whyItMatters: "The raid did not save Vlad's throne, but it showed how far a small principality would go against an empire, and it fed the Dracula legend for five centuries. The impalements were real policy and real terror; the vampire is fiction layered on later.",
-      aftermathWin: "You found the sultan's tent. Vlad did not. That makes this a genuine alternate-history branch: Mehmed dead in 1462 changes Ottoman, Hungarian, and Wallachian history at a stroke, which is exactly why it is fun and exactly why it must be labeled.",
+      aftermathWin: "The raid strikes home and Vlad gets out, doing more than the historical night attack managed. In 1462 the raiders hit the vizirs' tents, never found Mehmed, and were driven off; a raid that finds the sultan's tent is a genuine alternate-history branch, which is exactly why it must be labeled.",
       aftermathLose: "The camp wakes, the janissaries hold, and the raiders are driven into the dark, as happened in 1462. Even so, Mehmed soon withdrew and used Radu, not annexation, to settle Wallachia. A failed raid was not the same as a conquered country.",
       uncertainty: "Numbers are legendary and inflated on both sides, casualty claims range from insignificant to 15,000 Ottoman dead, the date is given as the night of 16/17 or 17/18 June, and the exact camp site and layout are unknown. Galeș failing to press, Vlad scouting the camp disguised as a Turk, and the impaled forest turning Mehmed back by horror alone are chronicle colour, plausible but not certain; hunger, scorched earth, heat, and logistics did the practical work.",
       commanders: { a: "Vlad III Țepeș of Wallachia", b: "Mehmed II, Ottoman sultan" },

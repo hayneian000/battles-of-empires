@@ -281,6 +281,26 @@ export function surfaceHAt(features: EWFeatureLike[], x: number, z: number,
   return b.run ? b.profileH : 0;
 }
 
+/** Feet height above terrain for one man: the earthwork profile under
+ *  him, or his manning step, whichever he actually stands on. The step
+ *  tapers by rank depth BEHIND the parapet (slotZ > 0, rear ranks on a
+ *  lower step) - and only while manning a work at all. The old inline
+ *  formula `worksH*wallBlend - slotZ*0.3` ran unconditionally, so any
+ *  slot with negative slotZ floated: a square's front face sits at
+ *  slotZ = -side/2 (~-12m), lifting the whole square ~3.7m into the
+ *  air over ground/canopy with worksH = 0 (Ian screenshot). Perimeter
+ *  slotZ is a face coordinate, not rank depth, so it must never add
+ *  height; canopy likewise is never a platform (profile is earthwork
+ *  bands only, surfaceHAt above). */
+export function standHeight(profileH: number, worksH: number,
+                            wallBlend: number, slotZ: number): number {
+  const works = worksH * wallBlend;
+  const step = works > 0 ? Math.max(0, works - Math.max(0, slotZ) * 0.3) : 0;
+  // No step: the profile alone (0 on plain ground, negative in a ditch
+  // bottom - men sink into it, never hover at grade over it).
+  return step > 0 ? Math.max(profileH, step) : profileH;
+}
+
 // ---------------------------------------------------------- segments
 /** Mannable firing-step segments for every trench/redoubt, neighbours
  *  chained along each run and around redoubt corners. */

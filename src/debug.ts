@@ -15,8 +15,8 @@ import { handleTap, issueOrderAt } from './input';
 import { arenaState, openArenaSetup, openBriefing, startArena } from './menu';
 import { sideStrength } from './morale';
 import { chargeCohesionOf, chargeGaitOf, chargeLocked, separationPoolStats, soldierRadius, solverScratchStats, unitContactInfo } from './movement';
-import { objectiveText } from './objectives';
-import { orderAttack, orderMove } from './orders';
+import { endBattle, objectiveText } from './objectives';
+import { lastPathFor, orderAttack, orderMove, pendingPathCount } from './orders';
 import { renderMen, updateBoxOverlay } from './render';
 import { SIEGE, customBattleScenario } from './data/custom';
 import { UNITS } from './data/units/index';
@@ -26,7 +26,8 @@ import {
 } from './data/map-format';
 import { applyCamera, camera, renderer, scene } from './scene';
 import { earthOccupant, orderToEarthwork, wallOccupant } from './siege';
-import { perfMs, stepSim } from './sim';
+import { perfMs, stepFixed } from './sim';
+import { FIXED_DT, setInterpAlpha } from './contracts/timestep';
 import { groundH, terrainField } from './terrain';
 import { activeMenScale, aliveMen, duckedBehindParapet, onFiringStep, setMenFootprintOverride, unitGhost, unitVisible, type MenFootprint } from './units';
 import {
@@ -74,8 +75,13 @@ export function getState() {
   openBriefing: (id: string) => openBriefing(id),
   // Optional seed (observer/balance QA): forwarded to startBattle's
   // explicit-seed parameter; omitted = stable scenario+side hash as before.
-  startScenario: async (id: string, side: string, seed?: number) => {
+  // Optional difficulty (idle-player eval): set before startBattle,
+  // which deliberately preserves difficulty as a user pref. Omitted =
+  // whatever difficulty is current, as before.
+  startScenario: async (id: string, side: string, seed?: number, difficulty?: string) => {
     await ensureRapier();
+    if (difficulty === 'easy' || difficulty === 'normal' || difficulty === 'hard')
+      G.difficulty = difficulty;
     const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1) : ALL_SCENARIOS.find(s => s.id===id) || ALL_SCENARIOS[0];
     if (side === 'ai') startBattle(sc, 'a', true, seed);
     else startBattle(sc, side === 'b' ? 'b' : 'a', false, seed);
@@ -90,12 +96,45 @@ export function getState() {
     return getState();
   },
   getState,
+  // Additive QA probe (lane 3i): end the current battle now so the
+  // results screen (Against history, both sides / neutral) can be
+  // screenshot without simulating a full battle.
+  finishBattle: (side: string, reason = 'QA finish.') => {
+    endBattle(side === 'b' ? 'b' : 'a', reason);
+    return getState();
+  },
+  // Additive QA probe (lane 3j): one unit's order/path state, for
+  // stuck-unit traces (plan, committed, target, waypoint, routed
+  // path status/reason/points) that getState does not carry.
+  unitTrace: (id: number) => {
+    const u = G.units.find(u2 => u2.id === id);
+    if (!u) return null;
+    const lp = lastPathFor(u);
+    return { id: u.id, name: u.name, side: u.side, plan: u.plan,
+      x: +u.x.toFixed(1), z: +u.z.toFixed(1), facing: +u.facing.toFixed(2),
+      order: u.order, hasDest: u.hasDest,
+      destX: +u.destX.toFixed(1), destZ: +u.destZ.toFixed(1),
+      waypoint: u.waypoint ? { x: Math.round(u.waypoint.x), z: Math.round(u.waypoint.z) } : null,
+      target: u.target ? { id: u.target.id, name: u.target.name,
+        x: Math.round(u.target.x), z: Math.round(u.target.z) } : null,
+      committed: u.committed, hidden: u.hidden, revealed: u.revealed,
+      engaged: u.engaged, state: u.state, morale: Math.round(u.morale),
+      speedNow: +u.speedNow.toFixed(2), run: u.run, men: aliveMen(u),
+      path: lp ? { status: lp.result.status, reason: lp.result.reason,
+        provisional: !!lp.result.provisional, idx: lp.idx,
+        points: lp.result.points.map(p => [Math.round(p.x), Math.round(p.z)]),
+        destination: [Math.round(lp.result.destination.x), Math.round(lp.result.destination.z)],
+        requested: [Math.round(lp.result.requested.x), Math.round(lp.result.requested.z)] } : null };
+  },
   simulate: (seconds: number) => {
     G.simming = true;
-    const steps = Math.floor(seconds / (1/20));
+    const steps = Math.floor(seconds / FIXED_DT);
     // sampleObserver per step: observer graphs/journal keep true sim
-    // timestamps under fast-forward (no-op outside observer sessions)
-    for (let i = 0; i < steps && !G.winner; i++) { stepSim(1/20); sampleObserver(); }
+    // timestamps under fast-forward (no-op outside observer sessions).
+    // Same fixed ticks as live play (stepFixed), so fast-forward and
+    // realtime produce the identical battle for seed+orders.
+    stepFixed(steps, sampleObserver);
+    setInterpAlpha(1); // fast-forward lands on curr, no interpolation lag
     G.simming = false;
     renderMen(); updateHUD(true);
     return getState();
@@ -109,10 +148,10 @@ export function getState() {
   simulateSampled: (seconds: number, every = 10, opts: any = {}) => {
     G.simming = true;
     const samples: ReturnType<typeof getState>[] = [];
-    const steps = Math.floor(seconds / (1/20));
-    const sampleEvery = Math.max(1, Math.round(every / (1/20)));
+    const steps = Math.floor(seconds / FIXED_DT);
+    const sampleEvery = Math.max(1, Math.round(every / FIXED_DT));
     for (let i = 1; i <= steps && !G.winner; i++) {
-      stepSim(1/20); sampleObserver(); // match simulate(): observer graphs/journal
+      stepFixed(1, sampleObserver, { snapshot: false }); // match simulate(); no render between ticks, skip interp snapshot
       if (i % sampleEvery === 0 || G.winner) {
         const s = getState();
         samples.push(s);
@@ -125,6 +164,7 @@ export function getState() {
     // set, so the rAF loop stays suspended between QA blocks (SwiftShader
     // frame rendering otherwise competes with the sim for CPU).
     // snapshotPng() renders manually, so screenshots still work quiet.
+    setInterpAlpha(1);
     if (!opts.quiet) { G.simming = false; renderMen(); updateHUD(true); }
     return samples;
   },
@@ -181,6 +221,35 @@ export function getState() {
   },
   setSpeed: (n: number) => { G.speedMul = n; $('speedBtn').textContent = `${n}x`; },
   perf: () => ({...perfMs}),
+  // Perf lane (additive): exact golden hash of sim state - FNV-1a over
+  // the raw float64 bits of battleTime, every unit centre/facing/
+  // morale/speed/state and every man's alive/x/z/y, in roster order.
+  // A determinism-preserving optimization must reproduce this hash
+  // bit-for-bit at the same seed/checkpoint; any drift (reordered
+  // solver pairs, changed arithmetic) flips it. QA/bench only, never
+  // called from the sim loop.
+  stateHash: () => {
+    const dv = new DataView(new ArrayBuffer(8));
+    let h = 0x811c9dc5;
+    const mix = (v: number) => {
+      dv.setFloat64(0, v);
+      h = Math.imul(h ^ dv.getUint32(0), 0x01000193);
+      h = Math.imul(h ^ dv.getUint32(4), 0x01000193);
+    };
+    const mixInt = (v: number) => { h = Math.imul(h ^ (v | 0), 0x01000193); };
+    mix(G.battleTime);
+    let men = 0, alive = 0;
+    for (const u of G.units) {
+      mix(u.x); mix(u.z); mix(u.facing); mix(u.morale); mix(u.speedNow);
+      for (let i = 0; i < u.state.length; i++) mixInt(u.state.charCodeAt(i));
+      for (const m of u.men) {
+        men++; if (m.alive) alive++;
+        mixInt(m.alive ? 1 : 0); mix(m.x); mix(m.z); mix(m.y);
+      }
+    }
+    return { hash: (h >>> 0).toString(16).padStart(8, '0'),
+      battleTime: G.battleTime, men, alive, winner: G.winner };
+  },
   // Engine-core lane (additive): pool/scratch occupancy for bench-engine.
   engineStats: () => ({ solver: solverScratchStats(),
     separation: separationPoolStats(), combatPools: combatPoolStats(),
@@ -503,8 +572,9 @@ export function getState() {
   },
   chargeLabStep: (seconds: number) => {
     G.simming = true;
-    const steps = Math.max(1, Math.round(seconds / (1 / 20)));
-    for (let i = 0; i < steps; i++) stepSim(1 / 20);
+    const steps = Math.max(1, Math.round(seconds / FIXED_DT));
+    stepFixed(steps);
+    setInterpAlpha(1);
     return (window as any).__game.chargeLabSample();
   },
   chargeLabOrder: (what: string, x = 0, z = 0) => {
@@ -568,6 +638,31 @@ export function getState() {
     return { deployment: deploymentInfo(), ...getState() };
   },
   deploymentInfo: () => deploymentInfo(),
+  // Artillery deployment visuals (additive): per battery, the gun
+  // instance count vs the ARTILLERY table, each piece's group
+  // position/rotation/visibility, and crew centroid - QA asserts
+  // guns dress beside crews in deployment, after move/rotate, and
+  // for every artillery type (scripts/qa-arty-deploy.mjs).
+  artilleryInfo: () => G.units.filter(u => u.def.artillery).map(u => {
+    const alive = u.men.filter(m => m.alive);
+    const cx = alive.reduce((s, m) => s + m.x, 0) / Math.max(1, alive.length);
+    const cz = alive.reduce((s, m) => s + m.z, 0) / Math.max(1, alive.length);
+    return {
+      id: u.id, name: u.name, defKey: u.defKey, side: u.side,
+      artillery: u.def.artillery, x: u.x, z: u.z, facing: u.facing,
+      men: alive.length, crewCx: cx, crewCz: cz,
+      expectedGuns: ARTILLERY[u.def.artillery!].guns,
+      guns: u.guns.map(g => ({
+        x: g.x, z: g.z,
+        groupX: g.group.position.x, groupY: g.group.position.y,
+        groupZ: g.group.position.z, rotY: g.group.rotation.y,
+        visible: g.group.visible, name: g.group.name,
+        dressed: g.group.userData.dressed === true,
+        meshes: g.group.children.length,
+        meshNames: g.group.children.map(c => c.name),
+      })),
+    };
+  }),
   deployPlace: (unitIndex: number, x: number, z: number, facing?: number) => {
     const u = G.units.filter(u2 => u2.side===G.playerSide)[unitIndex];
     if (!u) return null;
@@ -586,6 +681,31 @@ export function getState() {
     return u ? removeDeployable(u) : false;
   },
   finishDeployment: () => ({ ok: finishDeployment(), ...getState() }),
+  // Additive QA probe (lane D path-reload): a unit's current routed
+  // path + live placed works, so QA can assert gap routing in-browser
+  // instead of inferring it from destinations.
+  pathInfo: (unitIndex: number, side: string = 'a') => {
+    const u = G.units.filter(x => x.side === side && x.state !== 'destroyed')[unitIndex];
+    const lp = u ? lastPathFor(u) : null;
+    return {
+      name: u?.name ?? null, x: u ? Math.round(u.x) : null,
+      z: u ? Math.round(u.z) : null, pendingPaths: pendingPathCount(),
+      path: lp ? {
+        status: lp.result.status, provisional: !!lp.result.provisional,
+        points: lp.result.points.map(pt => ({ x: Math.round(pt.x), z: Math.round(pt.z) })),
+        length: Math.round(lp.result.length), cost: Math.round(lp.result.cost),
+        reason: lp.result.reason, tooltip: lp.result.tooltip,
+        narrowed: lp.result.narrowed,
+        worksMetres: Math.round(lp.result.worksMetres * 10) / 10,
+        worksLabel: lp.result.worksLabel,
+      } : null,
+      works: G.features
+        .filter(f => ['earthwork', 'gabion', 'cheval'].includes(f.def.kind))
+        .map(f => ({ kind: f.def.kind, x: Math.round(f.def.x), z: Math.round(f.def.z),
+          w: Math.round(f.def.w), d: f.def.d, facing: f.def.facing ?? 0,
+          destroyed: f.destroyed })),
+    };
+  },
   // Lane Q probe (additive): target/ammo/general command state.
   commandInfo: () => G.units.map(u => {
     const cs = peekCommandState(u);
@@ -613,6 +733,94 @@ export function getState() {
     if (list[i]) selectUnits([list[i]]);
     return getState();
   },
+  // ---------------------------------------------------------- scaling bench
+  // Lane O (Ian: max troops each side): synthetic two-army battle with
+  // exact units/side x men/unit on flat ground, AI vs AI, for
+  // scripts/qa-scaling-bench.mjs. Men/unit grows DEEP (fixed files,
+  // ranks follow via an explicit width, the menScale footprint rule),
+  // so frontage per unit is constant across the matrix and only depth
+  // changes. >16 units/side deploy in two rows (map is 464m wide).
+  // Forces G.menScale=1 so menPerUnit is exact; restore via setMenScale.
+  // Not in any menu; no gameplay path reaches this.
+  startScalingBench: async (opts: any = {}) => {
+    await ensureRapier();
+    const unitsPerSide = Math.max(1, Math.min(64, Math.round(opts.unitsPerSide || 12)));
+    const menPerUnit = Math.max(6, Math.min(1024, Math.round(opts.menPerUnit || 64)));
+    const defA = UNITS[opts.defA] ? opts.defA : 'lineInfRed';
+    const defB = UNITS[opts.defB] ? opts.defB : 'lineInfBlue';
+    const separation = opts.separation ?? 110;
+    const files = Math.max(6, Math.min(60, Math.round(opts.files || 32)));
+    const perRow = unitsPerSide <= 16 ? unitsPerSide : Math.ceil(unitsPerSide / 2);
+    const spacing = Math.min(30, 440 / perRow);
+    const width = Math.min(files * 0.82, spacing - 2);
+    const spawns: ScenarioDef['units'] = [];
+    for (const [side, defKey] of [['a', defA], ['b', defB]] as const) {
+      const def = UNITS[defKey];
+      for (let i = 0; i < unitsPerSide; i++) {
+        const row = Math.floor(i / perRow);
+        const inRow = Math.min(perRow, unitsPerSide - row * perRow);
+        const col = i - row * perRow;
+        const x = (col - (inRow - 1) / 2) * spacing;
+        const zAbs = separation / 2 + row * 48;
+        spawns.push({
+          def: defKey, side, x, z: side === 'a' ? zAbs : -zAbs,
+          facing: side === 'a' ? 0 : Math.PI, plan: 'advance',
+          formation: 'line', scale: menPerUnit / def.men,
+          name: `SCALE ${side.toUpperCase()}${i + 1} ${def.name}`,
+        });
+      }
+    }
+    const sc: ScenarioDef = {
+      id: 'scaling-bench', title: 'Scaling Bench (private)', year: 'bench',
+      era: 'bench', factionA: 'Bench A', factionB: 'Bench B',
+      commanderA: 'Bench', commanderB: 'Bench',
+      bannerA: 'cross', bannerB: 'sun', colorA: 0xa52a22, colorB: 0x2e4a8a,
+      terrain: 0, terrainKind: 'fields', weather: 'clear',
+      fogDensity: 0.0016, sunAngle: 0.8,
+      objective: { type: 'rout', textA: 'Scaling bench.', textB: 'Scaling bench.' },
+      features: [], zones: [], aiNotes: 'Synthetic scaling bench; both advance.',
+      signature: 'Exact units/side x men/unit, measured.',
+      units: spawns,
+    };
+    G.menScale = 1;
+    startBattle(sc, 'a', true, opts.seed ?? 7);
+    // Pin frontage (deep growth): explicit width, men re-dressed on slots.
+    for (const u of G.units) {
+      u.width = width; u.slotsCache = null; u.slotsKey = '';
+      const slots = formationSlots(u);
+      const sin = Math.sin(u.facing), cos = Math.cos(u.facing);
+      u.men.forEach((m, i) => {
+        const sl = slots[i] || { x: 0, z: 0 }; m.slotX = sl.x; m.slotZ = sl.z;
+        m.x = u.x + sl.x * cos - sl.z * sin;
+        m.z = u.z + sl.x * sin + sl.z * cos;
+        m.y = groundH(m.x, m.z);
+      });
+      u.revealed = true;
+    }
+    G.cam.x = 0; G.cam.z = 0; G.cam.dist = opts.camDist ?? 300;
+    G.cam.pitch = 0.92; G.cam.yaw = 0; applyCamera();
+    return {
+      unitsPerSide, menPerUnit, defA, defB, perRow, spacing, width,
+      files: Math.round(width / 0.82),
+      ranks: Math.ceil(menPerUnit / Math.round(width / 0.82)),
+      ...getState(),
+    };
+  },
+  // Scaling bench: renderer memory + heap snapshot (additive).
+  scalingInfo: () => ({
+    calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
+    geometries: renderer.info.memory.geometries,
+    textures: renderer.info.memory.textures,
+    programs: renderer.info.programs?.length ?? null,
+    heapMB: (performance as any).memory
+      ? Math.round((performance as any).memory.usedJSHeapSize / 104857.6) / 10
+      : null,
+    men: G.units.reduce((s, u) => s + u.men.length, 0),
+    alive: G.units.reduce((s, u) => s + aliveMen(u), 0),
+    units: G.units.length, quality: G.quality, menScale: G.menScale,
+    particles: G.particles.length, physBodies: G.physBodies.length,
+  }),
+
   // Test arena + map format (lane R). Additive only.
   // startArena({a:'legionary', b:'knight', terrain:'hill', seed:7,
   //   side:'a'|'b'|'ai', formA, formB, sep/separation, scale, map})

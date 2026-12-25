@@ -149,8 +149,8 @@ test('morale target responds to losses, threats, routs, and the general', () => 
     'heavy losses should crater morale');
   assert.ok(cases['rear threat'] < cases['flank threat'] && cases['flank threat'] < steady,
     'rear threat worse than flank threat worse than steady');
-  assert.ok(cases['2 neighbours routing'] < steady - 12,
-    'nearby routs should drag morale down');
+  assert.ok(cases['2 neighbours routing'] < steady - 8,
+    'nearby routs drag morale down (damped cascade: -5 each, tuning-longer)');
   assert.ok(cases['general dead'] < steady - 10, 'general death should hurt');
   assert.ok(cases['general near'] > steady + 5, 'general nearby should steady the line');
   assert.ok(cases['in square vs cavalry'] > steady + 8,

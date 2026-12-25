@@ -18,7 +18,8 @@ import { alignEarthworkGuns, buildEarthworkSegments } from './earthworks';
 import { attachUnitVisuals, createUnits } from './units';
 import { prebuildBattlePathGrids, resetPathQueue } from './orders';
 import { buildWallSegments, segmentAt } from './walls';
-import { clearDeployment, enterDeployment, type DeploymentOpts } from './deployment';
+import { clearDeployment, dressUnitAtSpawn, enterDeployment, type DeploymentOpts } from './deployment';
+import { resetSimClock } from './sim';
 import * as THREE from 'three';
 
 // ============================================================ battle setup
@@ -181,6 +182,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   G.decoyActiveUntil = sc.id === 'vaslui' ? 95 : 0;
   G.particles = []; G.scheduledHits = []; G.gunQueue = []; G.physBodies = []; G.markers = [];
   G.pendingOrders = []; G.orderLog = []; G.sepAcc = 0; G.simming = false;
+  resetSimClock(); // no accumulator remainder / interp lag across battles
   resetPathQueue(); // queued path searches from the previous battle die here
   G.selected = []; G.groups = {}; G.selSig = ''; G.selExpanded = false;
   G.stats = { shotsFired: 0, cannonFired: 0, charges: 0 };
@@ -222,6 +224,12 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   const totalMen = G.units.reduce((s,u) => s+u.men.length, 0);
   buildSoldierMeshes(G.worldGroup, totalMen);
   attachUnitVisuals(G.worldGroup);
+  // Gun/banner groups are created at the world origin; dress every
+  // unit on its spawn now so deployment, the first battle frame and
+  // the cinematic snapshot all show guns beside their crews (the
+  // sim would only fix it on its first tick, and deployment has no
+  // ticks). No RNG draws, so the reseed below is unaffected.
+  for (const u of G.units) dressUnitAtSpawn(u);
   buildPhysics();
   // Reseed for the simulation itself: setup above draws from G.rng for
   // unit timers/phases AND for purely visual work (attachUnitVisuals

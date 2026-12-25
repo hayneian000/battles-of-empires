@@ -157,7 +157,7 @@ test('graphs + journal in pause and results, modal-stable', () => {
   assert.match(hud, /export function sampleObserver/);
   assert.match(hud, /export function renderObserverPanels/);
   assert.match(menu, /renderObserverPanels\(\); \}/, 'pause opens render graphs/journal');
-  assert.match(debug, /stepSim\(1\/20\); sampleObserver\(\);/,
+  assert.match(debug, /stepFixed\(steps, sampleObserver\);/,
     'fast-forward keeps true journal timestamps');
 });
 

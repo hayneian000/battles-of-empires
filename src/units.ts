@@ -246,8 +246,18 @@ export function unitVisible(u: Unit): boolean {
     updateVisibility(st, now, 'strong', u.x, u.z);
     return true;
   }
+  // Deployment phase: battleTime is frozen at 0, so the tracker's
+  // confirm dwell (0.6s of battle time) could never elapse and every
+  // enemy unit stayed invisible for the whole deployment - Ian at
+  // Agincourt could not see the French army he was deploying against.
+  // The armies deploy in sight of each other (the AI's works are
+  // explicitly visible), so weak evidence confirms at once here;
+  // scripted-hidden and genuinely concealed/dead-ground units
+  // (evidence 'none') stay hidden, ambush included. The 4Hz cache
+  // also keys on frozen battleTime, so it must not short-circuit.
+  const deploying = G.phase === 'deployment';
   const hit = visibleCache.get(u);
-  if (hit && now - hit.at < 0.25
+  if (!deploying && hit && now - hit.at < 0.25
       && Math.hypot(u.x - hit.x, u.z - hit.z) < 5) return st.phase === 'visible';
   const friends = G.units
     .filter(f => f.side === G.playerSide && f.state !== 'destroyed'
@@ -278,6 +288,7 @@ export function unitVisible(u: Unit): boolean {
         sightHeightFor(f, h), sightHeightFor(u, h)));
     evidence = seen ? 'weak' : 'none';
   }
+  if (deploying && evidence === 'weak') evidence = 'strong';
   updateVisibility(st, now, evidence, u.x, u.z);
   visibleCache.set(u, { at: now, x: u.x, z: u.z });
   return st.phase === 'visible';
@@ -320,7 +331,29 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
     }
     return slots;
   }
-  if (f === 'square' || f === 'schiltron') {
+  if (f === 'schiltron') {
+    // Filled block, not a hollow ring (Ian, Dec 24: the ring read as an
+    // empty square with a spear fence). A schiltron is a dense mass:
+    // every man stands in the grid, outer ranks level pikes outward
+    // (poseFor 'point' + radial soldierFacing), inner ranks' points
+    // layer over the men in front. Slots fixed from INITIAL strength
+    // like the square below: gaps open as men fall, survivors keep
+    // their slot instead of the block shrinking under attack. Spacing
+    // 1.35m keeps the 90-man block ~12m across (ring was ~19.5m of
+    // mostly air); menScale grows cols/rows, so side grows sqrt(scale)
+    // at constant spacing, same law as the square.
+    const total = Math.max(n, u.initial || n);
+    const cols = Math.ceil(Math.sqrt(total));
+    const rows = Math.ceil(total / cols);
+    const spacing = 1.35;
+    for (let i = 0; i < total; i++) {
+      const col = i % cols, row = Math.floor(i / cols);
+      slots.push({ x: (col - (cols - 1) / 2) * spacing,
+                   z: (row - (rows - 1) / 2) * spacing });
+    }
+    return slots;
+  }
+  if (f === 'square') {
     // Footprint + slot positions fixed from INITIAL strength: corners hold
     // their ground as men fall (gaps open in the hedge, survivors keep
     // their slot index) instead of the square shrinking/respacing and
@@ -662,6 +695,13 @@ export function poseFor(u: Unit): Pose {
   if (u.engaged) return u.def.mounted ? 'charge'
     : (u.def.weapon === 'sword' && u.def.shieldType !== 'none')
       || u.def.weapon === 'pike' ? 'thrust' : 'melee';
+  // Schiltron: pikes levelled outward as the formation's standing
+  // identity, advancing included (the moving hedge is the Bannockburn
+  // point) - not upright slope-arms until contact. Each man faces
+  // radially out (soldierFacing), so 'point' presents his pike out of
+  // his own side of the filled block. Column/line pikes keep march/
+  // stand (points upright on the march, ballistics pikeAdvanceFactor).
+  if (u.formation === 'schiltron' && u.def.weapon === 'pike') return 'point';
   if (u.speedNow > .4) return u.def.mounted ? (u.speedNow > 3.4 ? 'charge' : 'march') : 'march';
   // Lane H: the reload pose runs the whole actual timer (musket 26 s,
   // handgun 36 s), not a 6 s window after the volley. reloadTotal is set

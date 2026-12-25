@@ -250,6 +250,11 @@ test('braced facing lock: helper + guards in movement/combat/ai', async () => {
   const combatSrc = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
   assert.match(combatSrc, /bracedFormation\(u\.formation\) \|\| \/\/ braced facing locked/);
   const aiSrc = readFileSync(new URL('../src/ai.ts', import.meta.url), 'utf8');
-  assert.equal((aiSrc.match(/if \(!bracedFormation\(u\.formation\)\) u\.facing = Math\.atan2/g) || []).length, 2,
-    'both AI halt-and-face snaps guard braced');
+  // FAW arc discipline: the AI halt-and-face facing snaps are gone -
+  // AI shooters turn by explicit attack order (bounded movement
+  // turn), braced formations halt and keep facing. No facing snap
+  // anywhere in ai.ts.
+  assert.ok(!/u\.facing\s*=/.test(aiSrc), 'no AI facing snap remains');
+  assert.equal((aiSrc.match(/else if \(!bracedFormation\(u\.formation\)\) \{/g) || []).length, 2,
+    'both AI shooter plans guard braced before explicit attack');
 });

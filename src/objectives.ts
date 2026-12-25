@@ -27,6 +27,119 @@ export function exitReached(x: number, z: number,
   if (Math.abs(x - exit.x) > (exit.r ?? 30)) return false;
   return (z - exit.z) * dirZ >= -EXIT_STOP_MARGIN_M;
 }
+
+export interface ObjectiveShape {
+  type: string; x?: number; z?: number;
+  exitX?: number; exitZ?: number; exitR?: number;
+}
+
+/** Whether the gold objective ring may be drawn (3D marker + minimap).
+ *  A raid objective's x/z IS the sultan's tent: ringing it gives away
+ *  which grand tent is real and makes the decoys pointless, which was
+ *  never the design. Raid rings stay hidden for both sides (the
+ *  defender knows, but a ring through the camp reads as a target
+ *  marker for the raider in observer view too). */
+export function objectiveMarkerVisible(o: ObjectiveShape): boolean {
+  if (o.x === undefined || o.z === undefined) return false;
+  return o.type !== 'raid';
+}
+
+export interface WithdrawPlan {
+  dirZ: number;      // -1 north, +1 south
+  destZ: number;     // ordered destination, through the exit line, inside orderMove's +-165 clamp
+  destX: number | null; // blend target x, null = keep own lane
+  label: string;     // 'Withdraw north' / 'Withdraw south'
+}
+
+/** Player withdraw order, derived from the scenario objective and the
+ *  commanding side - never a hardcoded compass point. The old button
+ *  sent Targoviste raiders SOUTH (z=+158, deeper through the camp)
+ *  while the objective checks Vlad out NORTH (exitZ=-152), and only
+ *  side 'a' ever got the button. Rules:
+ *  - raid: side a retires through the objective exit (Targoviste:
+ *    north); the tagged second force (exitSouth, Gales) retires the
+ *    way it entered; side b (camp defenders) retires opposite the
+ *    raid exit, toward its own rear.
+ *  - checkWithdraw: side a retires across the marked line
+ *    (Calugareni: north-west, objective z<0 after flipNS); side b
+ *    retires opposite, toward the river it crossed.
+ *  - anything else: no scripted withdrawal, null (no button). */
+export function withdrawPlan(o: ObjectiveShape, side: string,
+                             tag: string): WithdrawPlan | null {
+  const plan = (dirZ: number, destZ: number,
+                destX: number | null): WithdrawPlan => ({
+    dirZ, destZ, destX,
+    label: dirZ < 0 ? 'Withdraw north' : 'Withdraw south',
+  });
+  if (o.type === 'raid') {
+    if (tag === 'exitSouth') return plan(1, 164, null);
+    const exitZ = o.exitZ ?? -152;
+    const dirZ = Math.sign(exitZ - (o.z ?? 0)) || -1;
+    if (side === 'a')
+      return plan(dirZ, exitZ + dirZ * 12, o.exitX ?? 0);
+    return plan(-dirZ, -dirZ * 164, null);
+  }
+  if (o.type === 'checkWithdraw') {
+    const lineZ = o.z ?? -138;
+    const dirZ = Math.sign(lineZ) || -1;
+    if (side === 'a')
+      return plan(dirZ, lineZ + dirZ * 24, o.x ?? 0);
+    return plan(-dirZ, -dirZ * 164, null);
+  }
+  return null;
+}
+
+/** Alarm bite, Ian's pick: the camp wakes in waves and then hunts.
+ *  Before this, every Ottoman woke at alarm 22-58 (id%5 stagger) and
+ *  then sat on its plan: full alarm changed nothing, so raiders
+ *  could farm tents under a maxed meter until the existing dawn
+ *  adjudication. No new timer: the waves are the consequence.
+ *    wave 0  pickets (screen)        awake from the start
+ *    wave 1  sultan's guard (defend) wakes at alarm 25, holds tents
+ *    wave 2  camp infantry (hold)    wakes at alarm 50, hunts near
+ *    wave 3  reserve cavalry         wakes at alarm 75, hunts far
+ *    stage 4 alarm 100: everyone awake, guard leaves the tents and
+ *            the whole camp hunts the raiders.
+ *  Waking is applied in checkObjectives (both controllers: an
+ *  Ottoman player's units must wake too, and orders.ts blocks
+ *  orders while asleep); ai.ts reads the same thresholds for its
+ *  sleep gate and the hunt radius for plan dispatch. */
+export const ALARM_WAKE_AT = [0, 25, 50, 75];
+export function alarmWave(plan: string, general: boolean): number {
+  if (general || plan === 'defend') return 1;
+  if (plan === 'screen' || plan === 'skirmish') return 0;
+  if (plan === 'reserve') return 3;
+  return 2; // hold and anything else in camp
+}
+export function alarmAwake(plan: string, general: boolean,
+                           alarm: number): boolean {
+  return alarm >= ALARM_WAKE_AT[alarmWave(plan, general)];
+}
+/** How far (m) an awake camp unit will leave its post to hunt the
+ *  nearest raider at this alarm. 0 = stay on plan. The general
+ *  never hunts: Mehmed stays with his guard. */
+export function alarmHuntRadius(plan: string, general: boolean,
+                                alarm: number): number {
+  if (general) return 0;
+  if (!alarmAwake(plan, general, alarm)) return 0;
+  const wave = alarmWave(plan, general);
+  if (wave === 0) return 999;                    // pickets already out
+  if (wave === 1) return alarm >= 100 ? 999 : 0; // guard holds tents, then hunts
+  if (wave === 2) return alarm >= 100 ? 999 : alarm >= 75 ? 170 : 100;
+  return 999;                                    // reserve cavalry hunts once awake
+}
+/** Camp stage 0-4 for objective text / advisor wording. */
+export function alarmStage(alarm: number): number {
+  return alarm >= 100 ? 4 : alarm >= 75 ? 3 : alarm >= 50 ? 2
+    : alarm >= 25 ? 1 : 0;
+}
+export const ALARM_STAGE_TEXT = [
+  'The camp sleeps; only the pickets are awake.',
+  'The sultan\u2019s guard is awake and forming around the grand tents.',
+  'Camp infantry is awake and hunting raiders near its tents.',
+  'Reserve cavalry is awake and hunting across the camp.',
+  'The whole camp is awake and hunting. Get Vlad out north.',
+];
 // === PURE EXIT CORE END ===
 
 export function objectiveText(): string {
@@ -47,8 +160,10 @@ export function objectiveText(): string {
   }
   const o = G.scenario.objective;
   const base = G.playerSide === 'a' ? o.textA : o.textB;
-  if (G.scenario.id === 'targoviste')
-    return `${base} Alarm ${Math.round(G.alarm)}%. Supplies burned: ${G.suppliesBurned}. ${G.sultanTentStruck ? 'Sultan\u2019s tent struck!' : ''}`;
+  if (G.scenario.id === 'targoviste') {
+    const stage = ALARM_STAGE_TEXT[alarmStage(G.alarm)];
+    return `${base} Alarm ${Math.round(G.alarm)}%. ${stage} Supplies burned: ${G.suppliesBurned}. ${G.sultanTentStruck ? 'Sultan\u2019s tent struck!' : ''}`;
+  }
   if (G.scenario.id === 'calugareni') {
     const phases = ['Phase 1: check the crossing.', 'Phase 2: countercharge, then prepare to withdraw.', 'Phase 3: withdraw north-west in good order.'];
     return `${base} ${phases[G.objectivePhase] || ''}`;
@@ -94,8 +209,8 @@ export function checkObjectives(dt: number) {
   // king out is the historical result, not a Wallachian rout win).
   switch (o.type) {
     case 'rout': {
-      // The break itself is adjudged by armyCollapse below (30%
-      // fighting, routing cascade, or general dead + 40%); dusk is
+      // The break itself is adjudged by armyCollapse below (26% fighting for rout objectives, routing cascade 52%/40%,
+      // or general dead + 34% - tuning-longer thresholds, command.ts); dusk is
       // only the backstop if neither army breaks.
       if (G.battleTime > 720) return endBattle(A.fighting >= B.fighting ? 'a' : 'b',
         'Dusk ends the battle; the stronger army holds the field.');
@@ -161,6 +276,27 @@ export function checkObjectives(dt: number) {
         }
       }
       G.alarm = clamp(G.alarm + dt * (G.units.some(u => u.side==='a' && u.engaged) ? 1.25 : .07), 0, 100);
+      // Staged waking (pure core): guard at 25, camp infantry at 50,
+      // reserve cavalry at 75. Applied here, not only in ai.ts, so an
+      // Ottoman player's units wake on the same waves (orders are
+      // blocked while asleep). One toast per wave, not per unit.
+      {
+        const wokeWaves = new Set<number>();
+        for (const u of G.units) {
+          if (u.side !== 'b' || u.awake || u.state === 'destroyed') continue;
+          if (alarmAwake(u.plan, !!u.def.general, G.alarm)) {
+            u.awake = true;
+            wokeWaves.add(alarmWave(u.plan, !!u.def.general));
+          }
+        }
+        const waveText: Record<number, string> = {
+          1: 'The sultan\u2019s guard wakes and forms around the grand tents!',
+          2: 'Camp infantry wakes and starts hunting raiders!',
+          3: 'Reserve cavalry wakes and rides to hunt the raiders!',
+        };
+        for (const w of [...wokeWaves].sort())
+          if (waveText[w]) emitToast(waveText[w], G.playerSide === 'a' ? 'bad' : 'good');
+      }
       const vlad = genA;
       const raidExit = { x: o.exitX ?? 0, z: o.exitZ ?? -152, r: o.exitR ?? 120 };
       const vladOut = vlad && (vlad.state==='escaped' ||
@@ -176,6 +312,8 @@ export function checkObjectives(dt: number) {
       }
       if (raidersLeft < G.initialMen.a*.14)
         return endBattle('b', 'The raiding force is destroyed in the camp.');
+      // Existing dawn adjudication only: no new alarm timer (Ian's
+      // pick was staged waking/hunting, above).
       if (G.battleTime > 660) {
         return endBattle(G.raidScore >= 2.2 ? 'a' : 'b',
           G.raidScore >= 2.2 ? 'Dawn comes and the camp is a ruin of burned tents.' : 'Dawn comes; the camp rallies and the raid has failed.');

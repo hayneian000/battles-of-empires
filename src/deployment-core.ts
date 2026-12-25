@@ -41,6 +41,13 @@ export interface DeployableSpec {
   colliderH: number;
   /** Crossing speed multipliers by move class. */
   crossing: { foot: number; mounted: number; artillery: number };
+  /** Pather cost multiplier inside the rect by move class
+   *  (pathfind.ts works charge): 1/crossing plus a disorder/climb
+   *  surcharge, so a nearby gap beats climbing and a long unbroken
+   *  line is still climbed (never a wall - crossing never walls).
+   *  Guns pay most (a parapet/gabion line is not a road for limbers),
+   *  horse pays dearest on cheval (spiked beam), foot climbs cheapest. */
+  pathCost: { foot: number; mounted: number; artillery: number };
   blurb: string;
 }
 
@@ -50,6 +57,7 @@ export const DEPLOYABLES: Record<DeployableKind, DeployableSpec> = {
     frontOffset: 5.5, directCover: 0.72, meleeCover: 0,
     chargeFactor: 0.82, cavCasFrac: 0.03, hp: 1400, colliderH: 2.0,
     crossing: { foot: 0.55, mounted: 0.35, artillery: 0.25 },
+    pathCost: { foot: 4.0, mounted: 6.0, artillery: 8.0 },
     blurb: 'Dug parapet stretched to the regiment. Strong vs musket and round shot, nothing vs arrows over the crest or bayonets, barely checks horse.',
   },
   gabion: {
@@ -57,6 +65,7 @@ export const DEPLOYABLES: Record<DeployableKind, DeployableSpec> = {
     frontOffset: 6.5, directCover: 0.78, meleeCover: 0,
     chargeFactor: 0.9, cavCasFrac: 0.01, hp: 520, colliderH: 2.2,
     crossing: { foot: 0.6, mounted: 0.4, artillery: 0.3 },
+    pathCost: { foot: 3.8, mounted: 5.4, artillery: 7.0 },
     blurb: 'Earth-filled wicker baskets before the guns. Crews shelter from direct shot; the baskets splinter under sustained artillery fire.',
   },
   cheval: {
@@ -64,6 +73,7 @@ export const DEPLOYABLES: Record<DeployableKind, DeployableSpec> = {
     frontOffset: 5, directCover: 0.18, meleeCover: 0,
     chargeFactor: 0.25, cavCasFrac: 0.12, hp: 260, colliderH: 1.6,
     crossing: { foot: 0.5, mounted: 0.3, artillery: 0.2 },
+    pathCost: { foot: 3.6, mounted: 8.0, artillery: 10.0 },
     blurb: 'Spiked beam against cavalry. Little use against shot, and one round shot smashes it.',
   },
 };
@@ -358,6 +368,17 @@ export function deployableCrossingFactor(
   kind: string, cls: 'foot' | 'mounted' | 'artillery',
 ): number {
   return isDeployableKind(kind) ? DEPLOYABLES[kind].crossing[cls] : 1;
+}
+
+/** Pather cost multiplier for crossing a placed work (orders.ts
+ *  snapshots live works into PathOptions.works with this cost).
+ *  Destroyed works are rubble: cost 1, and the pather drops them. */
+export function deployablePathCost(
+  kind: string, cls: 'foot' | 'mounted' | 'artillery' | 'wheeled',
+  destroyed = false,
+): number {
+  if (destroyed || !isDeployableKind(kind)) return 1;
+  return DEPLOYABLES[kind].pathCost[cls === 'wheeled' ? 'artillery' : cls];
 }
 
 export function workRect(work: WorkLike): ORect {

@@ -140,6 +140,14 @@ export const featureFns = evalExtracted([
   `const MOUNTED_FEATURE_RADIUS = ${mountedRadiusText[1]};`,
   horseSamplesText,
   'const lastResolved = new WeakMap();',
+  // Perf lane: resolvePointCollision reads cached kind lists, tree
+  // neighbourhood memo and pooled mounted-collision scratch.
+  'const featureListCache = new WeakMap();',
+  'let treeMemoGrid = null, treeMemoCx = 0, treeMemoCz = 0;',
+  'const treeMemoBuckets = new Array(9);',
+  'const mountedScratchP = { x: 0, z: 0 };',
+  'const mountedScratchPrev = { x: 0, z: 0 };',
+  extractFnText(movementSrc, 'featureLists', 'movement.ts'),
   extractFnText(movementSrc, 'sweptPrev', 'movement.ts'),
   extractFnText(movementSrc, 'resolvePointCollision', 'movement.ts'),
   extractFnText(movementSrc, 'resolveFeatureCollision', 'movement.ts'),
@@ -152,6 +160,7 @@ export const featureFns = evalExtracted([
   extractFnText(movementSrc, 'unitDisorder', 'movement.ts'),
   'exports.__hash01 = hash01;',
 ], { G: moveG, clamp, angDiff, BLOCKING,
+  isDeployableKind: (k) => k === 'earthwork' || k === 'gabion' || k === 'cheval',
   // Terrain Lane F disorder inputs: flat open ground in the harness
   // (terrain cohesion itself is pinned in terrain-combat.test.mjs).
   terrainField: () => ({}),
@@ -179,12 +188,15 @@ export const STEER = {
   alignedArc: parseNum(/const aligned = Math\.abs\(angDiff\(wantFacing, u\.facing\)\) < ([\d.]+);/, 'aligned arc'),
   runMounted: parseNum(/wantRun \? \(u\.def\.mounted \? ([\d.]+) : [\d.]+\)/, 'run mult mounted'),
   runFoot: parseNum(/wantRun \? \(u\.def\.mounted \? [\d.]+ : ([\d.]+)\)/, 'run mult foot'),
-  unalignedFactor: parseNum(/if \(!aligned\) speed \*= ([\d.]+);/, 'unaligned factor'),
+  unalignedFactor: parseNum(/if \(!aligned && !routingNow\) speed \*= mounted \? ([\d.]+) : [\d.]+;/, 'unaligned factor mounted (routers exempt: lane K)'),
+  unalignedFoot: parseNum(/if \(!aligned && !routingNow\) speed \*= mounted \? [\d.]+ : ([\d.]+);/, 'unaligned factor foot'),
   arrivalRadius: parseNum(/const d = Math\.hypot\(u\.destX-u\.x, u\.destZ-u\.z\);\s*\n\s*if \(d < ([\d.]+)\)/, 'arrival radius'),
-  speedNowLerp: parseNum(/const step = Math\.min\(d, speed\*dt\);[\s\S]{0,420}?u\.speedNow = lerp\(u\.speedNow, speed, ([\d.]+)\);/, 'speedNow lerp'),
-  slotWalkMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?[\d.]+:([\d.]+)\)/, 'slot walk mult'),
-  slotRunMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?([\d.]+):[\d.]+\)/, 'slot run mult'),
-  slotCatchup: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?[\d.]+:[\d.]+\) \+ d\*([\d.]+)\) \* dt/, 'slot catchup'),
+  speedNowLerp: parseNum(/const step = Math\.min\(d, speed\*dt\);[\s\S]{0,420}?u\.speedNow = lerp\(u\.speedNow, speed, mounted \? ([\d.]+) : [\d.]+\)/, 'speedNow lerp mounted'),
+  speedNowLerpFoot: parseNum(/u\.speedNow = lerp\(u\.speedNow, speed, mounted \? [\d.]+ : ([\d.]+)\)/, 'speedNow lerp foot'),
+  slotWalkMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?\(u\.def\.mounted&&!u\.dismounted\?[\d.]+:[\d.]+\)\:([\d.]+)\)/, 'slot walk mult'),
+  slotRunMult: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?\(u\.def\.mounted&&!u\.dismounted\?[\d.]+:([\d.]+)\)/, 'slot run mult foot'),
+  slotRunMultMounted: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?\(u\.def\.mounted&&!u\.dismounted\?([\d.]+):/, 'slot run mult mounted'),
+  slotCatchup: parseNum(/let maxStep = \(u\.def\.speed \* \(wantRun\?\(u\.def\.mounted&&!u\.dismounted\?[\d.]+:[\d.]+\)\:[\d.]+\) \+ d\*([\d.]+)\) \* dt/, 'slot catchup'),
   slotDeadband: parseNum(/const deadband = idleFormed \? [\d.]+ : ([\d.]+);/, 'slot deadband'),
   idleDeadband: parseNum(/const deadband = idleFormed \? ([\d.]+) : [\d.]+;/, 'idle dressed tolerance'),
   nearEnemyCap: parseNum(/maxStep = Math\.min\(maxStep \* \.5, ([\d.]+) \* dt\);/, 'near-enemy slot cap'),
@@ -201,7 +213,7 @@ export function assertSteeringContracts() {
   const lines = [
     [/const wantFacing = Math\.atan2\(tx-u\.x, -\(tz-u\.z\)\);/, 'centre wantFacing atan2(tx-x, -(tz-z))'],
     [/u\.facing = turnFacingToward\(u\.facing, wantFacing, dt, effTurnRate\);/, 'centre turn toward wantFacing (width-capped rate, no snap)'],
-    [/formationTurnRate\(turnRate, unitWidth\(u\),/, 'wheel rate capped by formation width'],
+    [/formationTurnRate\(turnRate, getWidth\(\),/, 'wheel rate capped by formation width (cached slots width, perf lane)'],
     [/assignSlotsOptimal\(/, 'slot assignment is global-greedy + swap improvement'],
     [/foldSlotsToWidth\(rawSlots, narrowHalf!/, 'narrowed march folds slots to lane width'],
     [/u\.x \+= \(tx-u\.x\)\/d \* step; u\.z \+= \(tz-u\.z\)\/d \* step;/, 'centre steps toward target'],
@@ -326,19 +338,20 @@ export function stepUnit(u, dt, opts = {}) {
     if (u.formation === 'square' || u.formation === 'shieldwall' || u.formation === 'testudo') speed *= .52;
     if (u.formation === 'schiltron') speed *= .45;
     if (u.formation === 'column') speed *= 1.12;
+    if (u.def.mounted && !u.dismounted) speed = Math.min(speed, 12.6); // column gallop cap mirror
     if (u.def.artillery) speed = Math.min(speed, 1.5);
     speed *= u._terrainFactor;
     if (u.dismounted) speed = Math.min(speed, 1.9);
     speed *= clamp(1 - u.fatigue * .0035, .62, 1);
-    if (!aligned) speed *= STEER.unalignedFactor;
+    if (!aligned) speed *= (u.def.mounted && !u.dismounted) ? STEER.unalignedFactor : STEER.unalignedFoot;
     if (u.state !== 'routing') speed *= pure.pressureSpeedFactor(u._pressure, speed);
     if (u.engaged && u.def.mounted) speed = Math.min(speed, STEER.engagedMountedCap);
     const d = Math.hypot(tx - u.x, tz - u.z);
     const step = Math.min(d, speed * dt);
     if (d > .01) { u.x += (tx - u.x) / d * step; u.z += (tz - u.z) / d * step; }
-    u.speedNow = lerp(u.speedNow, speed, STEER.speedNowLerp);
+    u.speedNow = lerp(u.speedNow, speed, (u.def.mounted && !u.dismounted) ? STEER.speedNowLerp : STEER.speedNowLerpFoot);
     u._lastMoveAt = moveG.battleTime;
-    u.fatigue = clamp(u.fatigue + dt * (wantRun ? (u.def.mounted ? 1.05 : .8) : .16), 0, 100);
+    u.fatigue = clamp(u.fatigue + dt * (wantRun ? (u.def.mounted ? 1.35 : .8) : (u.def.mounted ? .38 : .16)), 0, 100);
     u._lastSpeedCap = speed;
   } else {
     u.speedNow = lerp(u.speedNow, 0, .2);
@@ -439,7 +452,7 @@ export function stepUnit(u, dt, opts = {}) {
     }
     const w = unitsFns.slotWorld(u, { x: lx, z: lz });
     const dx = w.x - m.x, dz = w.z - m.z, d = Math.hypot(dx, dz);
-    let maxStep = (u.def.speed * (wantRun ? STEER.slotRunMult : STEER.slotWalkMult) + d * STEER.slotCatchup) * dt * speedFactor;
+    let maxStep = (u.def.speed * (wantRun ? (u.def.mounted && !u.dismounted ? STEER.slotRunMultMounted : STEER.slotRunMult) : STEER.slotWalkMult) + d * STEER.slotCatchup) * dt * speedFactor;
     if (!wantMove && !routing && moveG.battleTime - (u._lastMoveAt ?? -99) < 8) maxStep *= 1.6; // halted dressing mirror
     if (opts.nearEnemyDist !== undefined && opts.nearEnemyDist < 3.5 && !routing)
       maxStep = Math.min(maxStep * .5, STEER.nearEnemyCap * dt);

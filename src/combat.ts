@@ -1,20 +1,23 @@
 // combat.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import {
-  chargeBonusFade, chargeBurstFactor, chargeBurstThrough, chargeImpact,
-  chargeKnockdowns, chargeRefusal, chargeStallAllowance,
-  flankPressureRate, formationRanks, gaussian, hedgePowerFactor, isPikeWeapon, laneCasualtyPool, meleeContactMen, meleePushFactor, momentumSpend, moraleRippleShock, pikeBraceStrength, pikeCavGrindFactor, pikeCohesion, pikeGroundFromSurface, pikeMeleeFactor, pikeMissileFactor, pikePushFactor, resolveMusketShot, squareFaceIndex, sweptChargeEntry,
+  artillerySupportStrength, canisterDiscipline, chargeBonusFade, chargeBurstFactor, chargeBurstThrough, chargeImpact, chargeImpactSpeed,
+  chargeKnockdowns, chargeRefusal, chargeStallAllowance, crewAbandonRead,
+  flankPressureRate, formationRanks, gaussian, gunCaptureRead, gunCrewMeleeFactor, gunsSilencedRead, hedgePowerFactor, isPikeWeapon, laneCasualtyPool, meleeContactMen, meleePushFactor, momentumSpend, moraleRippleShock, pikeBraceStrength, pikeCavGrindFactor, pikeCohesion, pikeGroundFromSurface, pikeMeleeFactor, pikeMissileFactor, pikePushFactor, resolveMusketShot, squareFaceIndex, sweptChargeEntry,
 } from './ballistics';
 import {
   commandState, fireTargetScore, friendlyFireHold, generalDeathShock,
-  generalRadius, peekCommandState, pickFireTarget, resupplyRatePerS,
+  generalRadius, peekCommandState, pickFireTarget, pursuitMeleeMult,
+  resupplyRatePerS,
   segmentDistance, supplyOwnerSide,
   type FireCandidate,
 } from './command';
+import { BEHAVIOR, fawAimOffset } from './behavior';
 import { G, angDiff, clamp, traitMods, type FeatureRT, type Gun, type Particle, type PhysBody, type Soldier, type Unit } from './core';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { emitSound, emitToast } from './contracts/events';
+import { countNoun } from './grammar';
 import { chargeCohesionOf, unitContactInfo } from './movement';
 import { MAT, box, treePlan } from './scene';
 import { EW, bandAt, damageStage, earthworkRay, earthworkRuns, featureShotDamage, localToWorld, manningCover, shotStrikesWork } from './earthworks';
@@ -167,6 +170,11 @@ export function killSoldier(m: Soldier, shooter: Unit | null, fling = 0) {
 }
 
 export function effectiveFormation(u: Unit): string {
+  // Rout drops the formation: a broken square/schiltron/testudo/
+  // shieldwall keeps no braced cover, charge denial or perimeter
+  // fire - it is a loose crowd running (label kept for re-dressing
+  // after a rally, see morale.beginRout).
+  if (u.state === 'routing') return 'loose';
   // No instant square/testudo bonus on click: formation must actually form.
   if ((u.formation==='square'||u.formation==='schiltron'||u.formation==='testudo'||u.formation==='shieldwall') &&
       G.battleTime < u.formationReadyAt) return 'line';
@@ -174,6 +182,7 @@ export function effectiveFormation(u: Unit): string {
 }
 
 export function setFormation(u: Unit, f: string) {
+  if (u.state === 'routing' || u.state === 'escaped') return; // no dressing a rout
   if (u.formation === f) return;
   u.formation = f;
   // Dressing 12 ft pikes into a new shape is slow work (+2.5 s).
@@ -592,6 +601,47 @@ export function clearAlternateTarget(u: Unit, rangeM: number, arc: number,
   return null;
 }
 
+/** FAW arc discipline (Ian: fire-at-will never twists the whole
+ *  formation to face its target). True when `target` is the object
+ *  of an explicit attack order - movement may turn/move/face the
+ *  unit onto it. Anything else is fire-at-will: anchor, facing and
+ *  slots stay as ordered, men/guns aim individually inside the arc
+ *  (BEHAVIOR.fireArc / artilleryArc), outside it fire holds. */
+export function isExplicitFireTarget(u: Unit, target: Unit): boolean {
+  return (u.order === 'attack' && u.target === target)
+    || peekCommandState(u)?.orderedTargetId === target.id;
+}
+
+export function bearingTo(u: Unit, target: Unit): number {
+  return Math.atan2(target.x - u.x, -(target.z - u.z));
+}
+
+/** Best FAW target inside the firing arc when the picked target sits
+ *  outside it: shoot what the formation already faces instead of
+ *  turning to the flank pick (or holding while a frontal enemy
+ *  stands in range). Null = nothing in arc, hold with state word. */
+export function inArcAlternateTarget(u: Unit, rangeM: number, arc: number,
+    heldId: number, fireArc: number,
+    checkOpts: { arc: number; smoke: number; artillery: boolean; canister: boolean },
+    candOpts: { minDist?: number; skipDeadGround?: boolean } = {}): Unit | null {
+  const cs = commandState(u);
+  if (cs.orderedTargetId === heldId) return null;
+  const cands = fireCandidates(u, rangeM, arc, candOpts)
+    .filter(c => c.id !== heldId && c.state !== 'routing')
+    .sort((a, b) => fireTargetScore(b, rangeM, !!u.def.artillery)
+      - fireTargetScore(a, rangeM, !!u.def.artillery));
+  for (const c of cands.slice(0, 8)) {
+    const t = G.units.find(e => e.id === c.id);
+    if (!t) continue;
+    if (fawAimOffset(u.facing, bearingTo(u, t), fireArc) === null) continue;
+    if (!friendlyFireCheck(u, t, checkOpts).hold) {
+      cs.fireTargetId = t.id; cs.fireTargetSince = G.battleTime;
+      return t;
+    }
+  }
+  return null;
+}
+
 /** Resupply tick, ridden by updateFire so it runs for every unit
  *  every tick without a sim.ts tick-order change: a unit in resupply
  *  mode beside its wagons, halted and not engaged, refills over
@@ -613,7 +663,7 @@ export function updateResupply(u: Unit, dt: number): boolean {
     if (!cs.resupplyAnnounced) {
       cs.resupplyAnnounced = true;
       const mine = u.side === G.playerSide && !G.aiVsAi;
-      emitToast(`${u.name} resupplied at ${w.label.toLowerCase()} (${Math.round(u.ammo)} volleys).`,
+      emitToast(`${u.name} resupplied at ${w.label.toLowerCase()} (${countNoun(Math.round(u.ammo), 'volley')}).`,
         mine ? 'good' : '');
     }
     return false;
@@ -730,7 +780,10 @@ export function fireVolley(u: Unit, target: Unit) {
       if (effectiveFormation(victim.unit) === 'testudo' && frontal) killChance *= .6; // capped stack ~87% total, not 94%
       if (isPikeWeapon(victim.unit.def.weapon))
         killChance *= pikeMissileFactor({ formation: effectiveFormation(victim.unit), speed: victim.unit.speedNow });
-      killChance = clamp(killChance * .78, .03, .92);
+      // Tuning-longer: missile lethality x0.68 (was x0.78) - volleys
+      // still decide Agincourt/Plevna, but a garrison or vanguard is
+      // not annihilated by fire alone before melee can happen.
+      killChance = clamp(killChance * .68, .03, .92);
       pushScheduledHit(G.battleTime + travel*(0.85+G.rng()*.3) + (G.rng()<.06 ? 1.5+G.rng()*2.5 : G.rng()*.7), victim, u, killChance);
     }
     // tracer / arrow visual
@@ -1099,8 +1152,8 @@ const squareFaceReload = new WeakMap<Unit, number[]>();
  *  scoring, dead ground skipped (command.ts pickFireTarget via
  *  chooseFireTarget). Default behavior (traverse, ai.ts) and the HUD
  *  state word read this SAME picker updateFire shoots with - no
- *  display-only target. Ammunition type is never chosen here
- *  (manual for the player). */
+ *  display-only target. Player ammunition is never chosen here
+ *  (manual); AI crews use canisterDiscipline below. */
 export function pickArtilleryTarget(u: Unit): Unit | null {
   if (!u.def.artillery) return null;
   const art = ARTILLERY[u.def.artillery];
@@ -1108,8 +1161,136 @@ export function pickArtilleryTarget(u: Unit): Unit | null {
     { minDist: 26, skipDeadGround: true });
 }
 
+// ============================================================ guns vs cavalry
+// Module-local gun state (no core contract change): capture/spiking
+// and the silenced read, keyed by unit object so a new battle starts
+// clean. Pure rules in ballistics.ts (cav-arty lane).
+interface GunState {
+  captured: boolean; cavOnGunsS: number;
+  silenced: boolean; silencedReason: string; announcedSilenced: boolean;
+}
+const gunStates = new WeakMap<Unit, GunState>();
+function gunState(u: Unit): GunState {
+  let s = gunStates.get(u);
+  if (!s) {
+    s = { captured: false, cavOnGunsS: 0, silenced: false,
+      silencedReason: '', announcedSilenced: false };
+    gunStates.set(u, s);
+  }
+  return s;
+}
+/** Captured/spiked read for HUD/debug consumers. */
+export function gunsCaptured(u: Unit): boolean {
+  return gunStates.get(u)?.captured ?? false;
+}
+
+/** Formed friendly foot covering this battery, 0..1 (pure strength
+ *  in ballistics.artillerySupportStrength). Guns manning a work are
+ *  covered by the parapet itself. */
+export function artillerySupport(u: Unit): number {
+  if (!u.def.artillery) return 0;
+  if (u.onWall) return 0.65;
+  const cands = [];
+  for (const f of G.units) {
+    if (f === u || f.side !== u.side) continue;
+    if (f.state === 'destroyed' || f.state === 'escaped') continue;
+    const dist = Math.hypot(f.x - u.x, f.z - u.z);
+    if (dist > 75) continue;
+    cands.push({
+      men: aliveMen(f), dist,
+      formed: f.speedNow < 1.6 || isSquareLike(f),
+      squareLike: isSquareLike(f),
+      routing: f.state === 'routing',
+      artillery: !!f.def.artillery,
+      mounted: !!f.def.mounted && !f.dismounted,
+      morale: f.morale,
+    });
+  }
+  return artillerySupportStrength(cands);
+}
+
+function nearestEnemyMounted(u: Unit): { unit: Unit; dist: number; closing: number } | null {
+  let best: Unit | null = null, bd = Infinity, closing = 0;
+  for (const e of G.units) {
+    if (e.side === u.side || !e.def.mounted || e.dismounted) continue;
+    if (e.state === 'destroyed' || e.state === 'escaped' || e.state === 'routing') continue;
+    if (e.hidden && !e.revealed) continue;
+    const dx = u.x - e.x, dz = u.z - e.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= bd) continue;
+    // Closing speed: component of the horse's heading toward the guns.
+    const hx = Math.sin(e.facing), hz = -Math.cos(e.facing);
+    best = e; bd = d;
+    closing = d > 0.01 ? e.speedNow * (hx * dx + hz * dz) / d : e.speedNow;
+  }
+  return best ? { unit: best, dist: bd, closing } : null;
+}
+
+/** AI crew discipline read for this battery right now (mode + hold).
+ *  ai.ts sets the same mode on its tick; combat applies holdFire at
+ *  the moment of firing. Player batteries: callers must not apply
+ *  the mode - ammunition is manual. */
+export function artilleryDiscipline(u: Unit) {
+  const art = ARTILLERY[u.def.artillery!];
+  const threat = nearestEnemyMounted(u);
+  // Only closing (or already close) horse owns the ammo choice;
+  // parked cavalry 200 m away must not stop canister against the
+  // infantry actually in front of the muzzles.
+  const target = threat && threat.dist < art.canisterRange * 2.6
+    && (threat.closing >= 2 || threat.dist < art.canisterRange * 0.92)
+    ? threat : null;
+  const read = canisterDiscipline({
+    range: target ? target.dist : Infinity,
+    canisterRange: art.canisterRange,
+    targetMounted: !!target,
+    closingSpeed: target ? target.closing : 0,
+    angleAbs: target
+      ? Math.abs(angDiff(Math.atan2(target.unit.x - u.x,
+          -(target.unit.z - u.z)), u.facing)) : 0,
+    loaded: u.reload <= 0,
+    reloadSeconds: art.reload,
+  });
+  return { ...read, threat: target?.unit ?? null };
+}
+
+/** Per-tick gun state: silenced read + capture timer. Runs from
+ *  updateFire for every artillery unit, loaded or not, routing or
+ *  not - horse left on an abandoned battery spikes the guns while
+ *  the reload clock is irrelevant. */
+function updateGunState(u: Unit, dt: number) {
+  const s = gunState(u);
+  const threat = nearestEnemyMounted(u);
+  const aliveFrac = u.initial > 0 ? aliveMen(u) / u.initial : 0;
+  const read = gunsSilencedRead({
+    captured: s.captured, crewState: u.state, crewAliveFrac: aliveFrac,
+    enemyMountedDist: threat ? threat.dist : Infinity,
+    crewEngagedMounted: u.engaged && !!threat && threat.dist < 26,
+  });
+  s.silenced = read.silenced; s.silencedReason = read.reason;
+  if (read.silenced) commandState(u).holdReason = read.reason;
+  const crewGone = u.state === 'routing' || u.state === 'destroyed'
+    || aliveFrac < 0.25;
+  if (!s.captured && threat && threat.dist < 20 && crewGone) {
+    s.cavOnGunsS += dt;
+    const cap = gunCaptureRead({
+      secondsCavOnGuns: s.cavOnGunsS,
+      support: artillerySupport(u), crewGone,
+    });
+    if (cap.captured) {
+      s.captured = true;
+      const mine = u.side === G.playerSide && !G.aiVsAi;
+      emitToast(`${u.name}'s guns are captured - battery silenced for good!`,
+        mine ? 'bad' : 'good');
+      emitSound({ kind: 'bugle', good: !mine });
+    }
+  } else if (!threat || threat.dist >= 26) s.cavOnGunsS = 0;
+}
+
 export function updateFire(u: Unit, dt: number) {
   u.chargeCd -= dt; // must tick in melee too, or a charge can never recharge
+  // Gun state ticks even while reloading/routing: capture happens
+  // on the battery, not on the reload clock.
+  if (u.def.artillery) updateGunState(u, dt);
   // Melee mode suppresses fire-at-will in EVERY order (idle and
   // moving included), not just a melee attack order: bayonet stance
   // means no shooting until it is toggled OFF, when fire resumes.
@@ -1123,7 +1304,11 @@ export function updateFire(u: Unit, dt: number) {
     u.reload -= dt; return;
   }
   u.reload -= dt;
-  if (u.state === 'routing' || u.state === 'destroyed' || !u.awake) return;
+  if (u.state === 'routing' || u.state === 'destroyed' || !u.awake) {
+    // Broken men do not aim, reload-drill or hold volleys.
+    if (u.state === 'routing') commandState(u).holdReason = '';
+    return;
+  }
   // Resupply rides this tick (dry units included): beside the wagons
   // the men hand up bundles instead of shooting.
   if (updateResupply(u, dt)) return;
@@ -1168,12 +1353,49 @@ export function updateFire(u: Unit, dt: number) {
   let target: Unit | null = null;
   if (u.def.artillery) {
     const art = ARTILLERY[u.def.artillery];
+    // Silenced battery: crew driven off / horse among the guns /
+    // captured. No shot whatever the reload clock says; a rallied
+    // crew re-mans unless the guns were captured (updateGunState).
+    const gs = gunState(u);
+    if (gs.silenced) {
+      commandState(u).holdReason = gs.silencedReason;
+      return;
+    }
+    // AI crew discipline (player ammo stays manual): save the load
+    // for canister when cavalry is closing inside the reload window,
+    // instead of spending it on round shot and being overrun while
+    // reloading. aiControlled replicated from ai.ts (import cycle).
+    const aiGuns = G.aiVsAi || u.side !== G.playerSide;
+    if (aiGuns && art.canisterRange > 0) {
+      const disc = artilleryDiscipline(u);
+      if (disc.threat) {
+        u.artilleryMode = disc.mode;
+        if (disc.holdFire) {
+          commandState(u).holdReason = 'holding canister for closing cavalry';
+          u.destFacing = Math.atan2(disc.threat.x - u.x,
+            -(disc.threat.z - u.z)); // traverse onto the horse
+          return;
+        }
+      }
+    }
     // Counter-battery / dense-target scoring with incumbent dwell:
     // guns do not re-lay on a new target every reload for a marginal
     // score edge. pickArtilleryTarget delegates to chooseFireTarget
     // (command.ts rules), so behavior traverse and the HUD word name
     // the same target the guns shoot.
     target = pickArtilleryTarget(u);
+    if (target) {
+      // Pieces bear where they point: flank/rear targets are answered
+      // only after the slow traverse (0.14 rad/s in movement), which
+      // is what makes a flank/rear charge devastating and a frontal
+      // canister discharge possible at all.
+      const bearing = Math.atan2(target.x - u.x, -(target.z - u.z));
+      if (Math.abs(angDiff(bearing, u.facing)) > 0.65) {
+        u.destFacing = bearing;
+        commandState(u).holdReason = 'traversing guns';
+        return;
+      }
+    }
     if (target) {
       const range = Math.hypot(target.x - u.x, target.z - u.z);
       const canister = u.artilleryMode === 'canister' && art.canisterRange > 0
@@ -1187,6 +1409,28 @@ export function updateFire(u: Unit, dt: number) {
         else {
           commandState(u).holdReason = hold.reason;
           return; // loaded guns hold rather than shell our own men
+        }
+      }
+      // Bounded traverse: FAW guns slew only inside artilleryArc of
+      // the battery facing and never twist the battery onto a flank
+      // target. Outside the arc: shoot an in-arc alternate if one
+      // stands, else hold with the state word. An explicit attack
+      // order re-lays the battery (movement turns it); fire waits
+      // until the guns bear, same as missile troops.
+      if (fawAimOffset(u.facing, bearingTo(u, target),
+          BEHAVIOR.artilleryArc) === null) {
+        if (!isExplicitFireTarget(u, target)) {
+          const alt = inArcAlternateTarget(u, art.range, 0, target.id,
+            BEHAVIOR.artilleryArc, check,
+            { minDist: 26, skipDeadGround: true });
+          if (alt) target = alt;
+          else {
+            commandState(u).holdReason = 'target out of arc';
+            return;
+          }
+        } else {
+          commandState(u).holdReason = '';
+          return; // turning onto the ordered target; not yet bearing
         }
       }
       commandState(u).holdReason = '';
@@ -1215,9 +1459,30 @@ export function updateFire(u: Unit, dt: number) {
   let d = Math.hypot(target.x-u.x, target.z-u.z);
   const heightRange = w.range * missileRangeFactor(groundH(u.x,u.z)+u.worksH-groundH(target.x,target.z)-target.worksH);
   if (d > heightRange || d > vis) return;
+  const ffCheck = { arc: w.arc, smoke: w.smoke, artillery: false, canister: false };
+  // FAW arc discipline: inside BEHAVIOR.fireArc men aim individually
+  // and the formation keeps its ordered anchor/facing/slots; outside
+  // it fire holds (state word) or switches to an in-arc target -
+  // the unit does NOT turn to face its fire-at-will target. Only an
+  // explicit attack order turns/moves/faces (movement), and fire
+  // waits until the target bears. Perimeter faces bear everywhere
+  // (handled above; this branch is non-perimeter by construction).
+  if (!isPerimeterFormation(u.formation)
+      && fawAimOffset(u.facing, bearingTo(u, target),
+        BEHAVIOR.fireArc) === null) {
+    if (isExplicitFireTarget(u, target)) return; // turning onto it
+    const alt = inArcAlternateTarget(u, w.range, w.arc, target.id,
+      BEHAVIOR.fireArc, ffCheck);
+    if (!alt) {
+      commandState(u).holdReason = 'target out of arc';
+      return;
+    }
+    target = alt;
+    d = Math.hypot(target.x-u.x, target.z-u.z);
+    if (d > heightRange || d > vis) return;
+  }
   // Friendly-fire hold (flat fire strict, bows shoot over): switch to
   // a clear target when free to, otherwise hold and name the reason.
-  const ffCheck = { arc: w.arc, smoke: w.smoke, artillery: false, canister: false };
   const ffHold = friendlyFireCheck(u, target, ffCheck);
   if (ffHold.hold) {
     const alt = clearAlternateTarget(u, w.range, w.arc, target.id, ffCheck);
@@ -1230,8 +1495,15 @@ export function updateFire(u: Unit, dt: number) {
   // hold volley to effective range (high-confidence automation; state word shows it)
   if (w.smoke > 0 && d > heightRange * .82
       && commandState(u).orderedTargetId !== target.id) return;
-  const ang = Math.abs(angDiff(Math.atan2(target.x-u.x, -(target.z-u.z)), u.facing));
-  if (ang > 1.15 && !isPerimeterFormation(u.formation)) return; // every perimeter face bears
+  // Final arc gate (a friendly-fire alternate can land out of arc):
+  // FAW holds with the word, explicit attack is still turning.
+  if (!isPerimeterFormation(u.formation)
+      && fawAimOffset(u.facing, bearingTo(u, target),
+        BEHAVIOR.fireArc) === null) {
+    if (!isExplicitFireTarget(u, target))
+      commandState(u).holdReason = 'target out of arc';
+    return;
+  }
   // Flat fire needs exposure > 0.15 (s3.5): a crest/deep-wood target
   // cannot be shot at until it shows; arcing fire still lands at
   // reduced quality via coverDetail.qualityFactor in fireVolley.
@@ -1387,6 +1659,13 @@ export function updateMeleeAndCharges(dt: number) {
     if (a.state==='destroyed'||b.state==='destroyed'||a.state==='escaped'||b.state==='escaped') continue;
     const d = Math.hypot(a.x-b.x, a.z-b.z);
     if (d > 42) continue;
+    // Lane 3k: ground cavalry cannot melee men on a wall walk or
+    // parapet step - no charge impact, no grind, not even engaged.
+    // (Shooting at them is the ranged system, untouched; dismounted
+    // cavalry is foot and assaults normally.)
+    const cavVsWorks = (x: Unit, y: Unit) =>
+      !!x.def.mounted && !x.dismounted && !x.onWall && y.onWall;
+    if (cavVsWorks(a, b) || cavVsWorks(b, a)) continue;
     // soldier contact sample
     // contact by footprint edge distance, not just sampled men: wide lines
     // fighting at their ends and surrounded units must engage
@@ -1409,7 +1688,10 @@ export function updateMeleeAndCharges(dt: number) {
     // snowploughed. +5.5 m matches movement's melee stop distance, so
     // the front-rank gap at impact is the same frontal, flank or square.
     for (let dir = 0; dir < 2; dir++) { const cav = dir ? b : a, def = dir ? a : b;
-      if (!cav.def.mounted || def.state === 'routing') continue;
+      // Pursuit impact counts: galloping into routers cuts them down
+      // (the old skip made cavalry pursuit harmless). A routing
+      // cavalry unit itself delivers no impact.
+      if (!cav.def.mounted || cav.state === 'routing') continue;
       const dirX = (def.x-cav.x)/(d||1), dirZ = (def.z-cav.z)/(d||1);
       const frontGap = d - extentToward(cav, dirX, dirZ) - extentToward(def, -dirX, -dirZ);
       // Refusal/check: AI cavalry will not impale itself on a steady
@@ -1456,7 +1738,7 @@ export function updateMeleeAndCharges(dt: number) {
           cav.chargeCd = Math.max(cav.chargeCd, 6);
           const tr = chargeTracks.get(cav);
           if (tr) { tr.runUp = 0; tr.lastContactAt = G.battleTime; tr.contactX = cav.x; tr.contactZ = cav.z; }
-          emitToast(`${cav.name} checks before ${def.name} - horses refuse the steady face`,
+          emitToast(`${cav.name}: checking before ${def.name} - horses refuse the steady face`,
             cav.side === G.playerSide && !G.aiVsAi ? 'bad' : 'good');
           continue;
         }
@@ -1519,9 +1801,13 @@ export function updateMeleeAndCharges(dt: number) {
       const defRanks = ranksOf(def);
       const squareLike = isSquareLike(def);
       const track = chargeTracks.get(cav);
+      // Guns: formed support foot is the crew's depth and hedge.
+      const gunSupport = def.def.artillery ? artillerySupport(def) : 0;
       const impact = chargeImpact({
-        cavMen: aliveMen(cav), speed: cav.speedNow * chargeGround * chargeScale,
+        cavMen: aliveMen(cav), speed: chargeImpactSpeed(cav.speedNow) * chargeGround * chargeScale, // ground gallop compressed to old impact scale (ballistics)
         defenderMen: aliveMen(def),
+        defenderArtillery: !!def.def.artillery,
+        artillerySupport: gunSupport,
         square: effectiveFormation(def)==='square' || effectiveFormation(def)==='shieldwall' || effectiveFormation(def)==='schiltron',
         flank, volleyAtPointBlank: G.battleTime - def.lastFiredAt < 5,
         defenderQuality: def.def.quality * (.85 + def.def.armor*.3),
@@ -1551,15 +1837,17 @@ export function updateMeleeAndCharges(dt: number) {
       if (pikeBrace > .45) cavCas += Math.round(aliveMen(cav)*.04*pikeBrace); // horses on the points
       if (onStakes) cavCas += Math.round(aliveMen(cav)*.22);
       if (workCharge.kind) cavCas += Math.round(aliveMen(cav) * workCharge.cavCasFrac);
-      if (bracedSpears || onStakes || pikeBrace > .45) emitToast(`${cav.name} breaks on ${onStakes?'the stakes':pikeBrace > .45?'the pike points':'braced spears'}: ${cavCas} horsemen down!`,
+      if (bracedSpears || onStakes || pikeBrace > .45) emitToast(`${cav.name}: breaking on ${onStakes?'the stakes':pikeBrace > .45?'the pike points':'braced spears'}: ${countNoun(cavCas, 'horseman', 'horsemen')} down!`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
-      else if (hedgeBlock) emitToast(`${cav.name} checks at the hedge before ${def.name}`,
+      else if (hedgeBlock) emitToast(`${cav.name}: checking at the hedge before ${def.name}`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
-      else if (workCharge.kind === 'cheval') emitToast(`${cav.name} breaks on the cheval de frise: ${cavCas} horsemen down!`,
+      else if (workCharge.kind === 'cheval') emitToast(`${cav.name}: breaking on the cheval de frise: ${countNoun(cavCas, 'horseman', 'horsemen')} down!`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
-      else if (workCharge.kind === 'earthwork') emitToast(`${cav.name} scrambles over the earthwork before ${def.name} - checked, not stopped.`,
+      else if (workCharge.kind === 'earthwork') emitToast(`${cav.name}: scrambling over the earthwork before ${def.name}, checked, not stopped.`,
         cav.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
-      const burst = chargeBurstThrough({
+      // No ride-through a battery: horse stops among the guns to
+      // sabre the crew and spike/capture the pieces (gun state).
+      const burst = !def.def.artillery && chargeBurstThrough({
         defenderRanks: defRanks, squareLike, flank,
         bracedSpears: bracedSpears || pikeBrace > .45,
         impactCasualties: defCas, defenderMen: defMenBefore,
@@ -1572,6 +1860,22 @@ export function updateMeleeAndCharges(dt: number) {
         Math.min(14, unitWidth(cav)/2 + 2)); // lane-local: contacted files die
       applyCasualties(cav, cavCas, def, bracedSpears || onStakes || pikeBrace > .45 ? 1.4 : .5, -dirX, -dirZ);
       def.morale -= impact.moraleShock;
+      // Crew abandonment: unprotected crew breaks off the guns at
+      // impact (morale floor guarantees the rout transition next
+      // morale tick); protected crew stands on its support.
+      if (def.def.artillery) {
+        const abandon = crewAbandonRead({
+          impactCasFrac: defMenBefore ? defCas / defMenBefore : 0,
+          moraleAfter: def.morale, flank, rear, support: gunSupport,
+        });
+        if (abandon.abandon && def.state !== 'destroyed') {
+          def.morale = Math.min(def.morale, 12);
+          const gs = gunState(def);
+          gs.silenced = true; gs.silencedReason = 'crew driven off';
+          emitToast(`${def.name} abandons its guns - ${abandon.reason}!`,
+            def.side === G.playerSide && !G.aiVsAi ? 'bad' : 'good');
+        }
+      }
       // Knockdowns: thrown-down men beyond the dead (render flinch wave
       // via casualty jump; they rise - no extra casualties).
       const knockdowns = Math.round(chargeKnockdowns({
@@ -1600,7 +1904,9 @@ export function updateMeleeAndCharges(dt: number) {
         cav.speedNow *= .3; cav.hasDest = false; cav.order = 'melee'; cav.target = def;
         stallAnchors.set(cav, {
           def, x: cav.x, z: cav.z, dirX, dirZ,
-          allowance: Math.max(chargeStallAllowance({ defenderRanks: defRanks, squareLike, burstThrough: false, pikeBraceStrength: pikeBrace }),
+          // Battery: penetration runs to the pieces themselves.
+          allowance: def.def.artillery ? 7
+            : Math.max(chargeStallAllowance({ defenderRanks: defRanks, squareLike, burstThrough: false, pikeBraceStrength: pikeBrace }),
             Math.min(6, momentumSpend({
               momentum: aliveMen(cav) * Math.max(0, cav.speedNow - 2.5) * 3,
               defenderRanks: defRanks, squareLike, bracedSpears,
@@ -1610,7 +1916,7 @@ export function updateMeleeAndCharges(dt: number) {
       }
       spawnParticles(def.x, groundH(def.x,def.z)+1, def.z, 16 + knockdowns, 1, 5 + knockdowns * .2, 1.6, 1.8); // dust burst (shake optional, not forced)
       emitSound({ kind: 'thud', volume: Math.min(1, .55 + defCas / 40) });
-      if (defCas >= 6) emitToast(`${cav.name} charges ${def.name}${rear?' in the rear':flank?' in the flank':''}: ${defCas} down!`,
+      if (defCas >= 6) emitToast(`${cav.name}: charging ${def.name}${rear?' in the rear':flank?' in the flank':''}: ${defCas} down!`,
         def.side===G.playerSide && !G.aiVsAi ? 'bad' : 'good');
       contact = true;
     }
@@ -1646,10 +1952,27 @@ export function updateMeleeAndCharges(dt: number) {
     for (let dir = 0; dir < 2; dir++) { const u = dir ? b : a, e = dir ? a : b;
       const men = aliveMen(u), emen = aliveMen(e);
       if (!men || !emen) continue;
-      let power = u.def.melee * u.def.quality * (traitMods(u.side).meleeMult || 1) * (u.dismounted ? .9 : 1) * (1-u.fatigue*.004) * (u.state==='routing' ? .35 : 1);
+      const pursuit = pursuitMeleeMult({
+        attackerMounted: !!u.def.mounted && !u.dismounted,
+        defenderRouting: e.state === 'routing',
+        attackerRouting: u.state === 'routing',
+      });
+      let power = u.def.melee * u.def.quality * (traitMods(u.side).meleeMult || 1) * (u.dismounted ? .9 : 1) * (1-u.fatigue*.003) * pursuit.defender;
       power *= hedgePowerFactor({
         attackerMounted: !!u.def.mounted, defenderSquareLike: isSquareLike(e),
         defenderMounted: !!e.def.mounted, attackerSquareLike: isSquareLike(u),
+      });
+      // Around the pieces: horse sabres a dispersed crew at well
+      // over the matched rate, crew sidearms barely answer, and
+      // formed support steadies the crew (ballistics gunCrewMelee).
+      const crewSupport = (e.def.artillery || u.def.artillery)
+        ? artillerySupport(e.def.artillery ? e : u) : 0;
+      power *= gunCrewMeleeFactor({
+        attackerMounted: !!u.def.mounted && !u.dismounted,
+        defenderArtillery: !!e.def.artillery,
+        attackerArtillery: !!u.def.artillery,
+        defenderMounted: !!e.def.mounted && !e.dismounted,
+        support: crewSupport,
       });
       if (effectiveFormation(e)==='shieldwall' || effectiveFormation(e)==='testudo') power *= .72;
       // flank / rear melee multiplier, read from where the fighting
@@ -1722,7 +2045,9 @@ export function updateMeleeAndCharges(dt: number) {
       // neutral in the square hedge (hollow square is not target density)
       const density = (u.def.mounted && isSquareLike(e)) || (isSquareLike(u) && e.def.mounted)
         ? 1 : clamp(emen/Math.max(12,men), .55, 1.5);
-      const rate = fighters * .010 * power * density;
+      // Tuning-longer grind -15% (.0085) x pursuit multiplier: formed
+      // lines trade over minutes, routers are ridden down fast.
+      const rate = fighters * .0085 * power * density * pursuit.attacker;
       // Stopped cavalry in deep/square foot grinds at a walk, it does
       // not keep galloping in place (pose + re-charge gate read this).
       // Not before impact: contact heuristic fires ~18 m out, and this
@@ -1735,7 +2060,7 @@ export function updateMeleeAndCharges(dt: number) {
         const n = Math.floor(u.casAcc); u.casAcc -= n;
         applyCasualties(e, n, u);
       }
-      u.fatigue = clamp(u.fatigue + dt*.9, 0, 100); // Fresh->Winded over a long grind, not 1 min
+      u.fatigue = clamp(u.fatigue + dt*.65, 0, 100); // Tuning-longer: slower wind in melee (.9 -> .65/s)
       // Wrapped defender morale: contact centroid on flank/rear face
       // drains morale (infantry-depth eval target 4) - the wide unit
       // wins the morale race before annihilating the narrow one.
@@ -1743,6 +2068,11 @@ export function updateMeleeAndCharges(dt: number) {
         const drain = flankPressureRate(eAng,
           unitContactInfo(e).contactMen / Math.max(1, emen));
         if (drain > 0) e.morale -= drain * dt;
+        // Horse among the guns drains a crew fast even when the
+        // charge impact itself was weak: men who cannot form do
+        // not stand under sabres. Support slows it to a stand.
+        if (e.def.artillery && u.def.mounted && !u.dismounted)
+          e.morale -= dt * (crewSupport >= 0.55 ? 0.25 : 1.15);
       }
       // push: depth and square-like formations hold ground (square ~0
       // vs cavalry, 6 ranks x0.25, thin line shoved at full rate)

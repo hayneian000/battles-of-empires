@@ -71,4 +71,4 @@ Not exported (sim-side multipliers, by design): run-speed factors,
 formation fire fractions, terrain/morale modifiers, faction trait
 mods. Those live in movement/combat/morale code and the panel
 tooltips; duplicating them here would drift. `speed` is walk m/s
-(run ×1.95 foot / ×1.62 mounted).
+(run ×1.95 foot / ×2.12 mounted; mounted `speed` is the canter, run is the gallop).

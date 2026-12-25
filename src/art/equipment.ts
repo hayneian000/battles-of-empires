@@ -225,12 +225,14 @@ export function buildWeapon(kind: WeaponKind): THREE.Group {
       // for readability: butt spike -1.24, point +2.71 from the grip. Long ash shaft, small leaf head, langets down
       // the top of the shaft (anti-cut), butt spike to plant/brace.
       // Deliberately much longer than 'spear' (~2.8 m) so ranks of
-      // points read at battle zoom.
-      vc.push(P.cyl(0.017, 0.027, 3.3, WOOD_L, { y: 0.57, jitter: 0.08 }, 8));
-      grip(vc, -0.22, 0.18, 0.028, LEATHER_D);
-      steel.push(P.cyl(0.024, 0.03, 0.22, STEEL_D, { y: 2.28 }, 8)); // socket
-      steel.push(P.taper(0.012, 0.055, 0.26, STEEL, { y: 2.5, sz: 0.22 })); // leaf head
-      steel.push(P.cone(0.012, 0.1, STEEL, { y: 2.66, sz: 0.22, ry: Math.PI / 4 }, 4));
+      // points read at battle zoom. Shaft/head thickened Dec 24: at
+      // deployment/battle zoom the levelled hedge vanished into
+      // hairlines against the ground.
+      vc.push(P.cyl(0.024, 0.036, 3.3, WOOD_L, { y: 0.57, jitter: 0.08 }, 8));
+      grip(vc, -0.22, 0.18, 0.034, LEATHER_D);
+      steel.push(P.cyl(0.03, 0.038, 0.22, STEEL_D, { y: 2.28 }, 8)); // socket
+      steel.push(P.taper(0.016, 0.075, 0.26, STEEL, { y: 2.5, sz: 0.22 })); // leaf head
+      steel.push(P.cone(0.016, 0.1, STEEL, { y: 2.66, sz: 0.22, ry: Math.PI / 4 }, 4));
       steel.push(P.box(0.012, 0.24, 0.018, shade(STEEL, 0.85), { y: 2.5, z: 0.005 })); // midrib
       for (const sx of [-1, 1]) // langets
         steel.push(P.box(0.014, 0.55, 0.03, STEEL_D, { x: sx * 0.026, y: 1.95 }));

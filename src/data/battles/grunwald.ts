@@ -83,6 +83,7 @@ export default defineBattle({
       title: 'Grunwald',
       year: '1410',
       era: 'Late Medieval',
+      protagonistSide: 'a',
       hook: 'Two swords sent as an insult, and a wing that vanished and returned.',
       briefing: [
         'On 15 July 1410 the Teutonic Order\u2019s army stood in the summer heat between Grunwald, Stebark and Lodwigowo while Jagiełło delayed, heard Mass, and let armoured men cook in the sun. Heraldic provocation arrived as two unsheathed swords. Light rain dampened the Order\u2019s bombard powder; two shots were reported, to no effect.',
@@ -93,7 +94,7 @@ export default defineBattle({
       forces: 'Dlugosz counts banners: 51 Teutonic, 50 Polish, 40 Lithuanian. Modern estimates vary wildly, allies about 16,000-39,000 and the Order about 11,000-27,000; the commonly cited 39,000 against 27,000 is contested. Both armies were multi-ethnic coalitions, not nations in uniform.',
       whatHappened: 'After about an hour the Lithuanian wing withdrew under pursuit. The centre fight ground on, the great banner of Krakow fell and was recovered, and Ulrich von Jungingen led sixteen reserve banners, about a third of his army, against the Polish right and the king, who was nearly reached. Then the Lithuanians returned onto Ulrich\u2019s rear; the Grand Master was killed, command collapsed, the wagon camp was stormed, and the Order\u2019s field army was destroyed.',
       whyItMatters: 'Marienburg held through a 57-day siege and the Peace of Thorn in 1411 took little land, but the Order never recovered its power or its leadership. By most reckonings it was the largest battle of the era in northern and eastern Europe.',
-      aftermathWin: 'The Order\u2019s army and leadership are destroyed, as on 15 July 1410. The honest sequel: Marienburg still holds, Thorn gives you little land, and the victory works by crippling the Order, not annexing it.',
+      aftermathWin: 'The Order\u2019s army and leadership are destroyed, as on 15 July 1410. The honest sequel: Marienburg still holds, Thorn gives the victors little land, and the victory works by crippling the Order, not annexing it.',
       aftermathLose: 'The Order breaks a wing, kills a king or duke, or holds its line to dusk. Historically Ulrich\u2019s reserve charge nearly reached Jagiełło; an Order win here keeps Prussia a crusader state with its teeth.',
       uncertainty: 'Feigned or real: Dlugosz, writing some seventy years later from the Polish court, calls the Lithuanian withdrawal flight; the near-contemporary Cronica conflictus reads differently, and many modern historians see a planned feint while others object it does not fit the pattern. This game lets the player choose. Exact lines are reconstruction, the concealed pits rest on one chronicle and are labelled as such on the map, and who killed Ulrich is named differently in the sources.',
       commanders: { a: 'Władysław Jagiełło of Poland and Vytautas of Lithuania', b: 'Ulrich von Jungingen, Grand Master' },

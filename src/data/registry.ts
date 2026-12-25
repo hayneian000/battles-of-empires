@@ -25,7 +25,7 @@ const SCENARIO_FIELDS = [
 ] as const;
 const HISTORY_FIELDS = [
   'id', 'title', 'year', 'era', 'hook', 'briefing', 'forces', 'whatHappened',
-  'whyItMatters', 'aftermathWin', 'aftermathLose', 'uncertainty', 'commanders',
+  'whyItMatters', 'protagonistSide', 'aftermathWin', 'aftermathLose', 'uncertainty', 'commanders',
   'unitNotes', 'dateLine', 'placeLine', 'geography', 'deployment', 'compression',
 ] as const;
 
@@ -77,6 +77,13 @@ export function buildRegistry(modules: Record<string, unknown> | unknown[]): Bat
     else {
       for (const f of HISTORY_FIELDS)
         if (def.history[f] === undefined) problems.push(`${label}: history.${f} missing`);
+      if (def.history.protagonistSide !== 'a' && def.history.protagonistSide !== 'b')
+        problems.push(`${label}: history.protagonistSide must be 'a' or 'b'`);
+      for (const f of ['aftermathWin', 'aftermathLose'] as const)
+        if (!def.history[f]?.trim())
+          problems.push(`${label}: history.${f} must be non-empty`);
+      if (def.history.aftermathWin === def.history.aftermathLose)
+        problems.push(`${label}: history.aftermathWin/Lose must differ`);
       if (def.scenario && def.history.id !== def.scenario.id)
         problems.push(`${label}: history.id '${def.history.id}' != scenario.id`);
     }

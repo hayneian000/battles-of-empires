@@ -46,13 +46,16 @@ export default defineBattle({
     features: [
       // Funnel woods, stepped segments (spec s1.2): west edge x=-95 at
       // the French end narrowing to x=-73 at the English end, east
-      // mirrored x=99 to x=77.
-      { kind: 'woods', x: -150, z: -95, w: 110, d: 90, label: 'Woods of Azincourt' },
-      { kind: 'woods', x: -140, z: -10, w: 110, d: 90 },
-      { kind: 'woods', x: -128, z: 75, w: 110, d: 90 },
-      { kind: 'woods', x: 152, z: -95, w: 106, d: 90, label: 'Woods of Tramecourt' },
-      { kind: 'woods', x: 142, z: -10, w: 106, d: 90 },
-      { kind: 'woods', x: 130, z: 75, w: 106, d: 90 },
+      // mirrored x=99 to x=77. Density/undergrowth authored Dec 24
+      // (Ian: funnel woods sparse): these woods are the battle's
+      // walls, denser than scenario-default beech; matching spec on
+      // the woods zones below so the bake takes the same canopy.
+      { kind: 'woods', x: -150, z: -95, w: 110, d: 90, label: 'Woods of Azincourt', woods: { density: 1.35, undergrowth: 0.6 } },
+      { kind: 'woods', x: -140, z: -10, w: 110, d: 90, woods: { density: 1.35, undergrowth: 0.6 } },
+      { kind: 'woods', x: -128, z: 75, w: 110, d: 90, woods: { density: 1.35, undergrowth: 0.6 } },
+      { kind: 'woods', x: 152, z: -95, w: 106, d: 90, label: 'Woods of Tramecourt', woods: { density: 1.35, undergrowth: 0.6 } },
+      { kind: 'woods', x: 142, z: -10, w: 106, d: 90, woods: { density: 1.35, undergrowth: 0.6 } },
+      { kind: 'woods', x: 130, z: 75, w: 106, d: 90, woods: { density: 1.35, undergrowth: 0.6 } },
       // Wood-edge hedges (spec s3.4): cover for the archer wings at
       // the funnel edges and a check on French horse riding round
       // through the wood edge. The mud, not the hedge, is the centre.
@@ -74,12 +77,18 @@ export default defineBattle({
       // Mud corridor centre and French approach (mud, not marsh - baked
       // in from the old core.ts scenario patch); English men-at-arms centre on
       // firmer rising ground south of the mud, archer wings at its edge.
-      { x: 0, z: -2, r: 62, kind: 'mud', points: [[47,17],[20,49],[-15,63],[-40,26],[-47,-21],[-21,-54],[15,-67],[41,-31]], wetness: .8, falloff: 13 },
-      { x: 0, z: -42, r: 50, kind: 'mud', points: [[30,-6],[-1,2],[-32,-5],[-39,-43],[-30,-78],[1,-87],[32,-78],[40,-41]], wetness: .78, falloff: 12 },
-      { x: -52, z: 28, r: 38, kind: 'mud', points: [[-19,46],[-43,60],[-71,63],[-86,38],[-85,10],[-62,-5],[-33,-7],[-18,18]], wetness: .75, falloff: 11 },
-      { x: 52, z: 28, r: 38, kind: 'mud', points: [[69,62],[42,60],[16,46],[19,17],[35,-6],[63,-5],[87,10],[86,39]], wetness: .75, falloff: 11 },
-      { x: -140, z: -40, r: 52, kind: 'woods' }, { x: -132, z: 60, r: 48, kind: 'woods' },
-      { x: 142, z: -40, r: 50, kind: 'woods' }, { x: 134, z: 60, r: 46, kind: 'woods' },
+      // Polygon boundaries lobed/fingered Dec 24 (Ian: mud read as a
+      // smooth oval): same envelope and wetness as the old 8-point
+      // ovals, boundary now follows plough-field irregularity with
+      // concave notches; scene.ts adds edge wobble + interior breakup.
+      { x: 0, z: -2, r: 62, kind: 'mud', points: [[52,8],[38,26],[44,42],[24,54],[8,46],[-6,60],[-24,52],[-38,58],[-46,38],[-38,24],[-50,8],[-42,-12],[-52,-28],[-36,-44],[-40,-60],[-18,-52],[-4,-66],[14,-56],[28,-64],[42,-46],[36,-30],[50,-18]], wetness: .8, falloff: 13 },
+      { x: 0, z: -42, r: 50, kind: 'mud', points: [[34,-14],[22,-24],[36,-38],[28,-56],[38,-72],[20,-84],[6,-76],[-8,-88],[-22,-78],[-34,-86],[-40,-68],[-30,-54],[-42,-40],[-32,-26],[-38,-12],[-18,-18],[-4,-8],[14,-16]], wetness: .78, falloff: 12 },
+      { x: -52, z: 28, r: 38, kind: 'mud', points: [[-16,40],[-28,52],[-44,48],[-58,62],[-74,54],[-88,60],[-90,42],[-80,30],[-88,14],[-76,2],[-84,-8],[-64,-12],[-50,-4],[-34,-10],[-24,4],[-32,18],[-18,26]], wetness: .75, falloff: 11 },
+      { x: 52, z: 28, r: 38, kind: 'mud', points: [[72,58],[56,64],[42,50],[28,58],[16,44],[24,28],[14,16],[30,2],[20,-10],[38,-6],[52,-12],[66,-2],[84,-8],[80,10],[90,22],[82,38],[90,52]], wetness: .75, falloff: 11 },
+      { x: -140, z: -40, r: 52, kind: 'woods', woods: { density: 1.35, undergrowth: 0.6 } },
+      { x: -132, z: 60, r: 48, kind: 'woods', woods: { density: 1.35, undergrowth: 0.6 } },
+      { x: 142, z: -40, r: 50, kind: 'woods', woods: { density: 1.35, undergrowth: 0.6 } },
+      { x: 134, z: 60, r: 46, kind: 'woods', woods: { density: 1.35, undergrowth: 0.6 } },
     ],
     // Calais road: causeway through the mud corridor, road either end.
     road: [{ x1: 0, z1: 160, x2: 0, z2: 70, cls: 'road', width: 8 },
@@ -141,6 +150,7 @@ export default defineBattle({
       title: 'Agincourt',
       year: '1415',
       era: 'Late Medieval',
+      protagonistSide: 'a',
       hook: 'A starving army, a narrow field, and mud that fought for England.',
       briefing: [
         'Henry V\u2019s army was sick with dysentery from the Harfleur siege, hungry, and seventeen days into a march with the Somme crossings blocked. On 25 October 1415, St Crispin\u2019s Day, the French blocked the Calais road between Azincourt and Tramecourt, on a narrow ploughed field between two woods, rain-soaked overnight.',
@@ -152,7 +162,7 @@ export default defineBattle({
       whatHappened: 'English archery provoked the mounted wings, whose panic disordered the dismounted vanguard crossing the mud. The vanguard reached the English men-at-arms and pushed the thin line back; Henry was nearly beaten down and the Duke of York killed. Archers shot the flanks at close range, then dropped their bows and attacked with hatchets, swords and mallets as arrows ran out and the French press became a crush. The second line fed into the same press; French leaders were killed or captured wholesale. A raid on the English baggage and a seeming French regrouping then led Henry to order most prisoners killed, sparing the highest rank; the killing stopped when the threat passed.',
       whyItMatters: 'French nobility was decimated, the road to the conquest of Normandy and the Treaty of Troyes in 1420 opened, and Shakespeare\u2019s Henry V fixed the myth. The St Crispin speech is Shakespeare, not a transcript, and the numbers in the play are not the record.',
       aftermathWin: 'The vanguard and main battle break in the mud and the Calais road opens, as on 25 October 1415. The honest frame includes the prisoner killing after the baggage raid: exceptional even by contemporary standards, recorded with unease by chroniclers, and never a rewarded action here.',
-      aftermathLose: 'France holds the road to nightfall or destroys Henry\u2019s army in the defile. Historically French patience was the winning plan and French pride refused it; losing as England to a patient France is the plausible alternate history.',
+      aftermathLose: 'France holds the road to nightfall or destroys Henry\u2019s army in the defile. Historically French patience was the winning plan and French pride refused it; an English defeat by a patient France is the plausible alternate history.',
       uncertainty: 'Army sizes are ranges, not settled counts, and remain contested between Curry\u2019s administrative-records case and higher traditional estimates; the exact site is disputed, with no battle archaeology on the traditional field, and the woods\u2019 1415 extent is unrecoverable, though the funnel, mud and narrow English end are common ground in every reconstruction. Whether archers also stood between the battles, whether the French guns were present at all, and how many prisoners were killed are all unresolved. Erpingham\u2019s thrown baton and the Burgundian two-fingers story are tradition, labelled as such.',
       commanders: { a: 'Henry V of England', b: 'Charles d\u2019Albret, Constable of France, with Marshal Boucicaut' },
       unitNotes: {
