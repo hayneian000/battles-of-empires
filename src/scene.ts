@@ -15,12 +15,13 @@ import { $, G, clamp, isCoarse, type FeatureRT, type Gun, type Unit } from './co
 import { fovForAspect, startCameraFrame } from './gestures';
 import { ARTILLERY } from './data/weapons/index';
 import { drawFlag, flagKeyFor, type FlagKey } from './flags';
-import { updateRotateHint } from './hud';
+import { trayCameraOffset, updateRotateHint } from './hud';
 import { type Feature, type Side } from './data/types';
 import { WALL_H } from './sim';
 import { groundH, seedFromId, terrainField } from './terrain';
 import { qualityProfile } from './engine-lod';
 import { planTrees, type PlannedTree } from './woods';
+import { FIELD_ID, autumnHsl, deployFrame, fbm, fieldGround, planFunnelFill, woodDepth, type FillTree } from './art/agincourt-field';
 import * as THREE from 'three';
 
 // ============================================================ three setup
@@ -99,7 +100,56 @@ function frameStartCamera() {
   framedAspect = camera.aspect;
   framedCam = { ...G.cam };
 }
+// Agincourt deployment framing: the battle.ts start camera put the
+// French lines under the objective box and the English centre under the
+// card tray. Fit both armies into the screen the HUD actually leaves
+// open (measured from the live panels, so phone and desktop both work).
+// Solves when a battle enters deployment, again if the viewport
+// changes size, and stops for good once the player moves the
+// camera. Camera limits are applyCamera's own.
+let deployUnits: Unit[] | null = null, deployLayout = '', trayNudged = false;
+let deployCam: typeof G.cam | null = null;
+const sameCam = (a: typeof G.cam, b: typeof G.cam) => Math.abs(a.x - b.x) < .01
+  && Math.abs(a.z - b.z) < .01 && Math.abs(a.dist - b.dist) < .01
+  && Math.abs(a.yaw - b.yaw) < .001 && Math.abs(a.pitch - b.pitch) < .001;
+function frameDeploymentCamera() {
+  if (G.scenario.id !== FIELD_ID || !G.units.length) return;
+  if (G.units !== deployUnits) {
+    deployUnits = G.units; deployLayout = ''; trayNudged = false;
+    // The battle opens on the view the player deployed from, on phones
+    // as on desktop: no second start frame on Start Battle.
+    framedUnits = G.units; framedCam = null;
+  } else if (!deployCam) return;
+  else if (!sameCam(G.cam, deployCam)) {
+    // hud.ts nudges the start camera once to clear the card tray. This
+    // frame already did; undo that nudge, but never a player's move.
+    const off = trayCameraOffset(G.cam.dist, $('unitCards').getBoundingClientRect().height, window.innerHeight);
+    const nudged = { ...deployCam, x: deployCam.x - Math.sin(G.cam.yaw) * off, z: deployCam.z + Math.cos(G.cam.yaw) * off };
+    if (trayNudged || !sameCam(G.cam, nudged)) { deployCam = null; return; }
+    trayNudged = true;
+    Object.assign(G.cam, deployCam);
+  }
+  const vw = window.innerWidth, vh = window.innerHeight;
+  if (deployLayout === `${vw}x${vh}`) return;
+  deployLayout = `${vw}x${vh}`;
+  const covered = ['topbar', 'objectiveBar', 'unitCards', 'touchControls', 'deployPanel', 'minimapWrap']
+    .map(id => $(id).getBoundingClientRect())
+    .filter(r => r.width > 0 && r.height > 0)
+    .map(r => ({ x0: r.left / vw, x1: r.right / vw, y0: r.top / vh, y1: r.bottom / vh }));
+  // Each unit counts by its two flanks, not just its centre.
+  const points = (own: boolean) => G.units
+    .filter(u => (u.side === G.playerSide) === own)
+    .flatMap(u => {
+      const alive = u.men.filter(m => m.alive);
+      const xs = alive.map(m => m.x), y = groundH(u.x, u.z);
+      return [Math.min(...xs), Math.max(...xs)].map(x => ({ x, y, z: u.z, w: Math.sqrt(u.initial) }));
+    });
+  const f = deployFrame(points(true), points(false), G.cam.yaw, camera.aspect, camera.fov, covered);
+  if (f) Object.assign(G.cam, f);
+  deployCam = { ...G.cam };
+}
 function maybeFrameStartCamera() {
+  if (G.phase === 'deployment') { frameDeploymentCamera(); return; }
   if (G.phase !== 'battle' || !G.units.length) return;
   if (G.units !== framedUnits) {
     framedUnits = G.units; framedCam = null;
@@ -274,6 +324,23 @@ export const wetTex = canvasTexture(512, (g, s) => {
   }
 });
 
+// Tiling fractal noise for the Agincourt ground, built on first use.
+let churnTex: THREE.CanvasTexture | null = null;
+function churnTexture(): THREE.CanvasTexture {
+  if (churnTex) return churnTex;
+  churnTex = canvasTexture(256, (g, s) => {
+    const img = g.createImageData(s, s);
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      // fbm sits in ~0.2..0.8: stretch it so thresholds have range.
+      const v = clamp((fbm(x / s * 6, y / s * 6, 200, 5, 6) - .5) * 1.7 + .5, 0, 1) * 255;
+      img.data.set([v, v, v, 255], (y * s + x) * 4);
+    }
+    g.putImageData(img, 0, 0);
+  });
+  churnTex.colorSpace = THREE.NoColorSpace;
+  return churnTex;
+}
+
 export const stoneTex = canvasTexture(256, (g, s) => {
   g.fillStyle = '#8d8578'; g.fillRect(0,0,s,s);
   const r = mulberry32(31);
@@ -398,6 +465,7 @@ export function buildTerrain(group: THREE.Group) {
   const winter = G.scenario.weather === 'winter' || G.scenario.id === 'vaslui';
   // Field parcels only where the ground is farmed country; a pass,
   // fortress, marsh or camp gets no invented field system.
+  const agincourt = G.scenario.id === FIELD_ID;
   const parcelsAllowed = G.scenario.terrainKind === 'fields'
     || G.scenario.terrainKind === 'redoubt';
 
@@ -556,6 +624,28 @@ export function buildTerrain(group: THREE.Group) {
       canopy, hollow, winter,
     });
     const pt = parcelTint(parcel, pStrength);
+    if (agincourt && inB) {
+      // One open, rain-soaked ploughland between two woods, not a
+      // patchwork of parcels with a mud decal on it.
+      const f = fieldGround(x, z, h, mudRaw);
+      const cover = Math.max(f.plough, f.floor);
+      const free = (1 - w.road) * cover;
+      const wet = free * f.wet;
+      const dirt = free * Math.max(f.floor * .85, churn * .5 * (1 - f.wet));
+      const plough = Math.max(0, free - wet - dirt) * f.plough;
+      const keep = 1 - cover;
+      const dry = slopeShade({
+        slope, aspect: field.aspectAt(x, z), height: h,
+        sunAngle: G.scenario.sunAngle, wetness: 0, canopy: 0, hollow: 0, winter,
+      });
+      const tint = [0, 1, 2].map(i => (shade[i] * pt[i] * keep + dry[i] * cover)
+        * f.tint[i]) as [number, number, number];
+      return {
+        h, color: tint,
+        splat: [w.dirt * keep + dirt, w.scree * keep, w.plough * keep + plough, w.wet * keep + wet],
+        misc: [w.road, Math.max(-8, Math.min(8, road.dist)), f.wet, 0],
+      };
+    }
     // Large-scale mottling breaks texture tiling on every layer.
     const patch = Math.sin(x*0.045 + Math.sin(z*0.03)*2) * Math.sin(z*0.05 + 1);
     const mottle = 1 + patch * 0.055;
@@ -576,7 +666,11 @@ export function buildTerrain(group: THREE.Group) {
   const mat = new THREE.MeshStandardMaterial({
     map: grassTex, vertexColors: true, roughness: 1,
   });
+  // Material defines are part of three's program key, so every other
+  // battle keeps compiling exactly the shader it had.
+  if (agincourt) mat.defines = { ...mat.defines, CHURNED_FIELD: '' };
   mat.onBeforeCompile = (shader) => {
+    if (agincourt) shader.uniforms.uChurn = { value: churnTexture() };
     shader.uniforms.uDirt = { value: dirtTex };
     shader.uniforms.uScree = { value: screeTex };
     shader.uniforms.uPlough = { value: ploughTex };
@@ -592,6 +686,9 @@ export function buildTerrain(group: THREE.Group) {
       .replace('#include <common>', `#include <common>
         uniform sampler2D uDirt; uniform sampler2D uScree;
         uniform sampler2D uPlough; uniform sampler2D uWet;
+        #ifdef CHURNED_FIELD
+          uniform sampler2D uChurn;
+        #endif
         varying vec4 vSplat; varying vec4 vMisc; varying vec2 vWorldXZ;`)
       .replace('#include <map_fragment>', `
         vec2 wxz = vWorldXZ;
@@ -613,6 +710,26 @@ export function buildTerrain(group: THREE.Group) {
           * (0.78 + 0.30 * wetPatch);
         wetC = mix(wetC, ploughC * vec3(0.72, 0.66, 0.58),
           smoothstep(0.35, 0.9, wetPatch) * 0.45);
+        float puddle = 0.0;
+        #ifdef CHURNED_FIELD
+          // Agincourt: soaked plough. Noise at two scales sets how far
+          // each patch has been trodden to slurry; water stands along
+          // the furrows (they run N-S) where it is wettest.
+          float soak = vMisc.z;
+          float big = texture2D(uChurn, wxz / 74.0).r;
+          float mid = texture2D(uChurn, wxz.yx / 21.0 + 0.37).r;
+          float sod = clamp(soak + (mid - 0.5) * 0.9 + (big - 0.5) * 0.5, 0.0, 1.0);
+          float trod = smoothstep(0.35, 0.75, mid * 0.6 + sod * 0.5);
+          vec3 slurry = mix(ploughC, dirtC * vec3(0.92, 0.88, 0.84), trod * 0.7);
+          ploughC = mix(ploughC, dirtC, trod * 0.35)
+            * mix(1.12, 0.80, smoothstep(0.25, 0.75, big * 0.5 + mid * 0.5));
+          wetC = slurry * mix(vec3(0.66, 0.62, 0.58), vec3(0.25, 0.225, 0.21),
+            smoothstep(0.20, 0.78, sod));
+          float pool = texture2D(uChurn, wxz * vec2(1.0, 0.24) / 8.5).r;
+          puddle = smoothstep(0.60, 0.70, pool + (big - 0.5) * 0.30 + (soak - 0.8) * 0.20)
+            * smoothstep(0.45, 0.80, soak);
+          wetC = mix(wetC, vec3(0.088, 0.102, 0.108), puddle * 0.80);
+        #endif
         float pale = step(16.0, vMisc.y);
         float rd = abs(vMisc.y - pale * 32.0);
         float rut = exp(-pow((rd - 0.95) / 0.30, 2.0)) * (1.0 - pale);
@@ -624,6 +741,10 @@ export function buildTerrain(group: THREE.Group) {
         vec3 roadC = mix(dirtC * vec3(1.04, 1.00, 0.90),
             screeC * vec3(1.08, 1.04, 0.97), pale)
           * (1.0 - 0.30 * rut + 0.03 * crown);
+        #ifdef CHURNED_FIELD
+          roadC *= mix(vec3(0.86, 0.84, 0.82), vec3(0.50, 0.47, 0.45),
+            smoothstep(0.1, 0.9, sod)) * mix(1.12, 0.86, mid);
+        #endif
         float grassW = max(0.0, 1.0 - vSplat.x - vSplat.y
           - vSplat.z - vSplat.w - vMisc.x);
         diffuseColor.rgb *= grassC * grassW + dirtC * vSplat.x
@@ -631,7 +752,10 @@ export function buildTerrain(group: THREE.Group) {
           + wetC * vSplat.w + roadC * vMisc.x;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.32,
-          vMisc.z * (0.45 + 0.55 * smoothstep(0.5, -0.6, wetPatch)));`);
+          vMisc.z * (0.45 + 0.55 * smoothstep(0.5, -0.6, wetPatch)));
+        #ifdef CHURNED_FIELD
+          roughnessFactor = mix(mix(1.0, 0.62, soak), 0.16, puddle * vSplat.w);
+        #endif`);
   };
   mat.customProgramCacheKey = () => 'terrain-splat';
 
@@ -827,6 +951,10 @@ export function buildTerrain(group: THREE.Group) {
     const spots: { x: number; z: number; horiz: boolean }[] = [];
     const eligible = (x: number, z: number): boolean => {
       if (Math.abs(x) > W/2 - 14 || Math.abs(z) > D/2 - 14) return false;
+      // Agincourt was one open ploughed field: no hedgerows across it,
+      // none buried in the drawn woods.
+      if (agincourt && Math.abs(z) < 150
+          && (woodDepth(x, z) > -4 || Math.abs(x) < 110)) return false;
       if (field.slopeAt(x, z) > .09 || field.canopyAt(x, z) > .12) return false;
       if (Math.max(zoneEdge('marsh', x, z), zoneEdge('mud', x, z)) > -7) return false;
       if (zoneEdge('rough', x, z) > -4 || riverEdge(x, z) < 10) return false;
@@ -1521,6 +1649,128 @@ export function setCanopyDeploymentFade(on: boolean) {
   }
 }
 
+/** Agincourt: crowns over men the player can already see dissolve in a
+ *  screen-door pattern, everything else is opaque. Depth-writing, so it
+ *  sorts correctly and costs no blending on phones. Hidden enemies get
+ *  no gap: a hole in the canopy would give them away. */
+function dissolveCanopy(m: THREE.MeshStandardMaterial) {
+  m.transparent = false;
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float aReveal; varying float vReveal;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vReveal = aReveal;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying float vReveal;`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        if (vReveal > 0.01 && vReveal > fract(52.9829189
+          * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard;`);
+  };
+  m.customProgramCacheKey = () => 'canopy-dissolve';
+}
+
+/** Close the Agincourt canopy with two instanced draws (field-facing
+ *  rows with trunks, crown mass behind). Not in G.trees: no collider,
+ *  no cover, no effect on movement or shot. */
+function addFunnelFill(group: THREE.Group, leafIM: THREE.InstancedMesh,
+    leafMat: THREE.MeshStandardMaterial, planned: PlannedTree[]) {
+  const fill = planFunnelFill(G.quality, G.scenario.features
+    .filter(f => f.kind === 'building' || f.kind === 'tent' || f.kind === 'supply'));
+  // Lumpy crown: vertices pushed by a position hash, undersides dark.
+  const blob = (r: number, detail: number, x: number, y: number, z: number, flat: number) => {
+    const g = new THREE.IcosahedronGeometry(r, detail);
+    const p = g.attributes.position as THREE.BufferAttribute;
+    const c = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      const k = .90 + .2 * fbm(p.getX(i) * 1.7 + 40, p.getY(i) * 1.7 + p.getZ(i) * 2.3 + 40, 7, 1);
+      const top = clamp(p.getY(i) / r * .5 + .5, 0, 1);
+      p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * flat, p.getZ(i) * k);
+      c.fill(.42 + .72 * top, i * 3, i * 3 + 3);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    g.computeVertexNormals(); g.translate(x, y, z);
+    return g;
+  };
+  const merge = (parts: THREE.BufferGeometry[]) => {
+    const out = new THREE.BufferGeometry();
+    for (const n of ['position', 'normal', 'color'] as const) {
+      const arrs = parts.map(p => p.attributes[n].array as Float32Array);
+      const all = new Float32Array(arrs.reduce((s, a) => s + a.length, 0));
+      let o = 0; for (const a of arrs) { all.set(a, o); o += a.length; }
+      out.setAttribute(n, new THREE.BufferAttribute(all, 3));
+    }
+    return out;
+  };
+  const trunk = new THREE.CylinderGeometry(.2, .36, 4.6, 5, 1, true).toNonIndexed();
+  trunk.translate(0, 2.3, 0);
+  const tc = new Float32Array(trunk.attributes.position.count * 3).fill(.55);
+  trunk.setAttribute('color', new THREE.BufferAttribute(tc, 3));
+  const edgeGeo = merge([trunk, blob(2.7, 1, 0, 6.0, 0, .95), blob(1.9, 0, 1.5, 4.7, .7, .9), blob(1.8, 0, -1.3, 4.9, -.9, .9)]);
+  // Phones get one round blob plus a coarse one; desktop three round.
+  const lod = G.quality === 'high' ? 1 : 0;
+  const massGeo = merge([blob(3.5, 1, 0, 5.9, 0, .82),
+    blob(2.7, lod, 2.3, 5.3, 1.1, .85), ...(lod ? [blob(2.5, 1, -1.7, 5.2, -2.0, .85)] : [])]);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, flatShading: true });
+  dissolveCanopy(mat); dissolveCanopy(leafMat);
+  const dummy = new THREE.Object3D(), col = new THREE.Color();
+  const make = (name: string, geo: THREE.BufferGeometry, trees: FillTree[], shadow: boolean) => {
+    const m = new THREE.InstancedMesh(geo, mat, Math.max(1, trees.length));
+    m.name = name; m.castShadow = shadow; m.receiveShadow = true;
+    trees.forEach((t, i) => {
+      dummy.position.set(t.x, groundH(t.x, t.z), t.z);
+      dummy.rotation.set(0, t.rot, 0);
+      dummy.scale.set(t.s, t.s * (.9 + (i * 7 % 10) * .03), t.s);
+      dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
+      m.setColorAt(i, col.setHSL(t.hue, t.sat, t.light));
+    });
+    group.add(m);
+    return m;
+  };
+  const edgeIM = make('funnelEdge', edgeGeo, fill.edge, true);
+  const massIM = make('funnelMass', massGeo, fill.mass, false);
+  const sets = [
+    { mesh: leafIM, trees: planned as { x: number; z: number }[] },
+    { mesh: edgeIM, trees: fill.edge }, { mesh: massIM, trees: fill.mass },
+  ].map(s => {
+    const reveal = new THREE.InstancedBufferAttribute(new Float32Array(s.mesh.count), 1);
+    reveal.setUsage(THREE.DynamicDrawUsage);
+    s.mesh.geometry.setAttribute('aReveal', reveal);
+    return { trees: s.trees, reveal };
+  });
+  let next = 0;
+  leafIM.onBeforeRender = () => {
+    const now = performance.now();
+    if (now < next) return;
+    next = now + 250;
+    // Sample men near the woods, shifted toward the camera: the crown
+    // that hides a man stands between him and the lens.
+    const sx = -Math.sin(G.cam.yaw) * 4.5, sz = Math.cos(G.cam.yaw) * 4.5;
+    const men: number[] = [];
+    for (const u of G.units) {
+      if (Math.abs(u.x) < 45) continue;
+      if (u.side !== G.playerSide && !G.aiVsAi && !u.banner?.visible) continue;
+      for (let i = 0; i < u.men.length; i += 8) {
+        const m = u.men[i];
+        if (m.alive && woodDepth(m.x, m.z) > -12) men.push(m.x + sx, m.z + sz);
+      }
+    }
+    for (const s of sets) {
+      const a = s.reveal.array as Float32Array;
+      let dirty = false;
+      s.trees.forEach((t, i) => {
+        let near = Infinity;
+        for (let k = 0; k < men.length; k += 2)
+          near = Math.min(near, (men[k] - t.x) ** 2 + (men[k + 1] - t.z) ** 2);
+        const v = near < 50 ? .84 : near < 85 ? .5 : 0;
+        if (a[i] !== v) { a[i] = v; dirty = true; }
+      });
+      if (dirty) s.reveal.needsUpdate = true;
+    }
+  };
+}
+
 export function buildTrees(group: THREE.Group) {
   // Lane C (spec s3.2): placement is planned in woods.ts from species
   // data - density by species (coppice stools pack, orchard rows
@@ -1561,7 +1811,10 @@ export function buildTrees(group: THREE.Group) {
   // without a material rebuild.
   const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, transparent: true });
   const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, transparent: true });
-  canopyMats = [pineMat, leafMat];
+  const agincourt = G.scenario.id === FIELD_ID;
+  // Agincourt fades only the crowns over men (canopyReveal), so the
+  // rest of the wood stays solid while deploying.
+  canopyMats = agincourt ? [] : [pineMat, leafMat];
   const pineIM = new THREE.InstancedMesh(canopyGeo, pineMat, count);
   const leafIM = new THREE.InstancedMesh(blobGeo, leafMat, count);
   trunkIM.castShadow = pineIM.castShadow = leafIM.castShadow = true;
@@ -1595,10 +1848,14 @@ export function buildTrees(group: THREE.Group) {
     trunkIM.setMatrixAt(i, dummy.matrix);
     pineIM.setMatrixAt(i, t.shape === 'pine' ? dummy.matrix : zero);
     leafIM.setMatrixAt(i, t.shape === 'pine' ? zero : dummy.matrix);
-    col.setHSL(t.hue, t.sat, t.light);
+    if (agincourt) col.setHSL(...autumnHsl(t.x, t.z)); else col.setHSL(t.hue, t.sat, t.light);
     pineIM.setColorAt(i, col); leafIM.setColorAt(i, col);
   });
   group.add(trunkIM, pineIM, leafIM);
+  if (agincourt) {
+    pineIM.visible = false; // no pines here: skip the empty draw
+    addFunnelFill(group, leafIM, leafMat, plan.trees);
+  }
   // Undergrowth: instanced scrub blobs, no shadow casting (perf),
   // count/habit from species (coppice thick, orchard bare).
   const scrubCount = Math.max(1, plan.scrub.length);
@@ -1616,7 +1873,8 @@ export function buildTrees(group: THREE.Group) {
     dummy.scale.setScalar(b.s * 1.4); // undergrowth mass, see canopy note
     dummy.updateMatrix();
     scrubIM.setMatrixAt(i, dummy.matrix);
-    col.setHSL(b.hue, 0.42, 0.24 + (i % 7) * 0.012);
+    if (agincourt) col.setHSL(.17 + (i % 5) * .012, .40, .045 + (i % 7) * .006);
+    else col.setHSL(b.hue, 0.42, 0.24 + (i % 7) * 0.012);
     scrubIM.setColorAt(i, col);
   });
   if (!plan.scrub.length) scrubIM.setMatrixAt(0, zero);
