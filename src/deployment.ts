@@ -664,7 +664,7 @@ export function refreshDeployPanel(force = false) {
     return `<button class="obtn deploy-dig" data-act="dig:${k}" ${afford ? '' : 'disabled'}
       data-tip="${spec.blurb}">${spec.label} (${spec.cost} pts)</button>`;
   }).join('') : '';
-  panel.innerHTML = `
+  panel.innerHTML = `<div class="deploy-scroll">
     <div class="deploy-head"><b>Deployment</b>
       ${mine ? `<span class="deploy-pts">${left} / ${S.budget} pts</span>` : ''}</div>
     <div class="deploy-sub">${u
@@ -688,6 +688,6 @@ export function refreshDeployPanel(force = false) {
       <button class="obtn" data-act="auto">Auto-deploy</button>
       <button class="obtn" data-act="reset">Historical</button>
       <button class="obtn" data-act="exit">Exit</button>
-    </div>
+    </div></div>
     <button id="deployStartBtn" data-act="start">Start Battle</button>`;
 }

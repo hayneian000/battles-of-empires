@@ -285,6 +285,33 @@ export function wireUI() {
     const hint = $('hint'), dismiss = $('hintDismiss');
     for (const node of [...hint.childNodes]) if (node !== dismiss) node.remove();
     hint.insertAdjacentHTML('beforeend', 'Tap unit = select &middot; ground = move &middot; enemy = attack<br>Drag = pan &middot; pinch = zoom/rotate &middot; &#9634; = box select<br>Run is default; walk, melee mode (ranged troops), formation in panel; exit in pause');
+    // D23: phone help/setup must not instruct mouse/keyboard controls.
+    const swap = (root: HTMLElement) => {
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        n.textContent = (n.textContent || '')
+          .replace(/left-click/gi, 'tap').replace(/right-click/gi, 'tap')
+          .replace(/right-drag/gi, 'drag').replace(/click a unit card/gi, 'tap a unit card')
+          .replace(/Ctrl\+A to select your whole army, or Ctrl\+1\.\.9 to set a group, 1\.\.9 to recall/g,
+            'the box-select button to select several units')
+          .replace(/WASD \/ arrows \/ Alt-drag pan, Q\/E rotate, wheel zoom, minimap click jumps/g,
+            'drag to pan, pinch to zoom and rotate, tap the minimap to jump')
+          .replace(/<b>WASD<\/b> pan, <b>Q\/E<\/b> rotate, wheel zoom, right-drag with nothing selected tilts the camera\. <b>Space<\/b> pause\./g,
+            'drag to pan, pinch to zoom and rotate. Pause is in the tray.')
+          .replace(/Space or the round pause button/g, 'The round pause button')
+          .replace(/Esc \(with nothing selected\) opens the pause sheet/g,
+            'The pause sheet holds')
+          .replace(/R or the Run button/g, 'The Run button')
+          .replace(/M or the Melee mode button/g, 'The Melee mode button')
+          .replace(/G is the quick square\/shieldwall toggle/g, 'formation is manual in the panel')
+          .replace(/H: save/g, 'Save').replace(/G toggles/g, 'The formation dropdown toggles')
+          .replace(/V = attack nearest enemy\./g, '')
+          .replace(/C: artillery/g, 'The ammo button: artillery')
+          .replace(/WASD/g, 'Drag').replace(/Q\/E/g, 'pinch')
+          .replace(/wheel zoom/g, 'pinch zoom').replace(/Space/g, 'Pause');
+      }
+    };
+    swap($('help')); swap($('setup'));
   }
   $('boxesBtn').addEventListener('click', () => {
     G.showBoxes = !G.showBoxes;
