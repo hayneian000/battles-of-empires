@@ -2219,7 +2219,12 @@ export function updateUnitMovement(u: Unit, dt: number) {
   }
   // wall-walk path: stairs up, along segments, stairs down
   u.wallBlend = clamp(u.wallBlend + ((u.onWall ? 1 : 0) - u.wallBlend) * Math.min(1, dt*1.6), 0, 1);
+  // D05: wallPath moves the centre; it must NOT return before the men
+  // update below, or the centre walks away from frozen men (Plevna
+  // army order onto the works: 76-93m lag in 60s).
+  let wallMoving = false;
   if (u.wallPath.length && u.state !== 'routing') {
+    wallMoving = true;
     const wp = u.wallPath[0];
     const d = Math.hypot(wp.x-u.x, wp.z-u.z);
     if (d < 2.4) {
@@ -2245,12 +2250,12 @@ export function updateUnitMovement(u: Unit, dt: number) {
       u.speedNow = lerp(u.speedNow, speed, .2);
       u.onWall = wp.onWall || u.wallBlend > .5;
     }
-    return;
   }
   // on-wall units ordered along the walk stay at wall z
   if (u.onWall && u.hasDest) { u.destZ = u.z; }
-  let tx = u.x, tz = u.z, wantMove = false, wantRun = u.run;
-  if (u.state === 'routing') {
+  let tx = u.x, tz = u.z, wantMove = wallMoving, wantRun = u.run;
+  if (wallMoving) { /* centre already stepped along wallPath; men chase slots below */ }
+  else if (u.state === 'routing') {
     // Flee continuously to the OWN edge (command.ts routExitFor,
     // derived from spawn centroids - the old hardcoded list sent
     // Hastings/Crecy routers through the enemy to rally at his rear
@@ -2356,7 +2361,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
       u.hasDest = false; u.order = 'idle';
     } else { tx = u.destX; tz = u.destZ; wantMove = true; }
   }
-  if (wantMove) {
+  if (wantMove && !wallMoving) {
     // 15 m lock: a committed charge stops homing and rides its heading;
     // swept collision in combat registers contact along that line.
     if (u.def.mounted && !u.dismounted && u.target &&
