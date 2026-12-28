@@ -1,0 +1,65 @@
+name: Checks
+on:
+  pull_request:
+    branches: [main, staging]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [staging]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:imports
+      - run: npm run check:ownership
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [unit, app, replay]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: node scripts/run-tests.mjs --group ${{ matrix.group }}
+  protected:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # Use the target branch's copy, so a PR cannot loosen its own check.
+      - env:
+          BASE: origin/${{ github.base_ref }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'tests-approved') && '--tests-approved' || '' }}
+        run: |
+          if git cat-file -e "$BASE:eval/check-protected.mjs"; then git show "$BASE:eval/check-protected.mjs" > "$RUNNER_TEMP/check.mjs"; else cp eval/check-protected.mjs "$RUNNER_TEMP/check.mjs"; fi
+          node "$RUNNER_TEMP/check.mjs" "$BASE" $APPROVED
+  # The one check that branch protection requires.
+  gate:
+    if: always()
+    needs: [build, tests, protected]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do case "$r" in success|skipped) ;; *) exit 1 ;; esac; done
+          [ "${{ needs.build.result }}" = success ] && [ "${{ needs.tests.result }}" = success ]
+          if [ "${{ github.event_name }}" = pull_request ]; then [ "${{ needs.protected.result }}" = success ]; fi

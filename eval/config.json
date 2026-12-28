@@ -1,0 +1,21 @@
+{
+  "battle": "custom",
+  "note": "Targets are Ian's. Builders never edit this folder; changes need their own PR.",
+  "durationBand": [300, 600],
+  "duskSeconds": 720,
+  "balanceTolerance": 0.15,
+  "weights": {
+    "length": 0.2,
+    "resolved": 0.1,
+    "balance": 0.15,
+    "punishesIdle": 0.2,
+    "beatsRush": 0.35
+  },
+  "guardDrop": 0.1,
+  "seeds": {
+    "aiVsAi": 24,
+    "idlePerSide": 6,
+    "rushPerSide": 12
+  },
+  "beatsRushTarget": 0.7
+}

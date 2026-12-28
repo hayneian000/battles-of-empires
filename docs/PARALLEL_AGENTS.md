@@ -1,5 +1,9 @@
 # Parallel agents: how many agents work on this game at once
 
+> **Changed Dec 28 2026:** `AGENTS.md` wins where this file disagrees. Work
+> goes through PRs into `staging`, `publish.py` is retired, and only Ian
+> releases to `main`.
+
 Problem this solves: everything used to live in src/main.ts (4,682 lines),
 so every fix serialized through one build queue and any two agents editing
 at once clobbered each other. Now main.ts is ~80 lines (loop + init), each
