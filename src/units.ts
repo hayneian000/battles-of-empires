@@ -256,6 +256,15 @@ export function unitVisible(u: Unit): boolean {
   // (evidence 'none') stay hidden, ambush included. The 4Hz cache
   // also keys on frozen battleTime, so it must not short-circuit.
   const deploying = G.phase === 'deployment';
+  // Agincourt's two mounted horns are drawn up in plain view at the
+  // wood edges, but the west rect sits 4m further in than the east one,
+  // so only Rambures counted as in woods and vanished (Ian: show both).
+  // Deployment view only: isConcealed is untouched, so AI targeting,
+  // shooting and battle-time spotting keep the ordinary woods rule.
+  if (deploying && u.tag?.startsWith('agincourt-horn-')) {
+    updateVisibility(st, now, 'strong', u.x, u.z);
+    return true;
+  }
   const hit = visibleCache.get(u);
   if (!deploying && hit && now - hit.at < 0.25
       && Math.hypot(u.x - hit.x, u.z - hit.z) < 5) return st.phase === 'visible';
