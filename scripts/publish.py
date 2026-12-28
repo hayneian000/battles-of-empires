@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Publish ~/workspace/empire-battle to hayneian000/battles-of-empires main
 in one commit via GitHub git-data API through bin/ghp (PAT surrogate)."""
+import sys
+sys.exit("publish.py is retired: it replaces everything on main with a local "
+         "copy and can erase merged work. Open a PR into staging (AGENTS.md).")
+
 import base64, json, pathlib, subprocess, sys, tempfile
 ROOT = pathlib.Path.home() / "workspace/empire-battle"
 GHP = str(pathlib.Path.home() / "workspace/custom-connectors/custom.legacy-github-pat/bin/ghp")

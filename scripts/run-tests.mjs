@@ -5,11 +5,14 @@
 // tests/**/*.test.mjs, asserts the discovered count has not dropped below
 // the known floor, and runs them with node's test runner.
 //
-// Usage: node scripts/run-tests.mjs [substring ...]
+// Usage: node scripts/run-tests.mjs [--group unit|app|replay] [substring ...]
+//   --group runs one of three groups that together are the full suite, so CI
+//   can run them side by side: replay = tests/replay-* (whole battles),
+//   app = suites that drive headless Chrome, unit = everything else.
 //   With substrings, only matching suites run (domain shard / single lane)
 //   and the count floor is skipped. No args = full suite + count assertion.
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,7 +20,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Floor, not exact count: adding a suite needs no edit here; deleting or
 // renaming one so discovery silently loses it fails the gate. Raise the
 // floor when suites are added in a batch (integrator, at merge).
-const EXPECTED_MIN_SUITES = 30; // +terrain-water-roads (Lane D), +woods (Lane C), +observer (observer merge)
+const EXPECTED_MIN_SUITES = 93;
 
 function discover(dir) {
   const out = [];
@@ -31,7 +34,18 @@ function discover(dir) {
 
 const all = discover(join(ROOT, 'tests'));
 const filters = process.argv.slice(2);
-const selected = filters.length ? all.filter(f => filters.some(s => f.includes(s))) : all;
+const at = filters.indexOf('--group');
+const group = at >= 0 ? filters.splice(at, 2)[1] : null;
+if (at >= 0 && !['unit', 'app', 'replay'].includes(group)) {
+  console.error(`run-tests: unknown group ${group}, use unit, app or replay`);
+  process.exit(1);
+}
+/** Every suite is in exactly one group, so no suite can fall between them. */
+function groupOf(file) {
+  if (file.startsWith('tests/replay-')) return 'replay';
+  return /app-harness|BOE_CHROME|google-chrome|chromium|-geometry\.mjs/.test(readFileSync(join(ROOT, file), 'utf8')) ? 'app' : 'unit';
+}
+const selected = all.filter(f => (!group || groupOf(f) === group) && (!filters.length || filters.some(s => f.includes(s))));
 
 if (!filters.length && all.length < EXPECTED_MIN_SUITES) {
   console.error(`run-tests: discovered ${all.length} suites, expected at least ${EXPECTED_MIN_SUITES} - a suite was deleted/renamed or discovery broke`);
@@ -41,7 +55,7 @@ if (!selected.length) {
   console.error(`run-tests: no suites match ${filters.join(' ')} (discovered ${all.length})`);
   process.exit(1);
 }
-console.log(`run-tests: ${selected.length} suite(s)${filters.length ? ` matching ${filters.join(' ')}` : ''} of ${all.length} discovered (floor ${EXPECTED_MIN_SUITES})`);
+console.log(`run-tests: ${selected.length} suite(s)${group ? ` in group ${group}` : ''}${filters.length ? ` matching ${filters.join(' ')}` : ''} of ${all.length} discovered (floor ${EXPECTED_MIN_SUITES})`);
 // BOE-067 / Ian Dec 25: wall-clock perf ceilings flake when suites run
 // in parallel. The perf suite runs ALONE, after the rest, with median
 // timings inside it. Ceilings unchanged.
