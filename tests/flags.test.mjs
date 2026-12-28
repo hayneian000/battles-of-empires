@@ -194,7 +194,10 @@ test('blank-white flash is routing-only (cloth + icon)', async () => {
   assert.ok(beat.includes(true) && beat.includes(false), 'routing blinks');
   for (let t = 10; t < 11; t += 0.25) assert.equal((await flag('a', 'routing', t, true)).white, true, 'shattered stays white');
   assert.deepEqual(await flag('a', 'steady', 12), own, 'a rally restores the flag');
-  assert.deepEqual(await flag('b', 'steady', 12), { mapped: false, glow: 0, white: false }, 'enemy cloth never glows when steady');
+  // D17: enemy steady cloth keeps a small emissive floor of its own
+  // colours (was 0 + 0.78 dim: dark flags read near-black), still
+  // well under own cloth and the routing flash.
+  assert.deepEqual(await flag('b', 'steady', 12), { mapped: true, glow: 0.16, white: false }, 'enemy cloth emissive floor');
 });
 
 test('canopy colour is instance HSL only (no double-darkening), deployment fades canopy', async () => {

@@ -174,7 +174,7 @@ test('turning point: general fall outranks routs; late rout beats early', async 
   assert.ok(row?.startsWith(`1:05 - ${name}: breaking and routing`), row);
 });
 
-test('camera in tray, duplicate pause/speed and touch column removed', { todo: 'BUG phone batch: tray zoom-in hits results overlay' }, async () => {
+test('camera in tray, duplicate pause/speed and touch column removed', async () => {
   for (const [size, a] of Object.entries(app)) {
     await a.battle('custom');
     for (const id of ['#pauseBtn', '#speedBtn', '#touchControls', '#zoomInBtn'])
@@ -243,7 +243,7 @@ test('menu leads with historical battles, sandbox second', async () => {
 
 // Not visible in index.html: menu.ts inserts this card at start-up.
 test('menu: no sandbox entry above the historical list',
-  { todo: 'BUG: wireArena still inserts the Test Arena card before #scenarioList' }, async () => {
+  async () => {
     await app.desktop.eval(() => window.T.menu.backToMenu());
     assert.ok((await app.desktop.box('#arenaCard')).y > (await app.desktop.box('#sandboxSection')).y);
   });

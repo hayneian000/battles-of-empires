@@ -14,7 +14,10 @@ import { mulberry32 } from './ballistics';
 import { $, G, clamp, isCoarse, type FeatureRT, type Gun, type Unit } from './core';
 import { fovForAspect, startCameraFrame } from './gestures';
 import { ARTILLERY } from './data/weapons/index';
-import { drawFlag, flagKeyFor, type FlagKey } from './flags';
+import {
+  ENEMY_CLOTH_EMISSIVE, OWN_CLOTH_EMISSIVE, drawFlag, flagKeyFor,
+  type FlagKey,
+} from './flags';
 import { trayCameraOffset, updateRotateHint } from './hud';
 import { type Feature, type Side } from './data/types';
 import { WALL_H } from './sim';
@@ -113,7 +116,7 @@ const sameCam = (a: typeof G.cam, b: typeof G.cam) => Math.abs(a.x - b.x) < .01
   && Math.abs(a.z - b.z) < .01 && Math.abs(a.dist - b.dist) < .01
   && Math.abs(a.yaw - b.yaw) < .001 && Math.abs(a.pitch - b.pitch) < .001;
 function frameDeploymentCamera() {
-  if (G.scenario.id !== FIELD_ID || !G.units.length) return;
+  if (!G.units.length) return; // all battles: portrait panel must not cover own army
   if (G.units !== deployUnits) {
     deployUnits = G.units; deployLayout = ''; trayNudged = false;
     // The battle opens on the view the player deployed from, on phones
@@ -130,8 +133,11 @@ function frameDeploymentCamera() {
     Object.assign(G.cam, deployCam);
   }
   const vw = window.innerWidth, vh = window.innerHeight;
-  if (deployLayout === `${vw}x${vh}`) return;
-  deployLayout = `${vw}x${vh}`;
+  // Panel grows when a unit is selected (rotate/formation rows):
+  // reframe so it never covers the army it just revealed controls for.
+  const panelH = Math.round($('deployPanel').getBoundingClientRect().height / 20);
+  if (deployLayout === `${vw}x${vh}x${panelH}`) return;
+  deployLayout = `${vw}x${vh}x${panelH}`;
   const covered = ['topbar', 'objectiveBar', 'unitCards', 'touchControls', 'deployPanel', 'minimapWrap']
     .map(id => $(id).getBoundingClientRect())
     .filter(r => r.width > 0 && r.height > 0)
@@ -156,8 +162,18 @@ function maybeFrameStartCamera() {
     if (!G.aiVsAi && isCoarse()) frameStartCamera();
     return;
   }
-  if (framedCam && G.battleTime < 25 && Math.abs(camera.aspect - framedAspect) > 0.08 &&
-      Math.abs(G.cam.x - framedCam.x) < 0.01 && Math.abs(G.cam.z - framedCam.z) < 0.01 &&
+  // Untouched = start frame, or start frame + hud's one tray nudge.
+  const trayOff = framedCam ? trayCameraOffset(framedCam.dist,
+    $('unitCards').getBoundingClientRect().height, window.innerHeight) : 0;
+  const nudgeAlong = framedCam
+    ? (G.cam.x - framedCam.x) * -Math.sin(framedCam.yaw) +
+      (G.cam.z - framedCam.z) * Math.cos(framedCam.yaw) : 0;
+  const nudgeSide = framedCam
+    ? (G.cam.x - framedCam.x) * Math.cos(framedCam.yaw) +
+      (G.cam.z - framedCam.z) * Math.sin(framedCam.yaw) : 0;
+  const untouched = framedCam && Math.abs(nudgeSide) < 0.01 &&
+    nudgeAlong >= -0.01 && nudgeAlong <= trayOff + 6;
+  if (framedCam && G.battleTime < 25 && Math.abs(camera.aspect - framedAspect) > 0.08 && untouched &&
       Math.abs(G.cam.dist - framedCam.dist) < 0.01 && Math.abs(G.cam.yaw - framedCam.yaw) < 0.001 &&
       Math.abs(G.cam.pitch - framedCam.pitch) < 0.001) {
     frameStartCamera();
@@ -905,7 +921,10 @@ export function buildTerrain(group: THREE.Group) {
   for (let i = 0; i < SZ; i++) perim.push({ x: W/2, z: -D/2 + D*i/SZ });
   for (let i = 0; i < SX; i++) perim.push({ x: W/2 - W*i/SX, z: D/2 });
   for (let i = 0; i < SZ; i++) perim.push({ x: -W/2, z: D/2 - D*i/SZ });
-  const ringD = [0, 8, 20, 45, 90, 160, 260, 420, 700, 1200];
+  // D30: denser rings near the border - the old 8/20/45m steps made
+  // each ring boundary a visible shading/splat band past the map
+  // edge at close zoom (Targoviste night apron).
+  const ringD = [0, 4, 9, 16, 26, 40, 60, 90, 135, 200, 300, 450, 700, 1200];
   const NP = perim.length, NR = ringD.length;
   const aPos = new Float32Array(NP*NR*3), aUv = new Float32Array(NP*NR*2);
   const aAttrs = fillAttrs(NP * NR);
@@ -933,12 +952,20 @@ export function buildTerrain(group: THREE.Group) {
   apronGeo.setAttribute('uv', new THREE.BufferAttribute(aUv, 2));
   attachAttrs(apronGeo, aAttrs);
   apronGeo.setIndex(aIdx);
-  apronGeo.computeVertexNormals();
-  const aNrm = apronGeo.attributes.normal as THREE.BufferAttribute;
-  perim.forEach((p, pi) => {
-    const n = borderNormal(p.x, p.z);
-    aNrm.setXYZ(pi, n[0], n[1], n[2]);
+  // D30: analytic gradient normals on every ring, not
+  // computeVertexNormals - area-weighted averaging over the huge
+  // far-ring triangles tilted each ring's normals as a band. The
+  // border ring keeps the terrain mesh's own border normal (seam).
+  const aNrmArr = new Float32Array(NP * NR * 3);
+  ringD.forEach((d, ri) => {
+    perim.forEach((p, pi) => {
+      const x = Math.abs(p.x) > W/2 - .01 ? p.x + Math.sign(p.x)*d : p.x;
+      const z = Math.abs(p.z) > D/2 - .01 ? p.z + Math.sign(p.z)*d : p.z;
+      const n = borderNormal(x, z);
+      aNrmArr.set(n, (ri * NP + pi) * 3);
+    });
   });
+  apronGeo.setAttribute('normal', new THREE.BufferAttribute(aNrmArr, 3));
   const apron = new THREE.Mesh(apronGeo, mat);
   apron.name = 'terrainApron';
   apron.receiveShadow = true;
@@ -1064,9 +1091,13 @@ export function buildTerrain(group: THREE.Group) {
   const hillParts: Parameters<typeof mergeParts>[0] = [];
   for (let i = 0; i < 26; i++) {
     const a = (i/26) * Math.PI*2 + hr()*0.2;
-    const d = 520 + hr()*220;
-    const hgt = mountainous ? 60 + hr()*110 : 14 + hr()*22;
-    const rad = 150 + hr()*160;
+    // D30: hills used to sit at 520-740m with radius up to 310m, so
+    // a cone flank could reach ~210m from centre - inside the apron,
+    // crossing the view past the map edge as black/grey flat-shaded
+    // bands at close zoom. Keep every cone base beyond 430m.
+    const d = 700 + hr()*250;
+    const hgt = mountainous ? 70 + hr()*120 : 18 + hr()*26;
+    const rad = 140 + hr()*130;
     const m = new THREE.Matrix4().compose(
       new THREE.Vector3(Math.cos(a)*d, hgt/2 - 6, Math.sin(a)*d),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(0, hr()*Math.PI, 0)),
@@ -1727,6 +1758,9 @@ function addFunnelFill(group: THREE.Group, leafIM: THREE.InstancedMesh,
       dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
       m.setColorAt(i, col.setHSL(t.hue, t.sat, t.light));
     });
+    // Same D14 placeholder guard as buildTrees: no fill trees, no
+    // identity-matrix white canopy at the origin.
+    if (!trees.length) m.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0));
     group.add(m);
     return m;
   };
@@ -1853,6 +1887,16 @@ export function buildTrees(group: THREE.Group) {
     if (agincourt) col.setHSL(...autumnHsl(t.x, t.z)); else col.setHSL(t.hue, t.sat, t.light);
     pineIM.setColorAt(i, col); leafIM.setColorAt(i, col);
   });
+  // D14: a battle with no authored woods (Plevna's bare downs) plans
+  // zero trees, but count is max(1, ...) so the meshes exist for the
+  // falling-tree/render probes. Park that placeholder instance at
+  // zero scale like the undergrowth below - left at identity it drew
+  // one bright white uncoloured canopy at the map origin.
+  if (!plan.trees.length) {
+    trunkIM.setMatrixAt(0, zero);
+    pineIM.setMatrixAt(0, zero);
+    leafIM.setMatrixAt(0, zero);
+  }
   group.add(trunkIM, pineIM, leafIM);
   if (agincourt) {
     pineIM.visible = false; // no pines here: skip the empty draw
@@ -2086,6 +2130,15 @@ function bannerIconTextures(unit: Unit, own: boolean) {
     g.clip();
     if (flash) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, 160, 112); }
     else drawFlag(g, sideFlagKey(unit.side), 160, 112);
+    // D17: white-field flags (Hungary stripes, Teutonic) read as blank
+    // white chips, indistinguishable from the routing flash. A dark
+    // inner keyline keeps the flag field bounded, and the flash chip
+    // gets a thick red border no steady icon carries.
+    g.beginPath();
+    g.roundRect(9, 9, 142, 94, r - 5);
+    g.strokeStyle = flash ? '#c0271f' : 'rgba(12,10,8,.45)';
+    g.lineWidth = flash ? 10 : 3;
+    g.stroke();
     g.beginPath();
     g.roundRect(4, 4, 152, 104, r);
     g.strokeStyle = own ? '#ffffff' : 'rgba(12,10,8,.85)';
@@ -2137,14 +2190,35 @@ export function buildBanner(unit: Unit): THREE.Group {
     const mat = cloth.material as THREE.MeshStandardMaterial;
     mat.map = flagTexture(sideFlagKey(unit.side));
     // Faction cloth reads from BOTH faces, every faction, deployment
-    // and battle (reverse is the mirrored cloth, as real flags fly).
+    // and battle. D28: a plain DoubleSide plane mirrors the texture
+    // on the reverse, so the Romanian tricolour showed red at the
+    // hoist from behind, contradicting its icon. Flip U on back
+    // faces in the shader (map + emissive map) so the design reads
+    // the same from either side, like the icon.
     mat.side = THREE.DoubleSide;
     mat.color.set(0xffffff);
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_fragment>', `
+          #ifdef USE_MAP
+            vec2 flagUv = gl_FrontFacing ? vMapUv
+              : vec2(1.0 - vMapUv.x, vMapUv.y);
+            diffuseColor *= texture2D(map, flagUv);
+          #endif`)
+        .replace('#include <emissivemap_fragment>', `
+          #ifdef USE_EMISSIVEMAP
+            vec2 flagEmUv = gl_FrontFacing ? vEmissiveMapUv
+              : vec2(1.0 - vEmissiveMapUv.x, vEmissiveMapUv.y);
+            totalEmissiveRadiance *= texture2D(emissiveMap, flagEmUv).rgb;
+          #endif`);
+    };
+    mat.customProgramCacheKey = () => 'flag-cloth-unmirrored';
     mat.needsUpdate = true;
     if (own) {
       // white outline backing + slight emissive so own flags read at battle
-      // zoom, in fog and at night; enemy cloth is dimmed instead
-      mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = mat.map; mat.emissiveIntensity = .32;
+      // zoom, in fog and at night; enemy cloth gets a smaller floor of
+      // its own colours instead of a dim (D17, flags.ts).
+      mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = mat.map; mat.emissiveIntensity = OWN_CLOTH_EMISSIVE;
       // Outline is a CHILD of the cloth (whose origin is the top edge on
       // the crossbar) with the same segmentation, so it shares the hang
       // angle, wavering scale and CPU wave and can never detach/skew
@@ -2165,7 +2239,11 @@ export function buildBanner(unit: Unit): THREE.Group {
       outline.userData.clothH = ch; // v measured against cloth height
       cloth.add(outline);
     } else {
-      mat.color.setScalar(.78); // enemy cloth dimmer, no outline
+      // D17: was colour x0.78 with no emissive - dark enemy flags
+      // read near-black. Full colour + emissive floor, still no
+      // outline and dimmer than own cloth.
+      mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = mat.map;
+      mat.emissiveIntensity = ENEMY_CLOTH_EMISSIVE;
     }
   }
   // Floating faction icon above the pole: a billboard sprite (never

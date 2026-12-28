@@ -226,7 +226,12 @@ export function objectiveText(): string {
     return `${base} Hungarian casualties: ${casPct}% (Wallachia wins at 60%). Barricades standing: ${standing}/${bars.length}.`;
   }
   if (G.scenario.id === 'calugareni') {
-    const phases = ['Phase 1: check the crossing.', 'Phase 2: countercharge, then prepare to withdraw.', 'Phase 3: withdraw north-west in good order.'];
+    // D27: the phase suffix is the Wallachian plan; appended to the
+    // Ottoman objective it told Sinan to withdraw north-west. Each
+    // side gets its own phase goal.
+    const phases = G.playerSide === 'a'
+      ? ['Phase 1: check the crossing.', 'Phase 2: countercharge, then prepare to withdraw.', 'Phase 3: withdraw north-west in good order.']
+      : ['Phase 1: force the crossing.', 'Phase 2: break the countercharge and pin Michael south of the river.', 'Phase 3: cut off the withdrawal north-west.'];
     return `${base} ${phases[G.objectivePhase] || ''}`;
   }
   if (o.type === 'capture' || o.type === 'captureHold')

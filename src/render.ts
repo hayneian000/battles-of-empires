@@ -14,6 +14,7 @@ import { groundH } from './terrain';
 import { PHASE_GROUPS, aliveMen, formationSlots, isPerimeterFormation, poseFor, slotWorld, soldierFacing, turnManFacingToward, unitGhost, unitVisible, unitWidth } from './units';
 import { lodGate, particleStride, qualityProfile, unitCullRadius } from './engine-lod';
 import { interpFacingOf, interpPos, interpStoredFacingOf, interpStoredPos } from './contracts/timestep';
+import { bannerIconOpacity, bannerIconWorldW } from './flags';
 import * as THREE from 'three';
 
 // ============================================================ objectives
@@ -539,6 +540,11 @@ function dressGunsOutsideBattle(u: Unit, visible: boolean) {
 // Render interpolation scratch (contracts/timestep.ts): prev-tick ->
 // curr at the accumulator alpha, read-only w.r.t. sim state.
 const interpScratch = { x: 0, y: 0, z: 0 };
+// D29: banner-icon sprite refs cached per unit (keyed on banner
+// identity, same pattern as movement.ts) for the render-side fade.
+const iconRefCache = new WeakMap<Unit, {
+  banner: THREE.Group; icon: THREE.Sprite | undefined;
+}>();
 
 export function renderMen() {
   if (!G.parts.torso) return;
@@ -549,6 +555,29 @@ export function renderMen() {
     if (u.banner && interpStoredPos(u.banner, interpScratch)) {
       u.banner.position.set(interpScratch.x, interpScratch.y, interpScratch.z);
       u.banner.rotation.y = interpStoredFacingOf(u.banner, u.banner.rotation.y);
+    }
+    // D29: icon fade/size follow the camera in the render path, not
+    // only on sim ticks - zooming in while paused (inspecting the
+    // siege gate) used to keep tactical-zoom icons large and opaque
+    // over the men because movement.ts never ran to fade them.
+    if (u.banner?.visible) {
+      let refs = iconRefCache.get(u);
+      if (!refs || refs.banner !== u.banner) {
+        refs = { banner: u.banner,
+          icon: u.banner.getObjectByName('bannerIcon') as THREE.Sprite | undefined };
+        iconRefCache.set(u, refs);
+      }
+      const icon = refs.icon;
+      if (icon) {
+        const own = !!icon.userData.own;
+        (icon.material as THREE.SpriteMaterial).opacity =
+          bannerIconOpacity(own, G.cam.dist, u.onWall || u.climbed > 0);
+        const worldW = bannerIconWorldW(G.cam.dist,
+          icon.userData.iconScale as number || 1, G.flagMode === 'subtle');
+        const bannerScale = u.banner.scale.x || 1;
+        icon.scale.set(worldW / bannerScale, worldW * .7 / bannerScale, 1);
+        icon.visible = true;
+      }
     }
     if (simOwnsGuns) for (const gun of u.guns)
       if (interpStoredPos(gun.group, interpScratch))

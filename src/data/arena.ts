@@ -121,7 +121,7 @@ export function arenaMap(
   const half = Math.min(120, Math.max(15, separation / 2));
   const base: MapDef = {
     format: 'boe-map', version: 1,
-    id: 'arena', title: `Test Arena (${terrain})`,
+    id: 'arena', title: `Duel Arena (${terrain})`,
     year: 'Arena', era: 'Test',
     factions: {
       a: { name: 'Arena A', commander: 'Tester A', banner: 'eagle', color: 0xa52a22 },
@@ -207,7 +207,7 @@ export function arenaScenario(raw: Partial<ArenaOpts> = {}): {
   const map = opts.map ?? arenaMap(opts.terrain, opts.separation);
   const scenario = scenarioFromMap(map, arenaSpawns(opts, map));
   if (!opts.map) {
-    scenario.title = `Test Arena: ${UNITS[opts.a].name} vs ${UNITS[opts.b].name}`;
+    scenario.title = `Duel Arena: ${UNITS[opts.a].name} vs ${UNITS[opts.b].name}`;
     scenario.factionA = UNITS[opts.a].name;
     scenario.factionB = UNITS[opts.b].name;
   }

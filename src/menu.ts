@@ -174,13 +174,13 @@ export function openBriefing(id: string) {
     <h3>What happened</h3><p>${hist.whatHappened}</p>
     <h3>Why it matters</h3><p>${hist.whyItMatters}</p>
     <h3>Honest uncertainty</h3><p>${hist.uncertainty}</p>
-    <h3>Signature mechanics</h3><p>${sc.signature}</p>
+    <h3>What decides it</h3><p>${sc.signature}</p>
     <h3>Doctrine</h3><p><b>${sc.factionA}:</b> ${doctrineText('a') || 'No special doctrine.'}</p>
     <p><b>${sc.factionB}:</b> ${doctrineText('b') || 'No special doctrine.'}</p>`
     : `<p>${sc.signature}</p>`;
   $('briefMapNote').textContent = (hist ? hist.compression + ' ' : '')
     + 'Difficulty also sets enemy terrain competence: Easy ignores ground, Normal uses it, Hard uses it fully. ' +
-    'Deployment diagram generated from the actual scenario data: red/blue blocks are units (arrow = facing), dashed line is the road, gold star is the objective. North is up.';
+    'Blocks are units in their faction colours (arrow = facing), the dashed line is the road, the gold star is the objective. North is up.';
   const sideSeg = $('briefSide'); sideSeg.innerHTML = '';
   for (const side of ['a','b'] as Side[]) {
     const b = document.createElement('button');
@@ -581,8 +581,8 @@ export function wireUI() {
   });
   $('helpBtn').addEventListener('click', () => {
     syncModalStability();
-    const card = $('help').querySelector('.card'); if (card) card.scrollTop = 0;
     $('help').classList.remove('hidden');
+    const card = $('help').querySelector('.card'); if (card) card.scrollTop = 0;
   });
   $('helpClose').addEventListener('click', () => $('help').classList.add('hidden'));
   let exitArmed = 0;
@@ -669,7 +669,7 @@ export function backToMenu() {
   buildMenu();
 }
 
-// ============================================================ test arena
+// ============================================================ duel arena
 // Lane R: any two unit defs, instant 1v1 (menu card + ?arena debug URL
 // + __game.startArena). DOM is injected here instead of index.html so
 // the shared HUD file stays untouched; builder/params are pure in
@@ -714,7 +714,7 @@ export async function startArena(raw: Partial<ArenaOpts> = {}): Promise<ArenaOpt
   }
   toast(`Arena: ${UNITS[opts.a].name} vs ${UNITS[opts.b].name} on ` +
     `${opts.map ? `map "${opts.map.id}"` : opts.terrain} ground, seed ${opts.seed}. ` +
-    (opts.side === 'ai' ? 'Watching both AI.' : 'Your unit holds; order it to test.'), 'good');
+    (opts.side === 'ai' ? 'Watching both AI.' : 'Your unit holds; give it orders when ready.'), 'good');
   return opts;
 }
 
@@ -785,7 +785,7 @@ function showArenaPanel() {
     // Lane C: layout in index.html #arenaPanel (clears tray/hint/panel)
     panel = arenaEl('div', '');
     panel.id = 'arenaPanel';
-    const title = arenaEl('div', '', 'Test Arena');
+    const title = arenaEl('div', '', 'Duel Arena');
     title.id = 'arenaPanelTitle';
     const stats = arenaEl('pre', '');
     stats.id = 'arenaStats';
@@ -801,7 +801,7 @@ function showArenaPanel() {
     mkBtn('New seed', () => {
       void startArena({ seed: nextSeed(arenaOpts.seed) });
     });
-    mkBtn('Setup / Map', () => openArenaSetup());
+    mkBtn('Setup', () => openArenaSetup());
     mkBtn('Card A', () => { const u = G.units[0]; if (u) openStatCard(u.defKey, arenaCardOpts(u)); });
     mkBtn('Card B', () => { const u = G.units[1]; if (u) openStatCard(u.defKey, arenaCardOpts(u)); });
     mkBtn('Stats on/off', () => {
@@ -814,7 +814,7 @@ function showArenaPanel() {
   panel.style.display = '';
   const title = document.getElementById('arenaPanelTitle');
   if (title) title.textContent =
-    `Test Arena: ${UNITS[arenaOpts.a].name} vs ${UNITS[arenaOpts.b].name} ` +
+    `Duel Arena: ${UNITS[arenaOpts.a].name} vs ${UNITS[arenaOpts.b].name} ` +
     `(${arenaOpts.map ? 'map ' + arenaOpts.map.id : arenaOpts.terrain}, seed ${arenaOpts.seed})`;
   if (arenaTimer !== null) window.clearInterval(arenaTimer);
   const tick = () => {
@@ -885,9 +885,9 @@ function syncArenaSetup() {
   const map = arenaOpts.map ?? arenaMap(arenaOpts.terrain, arenaOpts.separation);
   get('arenaMapJson').value = serializeMap(map);
   get('arenaMapMsg').textContent = arenaOpts.map
-    ? `Imported map "${arenaOpts.map.id}" loaded. Start uses it; ` +
+    ? `Custom ground "${arenaOpts.map.id}" loaded. Start uses it; ` +
       'changing terrain preset clears it.'
-    : 'Preset map JSON. Edit, validate, then Import & Start - or export it.';
+    : 'Preset ground. Edit, check it, then Load & Start - or save it to a file.';
 }
 
 function refreshArenaSummaries() {
@@ -922,10 +922,9 @@ function buildArenaSetup() {
     'background:rgba(24,20,14,.97);border:1px solid #c9a227;border-radius:14px;' +
     'max-width:760px;width:100%;padding:20px 22px;color:#f3e9d2');
   card.className = 'arena-card';
-  const h = arenaEl('h2', 'margin:0 0 4px;color:#e8c96a', 'Test Arena');
+  const h = arenaEl('h2', 'margin:0 0 4px;color:#e8c96a', 'Duel Arena');
   const sub = arenaEl('div', 'color:#cbbd97;margin-bottom:14px;font-size:14px',
-    'Any two units, instant 1v1. Pick defs, formations, your side and ' +
-    'ground - or edit/import a map (JSON, docs/MAP_FORMAT.md).');
+    'Any two units, instant one-on-one. Pick unit types, formations, your side and ground - or load a custom ground.');
   card.append(h, sub);
 
   const grid = arenaEl('div',
@@ -995,7 +994,7 @@ function buildArenaSetup() {
 
   // Minimal map editor: JSON textarea + validate/import/export.
   const mapH = arenaEl('h3', 'margin:18px 0 6px;color:#e8c96a',
-    'Map editor (JSON)');
+    'Custom ground');
   const json = arenaEl('textarea',
     ARENA_INPUT + ';width:100%;height:180px;font-family:monospace;' +
     'font-size:12px;box-sizing:border-box');
@@ -1005,10 +1004,10 @@ function buildArenaSetup() {
     'white-space:pre-wrap;font-size:12.5px;color:#cbbd97;margin:8px 0');
   msg.id = 'arenaMapMsg';
   const mapRow = arenaEl('div', 'display:flex;flex-wrap:wrap;gap:6px');
-  const validateBtn = arenaEl('button', ARENA_BTN, 'Validate map');
-  const importBtn = arenaEl('button', ARENA_BTN, 'Import map & Start');
-  const exportBtn = arenaEl('button', ARENA_BTN, 'Export map file');
-  const presetBtn = arenaEl('button', ARENA_BTN, 'Regenerate preset JSON');
+  const validateBtn = arenaEl('button', ARENA_BTN, 'Check ground');
+  const importBtn = arenaEl('button', ARENA_BTN, 'Load ground & Start');
+  const exportBtn = arenaEl('button', ARENA_BTN, 'Save ground file');
+  const presetBtn = arenaEl('button', ARENA_BTN, 'Restore preset ground');
   mapRow.append(validateBtn, importBtn, exportBtn, presetBtn);
   card.append(mapH, json, msg, mapRow);
 
@@ -1035,19 +1034,19 @@ function buildArenaSetup() {
       terrain: terrain.value as ArenaOpts['terrain'] };
     json.value = serializeMap(arenaMap(arenaOpts.terrain,
       Number(sep.value) || ARENA_DEFAULTS.separation));
-    msg.textContent = 'Preset regenerated. Edit, validate, Import & Start.';
+    msg.textContent = 'Preset restored. Edit, check it, then Load & Start.';
   });
   const checkMap = (): MapDef | null => {
     let parsed: unknown;
     try { parsed = JSON.parse(json.value); }
     catch (e) {
-      msg.textContent = `JSON does not parse: ${(e as Error).message}`;
+      msg.textContent = `That ground file could not be read: ${(e as Error).message}`;
       return null;
     }
     const v = validateMap(parsed, UNITS);
     msg.textContent = [
-      ...(v.ok ? ['Map is valid.'] : v.errors.map(e => `ERROR ${e}`)),
-      ...v.warnings.map(w => `warn ${w}`),
+      ...(v.ok ? ['Ground is valid.'] : v.errors.map(e => `Problem: ${e}`)),
+      ...v.warnings.map(w => `Note: ${w}`),
     ].join('\n');
     return v.map;
   };
@@ -1073,7 +1072,7 @@ function buildArenaSetup() {
     arenaOpts = { ...arenaOpts, map: undefined };
     json.value = serializeMap(arenaMap(terrain.value as ArenaOpts['terrain'],
       Number(sep.value) || ARENA_DEFAULTS.separation));
-    msg.textContent = 'Preset regenerated from ground + separation.';
+    msg.textContent = 'Preset restored from ground + separation.';
   });
   startBtn.addEventListener('click', () => {
     arenaSetupPaused = false;
@@ -1093,26 +1092,24 @@ export function wireArena() {
       'margin:12px 0;text-align:left;background:rgba(24,20,14,.55)');
     card.id = 'arenaCard';
     const title = arenaEl('div', 'font-size:20px;color:#e8c96a',
-      'Test Arena');
+      'Duel Arena');
     const hook = arenaEl('div', 'color:#cbbd97;margin:4px 0 10px',
-      'Any two units head-to-head, instant: pick defs, formations, side, ' +
-      'flat/hill/woods/wall ground and seed - or import a map. ' +
-      'Debug URL: ?arena&a=legionary&b=falxman&terrain=hill&seed=7');
+      'Any two units head-to-head, instant: pick unit types, formations, side and flat, hill, woods or wall ground.');
     const row = arenaEl('div', 'display:flex;gap:8px;flex-wrap:wrap');
     const quick = arenaEl('button',
       ARENA_BTN + ';font-size:17px;padding:11px 22px;background:#6b5210',
       'Quick Arena');
     quick.id = 'arenaQuickBtn';
     quick.addEventListener('click', () => { void startArena({}); });
-    const setup = arenaEl('button', ARENA_BTN, 'Arena Setup / Map Editor');
+    const setup = arenaEl('button', ARENA_BTN, 'Duel Setup');
     setup.id = 'arenaSetupBtn';
     setup.addEventListener('click', () => openArenaSetup());
     row.append(quick, setup);
     card.append(title, hook, row);
-    // After the siege card, before the campaign list heading.
-    const scenarioList = document.getElementById('scenarioList');
-    if (scenarioList?.parentElement === inner)
-      inner.insertBefore(card, scenarioList);
+    // Sandbox tool: after the sandbox section, never above history.
+    const sandbox = document.getElementById('sandboxSection');
+    if (sandbox?.parentElement === inner)
+      sandbox.after(card);
     else inner.appendChild(card);
   }
   const fromUrl = arenaOptsFromParams(new URLSearchParams(location.search));

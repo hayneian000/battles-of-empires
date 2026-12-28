@@ -85,6 +85,19 @@ test('every spawn/weapon/faction reference resolves', () => {
   assert.deepEqual(FACTION_IDS.siege, { a: 'besieger', b: 'garrison' });
 });
 
+// D16: Posada's Hungarian archers/crossbowmen spawn in column, but
+// 'column' was not in their def formations, so the formation dropdown
+// had no matching option and rendered blank. Every authored spawn
+// formation must be one the unit can actually form.
+test('every spawn formation is in the unit def formations (D16)', () => {
+  for (const sc of [...ALL_SCENARIOS, SIEGE,
+    customBattleScenario(1, 0, false, 1), customBattleScenario(1, 0, true, 1)])
+    for (const u of sc.units)
+      if (u.formation)
+        assert.ok(UNITS[u.def].formations.includes(u.formation),
+          `${sc.id}: ${u.def} spawns in ${u.formation}, def allows ${UNITS[u.def].formations}`);
+});
+
 test('registry validation rejects duplicate ids/orders and missing fields', () => {
   const good = REGISTRY.battles[0];
   assert.throws(() => buildRegistry([{ default: good }, { default: good }]), /duplicate battle id/);

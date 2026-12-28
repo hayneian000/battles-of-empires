@@ -64,6 +64,20 @@ export function arcHeightFor(arc: number, range: number, profile: TrailProfile):
 }
 
 /**
+ * Ribbon width (m) at a given camera distance. D15: the fixed world
+ * width that reads as a dense bundle at tactical zoom became thick
+ * slabs at close zoom (a 0.52m ribbon fills tens of pixels from 25m).
+ * Full width at >= 90m, shrinking with distance below that so the
+ * on-screen thickness stays roughly constant, floored so the streak
+ * never vanishes entirely. JS mirror of the vertex-shader formula;
+ * keep the two in sync.
+ */
+export function trailWidthAt(width: number, camDist: number): number {
+  const k = Math.max(0.16, Math.min(1, camDist / 90));
+  return width * k;
+}
+
+/**
  * Alpha of a point at fraction `t01` along the arc when the head has
  * reached fraction `progress` (progress > 1 means post-impact, with
  * `sinceImpact` seconds elapsed). JS mirror of the vertex-shader formula;
@@ -137,7 +151,9 @@ void main() {
   vec3 side = cross(aTangent, toCam);
   float len = length(side);
   side = len > 0.0001 ? side / len : vec3(0.0, 1.0, 0.0);
-  vec3 pos = position + side * (aData.y * aData.z * 0.5 * taper);
+  // D15 close-zoom width cap: mirror of trailWidthAt() above.
+  float widthK = clamp(length(toCam) / 90.0, 0.16, 1.0);
+  vec3 pos = position + side * (aData.y * aData.z * widthK * 0.5 * taper);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
 }`;
 

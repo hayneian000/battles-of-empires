@@ -450,9 +450,7 @@ test('wiring: HUD ring/tooltip/journal/state words and ammo buttons', async () =
   assert.deepEqual(app.errors, []);
 });
 
-test("the general's card tooltip still gives his rally radius once the battle runs", {
-  todo: 'the first HUD tick rewrites the card title (and aria-label) without it, so the text is never seen',
-}, async () => {
+test("the general's card tooltip still gives his rally radius once the battle runs", async () => {
   await app.battle('custom');
   const tip = await app.eval(() => { const { G } = window.T;
     const gen = G.units.find(u => u.side === 'a' && u.def.general);

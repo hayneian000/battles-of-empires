@@ -209,23 +209,23 @@ function traitsFor(def: UnitDef, w: WeaponDef | null, a: ArtilleryDef | null,
                    opts: StatCardOpts): StatTrait[] {
   const t: StatTrait[] = [];
   const ap = def.ap ?? 0;
-  if (def.general) t.push({ label: 'General', tip: 'Commander unit: morale/rally aura for nearby friendly units; his death shocks the army (-16 morale nearby).' });
-  if (def.mounted && def.charge >= 1.25) t.push({ label: 'Shock Cavalry', tip: `Charge stat ${def.charge} (>= 1.25): mounted charge impact speed scale ${x2(Math.max(0.8, Math.min(1.25, 0.72 + 0.28 * def.charge / 1.25)))}. Needs run-up; checks refuse steady squares/spears.` });
-  if (def.mounted && def.speed >= 5) t.push({ label: 'Fast Cavalry', tip: `Walk ${def.speed} m/s (>= 5), run ${(def.speed * 1.62).toFixed(1)} m/s.` });
+  if (def.general) t.push({ label: 'General', tip: 'Commander: steadies nearby friendly units and rallies routers; his death shocks the army (-16 morale nearby).' });
+  if (def.mounted && def.charge >= 1.25) t.push({ label: 'Shock Cavalry', tip: 'Heavy mounted charge: needs a run-up, and will check rather than crash into steady squares or spears.' });
+  if (def.mounted && def.speed >= 5) t.push({ label: 'Fast Cavalry', tip: `Fast horses: walk ${def.speed} m/s, gallop ${(def.speed * 1.62).toFixed(1)} m/s.` });
   if (def.mounted && def.missile) t.push({ label: 'Missile Cavalry', tip: 'Shoots mounted; melee mode (M) closes instead of shooting.' });
-  if (ap > 0) t.push({ label: `Armour-Piercing ${pct(ap)}`, tip: `Ignores ${pct(ap)} of the target armour's melee reduction: grind factor (1 - 0.42*armour*(1 - ${ap})).` });
-  if (def.armor >= 0.6) t.push({ label: 'Heavily Armoured', tip: `Armour ${def.armor} (>= 0.60): melee taken x${(1 - 0.42 * def.armor).toFixed(2)}, missile kill chance x${(1 - 0.72 * def.armor).toFixed(2)} before shield.` });
-  else if (def.armor >= 0.35) t.push({ label: 'Armoured', tip: `Armour ${def.armor} (>= 0.35): melee taken x${(1 - 0.42 * def.armor).toFixed(2)}, missile kill chance x${(1 - 0.72 * def.armor).toFixed(2)} before shield.` });
-  if (def.shield > 0) t.push({ label: `Shielded (${def.shieldType})`, tip: `Shield ${def.shield}: frontal missile kill chance x${(1 - 0.52 * def.shield).toFixed(2)}, other angles x${(1 - 0.14 * def.shield).toFixed(2)}. Shields do not reduce melee grind in this sim.` });
+  if (ap > 0) t.push({ label: `Armour-Piercing ${pct(ap)}`, tip: `Ignores ${pct(ap)} of the target armour's protection in hand-to-hand fighting.` });
+  if (def.armor >= 0.6) t.push({ label: 'Heavily Armoured', tip: `Heavy armour: hand-to-hand losses taken x${(1 - 0.42 * def.armor).toFixed(2)}, missile kill chance x${(1 - 0.72 * def.armor).toFixed(2)} before shield.` });
+  else if (def.armor >= 0.35) t.push({ label: 'Armoured', tip: `Armoured: hand-to-hand losses taken x${(1 - 0.42 * def.armor).toFixed(2)}, missile kill chance x${(1 - 0.72 * def.armor).toFixed(2)} before shield.` });
+  if (def.shield > 0) t.push({ label: `Shielded (${def.shieldType})`, tip: `Frontal missile kill chance x${(1 - 0.52 * def.shield).toFixed(2)}, other angles x${(1 - 0.14 * def.shield).toFixed(2)}. Shields do not help in hand-to-hand fighting.` });
   if (!def.mounted && isPikeWeapon(def.weapon)) t.push({ label: 'Pike Block', tip: '12-ft pikes: frontal cohesive melee vs cavalry x2.05, vs infantry x1.02 plus push x1.35; flanked/disordered pikes fight worse than spears. Dense blocks take +22% missile kills in schiltron/line.' });
   else if (!def.mounted && def.weapon === 'spear') t.push({ label: 'Anti-Cavalry (spears)', tip: 'Melee vs mounted x1.60, vs infantry x0.90. Braced stationary spears blunt charge impact (casualties x0.35).' });
   if (def.formations.includes('square')) t.push({ label: 'Charge Defence vs Cavalry', tip: FORMATION_TIP.square });
-  if (w && w.arc >= 0.5) t.push({ label: 'Arcing Fire', tip: `${w.name} arc ${w.arc}: shoots over crests/cover at reduced quality instead of being blocked like flat fire.` });
-  if (w && w.arc < 0.4 && w.smoke > 0) t.push({ label: 'Flat Trajectory', tip: `${w.name} arc ${w.arc}: needs line of sight; crest/deep-wood targets cannot be engaged. Volleys hold to 82% of range unless ordered.` });
-  if (w && w.reload >= 999) t.push({ label: 'One Volley (pilum)', tip: `${w.name}: ammo ${w.ammo} volley, then melee. Reload stat 999 = never reloads.` });
+  if (w && w.arc >= 0.5) t.push({ label: 'Arcing Fire', tip: `${w.name}: shoots over crests and cover at reduced quality instead of being blocked like flat fire.` });
+  if (w && w.arc < 0.4 && w.smoke > 0) t.push({ label: 'Flat Trajectory', tip: `${w.name}: needs line of sight; targets behind crests or in deep woods cannot be engaged. Volleys hold to 82% of range unless ordered.` });
+  if (w && w.reload >= 999) t.push({ label: 'One Volley (pilum)', tip: `${w.name}: one volley, then hand-to-hand fighting. It never reloads.` });
   if (def.missile && def.formations.includes('loose')) t.push({ label: 'Skirmish (loose order)', tip: FORMATION_TIP.loose + ' Auto-retreat toggle applies to ranged units.' });
   if (a && a.canisterRange > 0) t.push({ label: `Canister ${a.canisterRange} m`, tip: 'Manual ammo switch (C): 26 pellets per gun under canister range, round shot beyond. Never auto-switched for the player.' });
-  if (a && a.bolt) t.push({ label: 'Bolt Thrower', tip: 'Ballista bolt: tighter spread than round shot (elevation sigma 0.006 vs 0.011 rad), single heavy projectile.' });
+  if (a && a.bolt) t.push({ label: 'Bolt Thrower', tip: 'Ballista bolt: a single heavy projectile on a tighter, flatter path than round shot.' });
   if (a && !a.bolt) t.push({ label: 'Round Shot', tip: 'Solid ball bounces through ranks; canister is the close-range option where fitted.' });
   for (const f of def.formations)
     t.push({ label: f[0].toUpperCase() + f.slice(1), tip: FORMATION_TIP[f] || f });
@@ -248,12 +248,12 @@ export function deriveStatCard(defKey: string, def: UnitDef,
   const core: StatRow[] = [
     { key: 'armour', label: 'Armour', value: String(Math.round(100 * def.armor)),
       bar: clamp01(def.armor),
-      tip: `round(100 x armour ${def.armor}). Sim: melee grind taken x${(1 - 0.42 * def.armor).toFixed(2)} (before attacker AP), missile kill chance x${(1 - 0.72 * def.armor).toFixed(2)}.` },
+      tip: `Armour ${def.armor}: hand-to-hand losses taken x${(1 - 0.42 * def.armor).toFixed(2)} (before armour-piercing), missile kill chance x${(1 - 0.72 * def.armor).toFixed(2)}.` },
     { key: 'shield', label: 'Shield', value: String(Math.round(100 * def.shield)),
       bar: clamp01(def.shield),
       tip: def.shield > 0
-        ? `round(100 x shield ${def.shield}, ${def.shieldType}). Frontal missile kill chance x${(1 - 0.52 * def.shield).toFixed(2)}, other angles x${(1 - 0.14 * def.shield).toFixed(2)}. No melee effect in this sim.`
-        : 'No shield (shield 0): no missile reduction from a shield.' },
+        ? `${def.shieldType} shield: frontal missile kill chance x${(1 - 0.52 * def.shield).toFixed(2)}, other angles x${(1 - 0.14 * def.shield).toFixed(2)}. No help in hand-to-hand fighting.`
+        : 'No shield: missiles strike at full effect.' },
     { key: 'leadership', label: 'Leadership',
       value: String(Math.round(def.morale + (mods.morale || 0))),
       bar: clamp01((def.morale + (mods.morale || 0)) / 100),
@@ -263,7 +263,7 @@ export function deriveStatCard(defKey: string, def: UnitDef,
       tip: `Walk ${def.speed} m/s, run ${runSpeed.toFixed(1)} m/s (${def.artillery ? 'guns capped at 1.5 m/s' : def.mounted ? 'mounted run x1.62' : 'foot run x1.95'}; run is the default pace). Bar full = 10 m/s run. Formation/terrain/fatigue scale it in battle.` },
     { key: 'quality', label: 'Quality', value: String(Math.round(100 * def.quality)),
       bar: clamp01(def.quality / 1.5),
-      tip: `round(100 x quality ${def.quality}). Skill multiplier: melee grind power and missile accuracy scale with it; reload divides by clamp(quality, 0.7, 1.3). Bar full = quality 1.50.` },
+      tip: `Skill ${def.quality}: hand-to-hand power and missile accuracy scale with it, and better troops reload faster. Bar full = quality 1.50.` },
   ];
 
   const vsCav = bonusVsCavMult(def);
@@ -272,31 +272,31 @@ export function deriveStatCard(defKey: string, def: UnitDef,
     { key: 'meleeAttack', label: 'Melee Attack',
       value: String(Math.round(50 * def.melee * def.quality * meleeMult)),
       bar: clamp01(50 * def.melee * def.quality * meleeMult / 100),
-      tip: `round(50 x melee ${def.melee} x quality ${def.quality}${meleeMult !== 1 ? ` x doctrine ${meleeMult}` : ''}). This is combat grind power rescaled: casualties/s = fighters x 0.010 x power x density, before flank (x1.35/x1.7), height, formation and target-armour factors.` },
+      tip: `Hand-to-hand power from weapon ${def.melee} and skill ${def.quality}${meleeMult !== 1 ? `, doctrine x${meleeMult}` : ''}. Flank (x1.35) and rear (x1.7) attacks, height, formation and target armour all modify it.` },
     { key: 'weaponStrength', label: 'Weapon Strength',
       value: String(Math.round(50 * def.melee)),
       bar: clamp01(50 * def.melee / 100),
-      tip: `round(50 x melee ${def.melee}): the ${def.weapon} alone, before the quality factor that Melee Attack adds.` },
+      tip: `The ${def.weapon} alone, before the skill factor that Melee Attack adds.` },
     { key: 'ap', label: 'Armour-Piercing', value: pct(ap), bar: clamp01(ap),
       tip: ap > 0
-        ? `AP ${ap}: ignores ${pct(ap)} of target armour's melee reduction. Vs armour 0.60, grind factor ${(1 - 0.42 * 0.6 * (1 - ap)).toFixed(2)} instead of ${(1 - 0.42 * 0.6).toFixed(2)}.`
-        : 'AP 0: full target-armour reduction applies (grind x(1 - 0.42 x armour)).' },
+        ? `Ignores ${pct(ap)} of the target armour's protection in hand-to-hand fighting.`
+        : 'No armour-piercing: target armour protects at full effect.' },
     { key: 'meleeDefence', label: 'Melee Defence',
       value: String(Math.round(50 * def.quality / (1 - 0.42 * def.armor))),
       bar: clamp01(50 * def.quality / (1 - 0.42 * def.armor) / 100),
-      tip: `Derived index round(50 x quality ${def.quality} / (1 - 0.42 x armour ${def.armor})). The sim has no separate defence stat: armour exactly cuts incoming grind to x${(1 - 0.42 * def.armor).toFixed(2)}, quality is skill/charge resistance. Shieldwall/testudo also cut incoming melee to x0.72 when formed.` },
+      tip: `Armour cuts incoming hand-to-hand losses to x${(1 - 0.42 * def.armor).toFixed(2)}; skill helps resist charges. Shieldwall and testudo also cut incoming melee to x0.72 when formed.` },
     { key: 'charge', label: 'Charge Bonus',
       value: String(Math.round(50 * def.charge * chargeMult)),
       bar: clamp01(50 * def.charge * chargeMult / 100),
       tip: def.mounted
-        ? `round(50 x charge ${def.charge}${chargeMult !== 1 ? ` x doctrine ${chargeMult}` : ''}). Impact speed scale ${x2(Math.max(0.8, Math.min(1.25, 0.72 + 0.28 * def.charge / 1.25)) * chargeMult)} on actual gallop speed; momentum = men x (speed - 2.5). Run-up, depth, flank/rear (x1.7/x2.3), square/spears/pikes and ground all modify impact.`
-        : `round(50 x charge ${def.charge}). Honest note: the sim's charge-impact model is mounted-only, so for foot this stat currently has no impact effect - closing speed is Speed, and melee is Melee Attack.` },
+        ? `Charge impact from gallop momentum and numbers${chargeMult !== 1 ? `, doctrine x${chargeMult}` : ''}. Run-up, depth, flank and rear (x1.7/x2.3), square, spears, pikes and ground all modify the impact.`
+        : 'Foot charge: closing speed is Speed, and the fighting itself is Melee Attack. Charge impact from momentum is mounted-only.' },
   ];
   if (!def.mounted && vsCav.mult > 1.01) melee.push({
     key: 'bonusVsCav', label: 'Bonus vs Cavalry',
     value: `+${Math.round(50 * (vsCav.mult - 1))}`,
     bar: clamp01((vsCav.mult - 1) / 2),
-    tip: `Best-case frontal formed melee multiplier vs mounted ${x2(vsCav.mult)} = ${vsCav.parts.join(' x ')}. Bonus = round(50 x (mult - 1)). Conditions matter: flanked, disordered or unformed, most of this vanishes. No separate 'large' class exists - mounted is the large target.`,
+    tip: `Best case, formed and facing the charge: hand-to-hand power vs mounted ${x2(vsCav.mult)} (${vsCav.parts.join(', ')}). Flanked, disordered or unformed, most of this vanishes.`,
   });
   if (chargeDef) melee.push({
     key: 'chargeDefence', label: 'Charge Defence vs Cav',
@@ -319,24 +319,24 @@ export function deriveStatCard(defKey: string, def: UnitDef,
         value: w.reload >= 999 ? 'one volley' : `${effReload.toFixed(1)} s`,
         bar: w.reload >= 999 ? 0 : clamp01(1 - effReload / 40),
         tip: w.reload >= 999
-          ? `${w.name} reload 999 = one volley, then melee.`
-          : `Weapon reload ${w.reload} s x doctrine ${mods.reloadMult || 1} / clamp(quality ${def.quality}, 0.7, 1.3) = ${effReload.toFixed(1)} s between volleys, before fatigue, platoon fire (x0.34, half the shooters) and random spread. Bar: shorter is fuller (0 at 40 s).` },
+          ? `${w.name}: one volley, then hand-to-hand fighting.`
+          : `${effReload.toFixed(1)} s between volleys for troops of this quality, before fatigue and platoon fire (half the shooters, three times as often). Bar: shorter is fuller.` },
       { key: 'ammo', label: 'Ammo',
         value: opts.live?.ammo !== undefined
           ? `${Math.ceil(opts.live.ammo)} / ${opts.live.ammoMax ?? ammoMax} volleys`
           : `${ammoMax} volleys`,
         bar: clamp01((opts.live?.ammo ?? ammoMax) / Math.max(1, opts.live?.ammoMax ?? ammoMax)),
-        tip: `${w.ammo} volleys authored${mods.ammoMult ? ` x doctrine ammo ${mods.ammoMult} = ${ammoMax}` : ''}. Platoon fire spends 1/3 volley per ripple. Wagons resupply.` },
+        tip: `${ammoMax} volleys carried. Platoon fire spends a third of a volley per ripple. Wagons resupply.` },
       { key: 'penetration', label: 'Penetration', value: pct(w.penetration),
         bar: clamp01(w.penetration),
-        tip: `${w.name} penetration ${w.penetration}: kill chance per hit = ${w.penetration} x (1 - 0.72 x target armour) x (1 - shield factor), then x0.78 clamped 0.03..0.92. Vs armour 0.60 no shield: ${pct(Math.max(0.03, Math.min(0.92, w.penetration * (1 - 0.72 * 0.6) * 0.78)))}.` },
+        tip: `Kill chance per hit before armour and shield. Against armour 0.60 with no shield, about ${pct(Math.max(0.03, Math.min(0.92, w.penetration * (1 - 0.72 * 0.6) * 0.78)))} of hits kill.` },
       { key: 'accuracy', label: 'Accuracy',
         value: String(Math.round(100 * def.quality / w.sigma * (mods.missileQuality || 1))),
         bar: clamp01(100 * def.quality / w.sigma * (mods.missileQuality || 1) / 250),
-        tip: `round(100 x quality ${def.quality} / sigma ${w.sigma}${mods.missileQuality ? ` x doctrine ${mods.missileQuality}` : ''}): the exact accuracy factor fireVolley computes, before fog/night/movement/height/cover. Bar full = 250.` },
+        tip: `Accuracy from troop quality and weapon spread, before fog, darkness, movement, height and cover.` },
       { key: 'arc', label: 'Trajectory', value: w.arc >= 0.5 ? 'Arcing' : w.arc < 0.4 ? 'Flat' : 'Low arc',
         bar: clamp01(w.arc),
-        tip: `Arc ${w.arc} (0 flat, 1 high arcing). Flat fire needs exposure/line of sight; arcing fire lands over crests and cover at reduced quality.` },
+        tip: 'Flat fire needs line of sight; arcing fire lands over crests and cover at reduced quality.' },
     ] });
   }
   if (a) {
@@ -346,7 +346,7 @@ export function deriveStatCard(defKey: string, def: UnitDef,
         tip: `${a.name} range ${a.range} m (bar full = 700 m). Guns need to settle stationary before firing and traverse slowly.` },
       { key: 'reload', label: 'Reload', value: `${a.reload} s`,
         bar: clamp01(1 - a.reload / 60),
-        tip: `${a.reload} s between battery salvos. Artillery reload has no quality/doctrine scaling in the sim; woods/marsh ground slows it (x1.8/x1.5), fatigue adds up to +50%. Bar: shorter is fuller (0 at 60 s).` },
+        tip: `${a.reload} s between battery salvos. Woods and marsh slow reloading (x1.8/x1.5), fatigue adds up to +50%. Bar: shorter is fuller.` },
       { key: 'guns', label: 'Guns', value: String(a.guns),
         bar: clamp01(a.guns / 4),
         tip: `${a.guns} guns per battery, firing staggered 0.45 s apart. Bar full = 4 guns.` },
@@ -361,12 +361,12 @@ export function deriveStatCard(defKey: string, def: UnitDef,
           ? `${Math.floor(opts.live.ammo)} / ${opts.live.ammoMax ?? 40} shells`
           : '40 shells',
         bar: clamp01((opts.live?.ammo ?? 40) / Math.max(1, opts.live?.ammoMax ?? 40)),
-        tip: 'Every battery carries 40 salvos (combat.maxAmmo); wagons resupply.' },
+        tip: 'Every battery carries 40 salvos; wagons resupply.' },
       { key: 'projectile', label: 'Projectile', value: a.bolt ? 'Bolt' : 'Round shot',
         bar: a.bolt ? 1 : 0.006 / 0.011,
         tip: a.bolt
-          ? 'Ballista bolt: elevation sigma 0.006 rad, lateral 0.005 - tighter than round shot (0.011/0.009). Bar = 0.006 / elevation sigma, so tighter is fuller.'
-          : 'Round shot bounces through ranks and damages works; spread sigma 0.011 rad elevation, 0.009 lateral. Bar = 0.006 / elevation sigma, so tighter is fuller.' },
+          ? 'Ballista bolt: a tighter, flatter shot than round shot.'
+          : 'Round shot bounces through ranks and damages fieldworks.' },
     ] });
   }
 
@@ -394,8 +394,8 @@ export function deriveStatCard(defKey: string, def: UnitDef,
     recordText: live ? `Kills ${live.kills} - Lost ${live.casualties}` : 'No battle record yet',
     xpRank: rank,
     xpText: live
-      ? `XP rank ${rank} (${live.kills} kills, ${(live.kills / Math.max(1, menInitial)).toFixed(2)}/man${nextAt !== null ? `, next at ${nextAt} kills` : ', max'}) - derived display only, no sim bonus`
-      : 'XP rank 0 - derived from kills in battle, display only',
+      ? `Battle honours rank ${rank} (${live.kills} kills${nextAt !== null ? `, next rank at ${nextAt} kills` : ', highest rank'}) - display only, no combat bonus`
+      : 'Battle honours are earned from kills in battle',
     menAlive, menInitial,
     moraleNow: live ? live.morale : def.morale + (mods.morale || 0),
     fatigue: live ? live.fatigue : 0,
@@ -513,16 +513,16 @@ export function ensureStatCardStyles(): void {
     max-height:calc(100dvh - var(--tray-h,246px) - 24px);
     overflow-y:auto;overscroll-behavior:contain}
   #selPanel.sc-open .sc-points{margin-right:46px}
-  .sc-compact-head{display:flex;align-items:baseline;gap:7px;min-width:0;
-    padding-right:46px;white-space:nowrap;overflow:hidden}
-  .sc-compact-name{font-size:17px;color:var(--brass,#c9a24b);
-    font-variant:small-caps;letter-spacing:.4px;overflow:hidden;
-    text-overflow:ellipsis}
+  .sc-compact-head{display:flex;align-items:flex-start;gap:7px;min-width:0;
+    padding-right:46px}
+  .sc-compact-name{flex:1 1 auto;min-width:0;font-size:17px;
+    color:var(--brass,#c9a24b);font-variant:small-caps;letter-spacing:.4px;
+    line-height:1.2;overflow-wrap:anywhere}
   .sc-compact-meta{font-size:12.5px;color:var(--ink,#f3e9d2);
     font-variant-numeric:tabular-nums;flex:none}
   .sc-state{flex:none;background:#2a2214;border:1px solid #57451f;
     border-radius:999px;padding:2px 8px;font-size:11.5px;color:var(--ink,#f3e9d2)}
-  .sc-bars{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;margin:7px 0 2px}
+  .sc-bars{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;margin:7px 48px 2px 0}
   .sc-bar-row{display:grid;grid-template-columns:16px 1fr 30px;align-items:center;
     gap:5px;font-size:11.5px;color:var(--ink-dim,#cbbd9c)}
   .sc-bar-row .sc-bar{margin:0;height:6px}
@@ -586,7 +586,7 @@ export function statCardHTML(m: StatCardModel): string {
   return `<section class="sc-card" data-sc-card="${esc(m.defKey)}" aria-label="Unit stat card: ${esc(m.name)}">
     <div class="sc-head"><div class="sc-name">${esc(m.name)}
       <div class="sc-class" data-sc-live="class">${esc(m.classLine)}${m.factionLabel ? ` - ${esc(m.factionLabel)}` : ''}</div></div>
-      <div class="sc-points" title="Custom-battle points (data/points.ts unitValue)">${m.points} pts</div></div>
+      <div class="sc-points" title="Custom-battle points">${m.points} pts</div></div>
     <div class="sc-live">
       <div class="sc-live-row"><span data-sc-live="men">${esc(m.menText)}</span><span>Health ${Math.round(m.healthBar * 100)}%</span></div>
       <div class="sc-bar"><i data-sc-live="health" style="width:${Math.round(m.healthBar * 100)}%"></i></div>
@@ -601,7 +601,7 @@ export function statCardHTML(m: StatCardModel): string {
     <div class="sc-tipbox" data-sc-tipbox role="status"></div>
     ${m.groups.map(g => `<div class="sc-group"><h4>${esc(g.title)}</h4>${g.rows.map(row).join('')}</div>`).join('')}
     <div class="sc-note">${esc(m.note)}</div>
-    <div class="sc-foot">Tap any stat or trait for its raw sim inputs and formula. Values are rescalings of the actual simulation numbers - no separate stat block exists.</div>
+    <div class="sc-foot">Tap any stat or trait for what it means in battle.</div>
   </section>`;
 }
 
@@ -675,12 +675,10 @@ export function compactStatHTML(m: StatCardModel, stateWord: string,
   return `<div class="sc-compact" data-sc-card="${esc(m.defKey)}">
     <div class="sc-compact-head">
       <span class="sc-compact-name">${esc(m.name)}${esc(extra)}</span>
-      <span class="sc-compact-meta" data-sc-live="menMeta">${m.menAlive}/${m.menInitial}</span>
-      <span class="sc-compact-meta" title="Morale">★ <span data-sc-live="moraleMeta">${Math.round(m.moraleNow)}</span></span>
       <span class="sc-state" data-sc-live="stateWord">${esc(stateWord)}</span>
     </div>
     <div class="sc-bars">
-      ${barRow('♥', 'Health (men alive)', m.healthBar, `${Math.round(m.healthBar * 100)}%`, '', 'health')}
+      ${barRow('♥', 'Men remaining', m.healthBar, `${m.menAlive}/${m.menInitial}`, '', 'health')}
       ${barRow('★', 'Morale', m.moraleBar, String(Math.round(m.moraleNow)), 'sc-mo', 'morale')}
       ${barRow('≋', 'Fatigue', m.fatigue / 100, String(Math.round(m.fatigue)), 'sc-fat', 'fatigue')}
       ${m.ammoNow !== null
@@ -717,10 +715,8 @@ export function updateCompactLive(root: ParentNode, defKey: string,
     const el = card.querySelector(`[data-sc-live="${k}Bar"]`) as HTMLElement | null;
     if (el) el.style.width = `${Math.round(clamp01(frac) * 100)}%`;
   };
-  set('menMeta', `${m.menAlive}/${m.menInitial}`);
-  set('moraleMeta', String(Math.round(m.moraleNow)));
   set('stateWord', stateWord);
-  set('healthVal', `${Math.round(m.healthBar * 100)}%`); bar('health', m.healthBar);
+  set('healthVal', `${m.menAlive}/${m.menInitial}`); bar('health', m.healthBar);
   set('moraleVal', String(Math.round(m.moraleNow))); bar('morale', m.moraleBar);
   set('fatigueVal', String(Math.round(m.fatigue))); bar('fatigue', m.fatigue / 100);
   if (m.ammoNow !== null) {
@@ -772,7 +768,7 @@ export function statCardButton(defKey: string | (() => string),
   b.type = 'button';
   b.className = 'sc-open-btn';
   b.textContent = label;
-  b.title = 'Full unit stat card (derived from the actual sim numbers)';
+  b.title = 'Full unit stat card';
   b.addEventListener('click', (ev) => {
     ev.stopPropagation();
     openStatCard(typeof defKey === 'function' ? defKey() : defKey, optsFn());
@@ -821,7 +817,7 @@ export function renderBriefingRoster(
         factionLabel: label,
         factionTraits: traitsForSide(side),
         mods: modsForSide(side),
-        menNote: 'authored size; troops-per-unit and spawn scale multiply',
+        menNote: 'standard size',
       }));
       chips.appendChild(chip);
     }

@@ -324,8 +324,7 @@ test('HUD fixed geometry: speed/dropdown never resize', async () => {
 
 // Passed as a grep for `select{width:100%`. The stat card hides the label
 // span, so the select falls into the grid's 78px label column.
-test('formation dropdown is wide enough to read the current formation',
-  { todo: 'BUG: 78px wide on desktop, shows "Line - 6" of "Line - 68% fire"' }, async () => {
+test('formation dropdown is wide enough to read the current formation', async () => {
     await app.battle('custom');
     const m = await app.eval(() => { const { G, hud } = window.T; hud.selectUnits([G.units[0]]);
       const s = document.querySelector('#formSelect'), c = getComputedStyle(s);
@@ -340,7 +339,9 @@ test('dev notes scrubbed from player text', () => {
   const playerText = indexHtml + menuSrc + hudSrc;
   for (const dev of ['Test Battle', 'Siege Test', 'work in progress',
     'iteration surface', 'proving ground', 'AI plan:',
-    'collision boxes', 'collision footprints']) {
+    'collision boxes', 'collision footprints', 'Test Arena',
+    'Debug URL', 'stress-testing the engine', 'trying the engine',
+    'siege test', 'test arena', 'docs/MAP_FORMAT', 'Map editor (JSON)']) {
     assert.ok(!playerText.includes(dev), `player text free of "${dev}"`);
   }
   assert.ok(indexHtml.includes('Field Battle'));
