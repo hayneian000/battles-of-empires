@@ -10,14 +10,16 @@
 // range ring faded at works, and NO barbed wire in 1877.
 // Coordinates below are FINAL (post-flipNS): attackers north (z<0),
 // Ottomans south (z>0), Grivita 1 (-40,88), Grivita 2 (62,40).
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { closeApp, openApp } from './app-harness.mjs';
 import { ALL_SCENARIOS } from './data-helper.mjs';
 import { UNITS } from '../src/data/units/index.ts';
 import { bakeTerrainField } from '../src/terrain-field.ts';
 import { findPath } from '../src/pathfind.ts';
 import { wireEntanglement } from '../src/earthworks.ts';
+
+after(closeApp);
 
 const p = ALL_SCENARIOS.find(s => s.id === 'plevna');
 const labels = p.features.map(f => f.label || '').join(' | ');
@@ -146,33 +148,67 @@ test('plevna works: assault path uses the gaps, not the belts', () => {
   assert.ok(near(-40, 54, 18), 'route uses the forward-trench lane on axis');
 });
 
-test('orientation pins: stakes/gabions/range-ring (Ian Dec 23)', () => {
+test('orientation pins: stakes/gabions/range-ring (Ian Dec 23)', async () => {
   // Integrator batch B: plevna-works scene/render orientation fixes
   // are superseded by the earthworks lane (earthworks.ts model +
   // art/earthworks-art.ts); these pins assert the same intents
-  // against that implementation, plus the no-wire-at-1877 gate.
-  const scene = readFileSync(new URL('../src/scene.ts', import.meta.url), 'utf8');
-  const render = readFileSync(new URL('../src/render.ts', import.meta.url), 'utf8');
-  const art = readFileSync(new URL('../src/art/earthworks-art.ts', import.meta.url), 'utf8');
-  // Stakes: outward audit drives angled abatis rows; the old fixed
-  // +.85 tip-toward-defenders cone is gone.
-  assert.match(scene, /buildStakes\(f, ewCtx\(f\)\)/, 'scene builds earthworks stakes');
-  assert.match(art, /stakesOutward\(f, ctx\.spawns/, 'stakes angled toward attacker');
-  assert.match(art, /'ew-stakes'/, 'instanced dense stakes');
-  assert.ok(!scene.includes('rotation.x = .85'), 'old vertical-cone stakes removed');
-  // Gabions: woven baskets with earth caps, contiguous revetment.
-  assert.match(scene, /buildEarthwork\(f, ewCtx\(f\)\)/);
-  assert.match(art, /'ew-gabions'/); assert.match(art, /tex\.woven/);
-  assert.ok(!scene.includes('f.w / 11'), 'old stump spacing removed');
-  // Range ring: faded/clipped at works instead of drawn through.
-  assert.match(render, /ringFadeAt\(G\.scenario\.features/, 'ring fades at works');
-  // NO barbed wire at Plevna 1877 (era Industrial is not enough:
-  // military wire starts 1898). Behavioural gate + wiring pins.
+  // on the scene that is really built, plus the no-wire-at-1877 gate.
   assert.equal(wireEntanglement(p.year, p.era), false, 'no wire at Plevna 1877');
   assert.equal(wireEntanglement('1899', 'Industrial'), true, 'wire from 1898');
   assert.equal(wireEntanglement('1877', 'Industrial'), false);
-  assert.match(scene, /wire: wireEntanglement\(G\.scenario\.year, G\.scenario\.era\)/);
-  assert.ok(!art.includes("ctx.era === 'Industrial'"), 'art wire not era-only gated');
-  assert.equal((art.match(/if \(ctx\.wire\)/g) || []).length, 2,
-    'both wire sites (parapet + stakes) behind the year gate');
+  const app = await openApp();
+  const works = () => app.eval(() => { const { G, THREE } = window.T; const n = {}, stakes = [], baskets = [];
+    G.worldGroup.updateMatrixWorld(true);
+    G.worldGroup.traverse(o => { n[o.name] = (n[o.name] || 0) + 1;
+      if (o.name === 'ew-gabions') baskets.push({ woven: !!o.material.map, count: o.count });
+      if (o.name !== 'ew-stakes') return;
+      const m = new THREE.Matrix4(), up = new THREE.Vector3(); let x = 0, y = 0, z = 0;
+      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); m.premultiply(o.matrixWorld);
+        up.setFromMatrixColumn(m, 1).normalize(); x += up.x; y += up.y; z += up.z; }
+      const at = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+      stakes.push({ count: o.count, tip: [x / o.count, y / o.count, z / o.count], x: at.x, z: at.z }); });
+    return { n, stakes, baskets }; });
+
+  // Stakes: dense rows leaning out at the attackers (Plevna: north,
+  // Agincourt: the French, north), never back at their own men.
+  await app.battle('plevna');
+  const plevna = await works();
+  await app.battle('agincourt');
+  for (const [where, w] of [['plevna', plevna], ['agincourt', await works()]]) {
+    assert.ok(w.stakes.length > 0, `${where} has stakes`);
+    for (const st of w.stakes) {
+      assert.ok(st.count >= 9, `${where}: dense rows (${st.count})`);
+      assert.ok(st.tip[2] < -.4 && st.tip[1] > .4, `${where}: tips up and toward the attacker (${st.tip})`);
+    }
+  }
+  // Gabions: a contiguous revetment of woven baskets.
+  assert.ok(plevna.baskets.length > 0);
+  for (const b of plevna.baskets) assert.ok(b.woven && b.count >= 8, JSON.stringify(b));
+  // NO barbed wire in 1877; the same ground in 1899 gets it on both
+  // the parapets and the stakes.
+  assert.equal(plevna.n['ew-wire'] ?? 0, 0, 'no wire drawn in 1877');
+  const later = await app.eval(async () => { const { G, battle } = window.T; await window.__game.startScenario('plevna', 'a', 7);
+    battle.startBattle({ ...G.scenario, year: '1899' }, 'a', false, 7); G.simming = true; const by = {};
+    G.worldGroup.traverse(o => { if (o.name !== 'ew-wire') return;
+      const k = o.parent.getObjectByName('ew-stakes') ? 'stakes' : 'parapet'; by[k] = (by[k] || 0) + 1; });
+    return by; });
+  assert.ok(later.stakes > 0 && later.parapet > 0, `1899: ${JSON.stringify(later)}`);
+
+  // Range ring: dimmed and sunk where it crosses the works.
+  await app.battle('plevna');
+  const ring = await app.eval(() => { const { G, hud, terrain, earthworks } = window.T;
+    const u = G.units.find(x => x.side === 'a' && x.def.missile && !x.def.artillery);
+    const red = G.scenario.features.find(f => f.kind === 'redoubt');
+    hud.selectUnits([u]); window.T.frame(); // then stand so the ring crosses the redoubt
+    const r = Math.hypot(G.rangeRing.geometry.attributes.position.getX(0) - u.x, G.rangeRing.geometry.attributes.position.getZ(0) - u.z);
+    u.x = red.x; u.z = red.z - r; window.T.frame();
+    const p = G.rangeRing.geometry.attributes.position, c = G.rangeRing.geometry.attributes.color, out = [];
+    for (let i = 0; i < p.count; i++) out.push({ lit: c.getX(i), up: p.getY(i) - terrain.groundH(p.getX(i), p.getZ(i)),
+      works: G.scenario.features.some(f => f.kind === 'redoubt' && Math.abs(p.getX(i) - f.x) < f.w / 2 - 1
+        && Math.abs(p.getZ(i) - f.z) < f.d / 2 - 1 && !f.rot) });
+    return { shown: G.rangeRing.visible, on: out.filter(q => q.works), clear: out.filter(q => q.lit === 1) }; });
+  assert.ok(ring.shown && ring.on.length > 0 && ring.clear.length > 0, JSON.stringify([ring.on.length, ring.clear.length]));
+  for (const q of ring.on) assert.ok(q.lit < .5 && q.up < 0, `over the works: ${JSON.stringify(q)}`);
+  for (const q of ring.clear) assert.ok(q.up > .5, 'open ground: drawn above the grass');
+  assert.deepEqual(app.errors, []);
 });

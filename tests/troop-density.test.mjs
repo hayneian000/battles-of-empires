@@ -1,18 +1,17 @@
 // Troop density (men per unit 1x / 1.5x / 2x, deep footprint).
 // Pure helpers + the real computeFormationSlots extracted from
 // src/units.ts (three/scene imports keep node from importing it whole;
-// same extraction pattern as tests/collision.test.mjs), plus source
-// contracts for the setting snapshot and player-facing labels.
+// same extraction pattern as tests/collision.test.mjs); the setting
+// and its labels are used on the running app (tests/app-harness.mjs).
 // Perf/balance evidence: docs/changelog/troop-density.md,
 // scripts/qa-troop-density.mjs.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { closeApp, openApp } from './app-harness.mjs';
 
 const units = readFileSync(new URL('../src/units.ts', import.meta.url), 'utf8');
-const core = readFileSync(new URL('../src/core.ts', import.meta.url), 'utf8');
-const menu = readFileSync(new URL('../src/menu.ts', import.meta.url), 'utf8');
 
 function extract(src, begin, end) {
   const i = src.indexOf(begin), j = src.indexOf(end, i);
@@ -177,26 +176,62 @@ test('casualties: deep line keeps frontage as men fall (dressed strength)', () =
     - widthOf(baseHalf) / widthOf(baseFull)) < 0.15, 'same fractional shrink as 1x');
 });
 
-test('setting is snapshotted at battle creation, not read live by slots', () => {
-  assert.ok(units.includes('battleMenScale = normalizeMenScale(G.menScale)'),
-    'createUnits snapshots G.menScale');
-  assert.ok(!/computeFormationSlots[\s\S]{0,4000}G\.menScale/.test(
-    extract(units, 'export function computeFormationSlots', '\nexport function slotWorld')),
-    'slots read the snapshot, never the live setting');
-  assert.ok(units.includes('menCountFor(def.men'), 'creation uses the multiplier');
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
+const men = (a = app) => a.eval(() => { const { G } = window.T, u = G.units[0];
+  u.slotsCache = null; const s = window.T.units.formationSlots(u);
+  const span = k => Math.max(...s.map(p => p[k])) - Math.min(...s.map(p => p[k]));
+  return { a: G.initialMen.a, b: G.initialMen.b, unit: u.men.length, width: span('x'), depth: span('z') }; });
+const button = '#pauseBtns .tbtn[data-tip^="Men in every unit"]';
+
+test('setting is snapshotted at battle creation, not read live by slots', async () => {
+  await app.battle('custom'); const one = await men();
+  await app.eval(() => { window.T.G.menScale = 2; });
+  assert.deepEqual(await men(), one, 'changing it mid-battle touches nobody on the field');
+  await app.battle('custom'); const two = await men();
+  assert.deepEqual([two.unit, two.a, two.b], [one.unit * 2, one.a * 2, one.b * 2], 'the next battle has both armies doubled');
+  await app.eval(() => { window.T.G.menScale = 1; });
 });
 
-test('core: ?men= override, saved choice, then default', () => {
-  assert.ok(core.includes("get('men')"), 'URL override for QA/bench');
-  assert.ok(core.includes("localStorage.getItem('boe-men-scale')"), 'saved choice read');
-  assert.ok(menu.includes("localStorage.setItem('boe-men-scale'"), 'choice persisted');
+test('core: ?men= override, saved choice, then default', async () => {
+  const scale = a => a.eval(() => window.T.G.menScale);
+  assert.equal(await scale(app), 1, 'default');
+  const saved = await openApp({ before: () => localStorage.setItem('boe-men-scale', '1.5') });
+  assert.equal(await scale(saved), 1.5, 'saved choice'); await saved.close();
+  const url = await openApp({ query: '?men=2', before: () => localStorage.setItem('boe-men-scale', '1.5') });
+  assert.equal(await scale(url), 2, 'URL override wins'); await url.close();
+  const bad = await openApp({ query: '?men=7', before: () => localStorage.setItem('boe-men-scale', '9') });
+  assert.equal(await scale(bad), 1, 'nonsense is ignored'); await bad.close();
 });
 
-test('player-facing semantics: deeper not wider, next battle, both armies', () => {
-  for (const label of ['STANDARD (1x)', 'LARGE (1.5x)', 'HUGE (2x)'])
-    assert.ok(menu.includes(label), `label ${label}`);
-  assert.ok(menu.includes('deeper, not wider'), 'footprint stated');
-  assert.ok(menu.includes('next battle'), 'applies-next-battle stated');
-  assert.ok(menu.includes('both armies'), 'both-armies stated');
-  assert.ok(menu.includes('data-men-seg'), 'briefing + setup segs injected');
+test('player-facing semantics: deeper not wider, next battle, both armies', async () => {
+  await app.battle('custom'); const one = await men();
+  await app.eval(() => window.T.menu.togglePause());
+  const labels = [await app.text(button)];
+  for (let i = 0; i < 2; i++) { await app.click(button); labels.push(await app.text(button)); }
+  assert.deepEqual(labels, ['STANDARD (1x)', 'LARGE (1.5x)', 'HUGE (2x)'].map(l => `Troops per unit: ${l}`));
+  assert.match(await app.text('#infoBar'), /from the next battle.*2x men in deeper formations, both armies alike/);
+  assert.match(await app.eval(s => document.querySelector(s).dataset.tip, button), /both armies.*deeper, not wider.*next battle/);
+  assert.deepEqual(await men(), one, 'this battle is unchanged, as announced');
+  // the choice survives a reload, and the promise holds
+  await app.reload(); await app.battle('custom'); const two = await men();
+  assert.equal(two.unit, one.unit * 2);
+  assert.ok(Math.abs(two.width - one.width) < 1 && two.depth > one.depth * 1.8,
+    `deeper, not wider: ${one.width}x${one.depth} -> ${two.width}x${two.depth}`);
+
+  // the same choice sits in the briefing and in custom setup
+  await app.eval(() => window.T.menu.backToMenu());
+  for (const [open, root, back] of [['.sc-card[data-scenario="posada"]', '#briefing', '#briefBack'],
+    ['#customBtn', '#setup', '#customBackBtn']]) {
+    await app.click(open);
+    const on = () => app.eval(r => [...document.querySelectorAll(`${r} [data-men-seg] button`)]
+      .filter(b => b.classList.contains('on')).map(b => b.dataset.v), root);
+    assert.deepEqual(await on(), ['2'], `${root} shows the current choice`);
+    await app.click(`${root} [data-men-seg] [data-v="1"]`);
+    assert.deepEqual([await on(), await app.eval(() => window.T.G.menScale)], [['1'], 1], `${root} sets it`);
+    await app.eval(() => { document.querySelector('[data-men-seg] [data-v="2"]').click(); });
+    await app.click(back);
+  }
+  assert.deepEqual(app.errors, []);
 });

@@ -4,9 +4,10 @@
 // every selected unit gets a marker, every rank/formation/state; only
 // the dead drop out. Drives the REAL visitSelectedFootMarkers extracted
 // from render.ts over real formation slots (move-anim harness), and
-// pins the render wiring + pool cap as source contracts.
-import { test } from 'node:test';
+// checks the drawn markers on the running app (tests/app-harness.mjs).
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { closeApp, openApp } from './app-harness.mjs';
 import * as H from './move-anim-harness.mjs';
 
 const F = H.evalExtracted(
@@ -139,14 +140,24 @@ test('pool cap: covers whole-army HUGE multi-select, truncates exactly', () => {
   assert.equal(markersOf([u], 0).length, 0, 'cap 0 marked something');
 });
 
-test('render wiring: overlays use the every-man visitor, no rank band left', () => {
-  assert.ok(H.renderSrc.includes('visitSelectedFootMarkers(selected, FOOT_MARKER_CAP'),
-    'updateOrderOverlays does not drive markers through visitSelectedFootMarkers');
-  const start = H.renderSrc.indexOf('gold foot triangles: EVERY');
-  const end = H.renderSrc.indexOf('footMarkers.count = n;', start);
-  assert.ok(start > 0 && end > start, 'marker block not found in render.ts');
-  const block = H.renderSrc.slice(start, end);
-  for (const banned of ['minSlotZ', 'slotZ >', "state === 'routing'", 'band'])
-    assert.ok(!block.includes(banned), `marker block still filters by ${banned}`);
-  assert.ok(block.includes('footMarkers.count = n') || end > start, 'count assignment');
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
+test('render wiring: a marker is drawn under every living selected man', async () => {
+  await app.battle('custom');
+  const draw = ids => app.eval(list => { const { G, hud, THREE, scene } = window.T;
+    hud.selectUnits(G.units.filter(u => list.includes(u.id))); window.T.frame();
+    let im; scene.scene.traverse(o => { if (o instanceof THREE.InstancedMesh && o.renderOrder === 7) im = o; });
+    const at = p => `${p.x.toFixed(2)},${p.z.toFixed(2)}`;
+    return { shown: im.visible, drawn: im.visible ? window.T.drawn(im).map(at).sort() : [],
+      men: G.selected.flatMap(u => u.men.filter(m => m.alive)).map(at).sort() }; }, ids);
+  const ids = await app.eval(() => { const us = window.T.G.units.filter(u => u.side === 'a');
+    const pick = [us.find(u => u.def.missile), us.find(u => u.def.mounted), us.find(u => u.def.artillery)];
+    pick[0].men.filter((m, i) => i % 3 === 0).forEach(m => { m.alive = false; });
+    pick[1].state = 'routing'; return pick.map(u => u.id); });
+  const all = await draw(ids);
+  assert.ok(all.men.length > 80, `fixture: ${all.men.length} men`);
+  assert.deepEqual(all.drawn, all.men, 'front rank, rear rank, casualties, routers: exactly the living');
+  assert.equal((await draw([])).shown, false, 'nothing selected, nothing drawn');
+  assert.deepEqual(app.errors, []);
 });
