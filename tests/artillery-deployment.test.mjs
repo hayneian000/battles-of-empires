@@ -2,21 +2,18 @@
 // deployment because gun groups are created at the world origin and
 // only the battle sim positioned them - deployment has no sim ticks.
 // Pins: every artillery type has a buildable gun model with a real
-// instance count, authored scenarios' expected gun totals, and the
-// dressing wiring (scene hidden-until-dressed, deployment spawn
-// dress + placeUnit, battle-start dress, render non-battle net).
+// instance count, authored scenarios' expected gun totals, and guns
+// standing with their crews on the running app (tests/app-harness.mjs).
 // Live positions/rotation/crew distance: scripts/qa-arty-deploy.mjs.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { closeApp, openApp } from './app-harness.mjs';
 import { ARTILLERY } from '../src/data/weapons/artillery.ts';
 import { UNITS } from '../src/data/units/index.ts';
 import { buildBallista, buildCannon } from '../src/art/equipment.ts';
 import { ALL_SCENARIOS } from './data-helper.mjs';
 
-const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
-
-// Mirror of scene.buildGun's model choice, pinned against its source
+// Mirror of scene.buildGun's model choice, compared with the real one
 // below so this table cannot drift from the shipped mapping.
 const modelFor = (key) => ARTILLERY[key].bolt ? buildBallista()
   : buildCannon(key === 'cannon1877' ? '1877' : key === 'bombard' ? 'bombard' : '1700');
@@ -73,36 +70,63 @@ test('instance count: authored scenarios expect dressed gun totals', () => {
     'artillery appears across the roster');
 });
 
-test('wiring: guns hidden at origin until dressed, named per type', () => {
-  const scene = src('scene.ts');
-  assert.match(scene, /art\.bolt \? buildBallista\(\)/);
-  assert.match(scene, /defKey === 'cannon1877' \? '1877' : defKey === 'bombard' \? 'bombard' : '1700'/);
-  assert.match(scene, /g\.name = `gun:\$\{defKey\}`/);
-  assert.match(scene, /g\.visible = false;/);
+let app;
+before(async () => { app = await openApp(); });
+after(closeApp);
+/** Every battery: its pieces against its crew, slots and the ground. */
+const batteries = () => app.eval(() => { const { G, terrain, units, earthworks } = window.T; window.T.frame();
+  const floor = p => terrain.groundH(p.x, p.z) + earthworks.surfaceHAt(G.scenario.features, p.x, p.z); // pits included
+  return G.units.filter(u => u.def.artillery && !u.onWall).map(u => {
+    const men = u.men.filter(m => m.alive), p = u.guns.map(g => g.group.position);
+    return { side: u.side, name: u.name, seen: units.unitVisible(u), shown: u.guns.map(g => g.group.visible),
+      gap: p.slice(1).map((q, i) => +Math.hypot(q.x - p[i].x, q.z - p[i].z).toFixed(2)),
+      off: Math.hypot(p.reduce((s, q) => s + q.x, 0) / p.length - u.x, p.reduce((s, q) => s + q.z, 0) / p.length - u.z),
+      crew: Math.max(...p.map(q => Math.min(...men.map(m => Math.hypot(m.x - q.x, m.z - q.z))))),
+      turned: u.guns.every(g => Math.abs(g.group.rotation.y + u.facing) < 1e-6),
+      sunk: Math.min(...p.map(q => q.y - floor(q)), ...men.map(m => m.y - floor(m))) }; }); });
+const beside = (b, what) => {
+  assert.ok(b.gap.every(g => g === 9), `${what}: 9m between pieces (${b.gap})`);
+  assert.ok(b.off < 0.1 && b.crew < 6, `${what}: guns with their crew (${b.crew.toFixed(1)}m, ${b.off})`);
+  assert.ok(b.turned, `${what}: facing with the battery`);
+  assert.ok(b.sunk > -0.01, `${what}: nothing sunk in the ground`);
+};
+const deploy = async sel => { await app.eval(() => window.T.menu.backToMenu()); await app.click(sel);
+  await app.waitFor(() => window.T.G.phase === 'deployment'); };
+
+test('guns hidden at origin until dressed, one model per type', async () => {
+  const built = await app.eval(keys => keys.map(k => { const g = window.T.scene.buildGun(k).group;
+    return { name: g.name, visible: g.visible, verts: g.children.map(c => c.geometry.getAttribute('position').count) }; }),
+  Object.keys(ARTILLERY));
+  Object.keys(ARTILLERY).forEach((k, i) => assert.deepEqual(built[i], { name: `gun:${k}`, visible: false,
+    verts: modelFor(k).children.map(c => c.geometry.getAttribute('position').count) }));
 });
 
-test('wiring: deployment dresses spawns, move/rotate re-dresses guns+crew', () => {
-  const dep = src('deployment.ts');
-  // Spawn dress for every unit before the AI plan runs.
-  assert.match(dep, /for \(const u of G\.units\) dressUnitAtSpawn\(u\);/);
-  assert.ok(dep.indexOf('dressUnitAtSpawn(u);') < dep.indexOf('applyPlan(aiSide'),
-    'dress before AI deployment moves');
-  // placeUnit (drag / tap-place / rotate / formation) positions each
-  // piece on the 9m battery layout, rotated with the unit, on the
-  // earthwork profile, and marks it dressed.
-  assert.match(dep, /\(gi - \(u\.guns\.length - 1\) \/ 2\) \* 9/);
-  assert.match(dep, /gun\.group\.rotation\.y = -u\.facing;/);
-  assert.match(dep, /gun\.group\.userData\.dressed = true;/);
-  assert.match(dep, /surfaceHAt\(G\.scenario\.features, w\.x, w\.z\)/);
-  // Crew feet follow the same profile (no sinking into gun pits).
-  assert.match(dep, /m\.y = standY\(w\.x, w\.z\);/);
+test('deployment dresses spawns, move/rotate re-dresses guns+crew', async () => {
+  await deploy('#testBtn');
+  const all = await batteries();
+  assert.ok(all.some(b => b.side === 'a') && all.some(b => b.side === 'b'));
+  for (const b of all) { beside(b, `${b.side} ${b.name}`);
+    assert.ok(b.shown.every(v => v === b.seen), 'pieces show exactly when their battery is seen'); }
+  assert.ok(all.filter(b => b.side === 'a').every(b => b.shown.every(Boolean)), 'your own always');
+  await app.eval(() => { const u = window.T.G.units.find(x => x.side === 'a' && x.def.artillery);
+    window.T.deployment.placeUnit(u, u.x + 12, u.z + 4, u.facing + 0.6); });
+  beside((await batteries()).find(b => b.side === 'a'), 'after a move and a turn');
 });
 
-test('wiring: battle start and non-battle render dress guns', () => {
-  const battle = src('battle.ts');
-  assert.match(battle, /attachUnitVisuals\(G\.worldGroup\);\n(?:.*\n)*?\s*for \(const u of G\.units\) dressUnitAtSpawn\(u\);/);
-  const render = src('render.ts');
-  assert.match(render, /function dressGunsOutsideBattle/);
-  assert.match(render, /if \(!simOwnsGuns\) dressGunsOutsideBattle\(u, visible\);/);
-  assert.match(render, /gun\.group\.visible = visible && aliveMen\(u\) > 2;/);
+test('battle start and non-battle render dress guns', async () => {
+  for (const id of ['custom', 'plevna']) {
+    await app.battle(id); // no sim tick has run yet
+    const all = await batteries(); assert.ok(all.length >= 2);
+    for (const b of all) beside(b, `${id} ${b.name}`);
+    assert.ok(all.filter(b => b.side === 'a').every(b => b.shown.every(Boolean)), `${id}: visible on the first frame`);
+  }
+  // outside battle the renderer alone keeps them placed, and hides a dead crew's guns
+  await deploy('#testBtn');
+  const lost = await app.eval(() => { const { G } = window.T, [u, v] = G.units.filter(x => x.side === 'a' && x.def.artillery);
+    u.guns.forEach(g => { g.group.position.set(0, 0, 0); g.group.visible = false; });
+    v.men.slice(2).forEach(m => { m.alive = false; }); return [u, v].map(x => G.units.filter(y => y.def.artillery).indexOf(x)); });
+  const after2 = await batteries();
+  beside(after2[lost[0]], 'renderer net'); assert.ok(after2[lost[0]].shown.every(Boolean));
+  assert.ok(after2[lost[1]].shown.every(v => !v), 'two men cannot man a battery');
+  assert.deepEqual(app.errors, []);
 });
