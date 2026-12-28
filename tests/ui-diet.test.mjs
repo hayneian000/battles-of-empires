@@ -114,7 +114,7 @@ test('standing UX rules survive the diet', async () => {
   assert.equal((await a.box('#hint')).shown, false);
 });
 
-test('help text matches current controls (run default, melee, tilt, formation, exit)', { todo: 'BUG phone batch: hint dismiss not shown portrait' }, async () => {
+test('help text matches current controls (run default, melee, tilt, formation, exit)', async () => {
   const a = app.desktop;
   await a.battle('custom');
   const { help, setup } = await a.eval(() => {
@@ -148,6 +148,8 @@ test('help text matches current controls (run default, melee, tilt, formation, e
 
   assert.match(help, /Exit to Main Menu \(tap it twice to confirm/); // behaviour: pause sheet test above
 
+  await app.portrait.eval(() => localStorage.removeItem('boe-hint-dismissed'));
+  await app.portrait.reload();
   await app.portrait.battle('custom');
   assert.match(await app.portrait.text('#hint'),
     /Tap unit = select.*Run is default; walk, melee mode \(ranged troops\), formation in panel; exit in pause/,

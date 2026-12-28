@@ -234,7 +234,7 @@ test('AI defender digs within budget; attacker never digs; deterministic', () =>
   assert.equal(hist.moves.length, 0, 'historical variant keeps authored deployment');
 });
 
-test('wiring pins: tap-select does not self-cancel, rubble stays visible', { todo: 'BUG on main Dec 28: 0 own regiments in reach vs 2' }, async () => {
+test('wiring pins: tap-select does not self-cancel, rubble stays visible', async () => {
   // Press selects for the deployment drag; release only deselects
   // when the press began on the sole selected unit.
   for (const touch of [false, true]) {

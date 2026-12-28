@@ -16,6 +16,10 @@ import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import { haltUnit } from './orders';
 import { MAT, WALK_INNER_LIMIT, WALK_OUTER_LIMIT } from './scene';
+import {
+  ENEMY_CLOTH_EMISSIVE, OWN_CLOTH_EMISSIVE, bannerIconOpacity,
+  bannerIconWorldW,
+} from './flags';
 import { WALL_H } from './sim';
 import { Surface, groundH, slopeAlong, terrainField } from './terrain';
 import {
@@ -3007,8 +3011,8 @@ export function updateUnitMovement(u: Unit, dt: number) {
     const icon = bannerRefs.icon;
     if (icon) {
       const iconMat = icon.material as THREE.SpriteMaterial;
-      const worldW = clamp(G.cam.dist * .03, 1.7, 6.4) * (icon.userData.iconScale as number || 1)
-        * (G.flagMode === 'subtle' ? .8 : 1);
+      const worldW = bannerIconWorldW(G.cam.dist,
+        icon.userData.iconScale as number || 1, G.flagMode === 'subtle');
       icon.scale.set(worldW / bannerScale, worldW * .7 / bannerScale, 1);
       const routingIcon = u.state === 'routing';
       const flashOn = routingIcon && (u.shattered ||
@@ -3018,7 +3022,10 @@ export function updateUnitMovement(u: Unit, dt: number) {
       iconMat.color.set(routingIcon ? 0xffffff
         : u.state === 'wavering' ? 0xffcf8a
         : u.meleeMode && u.def.missile && !u.def.artillery ? 0xffa07a : 0xffffff);
-      iconMat.opacity = (own ? .97 : .88) * clamp((G.cam.dist - 30) / 45, .22, 1);
+      // D29: no opacity floor at close zoom, wall/gate units fade
+      // earlier (flags.ts bannerIconOpacity).
+      iconMat.opacity = bannerIconOpacity(own, G.cam.dist,
+        u.onWall || u.climbed > 0);
       icon.visible = u.banner.visible;
     }
     const cloth = bannerRefs.cloth;
@@ -3075,8 +3082,11 @@ export function updateUnitMovement(u: Unit, dt: number) {
         mat.emissiveIntensity = .3 + (Math.sin(G.battleTime*5)*.5+.5)*.45;
       }
       else if (own) { mat.emissiveMap = mat.map; mat.emissive.set(0xffffff);
-        mat.emissiveIntensity = .32; }
-      else { mat.emissiveMap = null; mat.emissiveIntensity = 0; }
+        mat.emissiveIntensity = OWN_CLOTH_EMISSIVE; }
+      // D17: enemy steady cloth keeps its emissive floor (was 0, so
+      // dark flags read near-black); routing white still outshines it.
+      else { mat.emissiveMap = mat.map; mat.emissive.set(0xffffff);
+        mat.emissiveIntensity = ENEMY_CLOTH_EMISSIVE; }
     }
     const outline = bannerRefs.outline;
     if (outline) outline.visible = G.flagMode === 'obvious';

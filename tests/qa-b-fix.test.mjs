@@ -128,7 +128,7 @@ test('defect 2: coarse-pointer start framing from deployment + aspect', async ()
 // Passed as a grep for `G.battleTime < 25`. hud.ts shifts the start frame up
 // for the tray, so scene.ts always sees a camera "the player has moved".
 test('defect 2: rotating an untouched camera in the opening reframes it',
-  { todo: 'BUG: the tray offset (lane C) defeats the rotate reframe' }, async () => {
+  async () => {
     const a = app.portrait;
     await a.battle('custom');
     try {

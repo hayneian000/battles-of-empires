@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  arcHeightFor, trailAlphaAt, trailJitter, trailProfileFor,
+  arcHeightFor, trailAlphaAt, trailJitter, trailProfileFor, trailWidthAt,
 } from '../src/art/trails.ts';
 
 test('longbow is the signature bundle: widest arrow, longest streak/fade', () => {
@@ -65,4 +65,17 @@ test('jitter is deterministic, bounded, and varies per arrow', () => {
     assert.ok(heightMul >= .88 && heightMul <= 1.12, `heightMul ${heightMul}`);
     assert.ok(delay >= 0 && delay <= .14, `delay ${delay}`);
   }
+});
+
+// D15: fixed world-width ribbons became slabs at close zoom. Width
+// must shrink with camera distance below tactical range, stay full
+// width far out, and never vanish.
+test('trail width caps apparent thickness at close zoom (D15)', () => {
+  const w = trailProfileFor('bow').width;
+  assert.equal(trailWidthAt(w, 200), w, 'full width at tactical zoom');
+  assert.equal(trailWidthAt(w, 90), w);
+  assert.ok(trailWidthAt(w, 45) < w * 0.6, 'half distance, ~half width');
+  assert.ok(trailWidthAt(w, 25) < w * 0.35, 'close zoom is a streak, not a slab');
+  assert.ok(trailWidthAt(w, 5) >= w * 0.16, 'floored, never invisible');
+  assert.ok(trailWidthAt(w, 25) < trailWidthAt(w, 60), 'monotonic in distance');
 });

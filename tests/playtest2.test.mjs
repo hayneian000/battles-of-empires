@@ -253,7 +253,7 @@ test('3m: pluralisation and verb agreement in player text', async () => {
 
 // The scan above lists four nouns; this one slipped past it.
 test('3m: results screen has no "(s)" plural either',
-  { todo: 'BUG: aftermath ledger says "1 regiment(s) destroyed or fled"' }, async () => {
+  async () => {
     await app.battle('custom');
     assert.doesNotMatch(await app.eval(() => { const { G } = window.T; G.units[0].state = 'destroyed';
       window.__game.finishBattle('a'); return document.querySelector('#resTable').innerText; }), /\w\(s\)/);

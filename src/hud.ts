@@ -473,7 +473,7 @@ export function consequenceText(r: SideResult, faction: string): string {
   const more = r.surviving.length > 4
     ? ` and ${r.surviving.length - 4} more` : '';
   const gone = r.destroyed.length
-    ? ` ${r.destroyed.length} regiment(s) destroyed or fled would need rebuilding: ${r.destroyed.slice(0, 3).join(', ')}${r.destroyed.length > 3 ? '\u2026' : ''}.`
+    ? ` ${r.destroyed.length} regiment${r.destroyed.length===1?'':'s'} destroyed or fled would need rebuilding: ${r.destroyed.slice(0, 3).join(', ')}${r.destroyed.length > 3 ? '\u2026' : ''}.`
     : ' No regiment was destroyed.';
   return march
     ? `${faction} regiments that would march on: ${march}${more}.${gone}`
@@ -1431,8 +1431,9 @@ export function offsetCameraForTray() {
   G.cam.z += Math.cos(G.cam.yaw) * off;
 }
 function maybeOffsetInitialCamera() {
-  if (G.aiVsAi || trayFramedUnits === G.units) return;
-  trayFramedUnits = G.units;
+  if (trayFramedUnits === G.units) return;
+  trayFramedUnits = G.units; // mark even in observer: take-control must not yank camera
+  if (G.aiVsAi) return;
   if (!isCoarse()) { offsetCameraForTray(); return; }
   trayFramePending = { units: G.units, x: G.cam.x, z: G.cam.z,
     dist: G.cam.dist, yaw: G.cam.yaw, until: performance.now() + 900 };
@@ -1554,6 +1555,10 @@ function applyTrayFilter() {
 }
 
 export function buildUnitCards() {
+  // A fresh battle starts clean: a results/pause/help overlay left
+  // over the field would swallow tray taps (zoom-in hit results).
+  for (const id of ['results', 'pauseSheet', 'help'])
+    document.getElementById(id)?.classList.add('hidden');
   const wrap = $('unitCards'); wrap.innerHTML = '';
   trayFilter = 'all'; trayGroupSig = '\u0000'; // force chip rebuild
   wrap.classList.toggle('tray-collapsed', trayCollapsed);
@@ -1846,6 +1851,13 @@ export function updateHUD(force = false) {
   const mine = sideStrength(G.playerSide), foe = sideStrength(G.playerSide==='a'?'b':'a');
   const tot = Math.max(1, mine.fighting + foe.fighting);
   setWidth('balPlayer', (G.aiVsAi ? sideStrength('a').fighting : mine.fighting)/tot*100);
+  // D22: bar segments wear each side's faction colour (flag primary),
+  // never a fixed red-player/blue-enemy pair.
+  const balWrap = $('balanceWrap');
+  balWrap.style.setProperty('--bal-a',
+    FLAG_INFO[sideFlagKey(G.aiVsAi ? 'a' : G.playerSide)].primary);
+  balWrap.style.setProperty('--bal-b',
+    FLAG_INFO[sideFlagKey(G.aiVsAi ? 'b' : G.playerSide === 'a' ? 'b' : 'a')].primary);
   if (G.aiVsAi) {
     const fa = G.scenario.factionA, fb = G.scenario.factionB;
     const A = sideStrength('a'), B = sideStrength('b');
@@ -1918,6 +1930,7 @@ export function updateHUD(force = false) {
     if (modeEl.textContent !== (badge || '')) modeEl.textContent = badge || '';
     modeEl.classList.toggle('hidden', !badge);
     const tip = `${u.name} (${u.side === 'a' ? G.scenario.factionA : G.scenario.factionB}): ${u.def.note}` +
+      (u.def.general ? ` Rally radius ${Math.round(generalRadius(traitMods(u.side).auraRadius || 1))}m: +${GENERAL_MORALE_BONUS} morale inside, routing units rally in ~${RALLY_SECONDS_NEAR_GENERAL}s (vs ${RALLY_SECONDS_ALONE}s alone). If he falls: -16 morale nearby, -6 far off, -${GENERAL_DEATH_TARGET_PENALTY} ongoing, no rally bonus.` : '') +
       (badge ? ' Melee mode ON: no fire at will; attack orders close to melee instead of stopping to shoot (M toggles).' : '');
     if (card.title !== tip) card.title = tip;
     (card as any)._men.textContent = String(alive);
@@ -2254,7 +2267,7 @@ export function updateSelPanel() {
   // and data-tip. data-act values unchanged for handleOrderButton.
   const grp = { move: '', fire: '', form: '', special: '' };
   const btn = (id:string,label:string,tip:string,on=false,dis=false,aria=label) =>
-    `<button class="obtn ${on?'on':''}" data-act="${id}" data-tip="${tip}" aria-label="${aria}" ${dis?'disabled':''}>${label}</button>`;
+    `<button class="obtn ${on?'on':''}" data-act="${id}" title="${tip}" aria-label="${aria}" ${dis?'disabled':''}>${label}</button>`;
   // Numbers verified against movement.ts: run speed x1.95 foot / x1.62
   // mounted (x1.5 on wall walks; guns capped at 1.5 m/s); fatigue per
   // second running .8 foot / 1.05 mounted vs .16 walking (terrain scales
@@ -2365,12 +2378,12 @@ export function updateSelPanel() {
       orderGroup('Formation', `<div class="form-wrap">${formSelect}</div>` + grp.form) +
       orderGroup('Special', grp.special);
   panel.innerHTML = `
-    <button id="selClose" data-act="deselect" aria-label="Deselect unit" data-tip="Deselect (Esc)">&#10005;</button>
+    <button id="selClose" data-act="deselect" aria-label="Deselect unit" title="Deselect (Esc)">&#10005;</button>
     <div id="selName">${u.name}${extra}</div>
     <div id="selStats">${statsSkeleton}</div>
     <div class="sc-orders" id="orderBtns">${ordersHTML}
       <div class="sc-order-group"><span class="sc-order-label">Details</span>
-      <div class="sc-order-btns"><button class="obtn" data-act="${G.selExpanded?'collapse':'expand'}" aria-label="${G.selExpanded?'Less detail':'More: full stat card and details'}" data-tip="${G.selExpanded?'Compact panel':'Full unit stat card and details'}">\u24d8 ${G.selExpanded?'Less':'More'}</button></div></div>
+      <div class="sc-order-btns"><button class="obtn" data-act="${G.selExpanded?'collapse':'expand'}" aria-label="${G.selExpanded?'Less detail':'More: full stat card and details'}" title="${G.selExpanded?'Compact panel':'Full unit stat card and details'}">\u24d8 ${G.selExpanded?'Less':'More'}</button></div></div>
     </div>`;
   panel.querySelectorAll('button[data-act]').forEach(b => {
     b.addEventListener('click', () => handleOrderButton((b as HTMLElement).dataset.act!));
@@ -2725,10 +2738,15 @@ export function showResults(playerWon: boolean, stars: number, menFrac: number, 
     <tr><td>Volleys / cannon shots / charges</td><td colspan="2">${countNoun(G.stats.shotsFired, 'man', 'men')} fired · ${countNoun(G.stats.cannonFired, 'cannon shot')} · ${countNoun(G.stats.charges, 'charge')}</td></tr>
     ${!G.aiVsAi && G.scenario.id!=='custom' ? `<tr><td>Rating</td><td colspan="2"><span class="stars" style="font-size:24px">${'★'.repeat(stars)}${'☆'.repeat(3-stars)}</span></td></tr>` : ''}
     ${aftermath ? `<tr><td colspan="3" style="text-align:left;line-height:1.55"><b style="color:var(--brass)">${aftermath.label}:</b> ${aftermath.text}</td></tr>` : ''}`;
+  // The 1.4s delay lets the banner land first; if a new battle has
+  // already started by then, this battle's results must not paint
+  // over it and swallow tray taps (zoom-in hit the results overlay).
+  const decidedUnits = G.units;
   setTimeout(() => {
+    if (G.units !== decidedUnits || G.phase !== 'results') return;
     syncModalStability();
-    const card = $('results').querySelector('.card'); if (card) card.scrollTop = 0;
     $('results').classList.remove('hidden');
+    const card = $('results').querySelector('.card'); if (card) card.scrollTop = 0;
     renderObserverPanels();
   }, 1400);
   const banner = $('banner');

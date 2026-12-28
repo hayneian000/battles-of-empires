@@ -241,6 +241,4 @@ async function reopens(a, card, reveal) {
 for (const [card, reveal] of [
   ['#results .card', () => window.__game.finishBattle('a')],
   ['#help .card', () => document.getElementById('helpBtn').click()]])
-  test(`${card} reopens at the top`,
-    { todo: 'BUG: scroll is reset while the card is still hidden, so it has no effect' },
-    () => reopens(app.landscape, card, reveal));
+  test(`${card} reopens at the top`, () => reopens(app.landscape, card, reveal));

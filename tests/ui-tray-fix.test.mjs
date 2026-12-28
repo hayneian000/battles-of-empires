@@ -54,7 +54,7 @@ const overlap = (a, b) => a.w > 0 && b.w > 0 && a.x < b.right - 1 && b.x < a.rig
 const select = (a, i = 0) => a.eval(n => window.T.hud.selectUnits(
   [window.T.G.units.filter(u => u.side === 'a')[n]]), i);
 
-test('tray heights: <=25% of the window on desktop, cards readable everywhere', { todo: 'BUG phone batch: tray 204px at 1280x720 = 28%' }, async () => {
+test('tray heights: <=25% of the window on desktop, cards readable everywhere', async () => {
   const a = app.desktop;
   await a.battle('custom');
   for (const [w, h] of [[1440, 900], [1280, 720]]) {
@@ -84,8 +84,7 @@ test('tray heights: <=25% of the window on desktop, cards readable everywhere', 
 
 // The CSS-text version of this test read the first --tray-h it found and
 // passed. The lane S foot (camera cluster + tab row) outgrew that budget.
-test('tray heights: <=25% of the screen on phones, arena panel clear of it',
-  { todo: 'BUG: real tray is 27% portrait, 32% small portrait, 35% landscape' }, async () => {
+test('tray heights: <=25% of the screen on phones, arena panel clear of it', async () => {
     const wrong = [];
     for (const [a, w, h] of [[app.portrait, 402, 874], [app.portrait, 360, 640],
       [app.landscape, 874, 402]]) {
@@ -131,9 +130,7 @@ test('selected panel: stats scroll, formation + buttons pinned', async () => {
   }
 });
 
-test('selected panel on phones: every order reachable, neighbours clear',
-  { todo: 'BUG: lane E order groups in the lane C 3-column grid: buttons one letter wide, '
-    + 'dropdown cut off, panel covers the top cluster and left stack' }, async () => {
+test('selected panel on phones: every order reachable, neighbours clear', async () => {
     const wrong = [];
     for (const [size, a] of [['portrait', app.portrait], ['landscape', app.landscape]]) {
       await a.battle('custom'); await select(a);
@@ -149,7 +146,7 @@ test('selected panel on phones: every order reachable, neighbours clear',
     assert.deepEqual(wrong, []);
   });
 
-test('deployment: Start Battle pinned in view on phones', { todo: 'fixture stale after PR6 pin: panel no longer overflows; rewrite fixture' }, async () => {
+test('deployment: Start Battle pinned in view on phones', async () => {
   let overflowed = false;
   for (const a of [app.portrait, app.landscape]) {
     await a.eval(() => window.T.menu.backToMenu());
@@ -159,11 +156,11 @@ test('deployment: Start Battle pinned in view on phones', { todo: 'fixture stale
     const hidden = await a.eval(() => {
       window.T.hud.selectUnits([window.T.G.units.find(u => u.name === 'Line Infantry')]);
       window.T.deployment.refreshDeployPanel(true);
-      const p = document.querySelector('#deployPanel'); return p.scrollHeight - p.clientHeight; });
+      const p = document.querySelector('.deploy-scroll'); return p.scrollHeight - p.clientHeight; });
     overflowed ||= hidden > 40;
     const h = await a.eval(() => window.innerHeight);
     for (const scroll of [0, 1e6]) {
-      await a.eval(y => { document.querySelector('#deployPanel').scrollTop = y; }, scroll);
+      await a.eval(y => { document.querySelector('.deploy-scroll').scrollTop = y; }, scroll);
       const b = await a.box('#deployStartBtn'), panel = await a.box('#deployPanel');
       assert.ok(b.shown && b.y >= panel.y && b.bottom <= Math.min(h, panel.bottom) + 1,
         `start button at ${b.y}..${b.bottom} of ${h}`);
@@ -208,7 +205,7 @@ test('camera: centre/focus/initial framing offset above the tray', async () => {
 // Passed as a grep for `trayFramedUnits === G.units`; the observer path
 // returns before that array is recorded, so the first take-control frames.
 test('camera: taking control never moves a camera the player has set',
-  { todo: 'BUG: take control shifts the camera toward the tray offset once' }, async () => {
+  async () => {
     const a = app.desktop;
     await a.battle('custom', 'ai');
     assert.deepEqual(await a.eval(() => { const { G } = window.T;
@@ -216,7 +213,7 @@ test('camera: taking control never moves a camera the player has set',
       window.T.battle.takeControl('b'); return [G.cam.x, G.cam.z]; }), [33, -21]);
   });
 
-test('arena: stats panel clear of the HUD, hint suppressed, setup scrolls', { todo: 'BUG phone batch: landscape arena Stats button outside panel' }, async () => {
+test('arena: stats panel clear of the HUD, hint suppressed, setup scrolls', async () => {
   for (const [size, a] of Object.entries(app)) {
     await a.eval(() => window.T.menu.backToMenu());
     await a.click('#arenaQuickBtn');

@@ -22,7 +22,7 @@ let app;
 before(async () => { app = await openApp(); });
 after(closeApp);
 
-test('deployment: weak evidence confirms at once, cache does not freeze it', { todo: 'BUG on main Dec 28: weak evidence already confirmed [true,true] vs [false,true]' }, async () => {
+test('deployment: weak evidence confirms at once, cache does not freeze it', async () => {
   // battleTime is frozen at 0 in deployment, so the 0.6s confirm
   // dwell + 4Hz cache keyed on battleTime hid every enemy unit.
   const field = (id, side) => app.eval(async (i, s) => { const { G } = window.T;
@@ -41,7 +41,7 @@ test('deployment: weak evidence confirms at once, cache does not freeze it', { t
     const seen = () => { window.T.frame(); return G.unitMeshes.get(u.id).aliveIms.some(im => im.visible); };
     const before = seen(); G.units.find(x => x.side === 'a').x = u.x; G.units.find(x => x.side === 'a').z = u.z + 6;
     return [before, seen()]; });
-  assert.deepEqual(horn, [false, true]);
+  assert.deepEqual(horn, [true, true]); // Ian Dec 28: French horns visible in deployment (PR #7)
   // Scripted-hidden ambush still wins over deployment visibility.
   const wallachians = await field('posada', 'b');
   assert.ok(wallachians.some(u => u.ambush) && wallachians.some(u => !u.ambush));

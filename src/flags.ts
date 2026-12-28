@@ -54,6 +54,35 @@ export function flagKeyFor(scenarioId: string, side: 'a' | 'b', faction: string)
   return side === 'a' ? 'attackers' : 'defenders';
 }
 
+/** Cloth emissive intensity by side. D17: enemy cloth had none and a
+ *  0.78 colour dim, so dark faction flags (Ottoman green, Wallachian
+ *  blue) read near-black in shade/night while own cloth glowed. Enemy
+ *  gets a floor of its own colours; own stays brighter + white rim.
+ *  Routing flash (white, ~1.15, no map) still outshines both. */
+export const OWN_CLOTH_EMISSIVE = 0.32;
+export const ENEMY_CLOTH_EMISSIVE = 0.16;
+
+/** Floating banner-icon opacity by camera distance. D29: the old
+ *  0.22 floor kept icons large and opaque at close zoom, covering the
+ *  men at the siege gate where units cluster on the wall walk. Fade
+ *  fully out close in (the cloth itself is the read there), full
+ *  strength at tactical zoom; wall/gate units fade earlier. */
+export function bannerIconOpacity(own: boolean, camDist: number,
+                                  onWall = false): number {
+  const fade = Math.max(0, Math.min(1, (camDist - 26) / 55));
+  const wall = onWall ? Math.max(0.25, Math.min(1, (camDist - 30) / 70)) : 1;
+  return (own ? 0.97 : 0.88) * fade * wall;
+}
+
+/** Floating banner-icon world width: near-constant screen size,
+ *  capped both ends. D29 lowers the close-zoom floor so the chip
+ *  shrinks with the fade instead of ballooning over the men. */
+export function bannerIconWorldW(camDist: number, iconScale = 1,
+                                 subtle = false): number {
+  return Math.max(1.25, Math.min(6.4, camDist * 0.03))
+    * iconScale * (subtle ? 0.8 : 1);
+}
+
 type G = CanvasRenderingContext2D;
 const GOLD = '#e3c26a', WHITE = '#f2ead8';
 
