@@ -32,7 +32,7 @@ export function pickCost(army: ArmyList, pick: ArmyPick): number {
  *  Units include the general, as in the custom battle today. */
 export function checkArmy(army: ArmyList, pick: ArmyPick, opt: PickOptions): string[] {
   const out: string[] = [];
-  if (year(opt) !== opt.year) out.push(`Pick a year from ${ARMY_RULES.firstYear} to ${ARMY_RULES.lastYear}.`);
+  if (!Number.isInteger(opt.year) || year(opt) !== opt.year) out.push(`Pick a year from ${ARMY_RULES.firstYear} to ${ARMY_RULES.lastYear}.`);
   if (opt.year < army.from) out.push(`${army.name} joins the war in ${army.from}.`);
   const open = new Set(availableUnits(army, opt).map(u => u.key));
   let count = 0, guns = 0;

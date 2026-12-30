@@ -131,6 +131,7 @@ test('the checker names each broken rule and passes a legal army', () => {
   bad({ usGeneral: 1 }, y, /general is free/);
   bad({ usMilitia: -1 }, y, /whole number/);
   bad({ usMilitia: 1 }, { year: 1790 }, /1776 to 1781/);
+  bad({ usMilitia: 1 }, { year: 1776.5 }, /1776 to 1781/);
   assert.match(checkArmy(ARMIES.france, { frLine: 1 }, y).join(' '), /joins the war in 1778/);
   assert.match(checkArmy(ARMIES.france, { frHeavy: 1 }, { year: 1780 }).join(' '), /never came to America/);
   assert.deepEqual(checkArmy(ARMIES.france, { frHeavy: 1 }, { year: 1780, europe: true }), []);
@@ -212,4 +213,31 @@ test('ordinary foot can dig in; picked, light and mounted troops cannot', () => 
 test('each army flies its own flag, whichever side it is on', () => {
   const want = { us: 'grandUnion', britain: 'redcoats', german: 'plainColours', france: 'france', sixNations: 'plainColours', cherokee: 'plainColours' };
   for (const a of ALL) for (const side of ['a', 'b']) assert.equal(flagKeyFor('custom', side, a.name), want[a.id], a.name);
+});
+
+test('20,000 random legal armies: nobody overlaps, everyone is on the field', () => {
+  // The cases the review of #34 found: no line infantry, and mostly cavalry.
+  const picks = [
+    [ARMIES.us, { usRifle: 4, usLight: 2, usGun3: 1, usGun12: 1 }],
+    [ARMIES.france, { frDragoon: 7, frHeavy: 2 }],
+  ];
+  let seed = 33;
+  const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  while (picks.length < 20000) {
+    const a = ALL[rnd(ALL.length)], opt = { year: Math.max(a.from, YEARS[rnd(6)]), europe: rnd(2) === 1 };
+    const units = availableUnits(a, opt), pick = {};
+    for (let i = 0, want = 1 + rnd(15); i < want; i++) {
+      const u = units[rnd(units.length)], next = { ...pick, [u.key]: (pick[u.key] || 0) + 1 };
+      if (!checkArmy(a, next, opt).length) pick[u.key] = next[u.key];
+    }
+    if (total(pick)) picks.push([a, pick]);
+  }
+  for (const [a, pick] of picks) {
+    const s = deployArmy(a, pick, 'a'), tag = () => `${a.name} ${JSON.stringify(pick)}`;
+    for (const u of s) if (Math.abs(u.x) >= 200 || Math.abs(u.z) >= 160) assert.fail(`${tag()}: ${u.def} is off the field at ${u.x}, ${u.z}`);
+    for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++) {
+      const d = Math.hypot(s[i].x - s[j].x, s[i].z - s[j].z);
+      if (d < 13) assert.fail(`${tag()}: ${s[i].def} and ${s[j].def} are ${d.toFixed(1)} m apart`);
+    }
+  }
 });
