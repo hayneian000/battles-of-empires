@@ -389,8 +389,10 @@ test('wiring: HUD ring/tooltip/journal/state words and ammo buttons', async () =
       panel: document.querySelector('#selPanel').textContent }; });
   assert.deepEqual(rings.idle, [{ bright: false, opacity: .22 }], 'faint ring without selecting him');
   assert.deepEqual(rings.picked, [{ bright: true, opacity: .42 }], 'selected: only the bright one');
-  for (const [where, text] of Object.entries({ label: rings.label, panel: rings.panel }))
-    assert.ok(text.includes(`Rally radius ${rings.want}m`), `${where}: ${text}`);
+  // Issue #21: the floating label is just "<dist> m rally"; the panel
+  // keeps the full rally-radius explanation.
+  assert.equal(rings.label, `${rings.want} m rally`, `label: ${rings.label}`);
+  assert.ok(rings.panel.includes(`Rally radius ${rings.want}m`), `panel: ${rings.panel}`);
 
   // a regiment low on powder: three choices, and each one does its job
   const unit = `window.T.G.units.find(u => u.side === 'a' && u.defKey === 'lineInfRed')`;
