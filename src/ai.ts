@@ -86,6 +86,30 @@ export function pressureAction(plan: string, level: number,
 }
 // === PURE ANTI-STALL CORE END ===
 
+// === PURE FINISH CORE BEGIN ===
+// Finishing a decided battle (Dec 30 idle-b scorer seeds 1-6: the AI
+// won 2/6 only at dusk, 720.05s, and after 695s in 2 more). Once
+// clearly ahead it held volley standoff and ground the idle army down
+// too slowly to break it. When the battle is decided - foe at half
+// strength or less and we outnumber his fighting men by 30% - or late
+// and clearly ahead, close in and finish with the bayonet instead of
+// waiting for dusk. A designated defender never leaves its ground
+// (dusk punishes the idle attacker by design), and non-rout
+// objectives keep their own win logic. Pure so
+// tests/ai-finish.test.mjs can extract it exactly as the game runs it.
+export function finishLevel(battleTime: number, ourFightingFrac: number,
+                            foeFightingFrac: number, posture: AiPosture,
+                            objectiveType: string): 0 | 2 {
+  if (posture === 'defender' || objectiveType !== 'rout') return 0;
+  if (battleTime < 300) return 0; // approach and firefight first
+  const decided = foeFightingFrac <= 0.62
+    && ourFightingFrac >= foeFightingFrac * 1.22;
+  const lateAndAhead = battleTime >= 600 && foeFightingFrac <= 0.60
+    && ourFightingFrac >= foeFightingFrac * 1.20;
+  return decided || lateAndAhead ? 2 : 0;
+}
+// === PURE FINISH CORE END ===
+
 // === PURE POSTURE CORE BEGIN ===
 // AI posture (lane Q passivity; external playtest: idle player won
 // Normal 2/2, Hard 3/3, historical 9/24 - Agincourt idle England,
@@ -1489,6 +1513,47 @@ export function updateAI(u: Unit, dt: number) {
       if (routEdgeDistance(preyExit, prey.x, prey.z) > 25) {
         orderAttack(u, prey, true, true); u.run = true; return;
       }
+    }
+  }
+  // Finishing a decided battle (pure finish core above): press home
+  // instead of holding volley standoff until dusk. Before the
+  // commander, whose standoff is right while the battle is in doubt.
+  // Squares keep holding against cavalry; guns and the general stay.
+  if (!u.def.general && !u.def.artillery && u.formation !== 'square') {
+    const foeSide = u.side === 'a' ? 'b' : 'a';
+    const lvl = finishLevel(G.battleTime,
+      sideStrength(u.side).fighting / Math.max(1, G.initialMen[u.side]),
+      sideStrength(foeSide).fighting / Math.max(1, G.initialMen[foeSide]),
+      posture, obj.type);
+    // Close to point-blank volley range, not another standoff exchange
+    // and not a bayonet charge into a steady line (foot carry no shock
+    // here; charging seed 3 bled the winner faster than the loser).
+    // Missile troops march to 35 m and let fire-at-will work; troops
+    // without missiles (or dry) charge.
+    // Line and reserve only: screen and cavalry keep their commander
+    // jobs (flank charges finish battles too). Aim at the nearest
+    // formed enemy, not a screen straggler across the field.
+    if (lvl >= 2 && !u.wallPath.length
+        && ['hold', 'defend', 'advance', 'reserve', 'counterattack'].includes(u.plan)) {
+      const formed = G.units.filter(e => e.side !== u.side && knownEnemy(u, e)
+        && (e.state === 'steady' || e.state === 'wavering') && !e.def.general
+        && e.plan !== 'screen' && e.plan !== 'skirmish')
+        .sort((p, q) => Math.hypot(p.x - u.x, p.z - u.z)
+          - Math.hypot(q.x - u.x, q.z - u.z))[0] ?? enemy;
+      const dFormed = Math.hypot(formed.x - u.x, formed.z - u.z);
+      u.committed = true;
+      if (!u.def.missile || u.ammo <= 0 || u.def.mounted) {
+        orderAttack(u, formed, true, true);
+      } else if (dFormed > 42) {
+        const dx = (formed.x - u.x) / (dFormed || 1), dz = (formed.z - u.z) / (dFormed || 1);
+        const tx = formed.x - dx * 35, tz = formed.z - dz * 35;
+        if (!u.hasDest || Math.hypot(u.destX - tx, u.destZ - tz) > 8)
+          orderMove(u, tx, tz, Math.atan2(dx, -dz), 0, true);
+      } else {
+        orderAttack(u, formed, false, true);
+      }
+      u.run = true;
+      return;
     }
   }
   // Army commander (commander.ts): group job first, authored plan second.
