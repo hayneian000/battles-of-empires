@@ -170,8 +170,9 @@ async function start(){
   add(box,'#4a3020',0,-.25,0,0,1.5,1.25,6.2);add(box,'#6b4629',0,.75,-2.3,0,1.6,.8,1.7);add(box,'#e8dcc0',0,.55,0,0,1.62,.2,5.6);for(const [q,s] of[[-1.9,.8],[.2,1],[2.1,.85]]){add(box,'#3a2a1c',0,.8,q,0,.14,5.6*s,.14);for(const [y,w] of[[1.5,2.7],[3.1,2.1],[4.35,1.4]])add(box,'#f1e8d0',0,y*s+.3,q+.12,0,w*s,1.25*s,.12)}a.boat=mesh();
   a.fl=new THREE.Mesh(new THREE.PlaneGeometry(2.9,1.75,10,1).translate(1.45,0,0),mats[a.o]);a.fl.position.set(2.4,4.95,-1.2);a.fl.frustumCulled=false;g.add(a.foot,a.boat,a.fl);sc.add(g);a.g=g;a.x=cx_(a.at);a.z=cz_(a.at);a.yaw=0;a.el=document.createElement('div');a.el.className='ar';a.el.style.setProperty('--c',COL[a.o]);a.el.textContent=a.n.replace('General ','');lab.append(a.el)}
  const wet=a=>!!(gk[a.at]&4),SEASON=m=>m==11||m<3?'Winter':m<5?'Spring':m<8?'Summer':'Autumn',MON=['January','February','March','April','May','June','July','August','September','October','November','December'],day=()=>new Date(Date.UTC(1776,6,5+turn*14)),winter=()=>SEASON(day().getUTCMonth())=='Winter';
+ const SAIL=17,SHIP=10; // map units sailed a day (a road march is about 8), and days to board or land
  const portAt=new Int8Array(GN).fill(-1);for(let i=0;i<GN;i++)if(gk[i]&8){let q=1e9;M.towns.forEach((t,k)=>{const d=Math.hypot(t.x-cx_(i),t.y-cz_(i));if(t.k=='port'&&d<q){q=d;portAt[i]=k}})}
- const dock=i=>{const t=M.towns[portAt[i]];return 7-(t&&t.o=='GB'?[0,1,2,4][t.b.harbour||0]:0)}; // days to board ships, and again to land; your own harbours help
+ const dock=i=>{const t=M.towns[portAt[i]];return SHIP-(t&&t.o=='GB'?[0,1,2,4][t.b.harbour||0]:0)}; // days to board ships, and again to land; your own harbours help
  const shipping=c=>{let b=0,l=0;for(let i=1;i<c.length;i++){const p=gk[c[i-1]]&4,q=gk[c[i]]&4;if(!p&&q)b+=dock(c[i-1]);if(p&&!q)l+=dock(c[i])}return[b,l]};
  const fed=a=>{let e=0;if(!(gk[a.at]&4))for(const t of M.towns)if(t.o==a.o&&t.b.depot&&Math.hypot(t.x-cx_(a.at),t.y-cz_(a.at))<10)e=Math.max(e,t.b.depot);return e};
  // cheapest way to every cell, in days
@@ -181,7 +182,7 @@ async function start(){
   const gb=a.o=='GB',land=i=>gc[i]*.01*(W?(gk[i]&16?1.5:2):1),done=new Uint8Array(GN);D[a.at]=0;push(0,a.at);
   while(hv.length){const i=pop();if(done[i])continue;done[i]=1;if(zone[i]&&i!=a.at)continue;const X=i%GW,Y=i/GW|0,oi=gk[i]&4;
    for(let y=-1;y<2;y++)for(let x=-1;x<2;x++){if(!x&&!y)continue;if(X+x<0||Y+y<0||X+x>=GW||Y+y>=GH)continue;const j=i+x+y*GW,L=(x&&y?1.4142:1)*CS,oj=gk[j]&4;if(done[j])continue;let c;
-    if(oj){if(!gb||W&&cz_(j)<-400)continue;if(!oi&&!(gk[i]&8))continue;c=L/70+(oi?0:dock(i))}
+    if(oj){if(!gb||W&&cz_(j)<-400)continue;if(!oi&&!(gk[i]&8))continue;c=L/SAIL+(oi?0:dock(i))}
     else{if(!gc[j]||own[j]!=1||W&&gk[j]&2)continue;c=L*(oi?land(j):(land(i)+land(j))/2)+(oi?dock(j):0);if(!oi&&(gk[i]&1)!=(gk[j]&1))c+=1}
     if(D[i]+c<D[j]){D[j]=D[i]+c;P[j]=i;push(D[j],j)}}}
   return{D,P}};

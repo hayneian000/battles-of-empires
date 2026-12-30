@@ -14,8 +14,8 @@ loads three.js and two fonts from the web.
 Controls match battles. Left-click an army to select it, left-click open ground
 to deselect, right-click to move or attack. On touch, tap the army, then tap
 where to send it. Armies march along roads, rivers
-and passes, and British ones can sail from ports. Boarding ships takes 7 days and landing takes
-another 7. Click a town to see and add buildings, which go up
+and passes, and British ones can sail from ports. Fleets sail about twice as far
+as a road march. Boarding takes 10 days and landing another 10. Click a town to see and add buildings, which go up
 on the map. Harbours speed up boarding and landing, depots give armies extra
 days, and farms grow the town. Markets, barracks and defences have no effect
 yet, and building is free. End turn moves the date on two
@@ -61,6 +61,8 @@ moves are not built yet.
   Boonesborough is the worst match: 78 days against 54 in the table.
 - Falmouth, New Bern, Wilmington, Mobile and New Orleans can't build harbours,
   because their bays aren't joined to the open sea on the movement grid.
+- Sea travel is slower than in history, on purpose, so a fleet can't reach the
+  whole coast in one turn.
 - Only Howe's, Clinton's and Lee's army sizes come from sources. The rest are
   estimates.
 
