@@ -1,0 +1,53 @@
+name: Battle score
+# Plays the same seeds on the target branch and on the PR, then compares.
+# Advisory for now: it reports, but main and staging do not require it.
+on:
+  pull_request:
+    branches: [staging]
+    paths: ['src/**', 'eval/**', '.github/workflows/score.yml']
+permissions:
+  contents: read
+concurrency:
+  group: score-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        version: [base, candidate]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.pull_request.base.sha }}', path: base }
+      - uses: actions/checkout@v4
+        with: { path: candidate }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+        working-directory: ${{ matrix.version }}
+      # Judge with the target branch's scorer. New seeds for every PR.
+      - run: |
+          S=base; [ -f base/eval/score.mjs ] || S=candidate
+          node $S/eval/score.mjs run --root ${{ matrix.version }} --first-seed ${{ github.event.number }}000 --shard ${{ matrix.shard }}/4 --out ${{ matrix.version }}-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: score-${{ matrix.version }}-${{ matrix.shard }}
+          path: ${{ matrix.version }}-${{ matrix.shard }}.json
+  compare:
+    needs: play
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.pull_request.base.sha }}', path: base }
+      - uses: actions/checkout@v4
+        with: { path: candidate }
+      - uses: actions/download-artifact@v4
+        with: { path: games, merge-multiple: true }
+      - run: |
+          set -o pipefail
+          S=base; [ -f base/eval/score.mjs ] || S=candidate
+          list() { ls games/$1-*.json | paste -sd,; }
+          node $S/eval/score.mjs compare --base "$(list base)" --candidate "$(list candidate)" | tee -a "$GITHUB_STEP_SUMMARY"

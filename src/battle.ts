@@ -209,7 +209,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   alignEarthworkGuns(sc.features, sc.units); // embrasure lanes before bake/art
   buildTerrain(G.worldGroup);
   prebuildBattlePathGrids(); // cost grids at load, not on first order (perf s5)
-  G.smokeBank = new SmokeBank(2400); G.worldGroup.add(G.smokeBank.points);
+  G.smokeBank = new SmokeBank(2400, seedValue); G.worldGroup.add(G.smokeBank.points);
   G.features = sc.features.map(f => { const rt = buildFeature(f); G.worldGroup!.add(rt.group); return rt; });
   const wallModel = buildWallSegments(sc.features, sc.objective.z ?? -100);
   G.wallSegments = wallModel.segments; G.wallStairs = wallModel.stairs;

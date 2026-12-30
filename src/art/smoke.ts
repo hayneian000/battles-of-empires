@@ -93,7 +93,16 @@ function windFactor(age: number): number {
   return age - tau * (1 - Math.exp(-age / tau));
 }
 
-let bankSerial = 0;
+/** Wind for a battle seed (BOE-142): prevailing wind toward +x/+z, swung
+ *  +-50deg and 0.55-0.85 u/s. A pure function of the seed, because
+ *  densityAt() feeds musket accuracy: the same seed must give the same
+ *  battle no matter how many battles ran earlier in the session. */
+export function smokeWindForSeed(seed: number): { x: number; z: number } {
+  const rng = mulberry32((seed >>> 0) ^ 0x5eed);
+  const ang = Math.atan2(0.4, 1) + (rng() - 0.5) * 1.75;
+  const spd = 0.55 + rng() * 0.3;
+  return { x: Math.cos(ang) * spd, z: Math.sin(ang) * spd };
+}
 
 export class SmokeBank {
   readonly points: THREE.Points;
@@ -111,16 +120,13 @@ export class SmokeBank {
   private scratchDir = new THREE.Vector3();
   private scratchPos = { x: 0, y: 0, z: 0 };
 
-  constructor(capacity = 1800) {
+  constructor(capacity = 1800, seed = 0) {
     this.capacity = capacity;
-    // Prevailing wind toward +x/+z, swung +-50deg and 0.55-0.85 u/s by a
-    // per-construction serial: startBattle builds one bank per battle, so
-    // direction is consistent within a battle and differs across them,
-    // without Math.random breaking deterministic QA captures.
-    const rng = mulberry32(0x5eed + bankSerial++ * 2654435761);
-    const ang = Math.atan2(0.4, 1) + (rng() - 0.5) * 1.75;
-    const spd = 0.55 + rng() * 0.3;
-    this.wind = new THREE.Vector3(Math.cos(ang) * spd, 0, Math.sin(ang) * spd);
+    // Wind from the battle seed (BOE-142), not a construction serial:
+    // startBattle passes its seed, so a same-seed rematch drifts the
+    // same way even after several battles in one session.
+    const w = smokeWindForSeed(seed);
+    this.wind = new THREE.Vector3(w.x, 0, w.z);
     this.pos = new Float32Array(capacity * 3);
     this.size = new Float32Array(capacity);
     this.alpha = new Float32Array(capacity);
