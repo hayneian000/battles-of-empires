@@ -181,7 +181,6 @@ cv2.imwrite('../map/normal.jpg',np.clip(nm*127.5+127.5,0,255).astype(np.uint8),[
 q=lambda x,m:np.clip(x/m*255,0,255).astype(np.uint8)
 cv2.imwrite('../map/lines.png',np.stack([q(rd,8),q(nd_,20),q(pd,20)],-1),[cv2.IMWRITE_PNG_COMPRESSION,9])
 cv2.imwrite('../map/ids.png',np.where(pid>len(play),0,pid)*8,[cv2.IMWRITE_PNG_COMPRESSION,9])
-cv2.imwrite('../map/coast.png',np.clip(128+coast*4,0,255).astype(np.uint8),[cv2.IMWRITE_PNG_COMPRESSION,9])
 # mesh heights every 2 units
 nx,ny=(X1-X0)//2+1,(Y1-Y0)//2+1
 sx=((np.arange(nx)*2)*S-.5);sy=((np.arange(ny)*2)*S-.5);mx,my=np.meshgrid(sx,sy)
@@ -231,8 +230,50 @@ for t in tw:
         if len(yy):
             j=np.argmin((yy-14)**2+(xx-14)**2);X,Y=X-14+xx[j],max(0,Y-14)+yy[j];t['x'],t['y']=round(float(X/S+X0),1),round(float(Y/S+Y0),1)
     i=pid[Y,X];t['p']=play[i-1] if 0<i<=len(play) else ''
+# routes: drawn roads, and the movement grid armies use
+W2=[('water',[(-73.55,45.5),(-73.27,45.3),(-73.33,45.0),(-73.36,44.5),(-73.40,44.1),(-73.39,43.84)]),
+ ('water',[(-73.76,42.65),(-73.78,42.2),(-73.95,41.7),(-73.97,41.3),(-73.93,40.9),(-74.0,40.71)]),
+ ('water',[(-73.55,45.5),(-73.1,46.05),(-72.55,46.35),(-71.9,46.65),(-71.21,46.81)]),
+ ('water',[(-80.01,40.44),(-80.65,40.6),(-80.75,39.9),(-81.6,39.3),(-82.2,38.6),(-82.9,38.74),(-83.7,38.65),(-84.27,37.9)])]
+def smooth(p):
+    p=np.array([ns['pt'](*q) for q in p],float)
+    for _ in range(3):
+        a,b=p[:-1],p[1:];p=np.concatenate([p[:1],np.stack([a*.75+b*.25,a*.25+b*.75],1).reshape(-1,2),p[-1:]])
+    return p
+routes=[(k,smooth(l)) for k,l in ns['RO'] if k!='water']+[(k,smooth(l)) for k,l in W2]+[('ice',smooth(l)) for k,l in ns['RO'] if k=='water']
+rm=np.zeros((H,W),np.uint8)
+for k,p in routes:
+    if k in('road','path'):cv2.polylines(rm,[px(p)],False,255 if k=='road' else 254,1,cv2.LINE_8,4)
+road=cv2.GaussianBlur((nd.distance_transform_edt(rm==0)/S).astype(np.float32),(0,0),.7)
+trail=cv2.GaussianBlur(((nd.distance_transform_edt(rm!=255)-nd.distance_transform_edt(rm!=254))/S).astype(np.float32),(0,0),2)
+cv2.imwrite('../map/coast.png',np.stack([np.clip(128+trail*8,0,255),np.clip(road*30,0,255),np.clip(128+coast*4,0,255)],-1).astype(np.uint8),[cv2.IMWRITE_PNG_COMPRESSION,9])
+CS=4;gw,gh=(X1-X0)//CS,(Y1-Y0)//CS
+small_=lambda a:cv2.resize(a.astype(np.float32),(gw,gh),interpolation=cv2.INTER_AREA)
+gl=small_(land)>.42;gl[:,gw-3:]=False;gl[:2,268:]=False;gh_=small_(np.maximum(h,0));gf=small_(fd)
+water=~gl;lab2,_=nd.label(water,np.ones((3,3)));sea=lab2==lab2[gh-20,gw-20]
+speed=np.where(gh_>11,1.7,np.where(gh_>7,2.4,4.4-1.4*np.clip(gf*1.6,0,1)))
+cls=np.zeros((gh,gw),np.uint8);rg=cv2.resize((rb>90).astype(np.uint8)*255,(gw,gh),interpolation=cv2.INTER_AREA)>18
+cls[rg&gl]|=1
+fast=np.zeros((gh,gw),np.uint8)
+def rast(p):
+    m=np.zeros((gh,gw),np.uint8);q=((p-[X0,Y0])/CS);cv2.polylines(m,[np.round((q-.5)*16).astype(np.int32)],False,1,1,cv2.LINE_8,4);return m>0
+passes=[ns['pt'](a[1],a[2]) for a in ns['PS']]
+for k,p in sorted(routes,key=lambda r:{'path':0,'road':1}.get(r[0],2)):
+    m=rast(p);v={'road':8.6,'path':6.6}.get(k,6.5)
+    sp=np.full((gh,gw),v)
+    if k in('road','path'):sp=np.where(gh_>5.5,np.minimum(v,4.0 if k=='road' else 5.0),v)
+    speed=np.where(m,np.maximum(speed*0+sp,0),speed);gl|=m
+    if k in('water','ice'):cls[m]|=1
+    if k in('road','water','ice'):fast[m]=1
+    if k=='ice' or (k=='water' and p[0][1]<-380 and p[-1][1]<-280 and p[-1][1]>p[0][1]):cls[m]|=2
+sea&=~gl;sea[:,gw-3:]=True;sea[:2,268:]=True;cls[sea]|=4;cls[fast>0]|=16
+yy,xx=np.mgrid[0:gh,0:gw];cxx,cyy=(xx+.5)*CS+X0,(yy+.5)*CS+Y0
+for t in tw:
+    if t['k']=='port':cls[(np.hypot(cxx-t['x'],cyy-t['y'])<15)&gl]|=8
+cost=np.where(gl&~sea,np.clip(100/speed*1.06,1,250),0).astype(np.uint8)
+grid=dict(cs=CS,w=gw,h=gh,cost=base64.b64encode(cost.tobytes()).decode(),cls=base64.b64encode(cls.tobytes()).decode())
 b=lambda z:base64.b64encode(z.tobytes()).decode()
-open('../map/terrain.js','w').write('// Baked by bake.py. Elevation: NASA Blue Marble topography. Shapes: Natural Earth and US Census (public domain).\nconst MAP='+json.dumps(dict(x0=X0,y0=Y0,x1=X1,y1=Y1,nx=nx,ny=ny,ids=play,prov=pv,towns=tw,h=b(hq),trees=b(tr)),ensure_ascii=False,separators=(',',':'))+';\n')
+open('../map/terrain.js','w').write('// Baked by bake.py. Elevation: NASA Blue Marble topography. Shapes: Natural Earth and US Census (public domain).\nconst MAP='+json.dumps(dict(x0=X0,y0=Y0,x1=X1,y1=Y1,nx=nx,ny=ny,ids=play,prov=pv,towns=tw,grid=grid,h=b(hq),trees=b(tr)),ensure_ascii=False,separators=(',',':'))+';\n')
 print([(p['k'],p['len'],p['t'],p['a']) for p in pv]);print([(t['n'],t['p']) for t in tw])
 # preview
 pr=a.copy().astype(np.float32);ln=np.clip(1-pd/1.2,0,1)[...,None];pr=pr*(1-ln)+np.array([40,40,220])*ln

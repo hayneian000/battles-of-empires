@@ -11,6 +11,12 @@ waits until Ian says the battle gate has passed (see `docs/DIRECTION.md`).
 Open http://localhost:8000. It needs a web server, not a double-click, and
 loads three.js and two fonts from the web.
 
+Click an army, then click where to send it. Armies march along roads, rivers
+and passes, and British ones can sail from ports. End turn moves the date on two
+weeks. December to March is winter: slower marches, and the northern lakes
+close. You can order both sides. Battles, towns, money and other nations' moves
+are not built yet.
+
 ## Rebuild it
 
     ./fetch-sources.sh
@@ -41,6 +47,13 @@ loads three.js and two fonts from the web.
 - 25 regions instead of 23 was suggested, and is what the map uses.
 
 ## Known limits
+
+- March times on the map differ from the `model.py` table, because armies now
+  walk over real ground. In summer, New York to Williamsburg takes 41 days (39
+  in 1781) and Montreal to Ticonderoga 16 (14 in 1777). Staunton to
+  Boonesborough is the worst match: 78 days against 54 in the table.
+- Only Howe's, Clinton's and Lee's army sizes come from sources. The rest are
+  estimates.
 
 - The war tests are rough. Army sizes, supply and British patience are
   estimates, and Native nations, Spain and Loyalists take no part.
