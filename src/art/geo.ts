@@ -109,19 +109,22 @@ export const P = {
     g.rotateY(Math.PI / 4);
     return { geo: g, color, ...o };
   },
+  // Segment caps (Issue #27): at battle zoom a man is ~20px, so round
+  // parts past 7-8 sides are invisible triangles. Caps keep every kit
+  // (all eras) inside the phone triangle budget; silhouettes unchanged.
   cyl: (rTop: number, rBot: number, h: number, color: Col, o: Partial<Part> = {}, seg = 10): Part =>
-    ({ geo: new THREE.CylinderGeometry(rTop, rBot, h, seg), color, ...o }),
+    ({ geo: new THREE.CylinderGeometry(rTop, rBot, h, Math.min(seg, 7)), color, ...o }),
   sphere: (r: number, color: Col, o: Partial<Part> = {}, w = 10, h = 8): Part =>
-    ({ geo: new THREE.SphereGeometry(r, w, h), color, ...o }),
+    ({ geo: new THREE.SphereGeometry(r, Math.min(w, 8), Math.min(h, 6)), color, ...o }),
   ico: (r: number, color: Col, o: Partial<Part> = {}, detail = 0): Part =>
     ({ geo: new THREE.IcosahedronGeometry(r, detail), color, ...o }),
   cone: (r: number, h: number, color: Col, o: Partial<Part> = {}, seg = 10): Part =>
-    ({ geo: new THREE.ConeGeometry(r, h, seg), color, ...o }),
+    ({ geo: new THREE.ConeGeometry(r, h, Math.min(seg, 6)), color, ...o }),
   torus: (r: number, tube: number, color: Col, o: Partial<Part> = {}, arc = Math.PI * 2): Part =>
-    ({ geo: new THREE.TorusGeometry(r, tube, 6, 14, arc), color, ...o }),
+    ({ geo: new THREE.TorusGeometry(r, tube, 4, Math.min(14, 10), arc), color, ...o }),
   /** open curved shell (scutum, roof tiles, tent flap) */
   shell: (r: number, h: number, theta: number, color: Col, o: Partial<Part> = {}): Part => {
-    const g = new THREE.CylinderGeometry(r, r, h, 10, 1, true, -theta / 2, theta);
+    const g = new THREE.CylinderGeometry(r, r, h, 8, 1, true, -theta / 2, theta);
     return { geo: g, color, ...o };
   },
 };

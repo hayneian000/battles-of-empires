@@ -108,11 +108,13 @@ function curvedBlade(steel: Part[], start: V3, segs: number, segLen: number,
 
 /** Leather-wrapped grip along Y with ring ridges. */
 function grip(vc: Part[], y0: number, y1: number, r: number, color = LEATHER) {
-  vc.push(P.cyl(r, r * 1.05, y1 - y0, color, { y: (y0 + y1) / 2 }, 9));
-  const n = Math.max(2, Math.round((y1 - y0) / 0.035));
+  // 6 sides and fewer wrap rings (Issue #27 triangle budget): a grip is
+  // a few pixels at battle zoom, the rings were most of a sword's cost.
+  vc.push(P.cyl(r, r * 1.05, y1 - y0, color, { y: (y0 + y1) / 2 }, 6));
+  const n = Math.max(2, Math.round((y1 - y0) / 0.055));
   for (let i = 0; i <= n; i++) {
     vc.push(P.cyl(r + 0.004, r + 0.004, 0.009, shade(color, 0.75),
-      { y: y0 + ((y1 - y0) * i) / n }, 9));
+      { y: y0 + ((y1 - y0) * i) / n }, 6));
   }
 }
 
@@ -161,13 +163,14 @@ export function buildWeapon(kind: WeaponKind): THREE.Group {
   const vc: Part[] = [], steel: Part[] = [];
   switch (kind) {
     case 'musket': {
-      // ~1.55 m overall with bayonet: butt -0.45, muzzle 0.85, bayonet tip 1.10
-      longArm(vc, steel, { yBot: -0.45, yMuz: 0.85, barrelR: 0.023, bands: 3, ramrod: true });
-      flintlock(vc, steel, 0.02);
-      // socket bayonet
-      steel.push(P.cyl(0.03, 0.032, 0.09, STEEL_D, { y: 0.86, z: 0.045 }, 9));
-      steel.push(P.taper(0.012, 0.034, 0.18, STEEL, { y: 0.97, z: 0.045, sz: 0.35 }));
-      steel.push(P.cone(0.012, 0.06, STEEL, { y: 1.075, z: 0.045, sz: 0.35, ry: Math.PI / 4 }, 4));
+      // Slim c.1750 musket (Issue #27): same grip origin and overall
+      // length as before (butt -0.47, muzzle 0.90, bayonet tip 1.12) so
+      // every pose still meets the hands, at a fraction of the triangles.
+      vc.push(P.box(0.04, 1.02, 0.045, 0x5a3a22, { y: 0.24 }));                 // stock
+      vc.push(P.taper(0.05, 0.05, 0.34, 0x5a3a22, { y: -0.3, z: 0.02, sz: 1.6 })); // butt
+      steel.push(P.cyl(0.016, 0.02, 1.0, 0x9aa0a6, { y: 0.4, z: 0.035 }, 5));    // barrel
+      steel.push(P.box(0.03, 0.06, 0.06, 0xb08d46, { y: -0.02, z: 0.03 }));      // lock
+      steel.push(P.box(0.014, 0.26, 0.02, 0xd5dadf, { y: 0.99, z: 0.045 }));     // bayonet
       break;
     }
     case 'rifle': {

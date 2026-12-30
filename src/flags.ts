@@ -26,7 +26,7 @@ export const FLAG_INFO: Record<FlagKey, { label: string; primary: string }> = {
   france: { label: 'France - fleur-de-lis', primary: '#243a7a' },
   polandLithuania: { label: 'Poland-Lithuania - eagle & knight', primary: '#a52a22' },
   teutonic: { label: 'Teutonic Order - black cross', primary: '#e8e4da' },
-  redcoats: { label: 'Redcoats - Union Jack', primary: '#a52a22' },
+  redcoats: { label: 'Redcoats - Union flag (pre-1801)', primary: '#a52a22' },
   bluecoats: { label: 'Bluecoats - French royal', primary: '#2e4a8a' },
   attackers: { label: 'Attackers (siege test)', primary: '#a52a22' },
   defenders: { label: 'Defenders (siege test)', primary: '#3d5a80' },
@@ -265,20 +265,24 @@ export function drawFlag(g: G, key: FlagKey, w: number, h: number) {
       g.fillRect(0, cy - h * .11, w, h * .22);
       break;
     case 'redcoats': {
+      // Union flag as flown c.1750: white saltire + red cross on blue.
+      // No red diagonal - that arrived with the 1801 union (Issue #27).
       g.fillStyle = '#243a7a'; g.fillRect(0, 0, w, h);
       g.strokeStyle = WHITE; g.lineWidth = h * .2;
-      g.beginPath(); g.moveTo(0, 0); g.lineTo(w, h); g.moveTo(w, 0); g.lineTo(0, h); g.stroke();
-      g.strokeStyle = '#a52a22'; g.lineWidth = h * .07;
       g.beginPath(); g.moveTo(0, 0); g.lineTo(w, h); g.moveTo(w, 0); g.lineTo(0, h); g.stroke();
       g.fillStyle = WHITE; g.fillRect(cx - h * .17, 0, h * .34, h); g.fillRect(0, cy - h * .17, w, h * .34);
       g.fillStyle = '#a52a22'; g.fillRect(cx - h * .1, 0, h * .2, h); g.fillRect(0, cy - h * .1, w, h * .2);
       break;
     }
     case 'bluecoats':
-      g.fillStyle = '#2e4a8a'; g.fillRect(0, 0, w, h);
-      g.strokeStyle = WHITE; g.lineWidth = h * .14;
-      g.strokeRect(h * .05, h * .05, w - h * .1, h - h * .1);
-      fleur(g, cx, cy, h * .85, GOLD);
+      // French colour of the period: blue quarters, narrow white cross,
+      // gold lilies. Mostly blue, so it cannot read as the white routing
+      // flash (Issue #27).
+      g.fillStyle = '#23468f'; g.fillRect(0, 0, w, h);
+      g.fillStyle = WHITE;
+      g.fillRect(cx - h * .075, 0, h * .15, h); g.fillRect(0, cy - h * .075, w, h * .15);
+      for (const [a, b] of [[.18, .19], [.82, .19], [.18, .81], [.82, .81]] as const)
+        fleur(g, w * a, h * b, h * .34, GOLD);
       break;
     case 'defenders':
       g.fillStyle = '#3d5a80'; g.fillRect(0, 0, w, h);
