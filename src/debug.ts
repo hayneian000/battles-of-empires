@@ -7,7 +7,7 @@ import {
   nearestEnemy, ownWagon, setFormation,
 } from './combat';
 import { $, G, type Soldier } from './core';
-import { ALL_SCENARIOS, ARCHIVED_IDS, MENU_IDS, MENU_SCENARIOS } from './data/index';
+import { ALL_SCENARIOS, ARCHIVED_IDS, MENU_IDS } from './data/index';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { FLAG_INFO, drawFlag, type FlagKey } from './flags';
 import { handleOrderButton, observerInfo, sampleObserver, selectUnits, updateHUD } from './hud';
@@ -18,7 +18,7 @@ import { chargeCohesionOf, chargeGaitOf, chargeLocked, separationPoolStats, sold
 import { endBattle, objectiveText } from './objectives';
 import { lastPathFor, orderAttack, orderMove, pendingPathCount } from './orders';
 import { renderMen, updateBoxOverlay } from './render';
-import { SIEGE, customBattleScenario } from './data/custom';
+import { customBattleScenario, resolveScenarioId } from './data/custom';
 import { UNITS } from './data/units/index';
 import { arenaMap, arenaScenario } from './data/arena';
 import {
@@ -85,7 +85,7 @@ export function getState() {
     await ensureRapier();
     if (difficulty === 'easy' || difficulty === 'normal' || difficulty === 'hard')
       G.difficulty = difficulty;
-    const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1) : ALL_SCENARIOS.find(s => s.id===id) || MENU_SCENARIOS[0];
+    const sc = resolveScenarioId(id, ALL_SCENARIOS); // BOE-143: 'test' = field battle, unknown id throws
     if (side === 'ai') startBattle(sc, 'a', true, seed);
     else startBattle(sc, side === 'b' ? 'b' : 'a', false, seed);
     return getState();
@@ -617,9 +617,7 @@ export function getState() {
       .map(b => (b as HTMLElement).dataset.act) }),
   startObserver: async (id: string, seed?: number) => {
     await ensureRapier();
-    const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1)
-      : id==='test' ? customBattleScenario(1,0,false,1)
-      : ALL_SCENARIOS.find(s => s.id===id) || MENU_SCENARIOS[0];
+    const sc = resolveScenarioId(id, ALL_SCENARIOS);
     startBattle(sc, 'a', true, seed);
     return getState();
   },
@@ -635,8 +633,7 @@ export function getState() {
   // place/dig programmatically, read state, start the battle.
   startDeployment: async (id: string, side: string = 'a', seed?: number) => {
     await ensureRapier();
-    const sc = id==='siege' ? SIEGE : id==='custom' ? customBattleScenario(1,0,false,1)
-      : ALL_SCENARIOS.find(s2 => s2.id===id) || MENU_SCENARIOS[0];
+    const sc = resolveScenarioId(id, ALL_SCENARIOS);
     startBattle(sc, side === 'b' ? 'b' : 'a', false, seed, { deploy: true });
     return { deployment: deploymentInfo(), ...getState() };
   },
