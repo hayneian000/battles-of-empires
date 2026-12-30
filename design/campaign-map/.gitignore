@@ -1,0 +1,8 @@
+sources/ne/
+sources/node_modules/
+sources/package*.json
+tools/__pycache__/
+tools/geo.json
+tools/data-2d.js
+tools/prev.jpg
+tools/*.png

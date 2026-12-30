@@ -1,0 +1,9 @@
+import {createRequire} from 'module';import http from 'http';import fs from 'fs';const r=createRequire(import.meta.url);let pw;for(const p of ['/opt/npm-tools/node_modules/playwright-core','/opt/npm-tools/node_modules/playwright','/home/claude/.npm-global/lib/node_modules/playwright-core','/home/claude/.npm-global/lib/node_modules/playwright','playwright'])try{pw=r(p);break}catch{}
+const ty={html:'text/html',js:'text/javascript',png:'image/png',jpg:'image/jpeg'};const sv=http.createServer((q,s)=>{const f='../map'+(q.url=='/'?'/index.html':q.url);if(!fs.existsSync(f)){s.writeHead(404);return s.end()}s.writeHead(200,{'content-type':ty[f.split('.').pop()]});s.end(fs.readFileSync(f))}).listen(8123);
+const b=await pw.chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});
+const views=JSON.parse(process.argv[2]);const [w,h]=(process.argv[3]||'1280x800').split('x').map(Number);
+const p=await b.newPage({viewport:{width:w,height:h}});p.setDefaultTimeout(200000);p.on('pageerror',e=>console.log('ERR',e.message));p.on('console',m=>{if(['error','warning'].includes(m.type())&&!/ERR_|GPU stall/.test(m.text()))console.log(m.type(),m.text().slice(0,600))});
+await p.route(/googleapis|gstatic/,q=>q.abort());await p.route(/three\.min/,q=>q.fulfill({contentType:'text/javascript',body:fs.readFileSync('../sources/node_modules/three/build/three.min.js')}));
+await p.goto('http://localhost:8123/');await p.waitForFunction(()=>window.__map,null,{timeout:200000});
+for(const [n,x,z,d,yaw,click] of views){await p.evaluate(([x,z,d,y])=>{const m=__map;if(x!=null)Object.assign(m.G,{x,z,d,yaw:y});Object.assign(m.C,m.G)},[x,z,d,yaw]);await p.waitForTimeout(2500);if(click){await p.evaluate(c=>__map.pick(...c),click);await p.waitForTimeout(1500)}await p.screenshot({path:n+'.png',timeout:200000});console.log(n)}
+await b.close();sv.close();
