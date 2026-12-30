@@ -17,6 +17,67 @@ import { interpFacingOf, interpPos, interpStoredFacingOf, interpStoredPos } from
 import { bannerIconOpacity, bannerIconWorldW } from './flags';
 import * as THREE from 'three';
 
+// ============================================================ range label
+// Issue #21: the selected unit's range label is a small screen-space
+// chip, not a 25m world sprite. Text is just the distance plus the one
+// word that changes what the ring means (rally / canister / round
+// shot); the weapon name lives in the selected panel. The canvas is
+// sized from measureText so the text always fits its box whatever
+// font the device substitutes, the sprite is scaled from the camera
+// distance/FOV/viewport so it is the same small size at every zoom
+// (text height constant, width capped), and it fades out close in
+// where it would sit over the troops (banner-icon precedent, flags.ts).
+export const RANGE_LABEL_MAX_PX = 112;
+export const RANGE_LABEL_HEIGHT_PX = 27;
+
+export function formatRangeLabel(range: number, suffix?: string): string {
+  return suffix ? `${Math.round(range)} m ${suffix}` : `${Math.round(range)} m`;
+}
+
+/** Full strength at tactical zoom, gone close in over the troops. */
+export function rangeLabelOpacity(camDist: number): number {
+  return clamp((camDist - 30) / 50, 0, 1);
+}
+
+/** On-screen width for a label canvas of this aspect: constant text
+ *  height, capped so the longest label stays a small chip. */
+export function rangeLabelTargetPx(aspect: number): number {
+  return Math.min(RANGE_LABEL_MAX_PX, RANGE_LABEL_HEIGHT_PX * aspect);
+}
+
+/** World width that projects to targetPx CSS pixels at this camera
+ *  distance: px = W * viewportH / (2 * dist * tan(fov/2)). */
+export function rangeLabelWorldWidth(targetPx: number, distToCamera: number,
+                                     fovDeg: number, viewportH: number): number {
+  return targetPx * 2 * distToCamera
+    * Math.tan(fovDeg * Math.PI / 360) / Math.max(1, viewportH);
+}
+
+function makeRangeLabelSprite(label: string): THREE.Sprite {
+  const font = 'bold 44px Georgia, serif';
+  const padX = 18, height = 68;
+  const cv = document.createElement('canvas');
+  const g2 = cv.getContext('2d')!;
+  g2.font = font;
+  const textW = g2.measureText(label).width;
+  cv.width = Math.ceil(textW) + padX * 2;
+  cv.height = height;
+  // Resizing the canvas reset the context: set everything again.
+  g2.fillStyle = 'rgba(16,12,7,.85)'; g2.fillRect(0, 0, cv.width, height);
+  g2.strokeStyle = '#c9a24b'; g2.lineWidth = 4;
+  g2.strokeRect(2, 2, cv.width - 4, height - 4);
+  g2.fillStyle = '#ffe9c9'; g2.font = font;
+  g2.textAlign = 'center'; g2.textBaseline = 'middle';
+  g2.fillText(label, cv.width / 2, height / 2 + 2);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, depthTest: false, transparent: true }));
+  sprite.renderOrder = 20;
+  sprite.userData.rangeLabel = { textW, canvasW: cv.width, canvasH: height, padX };
+  return sprite;
+}
+
 // ============================================================ objectives
 export function updateBoxOverlay() {
   if (!G.showBoxes) { if (G.boxGroup) G.boxGroup.visible = false; return; }
@@ -1287,29 +1348,38 @@ export function renderMen() {
       drawRing(G.rangeRing, u, range, 96);
       if (G.rangeRingInner) drawRing(G.rangeRingInner, u, range * .82, 96);
       const label = u.def.general
-        ? `Rally radius ${Math.round(range)}m \u00b7 +10 morale`
+        ? formatRangeLabel(range, 'rally')
         : u.def.artillery
-        ? `${u.artilleryMode === 'canister' ? 'Canister' : 'Round shot'} ${Math.round(range)}m`
-        : `${WEAPONS[u.def.missile!].name} ${Math.round(range)}m`;
+        ? formatRangeLabel(range,
+            u.artilleryMode === 'canister' ? 'canister' : 'round shot')
+        : formatRangeLabel(range);
       if (label !== G.rangeLabelText) {
         G.rangeLabelText = label;
-        if (G.rangeLabel) { G.rangeLabel.parent?.remove(G.rangeLabel); }
-        const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96;
-        const g2 = cv.getContext('2d')!;
-        g2.fillStyle = 'rgba(16,12,7,.85)'; g2.fillRect(0,0,512,96);
-        g2.strokeStyle = '#c9a24b'; g2.lineWidth = 4; g2.strokeRect(2,2,508,92);
-        g2.fillStyle = '#ffe9c9'; g2.font = 'bold 44px Georgia, serif';
-        g2.textAlign = 'center'; g2.textBaseline = 'middle';
-        g2.fillText(label, 256, 50);
-        const tex = new THREE.CanvasTexture(cv);
-        G.rangeLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-        G.rangeLabel.scale.set(25, 4.7, 1); G.rangeLabel.renderOrder = 20;
+        if (G.rangeLabel) {
+          G.rangeLabel.parent?.remove(G.rangeLabel);
+          const old = G.rangeLabel.material as THREE.SpriteMaterial;
+          old.map?.dispose(); old.dispose();
+        }
+        G.rangeLabel = makeRangeLabelSprite(label);
         G.rangeRing.parent?.add(G.rangeLabel);
       }
       if (G.rangeLabel) {
         const lx = u.x + Math.sin(u.facing)*range, lz = u.z - Math.cos(u.facing)*range;
         G.rangeLabel.position.set(lx, groundH(lx,lz)+4, lz);
-        G.rangeLabel.visible = true;
+        // depthTest stays off (the chip must read over the arc's far
+        // side); the close-zoom fade is what keeps it off the troops.
+        const opacity = rangeLabelOpacity(G.cam.dist);
+        (G.rangeLabel.material as THREE.SpriteMaterial).opacity = opacity;
+        G.rangeLabel.visible = opacity > .01;
+        if (G.rangeLabel.visible) {
+          const m = G.rangeLabel.userData.rangeLabel as
+            { canvasW: number; canvasH: number };
+          const aspect = m.canvasW / m.canvasH;
+          const worldW = rangeLabelWorldWidth(rangeLabelTargetPx(aspect),
+            camera.position.distanceTo(G.rangeLabel.position),
+            camera.fov, window.innerHeight);
+          G.rangeLabel.scale.set(worldW, worldW / aspect, 1);
+        }
       }
     } else if (G.rangeLabel) G.rangeLabel.visible = false;
     G.extraRings.forEach((el, i) => {
