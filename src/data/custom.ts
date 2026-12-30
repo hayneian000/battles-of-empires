@@ -105,3 +105,18 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
     units:[...mk('a',p,sizeScale), ...mk('b',e,sizeScale*enemyScale)],
   };
 }
+
+/** Resolve a scenario id for the debug/QA entry points (BOE-143).
+ *  'test' is the menu Field Battle: the standard 1700s custom scenario,
+ *  same as 'custom' (startObserver already mapped it so; startScenario
+ *  and startDeployment silently fell back to the first menu battle).
+ *  Unknown ids throw instead of starting the wrong battle: a typo in a
+ *  QA script must fail loudly, not produce plausible wrong results. */
+export function resolveScenarioId(id: string, scenarios: ScenarioDef[]): ScenarioDef {
+  if (id === 'siege') return SIEGE;
+  if (id === 'custom' || id === 'test') return customBattleScenario(1, 0, false, 1);
+  const sc = scenarios.find(s => s.id === id);
+  if (!sc) throw new Error(
+    `unknown scenario id "${id}" (known: ${[...scenarios.map(s => s.id), 'siege', 'custom', 'test'].join(', ')})`);
+  return sc;
+}
