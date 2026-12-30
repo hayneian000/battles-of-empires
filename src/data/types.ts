@@ -12,6 +12,9 @@ export interface WeaponDef {
   speed: number;        // projectile m/s (visual travel)
   ammo: number;         // volleys
   smoke: number;        // 0..1 powder smoke
+  /** Handled exactly like this other weapon: ranks, loading drill, model.
+   *  Read it through weaponKind(), never by key. */
+  like?: string;
   note: string;
 }
 
@@ -147,6 +150,8 @@ export interface ObjectiveDef {
 
 export interface ScenarioDef {
   id: string; title: string; year: string; era: string;
+  /** Trait ids for this battle, when they are not the ones registered for its id. */
+  factionIds?: { a: string; b: string };
   factionA: string; factionB: string; commanderA: string; commanderB: string;
   bannerA: string; bannerB: string; // glyph keys: eagle aurochs crescent cross dragon sun lion
   colorA: number; colorB: number;

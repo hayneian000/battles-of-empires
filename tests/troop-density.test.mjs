@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { closeApp, openApp } from './app-harness.mjs';
+import { WEAPONS } from '../src/data/weapons/index.ts';
 
 const units = readFileSync(new URL('../src/units.ts', import.meta.url), 'utf8');
 
@@ -39,6 +40,7 @@ function slotsFor({ men, formation = 'line', def = {}, width = 0, scale = 1, fp 
   const code = extract(units, 'export function computeFormationSlots',
     '\nexport function slotWorld');
   const { computeFormationSlots } = loadJs(code, {
+    WEAPONS,
     ARTILLERY: { cannon1700: { guns: 4 }, bombard: { guns: 2 } },
     clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
     scaledRanks: base => scaledRanksFor(base, scale, fp),

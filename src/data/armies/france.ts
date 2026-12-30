@@ -4,7 +4,7 @@ import { armyUnit } from './define.ts';
 import type { ArmyList } from './types.ts';
 
 export const FRANCE: ArmyList = {
-  id: 'france', name: 'France', from: 1778,
+  id: 'france', name: 'France', from: 1778, color: 0x5a7fd0,
   units: [
     armyUnit({ key: 'frLine', name: 'Line Infantry', role: 'infantry', cost: 145, men: 64, morale: 75, melee: 1.05, charge: .85, speed: 1.6,
       missile: 'musket', from: 1778, coat: 0xd9d6cb,

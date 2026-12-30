@@ -141,6 +141,7 @@
                 "src/grammar.ts",
                 "src/hud.ts",
                 "src/input.ts",
+                "src/army-picker.ts",
                 "src/menu.ts",
                 "src/stat-card.ts"
             ]

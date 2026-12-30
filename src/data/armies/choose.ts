@@ -1,7 +1,7 @@
 // Picking an army: the rules, a checker for any choice, and the computer's
 // shopping. Pure and random-free, so the same input always buys the same army.
 
-import type { ArmyList, ArmyUnit, UnitRole } from './types.ts';
+import type { ArmyId, ArmyList, ArmyUnit, UnitRole } from './types.ts';
 
 export const ARMY_RULES = { budget: 1800, maxUnits: 16, maxGuns: 3, firstYear: 1776, lastYear: 1781 } as const;
 
@@ -13,12 +13,15 @@ export interface PickOptions {
   budget?: number;
   /** Allow troops that never came to America. */
   europe?: boolean;
+  /** The enemy, for units that would not fight them. */
+  against?: ArmyId;
 }
 
 /** Units this army can field that year, without the general. */
-export function availableUnits(army: ArmyList, { year, europe = false }: PickOptions): ArmyUnit[] {
+export function availableUnits(army: ArmyList, { year, europe = false, against }: PickOptions): ArmyUnit[] {
   if (year < army.from) return [];
-  return army.units.filter(u => u.role !== 'general' && u.from <= year && (europe || !u.europeOnly));
+  return army.units.filter(u => u.role !== 'general' && u.from <= year && (europe || !u.europeOnly)
+    && !(against && u.notAgainst.includes(against)));
 }
 
 export function pickCost(army: ArmyList, pick: ArmyPick): number {
@@ -40,7 +43,9 @@ export function checkArmy(army: ArmyList, pick: ArmyPick, opt: PickOptions): str
     if (!u) { out.push(`${key} is not in the ${army.name} list.`); continue; }
     if (u.role === 'general') { out.push('The general is free and added for you.'); continue; }
     if (opt.year >= army.from && !open.has(key))
-      out.push(u.from > opt.year ? `${u.def.name}: from ${u.from}.` : `${u.def.name} never came to America.`);
+      out.push(u.from > opt.year ? `${u.def.name}: from ${u.from}.`
+        : u.europeOnly && !opt.europe ? `${u.def.name} never came to America.`
+          : `${u.def.name} will not fight this enemy.`);
     if (u.limit && n > u.limit) out.push(`${u.def.name}: at most ${u.limit}.`);
     count += n;
     if (u.role === 'guns') guns += n;

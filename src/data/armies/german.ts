@@ -4,7 +4,7 @@ import { armyUnit } from './define.ts';
 import type { ArmyList } from './types.ts';
 
 export const GERMAN: ArmyList = {
-  id: 'german', name: 'German states', from: 1776,
+  id: 'german', name: 'German states', from: 1776, color: 0x2f7f86,
   units: [
     armyUnit({ key: 'deMusketeer', name: 'Musketeer Regiment', role: 'infantry', cost: 150, men: 64, morale: 79, melee: 1.05, charge: .7, speed: 1.5,
       missile: 'musket', coat: 0x27396b,

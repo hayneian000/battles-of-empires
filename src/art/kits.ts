@@ -1,6 +1,7 @@
 // Troop kit definitions: one row per era/faction silhouette.
 // Colors are strong faction blocks first, historical detail second - at battle
 // zoom a man is 20 pixels tall, so coat + hat + shield + weapon must carry it.
+import { weaponKind } from '../data/weapons/index.ts';
 import type { WeaponKind } from './equipment.ts';
 
 // Swappable-part catalogs (asset skeleton, docs/ASSET_SKELETON.md):
@@ -244,7 +245,7 @@ export function kitFromUnitDef(defKey: string, d: KitSourceDef): Kit {
       : d.armor > .15 ? 'coat' : 'none',
     shield: d.shieldType, shieldColor: d.shieldColor,
     weapon: WEAPON_FROM_DEF[d.weapon] || 'sword',
-    crossbelt: !!d.missile && (d.missile === 'musket' || d.missile === 'rifle1877'),
+    crossbelt: !!d.missile && ['musket', 'rifle1877'].includes(weaponKind(d.missile)),
     mounted: !!d.mounted, horse: d.horseColor ?? 0x6b4a2e,
     commander: !!d.general, note: '',
   };

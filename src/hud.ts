@@ -17,6 +17,7 @@ import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from '.
 import { threatContactRead } from './threat-contact';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { FLAG_INFO } from './flags';
+import { ARMY_UNITS } from './data/armies/index';
 import { FACTION_IDS, HISTORY } from './data/index';
 import { FACTION_TRAITS } from './data/factions';
 import {
@@ -1978,12 +1979,12 @@ function setNodeText(el: Element | null, v: string) {
 
 // Lane E stat card opts for a live unit (shared by panel build + diff).
 function statCardOptsFor(u: Unit): StatCardOpts {
-  const ids = FACTION_IDS[G.scenario.id];
+  const ids = G.scenario.factionIds ?? FACTION_IDS[G.scenario.id];
   const fac = ids ? FACTION_TRAITS[u.side === 'a' ? ids.a : ids.b] : null;
   return {
     name: u.name,
     factionLabel: u.side === 'a' ? G.scenario.factionA : G.scenario.factionB,
-    factionTraits: fac?.traits, mods: traitMods(u.side),
+    factionTraits: fac?.traits, mods: traitMods(u.side), points: ARMY_UNITS[u.defKey]?.cost,
     live: {
       menAlive: aliveMen(u), menInitial: u.initial, morale: u.morale,
       fatigue: u.fatigue, kills: u.kills, casualties: u.casualties,

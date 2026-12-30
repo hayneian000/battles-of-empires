@@ -9,6 +9,8 @@
 // here: u.reload ticks with sim dt, so p freezes on pause and scales with
 // speedMul exactly like the shot it is counting down to.
 
+import { weaponKind } from '../data/weapons/index.ts';
+
 export type ReloadVariant =
   | 'musket' | 'rifle1877' | 'arquebus' | 'handgun'
   | 'crossbow' | 'longbow' | 'bow' | 'artillery' | 'thrown' | 'none';
@@ -115,7 +117,7 @@ export const RAM_STROKES: Partial<Record<ReloadVariant, number>> = {
 
 export function reloadVariantFor(missile?: string, artillery?: string): ReloadVariant {
   if (artillery) return 'artillery';
-  switch (missile) {
+  switch (missile && weaponKind(missile)) {
     case 'musket': return 'musket';
     case 'rifle1877': return 'rifle1877';
     case 'arquebus': return 'arquebus';

@@ -21,6 +21,7 @@ import {
   arenaOptsFromParams, arenaParams, arenaScenario, normalizeArenaOpts,
   type ArenaOpts,
 } from './data/arena';
+import { armyMode, buildArmyBattle, mountArmyPicker } from './army-picker';
 import { serializeMap, validateMap, type MapDef } from './data/map-format';
 import type { ScenarioDef, Side } from './data/types';
 import { resize } from './scene';
@@ -452,6 +453,7 @@ export function wireUI() {
     const enemyScale = even ? 1
       : G.difficulty==='easy' ? .85 : G.difficulty==='hard' ? 1.15 : 1;
     let sc2 = customBattleScenario(scale, G.customOpts.terrain, G.customOpts.side==='blue', enemyScale);
+    if (armyMode()) return buildArmyBattle(sc2, scale, enemyScale);
     if (builderCount() > 0) sc2 = customFromPoints(sc2, builderArmy, G.customOpts.side==='blue' ? 'blue' : 'red');
     return sc2;
   };
@@ -556,6 +558,7 @@ export function wireUI() {
     if (startBtn?.parentElement) startBtn.parentElement.insertBefore(wrap, startBtn);
     renderBuilder();
   }
+  mountArmyPicker();
   // UI diet: these controls live only in the pause sheet (statically in
   // index.html); re-appending orders them after the range/advisor/flags
   // toggles above, with Exit to Main Menu last and full-width.

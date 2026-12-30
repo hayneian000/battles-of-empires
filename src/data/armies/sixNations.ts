@@ -5,7 +5,7 @@ import { armyUnit, OPEN_ORDER } from './define.ts';
 import type { ArmyList } from './types.ts';
 
 export const SIX_NATIONS: ArmyList = {
-  id: 'sixNations', name: 'Six Nations', from: 1776,
+  id: 'sixNations', name: 'Six Nations', from: 1776, color: 0x5b7a3a,
   units: [
     armyUnit({ key: 'snWarrior', name: 'Warriors', role: 'light', cost: 135, men: 48, morale: 73, melee: 1.2, charge: .9, speed: 2,
       missile: 'tradeMusket', formations: OPEN_ORDER, hat: 'none', coat: 0xb9a27c,
@@ -28,7 +28,7 @@ export const SIX_NATIONS: ArmyList = {
       dress: 'To be researched with the nation.',
       note: 'Seen last, see first.' }),
     armyUnit({ key: 'snBrant', name: 'Brant\'s Volunteers', role: 'light', cost: 125, men: 44, morale: 78, melee: 1.1, charge: .8, speed: 1.95,
-      missile: 'tradeMusket', limit: 1, from: 1777, formations: OPEN_ORDER, hat: 'none', coat: 0xb9a27c,
+      missile: 'tradeMusket', limit: 1, from: 1777, notAgainst: ['britain', 'german'], formations: OPEN_ORDER, hat: 'none', coat: 0xb9a27c,
       dress: 'To be researched with the nation.',
       note: 'Mohawk and Loyalist volunteers together. British alliance only.' }),
     armyUnit({ key: 'snChief', name: 'War Leader and Followers', role: 'general', cost: 0, men: 20, morale: 90, melee: 1.3, charge: 1, speed: 2,

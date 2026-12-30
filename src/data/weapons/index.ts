@@ -21,3 +21,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
 export function bracedFormation(f: string): boolean {
   return f === 'square' || f === 'schiltron' || f === 'shieldwall' || f === 'testudo';
 }
+
+/** The weapon whose drill, ranks and model this one shares: itself, unless its
+ *  row says otherwise. Rules that care about the kind of weapon use this. */
+export function weaponKind(key: string): string { return WEAPONS[key]?.like ?? key; }

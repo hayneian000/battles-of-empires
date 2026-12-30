@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { closeApp, openApp } from './app-harness.mjs';
 import { FLAG_INFO, flagKeyFor } from '../src/flags.ts';
 import { SCENARIOS, MEDIEVAL_SCENARIOS } from './data-helper.mjs';
+import { ARMIES } from '../src/data/armies/index.ts';
 import { SIEGE, customBattleScenario } from '../src/data/custom.ts';
 
 // The FlagKey union in src/flags.ts, spelled out: types are erased at
@@ -17,7 +18,7 @@ const FLAG_KEYS = [
   'rome', 'dacia', 'wallachia', 'moldavia', 'hungary', 'ottoman',
   'ottoman1877', 'romania1877', 'anglosaxon', 'normandy', 'scotland',
   'england', 'france', 'polandLithuania', 'teutonic', 'redcoats',
-  'bluecoats', 'attackers', 'defenders',
+  'bluecoats', 'attackers', 'defenders', 'grandUnion', 'plainColours',
 ];
 
 test('FLAG_INFO covers exactly the FlagKey set, each with label + primary', () => {
@@ -130,6 +131,7 @@ test('every FlagKey is reachable from a shipped scenario side', () => {
   const custom = customBattleScenario(1, 0, false, 1);
   reached.add(flagKeyFor(custom.id, 'a', custom.factionA));
   reached.add(flagKeyFor(custom.id, 'b', custom.factionB));
+  for (const a of Object.values(ARMIES)) reached.add(flagKeyFor(custom.id, 'a', a.name)); // army picker
   assert.deepEqual([...reached].sort(), [...FLAG_KEYS].sort(),
     'no dead flag keys, and no scenario side resolves outside the union');
 });
