@@ -525,6 +525,107 @@ export function chargeImpact(opts: {
   return { casualties, moraleShock, cavCasualties };
 }
 
+/**
+ * Formation disorder after a charge impact (BOE-060). Shock alone is
+ * transient: cavalry bursts through a flank, contact ends, and morale
+ * drifts back up to a target that never priced the rolled-up files.
+ * A flank/rear impact instead leaves the regiment disordered while it
+ * redresses - men facing the wrong way, officers down, files collapsed
+ * into the charge lane - so its morale target stays low for a window
+ * and a steady regiment with a general nearby can still break. The
+ * general's aura still applies on top; it speeds recovery after the
+ * window, it does not make the flank immune. Frontal impact barely
+ * disorders formed foot (they saw it coming and dressed for it);
+ * square and braced spears present a face on the threatened side and
+ * do not disorder at all. Scaled by impact casualties, so a light or
+ * tired flank hit shakes a regiment without breaking it.
+ *
+ * How hard it bites is set by starting morale alone (Ian, Dec 30):
+ * no quality/discipline field. Units already start at their def
+ * morale (fyrd 60, light infantry 70, line 80, grenadiers 84,
+ * housecarls 88) and that same number is the morale-target base, so
+ * one uniform disorder penalty breaks low-morale foot, leaves line
+ * infantry wavering on the edge, and disciplined high-morale
+ * infantry lasts materially longer - holds with a general nearby
+ * where militia runs. The first version's penalty (cap 38) broke
+ * every regiment alike; this one is tuned so morale level decides.
+ * One formation distinction, not a quality field: loose-order
+ * troops (skirmishers) take far less, because there are no dressed
+ * ranks to roll up - men scatter and rally as individuals. The
+ * casualties and shock still land in full.
+ */
+export function chargeDisorder(opts: {
+  flank: boolean; rear: boolean; square: boolean; bracedSpears: boolean;
+  impactCasFrac: number; // defender casualties at impact / defender men
+  loose?: boolean; // loose order: no formed ranks to roll up
+  defenderMen?: number; // smaller foot regiments are rolled up harder
+  defenderMounted?: boolean; // cavalry: no size scaling (see below)
+}): { moralePenalty: number; seconds: number } {
+  if (opts.square || opts.bracedSpears || opts.impactCasFrac <= 0)
+    return { moralePenalty: 0, seconds: 0 };
+  const frac = Math.min(0.4, opts.impactCasFrac);
+  const pen = opts.loose ? 0.15 : 1, sec = opts.loose ? 0.6 : 1;
+  // Same horse mass against a smaller foot regiment disorders more of
+  // it: at normal sizes (36 cav vs 32-64 foot) the impact-frac cap
+  // alone saturated and flank hits were weaker than staging, while
+  // raising the cap broke grenadiers at 60v120. Size scaling
+  // separates them. Foot only: cavalry regiments are small by design
+  // (36 horse is a full regiment, not a weakened one), and scaling
+  // pushed a rear hit on them to 40.6 against the 28 cap - the
+  // rolled-up-files model is about dressed foot ranks, not squadrons
+  // milling after a melee.
+  const size = opts.defenderMounted ? 1
+    : Math.min(1.45, Math.max(1, 80 / Math.max(1, opts.defenderMen ?? 80)));
+  if (opts.rear) return { moralePenalty: Math.min(28, frac * 140) * size * pen, seconds: 18 * sec };
+  if (opts.flank) return { moralePenalty: Math.min(27, frac * 140) * size * pen, seconds: 22 * sec };
+  return { moralePenalty: Math.min(6, frac * 35), seconds: 6 };
+}
+
+// Disorder state per unit, keyed by the unit object (WeakMap, dies
+// with the unit; same pattern as morale.ts rout reasons). Combat
+// notes it at impact, morale/debug read the decaying penalty: files
+// redress over the window, so the penalty fades linearly to zero.
+//
+// Each hit keeps its own build-up/hold/fade curve and the penalty is
+// the MAX over live hits (envelope). Replacing the previous hit -
+// even with an equal or stronger one - restarted the 6s build-up
+// from zero and cancelled disorder already in force (27 -> 0 on a
+// second flank hit at 6s, review Dec 30). With the envelope a new
+// hit can only add disorder or extend it, never lower the current
+// or coming penalty. Expired hits are pruned on note; charge impacts
+// are rare, so the list stays short.
+interface DisorderHit { penalty: number; notedAt: number; seconds: number }
+const disorderByUnit = new WeakMap<object, DisorderHit[]>();
+export function noteChargeDisorder(unit: object, penalty: number,
+                                   seconds: number, now: number): void {
+  if (penalty <= 0 || seconds <= 0) return;
+  const live = (disorderByUnit.get(unit) ?? [])
+    .filter(d => now - d.notedAt < d.seconds);
+  live.push({ penalty, notedAt: now, seconds });
+  disorderByUnit.set(unit, live);
+}
+function disorderFade(d: DisorderHit, now: number): number {
+  const elapsed = now - d.notedAt;
+  const hold = d.seconds * 0.4;
+  const left = elapsed <= hold ? 1
+    : 1 - (elapsed - hold) / (d.seconds - hold);
+  return Math.max(0, left);
+}
+export function disorderPenaltyAt(unit: object, now: number): number {
+  const hits = disorderByUnit.get(unit);
+  if (!hits) return 0;
+  // Disorder builds as the charge rolls through the files (Ian:
+  // full-strength line should last longer than ~6s after contact),
+  // holds while officers get files turned, then fades as the
+  // formation dresses again.
+  let worst = 0;
+  for (const d of hits) {
+    const ramp = Math.min(1, (now - d.notedAt) / 6);
+    worst = Math.max(worst, d.penalty * ramp * disorderFade(d, now));
+  }
+  return worst;
+}
+
 // ============================================================ cavalry vs artillery
 // Ian (Dec 24 2026): cavalry that reaches the guns must rapidly kill,
 // rout or drive off the crew and silence/capture the battery; loaded
@@ -814,6 +915,10 @@ export function moraleTarget(opts: {
    *  they override the booleans (which keep meaning full actual
    *  for legacy callers); clamped to the full tier. */
   flankPenalty?: number; rearPenalty?: number;
+  /** Formation disorder after a flank/rear charge impact (BOE-060,
+   *  chargeDisorder): rolled-up files redress over ~20s, morale
+   *  target stays low meanwhile. General aura still adds on top. */
+  disorderPenalty?: number;
 }): number {
   let m = opts.base;
   // Tuning-longer cascade damping + tiered flank/rear penalties
@@ -828,6 +933,7 @@ export function moraleTarget(opts: {
     ? Math.max(0, Math.min(24, opts.rearPenalty))
     : opts.rearThreat ? 24 : 0;
   m -= Math.min(15, opts.nearbyRouting * 5);
+  m -= Math.max(0, Math.min(40, opts.disorderPenalty ?? 0));
   if (opts.generalNear) m += 10;
   if (opts.generalDead) m -= 16;
   m -= opts.fatigue * 0.14;
@@ -938,6 +1044,9 @@ export function routReasons(opts: {
   flankPenalty?: number; rearPenalty?: number;
   flankHit?: boolean; rearHit?: boolean;
   flankCharge?: boolean; rearCharge?: boolean;
+  /** Formation disorder after flank/rear charge (BOE-060): often the
+   *  main cause, so the rout message must be able to name it. */
+  disorderPenalty?: number;
 }): string[] {
   const rearWeight = opts.rearPenalty !== undefined
     ? Math.max(0, Math.min(24, opts.rearPenalty))
@@ -955,6 +1064,7 @@ export function routReasons(opts: {
         : opts.flankCharge ? 'enemy charging the flank' : 'enemy on the flank',
       // rear already names the wrap; don't double-name the flank
       weight: rearWeight > 0 && flankWeight <= rearWeight ? 0 : flankWeight },
+    { label: 'formation disordered', weight: Math.max(0, Math.min(40, opts.disorderPenalty ?? 0)) },
     { label: 'heavy losses', weight: opts.lossFraction * 48 },
     { label: 'sudden casualties',
       weight: Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110) },

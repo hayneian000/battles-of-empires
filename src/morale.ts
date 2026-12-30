@@ -1,7 +1,7 @@
 // morale.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import {
-  moraleTarget, rallyRead, recentKillsStep, routReasons,
+  disorderPenaltyAt, moraleTarget, rallyRead, recentKillsStep, routReasons,
   winningMeleeRead,
 } from './ballistics';
 import {
@@ -149,6 +149,7 @@ export function updateMorale(u: Unit, dt: number) {
     base: u.def.morale, lossFraction: 1 - alive/u.initial, recentCasualties: u.recentCas, men: alive,
     flankThreat: threat.flankHit, rearThreat: threat.rearHit,
     flankPenalty: threat.flankPenalty, rearPenalty: threat.rearPenalty,
+    disorderPenalty: disorderPenaltyAt(u, G.battleTime),
     nearbyRouting,
     generalNear: genNear,
     generalDead: !!gen?.generalDead, fatigue: u.fatigue,
@@ -175,6 +176,7 @@ export function updateMorale(u: Unit, dt: number) {
         nearbyRouting,
         generalDead: !!gen?.generalDead, fatigue: u.fatigue,
         terrainMorale: terrainMoraleFor(u).delta,
+        disorderPenalty: disorderPenaltyAt(u, G.battleTime),
       });
       lastRoutReason.set(u, reasons.join(', '));
       const mine = u.side === G.playerSide && !G.aiVsAi;

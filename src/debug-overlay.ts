@@ -11,7 +11,7 @@
 //   ?debug=0            forces off for the session, overrides remembered
 // Turning the pause toggle off clears the remembered opt-in.
 import { getBattleSeed } from './battle';
-import { moraleTarget } from './ballistics';
+import { disorderPenaltyAt, moraleTarget } from './ballistics';
 import { generalRadius, peekCommandState } from './command';
 import { G, angDiff, traitMods, type Unit } from './core';
 import { generalOf, rallyReasonFor, routReasonFor, terrainMoraleFor } from './morale';
@@ -97,6 +97,7 @@ function moraleFactors(u: Unit) {
     recentCasualties: r2(u.recentCas),
     men: alive,
     flankThreat, rearThreat, nearbyRouting,
+    disorderPenalty: disorderPenaltyAt(u, G.battleTime),
     generalNear, generalDead: !!gen?.generalDead,
     fatigue: r2(u.fatigue),
     winningMelee: u.engaged && u.morale > 55,
