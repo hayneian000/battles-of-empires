@@ -11,8 +11,11 @@ waits until Ian says the battle gate has passed (see `docs/DIRECTION.md`).
 Open http://localhost:8000. It needs a web server, not a double-click, and
 loads three.js and two fonts from the web.
 
-Click an army, then click where to send it. Armies march along roads, rivers
-and passes, and British ones can sail from ports. End turn moves the date on two
+Controls match battles. Left-click an army to select it, left-click open ground
+to deselect, right-click to move or attack. On touch, tap the army, then tap
+where to send it. Armies march along roads, rivers
+and passes, and British ones can sail from ports. Boarding ships takes 7 days and landing takes
+another 7. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
 close. You can order both sides. Battles, towns, money and other nations' moves
 are not built yet.
