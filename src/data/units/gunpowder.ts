@@ -7,10 +7,13 @@ import type { UnitDef } from '../types.ts';
 
 export const GUNPOWDER_UNITS: Record<string, UnitDef> = {
   // ---- 1700s custom battle ----
-    lineInfRed: u({ name:'Line Infantry', men:64, morale:74, quality:1.02, armor:.05, melee:.95, missile:'musket',
+  // Starting morale is the discipline dial (Ian, Dec 30): line 80 vs
+  // light 70 vs grenadiers 84, so formed line holds a flank hit
+  // noticeably longer than light troops. No separate quality field.
+    lineInfRed: u({ name:'Line Infantry', men:64, morale:80, quality:1.02, armor:.05, melee:.95, missile:'musket',
       formations:['line','column','square','loose'], coat:0xa52a22, legs:0xe8e2d2, hat:'tricorn', hatColor:0x1e1a16, weapon:'musket',
       note:'Red-coated line infantry. Three ranks, volley fire, bayonet to finish.' }),
-  lineInfBlue: u({ name:'Line Infantry', men:64, morale:74, quality:1.02, armor:.05, melee:.95, missile:'musket',
+  lineInfBlue: u({ name:'Line Infantry', men:64, morale:80, quality:1.02, armor:.05, melee:.95, missile:'musket',
       formations:['line','column','square','loose'], coat:0x2e4a8a, legs:0xe8e2d2, hat:'tricorn', hatColor:0x1e1a16, weapon:'musket',
       note:'Blue-coated line infantry. Three ranks, volley fire, bayonet to finish.' }),
   grenadierRed: u({ name:'Grenadiers', men:52, morale:84, quality:1.22, armor:.06, melee:1.2, missile:'musket',
@@ -19,10 +22,10 @@ export const GUNPOWDER_UNITS: Record<string, UnitDef> = {
   grenadierBlue: u({ name:'Grenadiers', men:52, morale:84, quality:1.22, armor:.06, melee:1.2, missile:'musket',
       formations:['line','column','square'], coat:0x2e4a8a, legs:0xe8e2d2, hat:'furcap', hatColor:0x2e2418, weapon:'musket',
       note:'Tall picked men in fur caps, held for the decisive push.' }),
-  lightInfRed: u({ name:'Light Infantry', men:40, morale:72, quality:1.15, armor:.04, melee:.8, missile:'musket', speed:1.85,
+  lightInfRed: u({ name:'Light Infantry', men:40, morale:70, quality:1.15, armor:.04, melee:.8, missile:'musket', speed:1.85,
       formations:['loose','line','column'], coat:0x8e2a22, legs:0x3a4a3a, hat:'shako', hatColor:0x1e1a16, weapon:'musket',
       note:'Skirmishers in loose order: hard to hit, good shots, weak in melee.' }),
-  lightInfBlue: u({ name:'Light Infantry', men:40, morale:72, quality:1.15, armor:.04, melee:.8, missile:'musket', speed:1.85,
+  lightInfBlue: u({ name:'Light Infantry', men:40, morale:70, quality:1.15, armor:.04, melee:.8, missile:'musket', speed:1.85,
       formations:['loose','line','column'], coat:0x2a3f7a, legs:0x3a4a3a, hat:'shako', hatColor:0x1e1a16, weapon:'musket',
       note:'Skirmishers in loose order: hard to hit, good shots, weak in melee.' }),
   heavyCavRed: u({ name:'Heavy Cavalry', men:36, morale:82, quality:1.18, armor:.35, melee:1.45, charge:1.85,

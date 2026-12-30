@@ -1,8 +1,8 @@
 // combat.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import {
-  artillerySupportStrength, canisterDiscipline, chargeBonusFade, chargeBurstFactor, chargeBurstThrough, chargeImpact, chargeImpactSpeed,
-  chargeKnockdowns, chargeRefusal, chargeStallAllowance, crewAbandonRead,
+  artillerySupportStrength, canisterDiscipline, chargeBonusFade, chargeBurstFactor, chargeBurstThrough, chargeDisorder, chargeImpact, chargeImpactSpeed,
+  chargeKnockdowns, chargeRefusal, chargeStallAllowance, crewAbandonRead, noteChargeDisorder,
   flankPressureRate, formationRanks, gaussian, gunCaptureRead, gunCrewMeleeFactor, gunsSilencedRead, hedgePowerFactor, isPikeWeapon, laneCasualtyPool, meleeContactMen, meleePushFactor, momentumSpend, moraleRippleShock, pikeBraceStrength, pikeCavGrindFactor, pikeCohesion, pikeGroundFromSurface, pikeMeleeFactor, pikeMissileFactor, pikePushFactor, resolveMusketShot, squareFaceIndex, sweptChargeEntry,
 } from './ballistics';
 import {
@@ -1517,7 +1517,7 @@ export function updateFire(u: Unit, dt: number) {
 // Module-local (no core contract change): run-up distance for the burst
 // gate and the stall anchor set at impact. Keyed by unit object, so a
 // new battle's units start clean.
-interface ChargeTrack { target: Unit | null; runUp: number; lastX: number; lastZ: number; lastContactAt: number; contactX: number; contactZ: number }
+interface ChargeTrack { target: Unit | null; runUp: number; lastX: number; lastZ: number; lastContactAt: number; contactX: number; contactZ: number; approachAng: number }
 const chargeTracks = new WeakMap<Unit, ChargeTrack>();
 interface StallAnchor {
   def: Unit; x: number; z: number; dirX: number; dirZ: number;
@@ -1586,12 +1586,19 @@ function updateChargeTracking() {
   for (const u of G.units) {
     if (!u.def.mounted) continue;
     let t = chargeTracks.get(u);
-    if (!t) { t = { target: null, runUp: 0, lastX: u.x, lastZ: u.z, lastContactAt: -999, contactX: u.x, contactZ: u.z }; chargeTracks.set(u, t); }
+    if (!t) { t = { target: null, runUp: 0, lastX: u.x, lastZ: u.z, lastContactAt: -999, contactX: u.x, contactZ: u.z, approachAng: 0 }; chargeTracks.set(u, t); }
     const moved = Math.hypot(u.x - t.lastX, u.z - t.lastZ);
     t.lastX = u.x; t.lastZ = u.z;
     const charging = (u.order === 'attack' || u.order === 'melee') && !!u.target &&
       u.target.state !== 'destroyed' && u.target.state !== 'escaped' && u.state !== 'routing';
-    if (!charging || t.target !== u.target) { t.target = charging ? u.target : null; t.runUp = 0; }
+    if (!charging || t.target !== u.target) { t.target = charging ? u.target : null; t.runUp = 0; t.approachAng = 0; }
+    // Approach angle for disorder: a regiment that wheels to face a
+    // flank charge has still been caught dressing the wrong way -
+    // pricing only facing at impact let small units turn out of the
+    // flank entirely (36v32 lab: flank=false at impact).
+    if (charging && u.target && Math.hypot(u.x - u.target.x, u.z - u.target.z) < 70)
+      t.approachAng = Math.max(t.approachAng,
+        Math.abs(angDiff(Math.atan2(u.x - u.target.x, -(u.z - u.target.z)), u.target.facing)));
     if (charging && u.speedNow > 3.1) t.runUp += moved;
     else if (u.speedNow < 1.2) t.runUp = 0; // pulled out and reformed
   }
@@ -1861,6 +1868,19 @@ export function updateMeleeAndCharges(dt: number) {
         Math.min(14, unitWidth(cav)/2 + 2)); // lane-local: contacted files die
       applyCasualties(cav, cavCas, def, bracedSpears || onStakes || pikeBrace > .45 ? 1.4 : .5, -dirX, -dirZ);
       def.morale -= impact.moraleShock;
+      // Rolled-up formation (BOE-060): flank/rear impact disorders the
+      // regiment for a redress window, so morale keeps falling after
+      // cavalry bursts through instead of recovering on contact end.
+      // Square/braced faces do not disorder (chargeDisorder).
+      const disorderAng = Math.max(ang, track?.approachAng ?? 0);
+      const disorder = chargeDisorder({
+        flank: disorderAng > 1.25, rear: disorderAng > 2.35, bracedSpears,
+        square: effectiveFormation(def)==='square' || effectiveFormation(def)==='shieldwall' || effectiveFormation(def)==='schiltron',
+        impactCasFrac: defMenBefore ? defCas / defMenBefore : 0,
+        loose: effectiveFormation(def) === 'loose', defenderMen: defMenBefore,
+        defenderMounted: !!def.def.mounted && !def.dismounted,
+      });
+      noteChargeDisorder(def, disorder.moralePenalty, disorder.seconds, G.battleTime);
       // Crew abandonment: unprotected crew breaks off the guns at
       // impact (morale floor guarantees the rout transition next
       // morale tick); protected crew stands on its support.
