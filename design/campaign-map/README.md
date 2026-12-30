@@ -15,10 +15,13 @@ Controls match battles. Left-click an army to select it, left-click open ground
 to deselect, right-click to move or attack. On touch, tap the army, then tap
 where to send it. Armies march along roads, rivers
 and passes, and British ones can sail from ports. Boarding ships takes 7 days and landing takes
-another 7. End turn moves the date on two
+another 7. Click a town to see and add buildings, which go up
+on the map. Harbours speed up boarding and landing, depots give armies extra
+days, and farms grow the town. Markets, barracks and defences have no effect
+yet, and building is free. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
-close. You can order both sides. Battles, towns, money and other nations' moves
-are not built yet.
+close. You can order both sides. Battles, money, recruiting and other nations'
+moves are not built yet.
 
 ## Rebuild it
 
@@ -34,6 +37,7 @@ are not built yet.
 | `tools/model.py` | March times and route finding |
 | `tools/war.py`, `tools/run_wars.py` | Rough simulated wars. Results in `results.json` |
 | `tools/map-data.json` | The finished region and route data |
+| `tools/play-test.mjs` | Plays building and marching with a mouse, then by touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
 ## Decided by Ian, 30 December 2026
@@ -55,6 +59,8 @@ are not built yet.
   walk over real ground. In summer, New York to Williamsburg takes 41 days (39
   in 1781) and Montreal to Ticonderoga 16 (14 in 1777). Staunton to
   Boonesborough is the worst match: 78 days against 54 in the table.
+- Falmouth, New Bern, Wilmington, Mobile and New Orleans can't build harbours,
+  because their bays aren't joined to the open sea on the movement grid.
 - Only Howe's, Clinton's and Lee's army sizes come from sources. The rest are
   estimates.
 

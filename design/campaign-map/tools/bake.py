@@ -192,7 +192,7 @@ N=230000;tx=rng.uniform(X0+4,X1-4,N*3);ty=rng.uniform(Y0+4,Y1-4,N*3)
 ix=((tx-X0)*S).astype(int);iy=((ty-Y0)*S).astype(int)
 den=np.where((pid>0)&(pid<=len(play)),fd,fd*.16)
 ok=(rng.random(N*3)<den[iy,ix]**1.35)&land[iy,ix];ok&=((pd[iy,ix]>2.3)&(nd_[iy,ix]>4.4))|(pid[iy,ix]>len(play))
-ok&=np.min([np.hypot(tx-ns['pt'](t[1],t[2])[0],ty-ns['pt'](t[1],t[2])[1]) for t in T if t[5]<=1],axis=0)>5.5
+ok&=np.min([np.hypot(tx-ns['pt'](t[1],t[2])[0],ty-ns['pt'](t[1],t[2])[1]) for t in T if t[5]<=1],axis=0)>8.6
 tx,ty,ix,iy=tx[ok],ty[ok],ix[ok],iy[ok]
 con=rng.random(len(tx))<np.clip(ne[iy,ix]*.65+sth[iy,ix]*.6+np.clip((h[iy,ix]-9.6)/9.6,0,.6),.06,.9)
 sel=rng.permutation(len(tx))[:95000];print('trees',ok.sum(),len(sel))
@@ -268,6 +268,8 @@ for k,p in sorted(routes,key=lambda r:{'path':0,'road':1}.get(r[0],2)):
     if k=='ice' or (k=='water' and p[0][1]<-380 and p[-1][1]<-280 and p[-1][1]>p[0][1]):cls[m]|=2
 sea&=~gl;sea[:,gw-3:]=True;sea[:2,268:]=True;cls[sea]|=4;cls[fast>0]|=16
 yy,xx=np.mgrid[0:gh,0:gw];cxx,cyy=(xx+.5)*CS+X0,(yy+.5)*CS+Y0
+ch=rast(smooth([(-75.10,39.88),(-75.25,39.84),(-75.45,39.76),(-75.56,39.6),(-75.53,39.42),(-75.3,39.2)]))  # ships reach Philadelphia
+cls[ch]=(cls[ch]&~np.uint8(1))|4;sea|=ch
 for t in tw:
     if t['k']=='port':cls[(np.hypot(cxx-t['x'],cyy-t['y'])<15)&gl]|=8
 cost=np.where(gl&~sea,np.clip(100/speed*1.06,1,250),0).astype(np.uint8)
