@@ -109,6 +109,34 @@ export function finishLevel(battleTime: number, ourFightingFrac: number,
   return decided || lateAndAhead ? 2 : 0;
 }
 // === PURE FINISH CORE END ===
+// === PURE REENGAGE CORE BEGIN ===
+// Late-battle re-engagement (Dec 30 AI-vs-AI scorer seeds 1-24:
+// 11/24 past 600s, 4 to dusk; target band 300-600s). Timeline probe
+// seed 14: after ~400s both armies regroup toward their own edges
+// and re-approach so slowly the clock decides. So: from 480s in a
+// rout battle, an attacking/even army with no foot engaged and the
+// enemy beyond volley range marches back into contact instead of
+// regrouping to its edge. That is all this does: closing to
+// point-blank and finishing a decided battle is finishLevel's job
+// (#15); the earlier 540s unconditional press here duplicated it
+// and lost to an idle player (seed 16001 idle-a: pressed at 540s,
+// collapsed 49% -> 26% fighting by 660s). Strength guard: a weaker
+// or nearly-broken army does not march back in either - it keeps
+// its ground and lets dusk judge. Designated defenders and non-rout
+// objectives exempt. Pure so tests/ai-reengage.test.mjs extracts it.
+export function reengageWanted(battleTime: number, dEnemy: number,
+                               friendsEngaged: boolean, posture: AiPosture,
+                               objectiveType: string,
+                               ourFightingFrac = 1, foeFightingFrac = 1): 0 | 1 {
+  if (objectiveType !== 'rout' || posture === 'defender') return 0;
+  if (ourFightingFrac <= 0.32) return 0; // near the 26% collapse line
+  if (ourFightingFrac < foeFightingFrac * 0.85) return 0; // clearly behind
+  // Only truly separated armies (seed 14: centroids ~190m apart).
+  // At volley-ish distances the commander owns it; marching in from
+  // 90m flipped seed 16001 idle-a from an AI dusk win to a loss.
+  return battleTime >= 480 && !friendsEngaged && dEnemy > 140 ? 1 : 0;
+}
+// === PURE REENGAGE CORE END ===
 
 // === PURE POSTURE CORE BEGIN ===
 // AI posture (lane Q passivity; external playtest: idle player won
@@ -1515,6 +1543,24 @@ export function updateAI(u: Unit, dt: number) {
       }
     }
   }
+  // Late-battle re-engagement (pure core above): separated armies
+  // march back into contact instead of regrouping to their edges
+  // until dusk. A lone cavalry melee does not count as the army
+  // being in contact (seed 14). Strength-guarded; finishing a
+  // decided battle is the finish block below (#15), shared, not
+  // duplicated here.
+  const footEngaged = G.units.some(f => f.side === u.side && f.engaged
+    && !f.def.mounted && !f.def.artillery && !f.def.general);
+  const foeSide0 = u.side === 'a' ? 'b' : 'a';
+  const reengage = reengageWanted(G.battleTime, dEnemy, footEngaged, posture, obj.type,
+    sideStrength(u.side).fighting / Math.max(1, G.initialMen[u.side]),
+    sideStrength(foeSide0).fighting / Math.max(1, G.initialMen[foeSide0]));
+  // Line/reserve only: screen, cavalry, guns and the general keep
+  // their commander jobs (seed 16001 flipped on a screen unit and
+  // the general being marched at the enemy centroid).
+  if (reengage === 1 && !u.def.general && !u.def.artillery && !u.def.mounted
+      && ['hold', 'defend', 'advance', 'reserve', 'counterattack'].includes(u.plan)
+      && applyPressure(u, null, 1, posture)) return;
   // Finishing a decided battle (pure finish core above): press home
   // instead of holding volley standoff until dusk. Before the
   // commander, whose standoff is right while the battle is in doubt.
