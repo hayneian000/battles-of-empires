@@ -901,9 +901,46 @@ export function meleeContactMen(opts: {
   return Math.min(men, Math.max(4, files * reach));
 }
 
+/**
+ * Loss shock (issue #18): the recent-loss term with a longer
+ * memory. recentCas drains a flat 1.1 men/s, so losing 35 of 64
+ * men evenly over 30s (~1.2/s) barely registers and pace never
+ * mattered - regiments fought on to the last few men, "steady".
+ * Loss shock instead accumulates casualties with a ~20s half-life:
+ * the same 55% lost in 30s builds ~22 men of shock, spread over
+ * 5 minutes only ~4, so quick losses break a regiment where
+ * gradual ones leave it wavering but standing. It is a separate
+ * accumulator because recentCas is also read by the AI, formation
+ * disorder and the under-fire check; its drain is unchanged.
+ * State per unit in a WeakMap (dies with the unit, same pattern
+ * as charge disorder above); morale.ts notes each tick's casualty
+ * delta, morale/debug read the current value.
+ */
+export function lossShockStep(prev: number, casualtiesDelta: number, dt: number): number {
+  return Math.max(0, prev) * Math.pow(0.5, Math.max(0, dt) / 20)
+    + Math.max(0, casualtiesDelta);
+}
+/** Morale-target penalty for accumulated loss shock: scaled by
+ *  men still standing (losing men fast hurts more as the regiment
+ *  shrinks), capped so shock alone cannot rout a fresh unit. */
+export function lossShockPenalty(shock: number, men: number): number {
+  return Math.min(28, (Math.max(0, shock) / Math.max(10, men)) * 16);
+}
+const lossShockByUnit = new WeakMap<object, number>();
+export function noteLossShock(unit: object, casualtiesDelta: number, dt: number): void {
+  lossShockByUnit.set(unit,
+    lossShockStep(lossShockByUnit.get(unit) ?? 0, casualtiesDelta, dt));
+}
+export function lossShockAt(unit: object): number {
+  return lossShockByUnit.get(unit) ?? 0;
+}
+
 /** Morale target (0..100) from battlefield conditions; unit morale drifts toward it, shocks subtract instantly. */
 export function moraleTarget(opts: {
   base: number; lossFraction: number; recentCasualties: number; men: number;
+  /** Long-memory recent losses (lossShockStep): pace of losses,
+   *  on top of the flat recentCasualties burst term. */
+  lossShock?: number;
   flankThreat: boolean; rearThreat: boolean; nearbyRouting: number;
   generalNear: boolean; generalDead: boolean; fatigue: number; winningMelee: boolean; inSquareVsCav: boolean;
   /** Named terrain morale (Lane F): good ground +4, uphill -4,
@@ -924,8 +961,16 @@ export function moraleTarget(opts: {
   // Tuning-longer cascade damping + tiered flank/rear penalties
   // (lane 2d): losses/casualties crater morale but rout needs a
   // second push; full flank/rear only on contact/charge.
-  m -= opts.lossFraction * 48;
+  // Issue #18: past ~35% losses the loss term steepens, so a
+  // mauled regiment cannot read "steady" at a quarter strength
+  // (line 80 at 75% losses: target 12, grenadiers 16, wavering
+  // even near the general) while light losses keep the damped
+  // tuning-longer numbers exactly. Pace enters via lossShock:
+  // 55% lost in 30s routs line infantry, 60% over 5 minutes
+  // leaves it wavering at 40% strength (tests/regiment-breaking).
+  m -= opts.lossFraction * 48 + Math.max(0, opts.lossFraction - 0.35) * 80;
   m -= Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110);
+  m -= lossShockPenalty(opts.lossShock ?? 0, opts.men);
   m -= opts.flankPenalty !== undefined
     ? Math.max(0, Math.min(14, opts.flankPenalty))
     : opts.flankThreat ? 14 : 0;
@@ -1035,6 +1080,10 @@ export function squareFaceIndex(bearing: number, facing: number): number {
  */
 export function routReasons(opts: {
   lossFraction: number; recentCasualties: number; men: number;
+  /** Long-memory recent losses (issue #18): named with the burst
+   *  term as 'sudden casualties', same combined weight moraleTarget
+   *  applies. */
+  lossShock?: number;
   flankThreat: boolean; rearThreat: boolean; nearbyRouting: number;
   generalDead: boolean; fatigue: number; terrainMorale?: number;
   /** Tiered threat (lane 2d): penalties as moraleTarget consumed
@@ -1065,9 +1114,11 @@ export function routReasons(opts: {
       // rear already names the wrap; don't double-name the flank
       weight: rearWeight > 0 && flankWeight <= rearWeight ? 0 : flankWeight },
     { label: 'formation disordered', weight: Math.max(0, Math.min(40, opts.disorderPenalty ?? 0)) },
-    { label: 'heavy losses', weight: opts.lossFraction * 48 },
+    { label: 'heavy losses',
+      weight: opts.lossFraction * 48 + Math.max(0, opts.lossFraction - 0.35) * 80 },
     { label: 'sudden casualties',
-      weight: Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110) },
+      weight: Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110)
+        + lossShockPenalty(opts.lossShock ?? 0, opts.men) },
     { label: 'friends routing nearby',
       weight: Math.min(15, opts.nearbyRouting * 5) },
     { label: 'general fallen', weight: opts.generalDead ? 16 : 0 },

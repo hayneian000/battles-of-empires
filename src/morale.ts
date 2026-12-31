@@ -1,8 +1,8 @@
 // morale.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import {
-  disorderPenaltyAt, moraleTarget, rallyRead, recentKillsStep, routReasons,
-  winningMeleeRead,
+  disorderPenaltyAt, lossShockAt, moraleTarget, noteLossShock, rallyRead,
+  recentKillsStep, routReasons, winningMeleeRead,
 } from './ballistics';
 import {
   clearAmmoMode, generalRadius, rallyReady, routEdgeDistance,
@@ -78,6 +78,11 @@ export function generalOf(side: Side): Unit | null {
 // change, same WeakMap pattern as the rout reasons above. Feeds the
 // exchange-based winningMelee gate in ballistics.
 const recentKillsTrack = new WeakMap<Unit, { kills: number; recent: number }>();
+// Loss shock (issue #18): sample the cumulative casualties counter
+// each tick and feed the delta to the long-memory accumulator in
+// ballistics. recentCas keeps its own 1.1/s drain untouched - the
+// AI, disorder and under-fire checks read it as before.
+const lossShockTrack = new WeakMap<Unit, { casualties: number }>();
 /** Enter rout: formation and weapons posture are dropped on the
  *  spot, not carried to the back of the field. Orders/target/ammo
  *  mode/ladder/wall manning are void, the reload drill is abandoned
@@ -109,6 +114,10 @@ export function updateMorale(u: Unit, dt: number) {
   track.recent = recentKillsStep(track.recent, u.kills - track.kills, dt);
   track.kills = u.kills;
   const recentKills = track.recent;
+  let lossTrack = lossShockTrack.get(u);
+  if (!lossTrack) { lossTrack = { casualties: u.casualties }; lossShockTrack.set(u, lossTrack); }
+  noteLossShock(u, u.casualties - lossTrack.casualties, dt);
+  lossTrack.casualties = u.casualties;
   if (u.moraleTimer > 0) return;
   u.moraleTimer = .5;
   const alive = aliveMen(u);
@@ -147,6 +156,7 @@ export function updateMorale(u: Unit, dt: number) {
     && gen.state !== 'routing' && genDist < genRadius;
   const target = moraleTarget({
     base: u.def.morale, lossFraction: 1 - alive/u.initial, recentCasualties: u.recentCas, men: alive,
+    lossShock: lossShockAt(u),
     flankThreat: threat.flankHit, rearThreat: threat.rearHit,
     flankPenalty: threat.flankPenalty, rearPenalty: threat.rearPenalty,
     disorderPenalty: disorderPenaltyAt(u, G.battleTime),
@@ -169,6 +179,7 @@ export function updateMorale(u: Unit, dt: number) {
       beginRout(u, u.morale < 6 || alive < u.initial*.32);
       const reasons = routReasons({
         lossFraction, recentCasualties: u.recentCas, men: alive,
+        lossShock: lossShockAt(u),
         flankThreat: threat.flankHit, rearThreat: threat.rearHit,
         flankPenalty: threat.flankPenalty, rearPenalty: threat.rearPenalty,
         flankHit: threat.flankHit, rearHit: threat.rearHit,
