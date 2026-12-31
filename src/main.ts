@@ -16,6 +16,7 @@ import { refreshDeployPanel } from './deployment';
 import * as THREE from 'three';
 import './debug'; // side effect: installs window.__game QA API
 import './debug-overlay'; // lane L: ?debug=1 / pause-toggle diagnostics (default off)
+import './spike'; // determinism spike (?spike=1, default off) - lockstep feasibility
 
 // === PURE FRAME TIMING BEGIN ===
 // frameDt caps at 0.1s so a hitch cannot teleport the sim; fpsDt is

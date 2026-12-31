@@ -60,6 +60,7 @@ conflict source.
 | src/gestures.ts | input/gestures | pure gesture classification (unit-tested) |
 | src/debug.ts | QA/debug | window.__game QA API. Additive only; never rename/remove a probe without integrator OK (QA scripts depend on it). |
 | src/debug-overlay.ts | QA/debug | lane L diagnostics overlay (?debug=1 session / pause-toggle remembered opt-in, default off), snapshot JSON export; owns its DOM/CSS, one side-effect import in main.ts |
+| src/spike.ts | QA/debug | determinism spike (?spike=1, default off): fixed-seed AI-vs-AI + scripted orders, fine/coarse state hashes for cross-device lockstep check; owns its DOM, one side-effect import in main.ts |
 | src/audio.ts | audio | synthesized WebAudio |
 | src/flags.ts | flags/factions | historical flag drawing + faction flag keys |
 | src/data/battles/*.ts | data (one battle per file) | scenario + history + cinematic shots per battle; glob-registered, validated by src/data/registry.ts. Edit only your battle's file. |
