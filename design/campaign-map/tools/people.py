@@ -20,7 +20,7 @@ NATIVE={'Onondaga':9000,'Coshocton':3000,'Chillicothe':3500,'Chota':8000,'Keowee
 # people inside the town itself. The first five are from the same source; the rest are guesses.
 TOWN={'Philadelphia':38000,'New York':25000,'Boston':16000,'Charleston':12000,'Newport':11000,
  'Quebec':8000,'Montreal':7000,'Baltimore':6000,'Norfolk':6000,'Portsmouth':4600,'Albany':3500,'New Orleans':3500,'New Haven':3500,'Lancaster':3300,'Hartford':3000,'Savannah':3000,'Annapolis':3000,
- 'Williamsburg':2000,'Worcester':1900,'Falmouth':1900,'Schenectady':1900,'Trenton':1000,'New Brunswick':1200,'Reading':1500,'Kingston':1300,'New Bern':1500,'Wilmington':1000,'St. Augustine':1500,'Pensacola':1000,'Salisbury':1000,'Trois-Rivières':1200}
+ 'Williamsburg':2000,'Worcester':1900,'Falmouth':1900,'Schenectady':1900,'Trenton':1000,'New Brunswick':1200,'Reading':1500,'Kingston':1300,'New Bern':1500,'Wilmington':1000,'St. Augustine':1500,'Pensacola':1500,'Salisbury':1000,'Trois-Rivières':1200}
 UPPER=.05;HELD=.97 # share of free people who are upper class, and of Black people who were enslaved
 def people(n):
     if n in NATIVE:return dict(pop=[0,NATIVE[n],0],tn=NATIVE[n]//8)
