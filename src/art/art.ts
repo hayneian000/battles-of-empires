@@ -11,9 +11,10 @@ import { buildWeapon, type WeaponKind } from './equipment.ts';
 import { applyStance, type Stance } from './woodland-stance.ts';
 import { dressForearm, dressHead, dressShin, dressThigh, dressTorso, dressUpperArm } from './woodland-dress.ts';
 import {
-  EASE, HORSE_SEAT, flattenPainted, isLinear, isPainted, linearForearm, linearHat, linearHead, linearHorse,
+  HORSE_SEAT, flattenPainted, isLinear, isPainted, linearForearm, linearHat, linearHead, linearHorse,
   linearMusket, linearShin, linearSword, linearThigh, linearTorso, linearUpperArm, type Lod,
 } from './troops18c.ts';
+import { drill, type Limbs } from './drill18c.ts';
 import type { ReloadVariant } from './reload.ts';
 import { sampleReloadPose, presentPose, propsFor, type PoseState, type PropKind } from './reload-pose.ts';
 
@@ -254,7 +255,7 @@ function torsoParts(kit: Kit, coat: number): Part[] {
   return parts;
 }
 
-const SHOULDER_X = 0.215;
+const SHOULDER_X = 0.235;
 function armMesh(kit: Kit, coat: number, skin: number, side: 1 | -1, lod: Lod = 1): { shoulder: THREE.Group; elbow: THREE.Group; hand: THREE.Group } {
   const slim = kit.era === '1750', linear = isLinear(kit);
   const shoulder = new THREE.Group();
@@ -313,7 +314,7 @@ function legMesh(kit: Kit, side: 1 | -1, lod: Lod = 1): { hip: THREE.Group; knee
   ]);
   knee.add(shin);
   hip.add(knee);
-  hip.position.set(side * (linear ? 0.092 : slim ? 0.105 : 0.15), 0.84, 0);
+  hip.position.set(side * (linear ? 0.1 : slim ? 0.105 : 0.15), 0.84, 0);
   return { hip, knee };
 }
 
@@ -406,7 +407,7 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   g.add(legL.hip, legR.hip);
 
   const weaponKind = (opts.reloadVariant && VARIANT_WEAPON[opts.reloadVariant]) || kit.weapon;
-  const weapon = linear && weaponKind === 'musket' ? linearMusket(lod, !kit.mounted)
+  const weapon = linear && (weaponKind === 'musket' || weaponKind === 'rifle') ? linearMusket(lod, !kit.mounted && kit.weapon === 'musket')
     : linear && (weaponKind === 'sword' || weaponKind === 'saber') ? linearSword(lod)
     : buildWeapon(weaponKind, !kit.dress); // no bayonets on trade guns
   weapon.name = 'weapon';
@@ -444,6 +445,9 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   }
   if (kit.scale) g.scale.setScalar(kit.scale);
 
+  // Musket men of the 1700s: the drill places the musket and solves the arms.
+  const limbs: Limbs | null = linear && !kit.mounted && (weaponKind === 'musket' || weaponKind === 'rifle')
+    ? { g, torso, head: headG, weapon, armL, armR, legL, legR } : null;
   const rig: SoldierRig = {
     group: g, kit,
     sockets: {
@@ -528,20 +532,17 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
           m.rotation.set(prop.rot[0], prop.rot[1], prop.rot[2]);
         }
         if (shield) shield.visible = true;
+        if (limbs) {
+          const rod = propMeshes.get('ramrod'), round = propMeshes.get('cartridge');
+          if (rod?.visible) rod.position.y += (opts.kneel ? shift * .1 : 0) - .1;
+          const held = rod?.visible ? rod : round?.visible ? round : null;
+          drill(limbs, pose, t, st, opts.kneel, held);
+        }
         return;
       }
       switch (pose) {
         case 'stand':
-          if (linear && gun) { // carried arms, four easy variations (t = 0..1)
-            const e = EASE[Math.round(t * 4) % 4];
-            headG.rotation.set(-e.nod, e.yaw, 0);
-            g.rotation.y = e.turn;
-            armR.shoulder.rotation.set(-0.12, 0, 0.05); armR.elbow.rotation.x = 0.62;
-            weapon.rotation.set(-0.5 + e.tilt, 0, -0.05); weapon.position.set(0, 0.42, 0);
-            armL.shoulder.rotation.set(e.arm, 0, -0.1); armL.elbow.rotation.x = e.bend;
-            legL.hip.rotation.x = e.step; legR.hip.rotation.x = -e.step;
-          }
-          else if (gun) { armR.shoulder.rotation.x = 0.25; weapon.rotation.z = 0.12; }                    // shouldered
+          if (gun) { armR.shoulder.rotation.x = 0.25; weapon.rotation.z = 0.12; }                    // shouldered
           else if (kit.weapon === 'falx') {
             armR.shoulder.rotation.x = 2.55; armR.elbow.rotation.x = 0.45;
             setBlade(0.55);                                                                          // hook raised, curving forward
@@ -706,6 +707,7 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
           break;
       }
       if (shield) shield.visible = pose !== 'fall';
+      if (limbs) drill(limbs, pose, t);
     },
   };
   rig.setPose(opts.pose ?? 'stand');
@@ -955,7 +957,8 @@ export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0,
       else if (freq) s.setPose(pose, effPhase * (Math.PI * 2 / freq));
       else s.setPose(pose, effPhase);
       if (opts.stance && !variantPose) applyStance(s.group, opts.stance);
-      geo = flattenGroup(s.group);
+      // The renderer lays the fallen down itself; every other pose is turned here.
+      geo = linear && pose !== 'fall' ? flattenPainted(s.group, true) : flattenGroup(s.group);
     }
     _geoCache.set(key, geo);
   }

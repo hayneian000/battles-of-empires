@@ -30,6 +30,8 @@ type RegionName = keyof typeof R;
 // Vertex class, carried as the whole part of u: what the man's own tint does.
 const CLOTH = 0, SKIN = 1, HAIR = 2, HORSE = 3;
 
+/** Build: 1 is a lean man. Far off, a little extra keeps a line readable. */
+const BUILD = [1.11, 1.12, 1.2] as const;
 interface Ring { y: number; rx: number; rz: number; x?: number; z?: number; v?: number; ao?: number; /** lift the front of this ring, for a coat hooked open */ up?: number }
 const _c = new THREE.Color();
 
@@ -130,8 +132,9 @@ export const isPainted = (root: THREE.Object3D): boolean => {
   root.traverse(o => { if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.userData.painted) yes = true; });
   return yes;
 };
-/** Bake a posed rig into one indexed geometry that keeps its paint. */
-export function flattenPainted(root: THREE.Object3D): THREE.BufferGeometry {
+/** Bake a posed rig into one indexed geometry that keeps its paint. `turn`
+ *  keeps the body's own turn and lean, which art.ts otherwise drops. */
+export function flattenPainted(root: THREE.Object3D, turn = false): THREE.BufferGeometry {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), list: { g: THREE.BufferGeometry; m: THREE.Matrix4 }[] = [];
   root.traverse(o => {
@@ -139,11 +142,13 @@ export function flattenPainted(root: THREE.Object3D): THREE.BufferGeometry {
     if (me.isMesh && me.visible) list.push({ g: me.geometry, m: new THREE.Matrix4().multiplyMatrices(inv, me.matrixWorld) });
   });
   const out = join(list);
+  if (turn) out.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(root.rotation));
   out.computeBoundingSphere();
   return out;
 }
 
 // ------------------------------------------------------------------- the man
+const stout = (gs: THREE.BufferGeometry[], w: number, d = w) => { gs.forEach(g => g.scale(w, 1, d)); return gs; };
 const BROWN = 0x2a1d14, BRASS = 0xb8924a, STEEL = 0x8e949b, WOOD = 0x4a2d19;
 const thin = <T>(rings: T[], lod: Lod): T[] => lod < 2 ? rings : rings.filter((_, i) => i === rings.length - 1 || i % 2 === 0);
 
@@ -171,7 +176,8 @@ export function linearTorso(kit: Kit, lod: Lod): THREE.Mesh {
   const foot = !kit.mounted;
   if (foot && kit.crossbelt) {
     // knapsack with a rolled blanket, cartridge box on the right hip
-    gs.push(...solid([P.box(.27, .27, .12, 0xffffff, { y: 1.31 - o, z: .19, rx: -.05 })], CLOTH, 'hide'));
+    gs.push(...solid([P.box(.27, .27, .12, lod === 2 ? 0x8a6f62 : 0xffffff, // darker far off: no pale speckle on the coats
+      { y: 1.31 - o, z: .19, rx: -.05 })], CLOTH, 'hide'));
     if (lod < 2) {
       const roll = loft([{ y: .16, rx: .012, rz: .012 }, { y: .155, rx: .05, rz: .05 }, { y: -.155, rx: .05, rz: .05 }, { y: -.16, rx: .012, rz: .012 }], [8, 5][lod], 'plain', 0x6f6650);
       gs.push(place(roll, 0, 1.485 - o, .195, 0, 0, Math.PI / 2));
@@ -186,7 +192,7 @@ export function linearTorso(kit: Kit, lod: Lod): THREE.Mesh {
   if (kit.armor === 'cuirass') gs.push(loft([
     { y: 1.44 - o, rx: .15, rz: .125 }, { y: 1.34 - o, rx: .197, rz: .152, z: -.008 }, { y: 1.2 - o, rx: .182, rz: .152, z: -.012 }, { y: 1.07 - o, rx: .164, rz: .128 }],
     seg, 'plain', 0x3d3c3b));
-  return mesh(gs);
+  return mesh(stout(gs, BUILD[lod], BUILD[lod] * 1.03));
 }
 
 export function linearHead(kit: Kit, lod: Lod): THREE.Mesh {
@@ -208,7 +214,7 @@ export function linearHead(kit: Kit, lod: Lod): THREE.Mesh {
     [10, 7, 5][lod], 'hat', 0xffffff, HAIR));
   if (lod < 2) gs.push(place(loft([{ y: 0, rx: .02, rz: .02 }, { y: -.05, rx: .024, rz: .022 }, { y: -.23, rx: .009, rz: .009 }], 5, 'hat', 0xffffff, HAIR), 0, -.06, .098, .12));
   if (lod === 0) gs.push(...solid([P.box(.055, .03, .02, 0x15110f, { y: -.082, z: .11 })]));
-  return mesh(gs);
+  return mesh(stout(gs, 1.05));
 }
 
 /** Cocked hat: a round brim folded up on three sides, laced along the edge. */
@@ -265,13 +271,13 @@ export function linearHat(kit: Kit, lod: Lod): THREE.Mesh {
     gs.push(...solid(bonnet ? [P.cyl(.094, .094, .03, 0x9c3a2e, { y: -.015, sz: 1.23 }, seg)]
       : [P.box(.13, .12, .012, 0x1d1916, { y: .055, z: -.118, rx: -.08 }), P.box(.05, .05, .01, 0xcfc6ae, { y: .06, z: -.127, rx: -.08 })]));
   }
-  return mesh(gs);
+  return mesh(stout(gs, lod === 2 ? 1.12 : 1.05));
 }
 
 export function linearUpperArm(lod: Lod): THREE.Mesh {
-  return mesh([loft(thin([
+  return mesh(stout([loft(thin([
     { y: .045, rx: .02, rz: .02, v: 0 }, { y: .02, rx: .044, rz: .05, v: .04 }, { y: -.05, rx: .061, rz: .068, v: .1 }, { y: -.15, rx: .059, rz: .064, v: .25 },
-    { y: -.3, rx: .051, rz: .054, v: .42 }, { y: -.37, rx: .047, rz: .048, v: .48 }], lod), [8, 6, 4][lod], 'arm')]);
+    { y: -.3, rx: .051, rz: .054, v: .42 }, { y: -.37, rx: .047, rz: .048, v: .48 }], lod), [8, 6, 4][lod], 'arm')], 1.14 + lod * .03));
 }
 export function linearForearm(lod: Lod): THREE.Mesh {
   const seg = [8, 6, 4][lod], gs = [loft(thin([
@@ -279,10 +285,10 @@ export function linearForearm(lod: Lod): THREE.Mesh {
   gs.push(loft([{ y: -.185, rx: .052, rz: .054, v: .72 }, { y: -.195, rx: .068, rz: .07, v: .74 }, { y: -.325, rx: .058, rz: .06, v: .95 }, { y: -.32, rx: .03, rz: .03, v: .99, ao: .5 }], seg, 'arm'));
   if (lod < 2) gs.push(loft([{ y: -.31, rx: .035, rz: .036 }, { y: -.365, rx: .041, rz: .044 }], seg, 'plain', 0xd9d2c0));
   gs.push(loft([{ y: -.34, rx: .027, rz: .03 }, { y: -.385, rx: .034, rz: .044 }, { y: -.44, rx: .032, rz: .045, z: -.008 }, { y: -.475, rx: .012, rz: .02, z: -.01 }], [7, 5, 4][lod], 'plain', 0xc99a78, SKIN));
-  return mesh(gs);
+  return mesh(stout(gs, 1.12 + lod * .03));
 }
 export function linearThigh(lod: Lod): THREE.Mesh {
-  return mesh([loft([{ y: .06, rx: .08, rz: .09, v: 0 }, { y: -.15, rx: .078, rz: .088, v: .15 }, { y: -.36, rx: .06, rz: .066, v: .34 }, { y: -.45, rx: .054, rz: .056, v: .42 }], [8, 6, 4][lod], 'leg')]);
+  return mesh(stout([loft([{ y: .06, rx: .08, rz: .09, v: 0 }, { y: -.15, rx: .078, rz: .088, v: .15 }, { y: -.36, rx: .06, rz: .066, v: .34 }, { y: -.45, rx: .054, rz: .056, v: .42 }], [8, 6, 4][lod], 'leg')], 1.16 + lod * .03));
 }
 export function linearShin(kit: Kit, side: 1 | -1, lod: Lod): THREE.Mesh {
   const b = kit.mounted ? 1.16 : 1;
@@ -292,7 +298,7 @@ export function linearShin(kit: Kit, side: 1 | -1, lod: Lod): THREE.Mesh {
   const shoe = new THREE.BoxGeometry(.084, .066, .25), p = shoe.getAttribute('position');
   for (let i = 0; i < p.count; i++) if (p.getZ(i) < 0) { if (p.getY(i) > 0) p.setY(i, .004); p.setX(i, p.getX(i) * .78); } // toe slopes and narrows
   gs.push(...solid([{ geo: shoe, color: 0x1c1612, y: -.385, z: -.055, ry: -side * .22 }]));
-  return mesh(gs);
+  return mesh(stout(gs, 1.17 + lod * .03, 1.12));
 }
 
 /** Same grip, butt and muzzle as the 'musket' in equipment.ts. */
@@ -318,15 +324,6 @@ export function linearSword(lod: Lod): THREE.Group {
     P.box(.1, .02, .05, BRASS, { y: .085 }), ...(lod < 2 ? [P.cyl(.016, .016, .16, 0x2a1c12, { y: 0 }, 5), P.sphere(.024, BRASS, { y: -.09 }, 5, 4)] : [])])));
   return g;
 }
-
-/** Four easy ways to stand under arms, one per phase group: nobody in a rank
- *  is a copy of his neighbour, yet the line still looks drilled. */
-export const EASE = [
-  { yaw: -.16, nod: .03, turn: .035, arm: .04, bend: .16, tilt: .05, step: .03 },
-  { yaw: .24, nod: -.02, turn: -.05, arm: -.05, bend: .3, tilt: .1, step: -.04 },
-  { yaw: .03, nod: .09, turn: .015, arm: .1, bend: .12, tilt: .02, step: .05 },
-  { yaw: -.34, nod: 0, turn: -.02, arm: .02, bend: .42, tilt: .13, step: -.02 },
-] as const;
 
 // ----------------------------------------------------------------- the horse
 /** A stack of rings laid along the horse, tail end first. */
