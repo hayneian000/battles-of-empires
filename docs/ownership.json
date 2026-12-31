@@ -59,9 +59,10 @@
                 "three"
             ],
             "mayImport": [
-                "naval"
+                "naval",
+                "render"
             ],
-            "owner": "sea battle test: its own page (naval.html), shares no state with the land game",
+            "owner": "sea battle test: its own page (naval.html), shares no state with the land game; draws smoke and fire with src/art/powder-fx.ts",
             "paths": [
                 "naval.html",
                 "src/naval/**"
