@@ -130,9 +130,10 @@ export function spottingRangeFor(u: Unit): number {
  *
  *  Remembered per pair of 2m squares, and worked out from those squares, not
  *  from the exact positions. So the answer never depends on who asked first,
- *  and drawing the screen cannot change a battle. */
-const treeMemo = new WeakMap<object, { any: boolean; seen: Map<number, boolean> }>();
-export function treesHide(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+ *  and drawing the screen cannot change a battle. slack above 1 sees a
+ *  little deeper: the player's view uses it so a regiment does not blink. */
+const treeMemo = new WeakMap<object, { any: boolean; seen: Map<number, number> }>();
+export function treesHide(a: { x: number; z: number }, b: { x: number; z: number }, slack = 1): boolean {
   const field = terrainField();
   let memo = treeMemo.get(field);
   if (!memo) {
@@ -145,12 +146,12 @@ export function treesHide(a: { x: number; z: number }, b: { x: number; z: number
   const qa = q(a), qb = q(b), lo = Math.min(qa, qb), hi = Math.max(qa, qb);
   const key = lo * 16777216 + hi;
   const known = memo.seen.get(key);
-  if (known !== undefined) return known;
+  if (known !== undefined) return known > TREE_SIGHT * slack;
   const at = (k: number): [number, number] => [(Math.floor(k / 4096) - 2048) * 2, (k % 4096 - 2048) * 2];
-  const hidden = field.treeScreen(...at(lo), ...at(hi)) > TREE_SIGHT;
+  const screen = field.treeScreen(...at(lo), ...at(hi));
   if (memo.seen.size > 60000) memo.seen.clear();
-  memo.seen.set(key, hidden);
-  return hidden;
+  memo.seen.set(key, screen);
+  return screen > TREE_SIGHT * slack;
 }
 
 /** The one rule for "u does not know where e is", for choosing targets and
@@ -312,25 +313,29 @@ export function unitVisible(u: Unit): boolean {
   const nearest = friends[0]?.d ?? Infinity;
   const wasVisible = st.phase === 'visible';
   let evidence: VisEvidence = 'weak';
+  // What our men can shoot at, the player can see: the same rule for
+  // both, or they would fire on an empty-looking wood.
+  const field = terrainField();
+  const h = wasVisible ? 2.2 : 1.7;
+  const sees = (f: Unit) => !treesHide(f, u, wasVisible ? VIS.exitMult : 1)
+    && field.losClear(f.x, f.z, u.x, u.z,
+      sightHeightFor(f, h), sightHeightFor(u, h), { canopyBlock: Infinity });
+  const inShot = friends.slice(0, 4).some(({ f, d }) => !unseenBy(f, u, d) && sees(f));
   if (nearest <= (wasVisible ? VIS.closeExitM : VIS.closeEnterM)) {
     evidence = 'strong'; // melee/close range: always visible
   } else if (ducked) {
     evidence = 'none'; // behind the parapet: hidden at any range
-  } else if (isConcealed(u)
+  } else if (!inShot && isConcealed(u)
       && nearest >= rangeThreshold(spottingRangeFor(u), wasVisible)) {
     evidence = 'none';
   } else if (nearest > rangeThreshold(visibilityRange(), wasVisible)) {
     evidence = 'none';
   } else if (nearest < (wasVisible ? 300 : 340)) {
     // Dead ground: visible only if one of the nearest friendly units
-    // actually sees it over the crest/through the wood edge. Gate and
+    // actually sees it over the crest and through the trees. Gate and
     // eye height both carry hysteresis: stricter to spot, easier to
     // keep, so a crest-line unit does not toggle as attackers move.
-    const field = terrainField();
-    const h = wasVisible ? 2.2 : 1.7;
-    const seen = friends.slice(0, 4).some(({ f, d }) => d < 340
-      && field.losClear(f.x, f.z, u.x, u.z,
-        sightHeightFor(f, h), sightHeightFor(u, h)));
+    const seen = friends.slice(0, 4).some(({ f, d }) => d < 340 && sees(f));
     evidence = seen ? 'weak' : 'none';
   }
   if (deploying && evidence === 'weak') evidence = 'strong';
