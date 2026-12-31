@@ -1257,6 +1257,8 @@
      the stack (hint + dismiss included) fits above it. */
   #balPlayer{background:linear-gradient(color-mix(in srgb,var(--bal-a,#a52a22) 62%,#fff),var(--bal-a,#a52a22))}
   #balEnemy{background:linear-gradient(color-mix(in srgb,var(--bal-b,#2e4a8a) 62%,#fff),var(--bal-b,#2e4a8a))}
+  /* a long option must not push the menu past the panel edge */
+  body .form-wrap{max-width:100%}
   body .form-dd{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin-top:0}
   body .form-dd>span{display:none}
   body .form-dd select{width:100%;min-width:0}

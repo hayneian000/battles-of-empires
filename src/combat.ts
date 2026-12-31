@@ -30,7 +30,7 @@ import {
   missileQualityHeightFactor, missileRangeFactor, sampleAt,
   surfaceMeleeFactor, type ExposureRead,
 } from './terrain-combat';
-import { aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
+import { KNEEL_COVER, keepsLow, aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
 import {
   DEPLOYABLES, bestDeployableCover, deployableChargeEffect,
   isDeployableKind, pointInRect, workRect,
@@ -264,7 +264,8 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
     formationCover = .5; formationName = 'Shieldwall';
   }
   if (target.formation === 'loose' && formationCover < .22) {
-    formationCover = .22; formationName = 'Loose order';
+    formationCover = keepsLow(target) ? KNEEL_COVER : .22;
+    formationName = keepsLow(target) ? 'Loose order, kneeling' : 'Loose order';
   }
   const shooterUnit = G.units.find(u2 =>
     Math.abs(u2.x-fromX) < 1 && Math.abs(u2.z-fromZ) < 1);

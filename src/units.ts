@@ -538,6 +538,18 @@ const unitWidthCache = new WeakMap<{ x:number; z:number }[], number>();
 // Local slot axes: +x right, +z rear, front face at z<0 (slotWorld), so
 // a local outward bearing is atan2(lx, -lz) and world facing is simply
 // u.facing + that bearing (facing 0 = north/-z, vector (sin f, -cos f)).
+/** Foot trained to fight in loose order with guns, in any army. */
+export const isLightGunFoot = (u: Unit): boolean => u.def.formations[0] === 'loose'
+  && !!u.def.missile && WEAPONS[u.def.missile].smoke > 0 && !u.def.mounted && !u.def.artillery;
+
+/** Share of shots that miss light foot who kneel and crouch, instead of the
+ *  22% of plain loose order: about one hit in ten fewer (Ian, 31 Dec 2026). */
+export const KNEEL_COVER = .3;
+
+/** Standing still in loose order and not fighting hand to hand: they get low. */
+export const keepsLow = (u: Unit): boolean => isLightGunFoot(u) && u.formation === 'loose'
+  && u.state !== 'routing' && !u.engaged && u.speedNow <= .6;
+
 export function isPerimeterFormation(formation: string): boolean {
   return formation === 'square' || formation === 'schiltron';
 }
