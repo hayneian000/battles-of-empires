@@ -46,6 +46,34 @@ export function selectArmyUnits<T extends ArmyUnitShape>(
 }
 // === PURE SELECT-ARMY CORE END ===
 
+// === PURE DRAG-FACING CORE BEGIN ===
+// Pure so tests/formation-drag-camera.test.mjs can extract it.
+// Issue #22 (Ian, Dec 30 2026): a formation drag starts facing away
+// from the camera, whichever end the drag starts from. The drag line
+// has two perpendicular facings; `side` (0 or PI) picks one, as the
+// facing nearer the camera's look direction (camera yaw uses the
+// facing convention: forward is (sin a, -cos a), so yaw 0 looks
+// north). The side is re-picked while the drag is still short on
+// screen and locked once it passes the release threshold (see
+// dragFormation), so a finger drifting a few px during a long press
+// cannot lock in facing the camera. Keeping the locked side for the
+// rest of the drag means swinging the line round turns the facing
+// smoothly and never flips it, so the regiment can end up facing
+// back at the camera.
+export function dragFacingSide(dx: number, dz: number,
+                               cameraYaw: number): number {
+  const base = Math.atan2(dx, -dz) + Math.PI / 2;
+  const diff = Math.atan2(Math.sin(base - cameraYaw),
+                          Math.cos(base - cameraYaw));
+  return Math.abs(diff) > Math.PI / 2 ? Math.PI : 0;
+}
+export function dragLineFacing(dx: number, dz: number,
+                               side: number): number {
+  const f = Math.atan2(dx, -dz) + Math.PI / 2 + side;
+  return Math.atan2(Math.sin(f), Math.cos(f));
+}
+// === PURE DRAG-FACING CORE END ===
+
 window.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
   const tag = (ev.target as HTMLElement)?.tagName;
@@ -182,10 +210,17 @@ function ensurePreviewPool(): PreviewPool {
   dots.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   dots.frustumCulled = false;
   group.add(dots);
-  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, depthWrite: false });
-  const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.6, 5, 4), arrowMat);
-  arrow.rotation.x = Math.PI/2;
-  arrow.position.set(0, .6, -6);
+  // Arrow (issue #22): cone tip (+y) rotated to holder-local -z, the
+  // facing direction (holder rotation.y = -facing, arrow sits in
+  // front at z=-6). depthTest off + high renderOrder so troops,
+  // hedges and ground never hide it; it only exists in the preview
+  // group, which is visible only while dragging.
+  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a,
+    depthWrite: false, depthTest: false });
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(2.2, 7, 4), arrowMat);
+  arrow.rotation.x = -Math.PI/2;
+  arrow.position.set(0, 1, -7.5);
+  arrow.renderOrder = 7;
   const arrowHolder = new THREE.Group();
   arrowHolder.add(arrow);
   group.add(arrowHolder);
@@ -371,12 +406,33 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
   label.classList.remove('hidden');
 }
 
-export function dragFormation(start: {x:number;z:number}, gp: {x:number;z:number}) {
+// Side of the drag line the regiment faces (issue #22): re-picked
+// against the camera yaw while the pointer is within
+// DRAG_SIDE_LOCK_PX of the press point, then locked and held until
+// the next press. The threshold is the same 26px a release needs to
+// count as a formation drag at all, so by lock time the drag
+// direction is the player's, not long-press finger drift (PR #42
+// review: 1px of drift locked facing at the camera). Reset on
+// pointerdown (beginFormationDrag), not in clearFormationPreview:
+// the touch release path clears the preview before recomputing the
+// order, and must get the same facing the player saw. A release is
+// always past the threshold, so it locks on the final line if no
+// move event did.
+const DRAG_SIDE_LOCK_PX = 26;
+let dragSide: number | null = null;
+let dragSideLocked = false;
+export function beginFormationDrag() { dragSide = null; dragSideLocked = false; }
+
+export function dragFormation(start: {x:number;z:number}, gp: {x:number;z:number},
+                              screenDistPx: number = Infinity) {
   const cx = (start.x+gp.x)/2, cz = (start.z+gp.z)/2;
-  const width = clamp(Math.hypot(gp.x-start.x, gp.z-start.z), 10, 64);
-  let facing = Math.atan2(gp.x-start.x, -(gp.z-start.z)) + Math.PI/2;
-  const u = G.selected[0];
-  if (u && Math.abs(angDiff(facing, u.facing)) > Math.PI/2) facing += Math.PI;
+  const dx = gp.x-start.x, dz = gp.z-start.z;
+  const width = clamp(Math.hypot(dx, dz), 10, 64);
+  if (!dragSideLocked) {
+    dragSide = dragFacingSide(dx, dz, G.cam.yaw);
+    if (screenDistPx > DRAG_SIDE_LOCK_PX) dragSideLocked = true;
+  }
+  const facing = dragLineFacing(dx, dz, dragSide!);
   return { cx, cz, facing, width };
 }
 
@@ -601,6 +657,11 @@ export function wireInput() {
       tilting: ev.pointerType === 'mouse' && (ev.button === 1 ||
         (ev.button === 2 && rightDragMode(G.selected.length > 0, ev.altKey) === 'tilt')) };
     G.pointers.set(ev.pointerId, p);
+    // A new press starts a new formation drag: its facing side is
+    // re-picked against the camera until the drag is long enough
+    // to lock it (#22).
+    if ((ev.pointerType === 'mouse' && ev.button === 2) ||
+        ev.pointerType === 'touch') beginFormationDrag();
     if (G.pointers.size === 2) {
       // both fingers are tainted: neither can ever become a tap, including
       // the one that lifts last (the old pinchActive reset let it tap)
@@ -728,7 +789,8 @@ export function wireInput() {
       const gp = groundPoint(ev.clientX, ev.clientY);
       if (gp && Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy) > 14
           && !G.previewCancelled) {
-        const d = dragFormation(G.rightDragStart, gp);
+        const d = dragFormation(G.rightDragStart, gp,
+          Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy));
         updateFormationPreview(d.cx, d.cz, d.facing, d.width, ev.shiftKey);
       }
       p.x = ev.clientX; p.y = ev.clientY;
@@ -744,7 +806,8 @@ export function wireInput() {
       }
       if (p.forming && p.startGround) {
         const gp = groundPoint(ev.clientX, ev.clientY);
-        if (gp) { const d = dragFormation(p.startGround, gp);
+        if (gp) { const d = dragFormation(p.startGround, gp,
+            Math.hypot(ev.clientX-p.startX, ev.clientY-p.startY));
           updateFormationPreview(d.cx, d.cz, d.facing, d.width); }
         p.x = ev.clientX; p.y = ev.clientY;
         return;
@@ -777,7 +840,8 @@ export function wireInput() {
         const wasValid = G.previewState?.valid;
         clearFormationPreview();
         if (!cancelled && gp && Math.hypot(ev.clientX-p.startX, ev.clientY-p.startY) > 26) {
-          const d = dragFormation(p.startGround, gp);
+          const d = dragFormation(p.startGround, gp,
+            Math.hypot(ev.clientX-p.startX, ev.clientY-p.startY));
           if (deploymentActive()) deployPlaceGroup(d.cx, d.cz, d.facing, d.width);
           else {
             issueOrderAt(d.cx, d.cz, d.facing, d.width);
@@ -834,7 +898,8 @@ export function wireInput() {
     } else if (p.button === 2 && gp) {
       if (G.rightDragStart && !G.previewCancelled &&
           Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy) > 26) {
-        const d = dragFormation(G.rightDragStart, gp);
+        const d = dragFormation(G.rightDragStart, gp,
+          Math.hypot(ev.clientX-G.rightDragStart.cx, ev.clientY-G.rightDragStart.cy));
         clearFormationPreview();
         if (deploymentActive()) {
           if (deployPlaceGroup(d.cx, d.cz, d.facing, d.width))
@@ -862,5 +927,6 @@ export function wireInput() {
     G.pointers.clear(); G.dragStart = null; G.rightDragStart = null;
     el.style.cursor = '';
     $('dragBox').classList.add('hidden');
+    clearFormationPreview(); // arrow shows only while dragging (#22)
   });
 }
