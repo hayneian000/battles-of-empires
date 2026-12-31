@@ -749,8 +749,12 @@ export function renderMen() {
           um.aliveIms[g].geometry = reloadPoseActive
             ? soldierGeometry(um.kit, pose, groupPhase(g),
                 { reloadVariant, crewRole: g, kneel: !!low && kneelsToFire(g, low.cover) })
-            : soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS,
-                { stance: low ? stanceFor(pose, g, low.low) : undefined });
+            : soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS);
+        if (low && !reloadPoseActive) for (let g = 0; g < PHASE_GROUPS; g++) {
+          const stance = stanceFor(pose, g, low.low);
+          if (stance) um.aliveIms[g].geometry = soldierGeometry(um.kit, pose,
+            ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS, { stance });
+        }
         const kneelSet = kneelMeshes.get(u);
         if (kneelSet && reloadPoseActive) for (let g = 0; g < PHASE_GROUPS; g++)
           kneelSet[g].geometry = soldierGeometry(um.kit, pose, groupPhase(g),
