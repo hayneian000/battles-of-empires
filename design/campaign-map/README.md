@@ -20,8 +20,13 @@ on the map. Harbours speed up boarding and landing, depots give armies extra
 days, and farms grow the town. Markets, barracks and defences have no effect
 yet, and building is free. 
 
-Each province has one main settlement (six building plots) and one to three
-minor ones (three plots). Every settlement owns the land around it. End a march
+Each province has one main settlement and one to three minor ones. Every place has
+a main building, and its level (village to great city) sets how many slots it has
+and how good its other buildings can get. A level needs enough people living in the
+town, and country people move in each turn, faster with farms, a market or a harbour.
+Minor settlements stop at level 3. A place that falls 20% below its level's
+requirement drops a level, and buildings that no longer fit close. Defences use a
+slot but don't depend on size. Every settlement owns the land around it. End a march
 at an enemy settlement with no enemy army beside it, and you can occupy, loot or
 raze it. Looting burns houses and drops each building a level. A razed place is
 empty, unowned land until an army stays four turns to resettle it. Each place has
@@ -62,6 +67,7 @@ moves are not built yet.
 | `tools/play-test.mjs` | Plays building and marching with a mouse, then by touch |
 | `tools/people.py` | Starting people for every settlement, with what is sourced and what is a guess |
 | `tools/route-test.mjs` | Checks that orders and routes stay put |
+| `tools/level-test.mjs` | Checks slots, settlement levels, shrinking and knocking down |
 | `tools/unrest-test.mjs` | Plays culture, tax, raids and risings, and checks the People panel on both screen sizes |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
