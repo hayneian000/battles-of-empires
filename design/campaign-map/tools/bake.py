@@ -116,11 +116,49 @@ own=['']+[owner(i) for i in range(1,len(ids)+1)];on=sorted(set(own));oi=np.array
 # world beyond play is one block
 pp=np.where(pid>len(play),len(play)+1,pid)
 lp=np.where(land,pp,0)
+# settlements: nudged ashore and into their own province, then each province is shared out by travel time
+play_main={M[k][3] for k in play}
+cin_=nd.distance_transform_edt(land)/S
+tw=[dict(n=t[0],x=ns['pt'](t[1],t[2])[0],y=ns['pt'](t[1],t[2])[1],k=t[3],r=t[4]) for t in T if t[5]<=1]
+for t in tw:
+    X=int((t['x']-X0)*S);Y=int((t['y']-Y0)*S);want=ns['IN'].get(t['n']);G=24
+    pdin=nd.distance_transform_edt(pid==play.index(want)+1)/S if want else None
+    if not land[Y,X] or cin_[Y,X]<1.6 or (want and pdin[Y,X]<2.6):
+        yy,xx=np.mgrid[max(0,Y-G):min(H,Y+G+1),max(0,X-G):min(W,X+G+1)];good=cin_[yy,xx]>1.8
+        if want:good&=pdin[yy,xx]>2.6
+        if good.any():
+            j=np.argmin(np.where(good,(yy-Y)**2+(xx-X)**2,1e9));X,Y=int(xx.flat[j]),int(yy.flat[j]);t['x'],t['y']=round(float(X/S+X0),1),round(float(Y/S+Y0),1)
+    i=pid[Y,X];t['p']=play[i-1] if 0<i<=len(play) else ''
+    if want:assert t['p']==want,(t['n'],t['p'],want)
+    if t['n'] in play_main:t['m']=1
+from skimage.graph import MCP_Geometric
+reg=np.zeros((H,W),np.uint8);k_=0
+wob=noise(26,26,.4,3,77)
+for i,k in enumerate(play):
+    L=[t for t in tw if t['p']==k and 'empty' not in t['n'] and t['n']!='Niagara'];assert sum('m' in t for t in L)==1,(k,[t['n'] for t in L])
+    m=pid==i+1;ys,xs=np.nonzero(m);y0,y1,x0,x1=ys.min(),ys.max()+1,xs.min(),xs.max()+1
+    c=(1+5*cost[y0:y1,x0:x1]+1.6*wob[y0:y1,x0:x1]).astype(np.float32);c[~land[y0:y1,x0:x1]]+=5;c[~m[y0:y1,x0:x1]]=9
+    best=np.full(c.shape,np.inf);who=np.zeros(c.shape,np.uint8)
+    for t in L:
+        k_+=1;t['id']=k_;d,_=MCP_Geometric(c).find_costs([(int((t['y']-Y0)*S)-y0,int((t['x']-X0)*S)-x0)]);d=d/(1.12 if 'm' in t else 1)
+        u=d<best;best[u]=d[u];who[u]=k_
+    b_=np.zeros(c.shape,np.float32);o_=who.copy()
+    for t in L:
+        g=cv2.GaussianBlur((who==t['id']).astype(np.float32),(0,0),3.2);u=g>b_;o_[u]=t['id'];b_[u]=g[u]
+    for t in L:                               # stray patches join the neighbour they touch
+        lb,n=nd.label((o_==t['id'])&m[y0:y1,x0:x1]&land[y0:y1,x0:x1]);home=lb[int((t['y']-Y0)*S)-y0,int((t['x']-X0)*S)-x0]
+        for q in range(1,n+1):
+            if q==home:continue
+            z=lb==q;ring=nd.binary_dilation(z,iterations=2)&~z&m[y0:y1,x0:x1]&land[y0:y1,x0:x1];v=o_[ring];v=v[v!=t['id']]
+            if len(v):o_[z]=np.bincount(v).argmax()
+    mm=m[y0:y1,x0:x1];reg[y0:y1,x0:x1][mm]=o_[mm]
+t=next(t for t in tw if t['n']=='Niagara');k_+=1;t['id']=k_;t['o']='GB';reg[(np.hypot(gx-t['x'],gy-t['y'])<10)&(pid==play.index('HA')+1)]=k_
+print('settlements',k_);assert k_<=84
 def edge(a):
     m=np.zeros((H,W),bool);v=(a[:,1:]!=a[:,:-1]);m[:,1:]|=v;m[:,:-1]|=v;v=(a[1:]!=a[:-1]);m[1:]|=v;m[:-1]|=v;return m
 near=nd.binary_dilation(land,iterations=5)
 def sdf(m):return cv2.GaussianBlur((nd.distance_transform_edt(~m)/S).astype(np.float32),(0,0),1.0)
-pd=sdf(edge(pp)&near);nd_=sdf(edge(np.where(pid>len(play),99,oi))&near)
+pd=sdf(edge(pp)&near);nd_=sdf(edge(np.where(pid>len(play),99,oi))&near);sd=sdf(edge(reg)&near)
 cin=nd.distance_transform_edt(land)/S;cout=nd.distance_transform_edt(~land)/S
 coast=cv2.GaussianBlur((cin-cout).astype(np.float32),(0,0),1.1)
 # sea sits at 0
@@ -179,8 +217,8 @@ gyy,gxx=np.gradient(h,1/S);nz=np.ones_like(h);L=np.sqrt(gxx**2+gyy**2+1)
 nm=np.stack([nz/L,-gyy/L,-gxx/L],-1)           # BGR: B up, G z, R x
 cv2.imwrite('../map/normal.jpg',np.clip(nm*127.5+127.5,0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,90])
 q=lambda x,m:np.clip(x/m*255,0,255).astype(np.uint8)
-cv2.imwrite('../map/lines.png',np.stack([q(rd,8),q(nd_,20),q(pd,20)],-1),[cv2.IMWRITE_PNG_COMPRESSION,9])
-cv2.imwrite('../map/ids.png',np.where(pid>len(play),0,pid)*8,[cv2.IMWRITE_PNG_COMPRESSION,9])
+cv2.imwrite('../map/lines.png',np.stack([q(rd,8),q(sd,20),q(pd,20)],-1),[cv2.IMWRITE_PNG_COMPRESSION,9])
+cv2.imwrite('../map/ids.png',reg*3,[cv2.IMWRITE_PNG_COMPRESSION,9])
 # mesh heights every 2 units
 nx,ny=(X1-X0)//2+1,(Y1-Y0)//2+1
 sx=((np.arange(nx)*2)*S-.5);sy=((np.arange(ny)*2)*S-.5);mx,my=np.meshgrid(sx,sy)
@@ -191,7 +229,7 @@ hq=np.clip((hm+4)*1000,0,65535).astype('<u2');print('h max',hm.max(),nx,ny)
 N=230000;tx=rng.uniform(X0+4,X1-4,N*3);ty=rng.uniform(Y0+4,Y1-4,N*3)
 ix=((tx-X0)*S).astype(int);iy=((ty-Y0)*S).astype(int)
 den=np.where((pid>0)&(pid<=len(play)),fd,fd*.16)
-ok=(rng.random(N*3)<den[iy,ix]**1.35)&land[iy,ix];ok&=((pd[iy,ix]>2.3)&(nd_[iy,ix]>4.4))|(pid[iy,ix]>len(play))
+ok=(rng.random(N*3)<den[iy,ix]**1.35)&land[iy,ix];ok&=((pd[iy,ix]>2.3)&(nd_[iy,ix]>4.4)&(sd[iy,ix]>1.5))|(pid[iy,ix]>len(play))
 ok&=np.min([np.hypot(tx-ns['pt'](t[1],t[2])[0],ty-ns['pt'](t[1],t[2])[1]) for t in T if t[5]<=1],axis=0)>8.6
 tx,ty,ix,iy=tx[ok],ty[ok],ix[ok],iy[ok]
 con=rng.random(len(tx))<np.clip(ne[iy,ix]*.65+sth[iy,ix]*.6+np.clip((h[iy,ix]-9.6)/9.6,0,.6),.06,.9)
@@ -221,15 +259,6 @@ for i,k in enumerate(play):
         if sc>best[0]:best=(sc,deg,ends)
     sc,deg,(e1,e2)=best;t=np.deg2rad(deg);mid=(e1-e2)/2
     pv.append(dict(k=k,n=M[k][0],o=M[k][1],x=round(float((cx+mid*np.cos(t))/S+X0),1),y=round(float((cy+mid*np.sin(t))/S+Y0),1),a=deg,len=round((e1+e2)/S,1),t=round(float(d[cy,cx])*2/S,1),area=int(m.sum()/S/S)))
-tw=[dict(n=t[0],x=ns['pt'](t[1],t[2])[0],y=ns['pt'](t[1],t[2])[1],k=t[3],r=t[4]) for t in T if t[5]<=1]
-own1=[]
-for t in tw:
-    X=int((t['x']-X0)*S);Y=int((t['y']-Y0)*S)
-    if not land[Y,X] or cin[Y,X]<1.6:         # nudge ports ashore
-        yy,xx=np.nonzero((cin[max(0,Y-14):Y+15,X-14:X+15]>1.8));
-        if len(yy):
-            j=np.argmin((yy-14)**2+(xx-14)**2);X,Y=X-14+xx[j],max(0,Y-14)+yy[j];t['x'],t['y']=round(float(X/S+X0),1),round(float(Y/S+Y0),1)
-    i=pid[Y,X];t['p']=play[i-1] if 0<i<=len(play) else ''
 # routes: drawn roads, and the movement grid armies use
 W2=[('water',[(-73.55,45.5),(-73.27,45.3),(-73.33,45.0),(-73.36,44.5),(-73.40,44.1),(-73.39,43.84)]),
  ('water',[(-73.76,42.65),(-73.78,42.2),(-73.95,41.7),(-73.97,41.3),(-73.93,40.9),(-74.0,40.71)]),

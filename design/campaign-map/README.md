@@ -18,7 +18,14 @@ and passes, and British ones can sail from ports. Fleets sail about twice as far
 as a road march. Boarding takes 10 days and landing another 10. Click a town to see and add buildings, which go up
 on the map. Harbours speed up boarding and landing, depots give armies extra
 days, and farms grow the town. Markets, barracks and defences have no effect
-yet, and building is free. End turn moves the date on two
+yet, and building is free. 
+
+Each province has one main settlement (six building plots) and one to three
+minor ones (three plots). Every settlement owns the land around it. End a march
+at an enemy settlement with no enemy army beside it, and you can occupy, loot or
+raze it. Looting burns houses and drops each building a level. A razed place is
+empty, unowned land until an army stays four turns to resettle it. Forts fall as
+easily as open towns for now, because sieges come later. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
 close. You can order both sides. Battles, money, recruiting and other nations'
 moves are not built yet.
@@ -38,6 +45,7 @@ moves are not built yet.
 | `tools/war.py`, `tools/run_wars.py` | Rough simulated wars. Results in `results.json` |
 | `tools/map-data.json` | The finished region and route data |
 | `tools/play-test.mjs` | Plays building and marching with a mouse, then by touch |
+| `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
 ## Decided by Ian, 30 December 2026
@@ -63,6 +71,8 @@ moves are not built yet.
   because their bays aren't joined to the open sea on the movement grid.
 - Sea travel is slower than in history, on purpose, so a fleet can't reach the
   whole coast in one turn.
+- Settlement land is worked out from travel time inside each province. It is a
+  game guess, not a record of real county lines.
 - Only Howe's, Clinton's and Lee's army sizes come from sources. The rest are
   estimates.
 

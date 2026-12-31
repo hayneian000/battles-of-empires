@@ -1,0 +1,33 @@
+// Plays capturing with a mouse, then by touch: occupy, loot, raze, resettle, guarded towns, blocked land.
+import {createRequire} from 'module';import http from 'http';import fs from 'fs';const r=createRequire(import.meta.url);let pw;for(const p of ['/opt/npm-tools/node_modules/playwright-core','/opt/npm-tools/node_modules/playwright','/home/claude/.npm-global/lib/node_modules/playwright-core','/home/claude/.npm-global/lib/node_modules/playwright','playwright'])try{pw=r(p);break}catch{}
+const ty={html:'text/html',js:'text/javascript',png:'image/png',jpg:'image/jpeg'};const sv=http.createServer((q,s)=>{const f='../map'+(q.url=='/'?'/index.html':q.url);if(!fs.existsSync(f)){s.writeHead(404);return s.end()}s.writeHead(200,{'content-type':ty[f.split('.').pop()]});s.end(fs.readFileSync(f))}).listen(8125);
+const b=await pw.chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});let bad=0;const ok=(n,c,x='')=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',n,x)};
+for(const touch of [false,true]){const cx=await b.newContext({viewport:touch?{width:390,height:844}:{width:1280,height:800},hasTouch:touch,isMobile:touch}),p=await cx.newPage(),t=touch?'touch':'mouse';p.setDefaultTimeout(60000);p.on('pageerror',e=>ok('no page error',0,e.message));p.on('console',m=>m.type()=='error'&&!/ERR_/.test(m.text())&&ok('no console error',0,m.text().slice(0,300)));
+ await p.route(/googleapis|gstatic/,q=>q.abort());await p.route(/three\.min/,q=>q.fulfill({contentType:'text/javascript',body:fs.readFileSync('../sources/node_modules/three/build/three.min.js')}));await p.goto('http://localhost:8125/');await p.waitForFunction(()=>window.__map);await p.waitForTimeout(1500);
+ const put=(id,n,dx=0,dy=0)=>p.evaluate(([id,n,dx,dy])=>{const m=__map,a=m.armies.find(a=>a.id==id),T=m.M.towns.find(t=>t.n==n);a.at=m.snap(T.x+dx,T.y+dy,false);a.x=T.x+dx;a.z=T.y+dy;a.mp=14;a.credit=0;a.dest=-1},[id,n,dx,dy]);
+ const view=(n,d=170)=>p.evaluate(([n,d])=>{const T=__map.M.towns.find(t=>t.n==n);Object.assign(__map.G,{x:T.x,z:T.y+8,d});Object.assign(__map.C,__map.G)},[n,d]).then(()=>p.waitForTimeout(1200));
+ const at=n=>p.evaluate(n=>{const T=__map.M.towns.find(t=>t.n==n);return __map.scr(T.x,T.y)},n),army=id=>p.evaluate(id=>{const r=__map.armies.find(a=>a.id==id).rc;return[(r[0]+r[2])/2,(r[1]+r[3])/2]},id);
+ const tap=async(q,right)=>{touch?await p.touchscreen.tap(...q):await p.mouse.click(...q,{button:right?'right':'left'});await p.waitForTimeout(700)},press=async s=>{touch?await p.locator(s).tap():await p.click(s);await p.waitForTimeout(900)};
+ const choose=async i=>{await p.evaluate(i=>{const on=document.getElementById('card').classList.contains('army');if(on)document.getElementById('off').click();__map.pickArmy(i)},i);await p.waitForTimeout(500)};
+ const T=n=>p.evaluate(n=>{const t=__map.M.towns.find(t=>t.n==n);return{o:t.o,b:{...t.b},ruin:!!t.ruin,q:t.q&&{...t.q},scar:t.scar,r:t.r,land:__map.own[__map.cell(t.x,t.y)]}},n),capOpen=()=>p.evaluate(()=>__map.cap&&__map.cap.T.n),settled=()=>p.waitForFunction(()=>!__map.anim,null,{timeout:60000}).then(()=>p.waitForTimeout(900));
+ try{
+ // Howe marches on Lancaster
+ await put('Howe','Lancaster',22,4);await view('Lancaster');await tap(await army('Howe'));await tap(await at('Lancaster'),true);await settled();
+ ok(t+' panel opens on arrival',await capOpen()=='Lancaster',await p.innerText('#cap h2'));await p.screenshot({path:`k${+touch}1.png`});
+ await press('#no');ok(t+' leaving closes it',!(await capOpen())&&(await T('Lancaster')).o=='US');ok(t+' the army card offers it again',await p.locator('#act').isVisible());await press('#act');
+ await press('[data-c=occupy]');let L=await T('Lancaster');ok(t+' occupying keeps buildings',L.o=='GB'&&L.b.farms==2);ok(t+' it ends the march',await p.evaluate(()=>__map.armies[0].mp)==0);await p.screenshot({path:`k${+touch}2.png`});
+ // loot
+ await put('Howe','Philadelphia',-14,0);await view('Philadelphia');await choose(0);await tap(await at('Philadelphia'),true);await settled();
+ ok(t+' Philadelphia offered',await capOpen()=='Philadelphia');await press('[data-c=loot]');L=await T('Philadelphia');ok(t+' looting drops each building a level',L.o=='GB'&&L.b.harbour==1&&L.b.market==1&&!L.b.farms&&L.scar>0,JSON.stringify(L.b));await p.screenshot({path:`k${+touch}3.png`});
+ // raze, then the other side resettles
+ await put('Howe','Reading',2,3);await view('Reading');await choose(0);await press('#act');await press('[data-c=raze]');L=await T('Reading');ok(t+' razing leaves no owner',L.ruin&&L.o==''&&!Object.keys(L.b).length&&L.land==1);await p.screenshot({path:`k${+touch}4.png`});
+ await put('Howe','Lancaster',3,3);await put('Washington','Reading',2,3);await view('Reading');await choose(3);await press('#act');await press('[data-c=resettle]');ok(t+' resettling starts',(await T('Reading')).q?.left==4);
+ for(let i=0;i<4;i++)await press('#end');L=await T('Reading');ok(t+' resettled after 4 turns',L.o=='US'&&!L.ruin&&L.r==3&&!L.q,JSON.stringify(L));await p.screenshot({path:`k${+touch}5.png`});
+ // settlers leave with the army
+ await put('Howe','Winchester',2,3);await put('Sullivan','Albany',2,3);await view('Winchester');await choose(0);await press('#act');await press('[data-c=raze]');await choose(0);await p.evaluate(()=>{__map.armies[0].mp=14});await press('#act');await press('[data-c=resettle]');await put('Howe','Lancaster',3,3);await press('#end');L=await T('Winchester');ok(t+' settlers leave with the army',L.ruin&&!L.q,await p.innerText('#news'));
+ // guarded and closed places
+ const g=await p.evaluate(()=>{const m=__map,h=m.armies[0],c=m.armies.find(a=>a.id=='Lee'),C=m.M.towns.find(t=>t.n=='Charleston'),O=m.M.towns.find(t=>t.n=='Chota'),B=m.M.towns.find(t=>t.n=='Boonesborough'),k=h.at,L=c.at;h.at=m.snap(C.x,C.y,false);c.at=m.snap(C.x+10,C.y,false);const a=m.prize(h);c.at=L;h.at=m.snap(O.x,O.y,false);const b=m.prize(h);h.at=m.snap(B.x,B.y,false);const d=m.prize(h);h.at=k;return[a&&a.n,b&&b.n,d&&d.n]});ok(t+' guarded and Native towns not offered, Kentucky is',!g[0]&&!g[1]&&g[2]=='Boonesborough',JSON.stringify(g));
+ const z=await p.evaluate(()=>{const m=__map,a=Uint8Array.from(m.natD),t=performance.now();m.nation(0,0,2047,1780);const s=performance.now()-t;let n=0,w=0;for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-m.natD[i]);if(d>1)n++;w=Math.max(w,d)}return[n,w,Math.round(s)]});ok(t+' small border update matches a full redraw',z[0]==0,JSON.stringify(z));
+ }catch(e){ok(t+' finished',0,e.message.slice(0,300));await p.screenshot({path:`k${+touch}x.png`})}
+ await cx.close()}
+console.log(bad?bad+' failed':'all passed');await b.close();sv.close();process.exit(bad?1:0);
