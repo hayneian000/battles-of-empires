@@ -144,7 +144,7 @@ const ROLE_LABEL: Record<string, string> = {
 const FORMATION_TIP: Record<string, string> = {
   line: 'Line: 68% of men fire each volley, full frontage. Flank melee against you x1.35, rear x1.7.',
   column: 'Column: +12% march speed, only 40% fire. Good for roads and passes.',
-  loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed, melee power x0.75.',
+  loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed (light troops with guns kneel when standing still: Cover 30% · Loose order, kneeling), melee power x0.75.',
   square: 'Square: cavalry charge impact x0.12 once formed, only 34% fire, speed x0.52, dense artillery target. No flank or rear.',
   schiltron: 'Schiltron: dense pike ring, charge impact x0.12, melee vs cavalry boosted even advancing, speed x0.45, helpless under archery if static.',
   shieldwall: 'Shieldwall: frontal missile cover, charge impact x0.12 once formed, speed x0.52. Incoming melee x0.72.',

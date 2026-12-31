@@ -35,7 +35,7 @@ import { type Side } from './data/types';
 import { camera } from './scene';
 import { groundH, slopeAlong, terrainField } from './terrain';
 import { groundLabel, sampleAt } from './terrain-combat';
-import { aliveMen, isPlayer, unitGhost, unitVisible, unitWidth } from './units';
+import { aliveMen, isLightGunFoot, isPlayer, unitGhost, unitVisible, unitWidth } from './units';
 import * as THREE from 'three';
 
 
@@ -1972,7 +1972,7 @@ export function formationTip(u: Unit, f: string): string {
   const tips: Record<string,string> = {
     line: 'Line: 68% of men fire each volley, full frontage. Flank melee against you x1.35, rear x1.7',
     column: 'Column: +12% march speed, only 40% fire. Good for roads, passes, redeploying',
-    loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed, melee power x0.75',
+    loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed (light troops with guns kneel when standing still: 30%), melee power x0.75',
     square: 'Square: cavalry charge impact ~x0.15 once formed (7s), only 34% fire, speed x0.52, dense artillery target',
     shieldwall: 'Shieldwall: frontal missile cover + charge blunted once formed (5s), speed x0.52. Braced spears: frontal charge x0.2, melee vs cavalry x1.6',
     testudo: 'Testudo: heavy missile cover once formed (5s), speed x0.52, weak if caught in melee from flank/rear (x1.35/x1.7)',
@@ -2355,13 +2355,18 @@ export function updateSelPanel() {
   formSelect = playerFs.length > 1
     ? `<label class="form-dd" title="${formHint}"><span>Formation</span><select id="formSelect" aria-label="Formation">` +
       playerFs.map(f => {
+        // Light foot with guns kneel standing still in loose order (30%),
+        // everyone else in loose order gets the plain 22%.
+        const looseShort = isLightGunFoot(u)
+          ? '95% fire, Cover 30% · Loose order, kneeling'
+          : u.def.missile ? '95% fire, 22% missile cover' : '22% missile cover, melee x0.75';
         const short: Record<string,string> = u.def.missile
           ? { line:'68% fire', column:'+12% march, 40% fire',
-          loose:'95% fire, 22% missile cover', square:'anti-cavalry, 34% fire',
+          loose:looseShort, square:'anti-cavalry, 34% fire',
           schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
           testudo:'78% missile cover, slow', wedge:'charge x1.3' }
           : { line:'full frontage', column:'+12% march speed',
-          loose:'22% missile cover, melee x0.75', square:'anti-cavalry ring',
+          loose:looseShort, square:'anti-cavalry ring',
           schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
           testudo:'78% missile cover, slow', wedge:'charge x1.3' };
         return `<option value="${f}" ${f===u.formation?'selected':''}>${formationLabel(f)} - ${short[f] || ''}</option>`;
