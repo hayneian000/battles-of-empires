@@ -207,23 +207,13 @@ test('formed foot impact unchanged by the crew model', () => {
   assert.ok(Math.abs(foot.moraleShock - 19.65) < 0.1, `${foot.moraleShock}`);
 });
 
-test('combat and AI actually run the model', () => {
-  const combat = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
+test('kept wiring checks until the AI area PR replaces them (#64 review)', () => {
+  // The combat-side rules are behaviour-tested in
+  // tests/combat-behavior.test.mjs; these two AI reads have no
+  // behaviour replacement yet, so their old check lines stay.
   const ai = readFileSync(new URL('../src/ai.ts', import.meta.url), 'utf8');
-  // Impact, abandonment, silenced/capture, discipline, traverse gate.
-  assert.match(combat, /defenderArtillery: !!def\.def\.artillery/);
-  assert.match(combat, /crewAbandonRead\(/);
-  assert.match(combat, /abandons its guns/);
-  assert.match(combat, /gunsSilencedRead\(/);
-  assert.match(combat, /gunCaptureRead\(/);
-  assert.match(combat, /holding canister for closing cavalry/);
-  assert.match(combat, /traversing guns/);
-  assert.match(combat, /gunCrewMeleeFactor\(/);
-  // Player ammunition stays manual: discipline mode is AI-gated.
-  assert.match(combat, /const aiGuns = G\.aiVsAi \|\| u\.side !== G\.playerSide/);
-  // AI: discipline ammo, protected guns unattractive to flank horse,
-  // support foot interposes for the battery.
+  // Computer picks ammunition by the closing threat.
   assert.match(ai, /artilleryDiscipline\(u\)/);
+  // Computer cavalry avoids well-guarded guns.
   assert.match(ai, /130 - 165 \* artillerySupport\(e\)/);
-  assert.match(ai, /guardingGuns/);
 });
