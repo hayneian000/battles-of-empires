@@ -3,6 +3,7 @@
 // zoom a man is 20 pixels tall, so coat + hat + shield + weapon must carry it.
 import { weaponKind } from '../data/weapons/index.ts';
 import type { WeaponKind } from './equipment.ts';
+import type { Dress, DressRole } from './woodland-dress.ts';
 
 // Swappable-part catalogs (asset skeleton, docs/ASSET_SKELETON.md):
 // a Kit is one shared skeleton (art.ts buildSoldier) + one choice from
@@ -41,6 +42,8 @@ export interface Kit {
   mounted?: boolean;
   horse?: number;
   commander?: boolean;
+  dress?: Dress;       // Native nations: own clothes per man (woodland-dress.ts)
+  dressRole?: DressRole;
   scale?: number;      // slight size variation, commanders a touch bigger
   note: string;        // historical basis / deliberate stylization
 }
@@ -230,6 +233,17 @@ const WEAPON_FROM_DEF: Record<string, WeaponKind> = {
   axe: 'axe', club: 'axe', handgun: 'handgun',
 };
 
+/** Native nations' units: which clothes, and what sets the unit apart. */
+const DRESS_BY_DEF: Record<string, [Dress, DressRole]> = {
+  snWarrior: ['sixNations', 'warrior'], snYoung: ['sixNations', 'warrior'],
+  snVeteran: ['sixNations', 'veteran'], snRifle: ['sixNations', 'scout'],
+  snScout: ['sixNations', 'scout'], snBrant: ['sixNations', 'volunteers'],
+  snChief: ['sixNations', 'leader'],
+  ckWarrior: ['cherokee', 'warrior'], ckTown: ['cherokee', 'warrior'],
+  ckCanoe: ['cherokee', 'veteran'], ckHunter: ['cherokee', 'scout'],
+  ckScout: ['cherokee', 'scout'], ckLeader: ['cherokee', 'leader'],
+};
+
 /** Kit for a unit def: hand-authored when mapped (and mounted-ness
  *  agrees), else synthesized from the def's own visual fields. Every
  *  def therefore has a kit; adding a def needs no art work, adding a
@@ -237,15 +251,16 @@ const WEAPON_FROM_DEF: Record<string, WeaponKind> = {
 export function kitFromUnitDef(defKey: string, d: KitSourceDef): Kit {
   const known = KIT_BY_ID[KIT_ID_BY_DEF[defKey] || ''];
   if (known && !!known.mounted === !!d.mounted) return known;
+  const [dress, dressRole] = DRESS_BY_DEF[defKey] ?? [];
   return {
-    id: defKey, name: d.name, era: '', coat: d.coat,
+    id: defKey, name: d.name, era: dress ? '1750' : '', dress, dressRole, coat: d.coat,
     facings: d.shieldColor, legs: d.legs,
     hat: HAT_FROM_DEF[d.hat] || 'cap', hatColor: d.hatColor,
     armor: d.armor > .65 ? 'plate' : d.armor > .4 ? 'mail'
       : d.armor > .15 ? 'coat' : 'none',
     shield: d.shieldType, shieldColor: d.shieldColor,
-    weapon: WEAPON_FROM_DEF[d.weapon] || 'sword',
-    crossbelt: !!d.missile && ['musket', 'rifle1877'].includes(weaponKind(d.missile)),
+    weapon: dress ? 'musket' : WEAPON_FROM_DEF[d.weapon] || 'sword',
+    crossbelt: !dress && !!d.missile && ['musket', 'rifle1877'].includes(weaponKind(d.missile)),
     mounted: !!d.mounted, horse: d.horseColor ?? 0x6b4a2e,
     commander: !!d.general, note: '',
   };
@@ -260,7 +275,7 @@ export function kitSignature(kit: Kit): string {
     kit.id, kit.coat, kit.facings, kit.legs, kit.hat, kit.hatColor,
     kit.armor, kit.shield, kit.shieldColor, kit.weapon,
     kit.crossbelt ? 1 : 0, kit.cloak ?? '', kit.plume ?? '', kit.waistcoat ?? '',
-    kit.commander ? 1 : 0,
+    kit.commander ? 1 : 0, kit.dress ?? '', kit.dressRole ?? '',
     kit.mounted ? 1 : 0, kit.horse ?? '', kit.scale ?? '',
   ].join(':');
 }

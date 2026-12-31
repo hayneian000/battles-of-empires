@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { P, MAT, mergeParts, meshOf, shade, mulberry32, triCount, type Part } from './geo.ts';
 import { KITS, SKIN_TONES, kitSignature, type Kit, type HatKind, type ShieldKind } from './kits.ts';
 import { buildWeapon, type WeaponKind } from './equipment.ts';
+import { dressForearm, dressHead, dressShin, dressThigh, dressTorso, dressUpperArm } from './woodland-dress.ts';
 import type { ReloadVariant } from './reload.ts';
 import { sampleReloadPose, presentPose, propsFor, type PoseState, type PropKind } from './reload-pose.ts';
 
@@ -201,6 +202,7 @@ function torso1750(kit: Kit, coat: number): Part[] {
   return p;
 }
 function torsoParts(kit: Kit, coat: number): Part[] {
+  if (kit.dress) return dressTorso(kit.dress, kit.dressRole ?? 'warrior');
   if (kit.era === '1750') return torso1750(kit, coat);
   const parts: Part[] = [];
   const f = kit.facings;
@@ -250,7 +252,7 @@ function torsoParts(kit: Kit, coat: number): Part[] {
 function armMesh(kit: Kit, coat: number, skin: number, side: 1 | -1): { shoulder: THREE.Group; elbow: THREE.Group; hand: THREE.Group } {
   const slim = kit.era === '1750';
   const shoulder = new THREE.Group();
-  const upper = meshOf(slim ? [
+  const upper = meshOf(kit.dress ? dressUpperArm() : slim ? [
     P.cyl(0.085, 0.07, 0.36, coat, { y: -0.16 }, 6),
     P.sphere(0.09, coat, {}, 6, 4),
   ] : [
@@ -260,7 +262,7 @@ function armMesh(kit: Kit, coat: number, skin: number, side: 1 | -1): { shoulder
   shoulder.add(upper);
   const elbow = new THREE.Group();
   elbow.position.y = -0.34;
-  const fore = meshOf(slim ? [
+  const fore = meshOf(kit.dress ? dressForearm(kit.dressRole ?? 'warrior') : slim ? [
     P.cyl(0.068, 0.06, 0.28, coat, { y: -0.13 }, 6),
     P.cyl(0.095, 0.088, 0.14, kit.facings, { y: -0.27 }, 6),                                        // cuff in facings
     P.cyl(0.05, 0.05, 0.08, 0xefe8d8, { y: -0.36 }, 5),                                             // shirt cuff
@@ -286,7 +288,7 @@ function legMesh(kit: Kit, side: 1 | -1): { hip: THREE.Group; knee: THREE.Group 
   const slim = kit.era === '1750';
   const hip = new THREE.Group();
   const boot = kit.armor === 'plate' || kit.armor === 'cuirass' ? STEEL_D : 0x33291f;
-  const thigh = meshOf(slim ? [
+  const thigh = meshOf(kit.dress ? dressThigh() : slim ? [
     P.cyl(0.105, 0.078, 0.44, kit.legs, { y: -0.2 }, 6),
   ] : [
     P.cyl(0.125, 0.1, 0.42, kit.legs, { y: -0.2, jitter: 0.05 }, 8),
@@ -294,7 +296,7 @@ function legMesh(kit: Kit, side: 1 | -1): { hip: THREE.Group; knee: THREE.Group 
   hip.add(thigh);
   const knee = new THREE.Group();
   knee.position.y = -0.42;
-  const shin = meshOf(slim ? [
+  const shin = meshOf(kit.dress ? dressShin() : slim ? [
     // foot: pale gaiter with dark garter; mounted: tall black boot
     P.cyl(0.078, 0.052, 0.4, kit.mounted ? 0x1f1813 : 0xe6e0d0, { y: -0.18 }, 6),
     P.cyl(0.08, 0.08, 0.03, 0x241c16, { y: -0.01 }, 6),
@@ -357,7 +359,7 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   const headG = new THREE.Group();
   headG.name = 'socket:head';
   headG.position.y = 1.66;
-  const headParts: Part[] = kit.era === '1750' ? [
+  const headParts: Part[] = kit.dress ? dressHead(kit.dress, kit.dressRole ?? 'warrior') : kit.era === '1750' ? [
     // natural head, slightly large; hair mass behind, queue on the torso
     P.sphere(0.135, skin, { sy: 1.2 }, 7, 6),
     P.sphere(0.145, 0x6d5842, { y: 0.03, z: 0.03, sy: 1.02 }, 7, 5),
@@ -375,7 +377,7 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   const head = meshOf(headParts, MAT.vcSmooth, 13);
   head.name = 'head';
   headG.add(head);
-  const hat = meshOf(hatParts(kit.hat, kit.hatColor, kit.facings), MAT.vc, 17);
+  const hat = meshOf(kit.dress ? [] : hatParts(kit.hat, kit.hatColor, kit.facings), MAT.vc, 17);
   hat.name = 'hat';
   hat.position.y = 0.1;
   headG.add(hat);
@@ -395,7 +397,7 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   g.add(legL.hip, legR.hip);
 
   const weaponKind = (opts.reloadVariant && VARIANT_WEAPON[opts.reloadVariant]) || kit.weapon;
-  const weapon = buildWeapon(weaponKind);
+  const weapon = buildWeapon(weaponKind, !kit.dress); // no bayonets on trade guns
   weapon.name = 'weapon';
   if (weaponKind === 'falx') weapon.scale.setScalar(1.4);
   if (weaponKind === 'gladius' || weaponKind === 'saber') weapon.scale.setScalar(1.2);

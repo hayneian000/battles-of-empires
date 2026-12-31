@@ -2,6 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { buildHorse, flattenGroup, soldierGeometry, type Pose } from './art/art';
 import { MAT as ARTMAT } from './art/geo';
+import { dressMaterial, lookOf } from './art/woodland-dress';
 import { kitFromUnitDef, type Kit } from './art/kits';
 import { G, angDiff, clamp, traitMods, type Soldier, type Unit } from './core';
 import { UNITS } from './data/units/index';
@@ -769,10 +770,11 @@ export function attachUnitVisuals(group: THREE.Group) {
     const kit = kitFor(u);
     const pose = poseFor(u);
     const { groupOf, indexOf, counts } = assignPhaseGroups(u);
+    const bodyMat = kit.dress ? dressMaterial(kit.dress, kit.dressRole ?? 'warrior') : ARTMAT.vc;
     const aliveIms: THREE.InstancedMesh[] = [];
     for (let g = 0; g < PHASE_GROUPS; g++) {
       const im2 = new THREE.InstancedMesh(
-        soldierGeometry(kit, pose, g / PHASE_GROUPS), ARTMAT.vc, Math.max(1, counts[g]));
+        soldierGeometry(kit, pose, g / PHASE_GROUPS), bodyMat, Math.max(1, counts[g]));
       im2.count = counts[g];
       im2.castShadow = G.quality === 'high'; im2.frustumCulled = true;
       im2.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 90);
@@ -786,7 +788,7 @@ export function attachUnitVisuals(group: THREE.Group) {
     // kit.id+pose and only this call site asks for 'fall', so no collision
     // with the mounted rig.)
     const deadIm = new THREE.InstancedMesh(
-      soldierGeometry({ ...kit, mounted: false }, 'fall'), ARTMAT.vc, u.men.length);
+      soldierGeometry({ ...kit, mounted: false }, 'fall'), bodyMat, u.men.length);
     deadIm.castShadow = G.quality === 'high'; deadIm.frustumCulled = true;
     deadIm.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 130);
     deadIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -800,7 +802,8 @@ export function attachUnitVisuals(group: THREE.Group) {
     }
     const tint = new THREE.Color();
     u.men.forEach((m, i) => {
-      const v = .88 + G.rng()*.24; tint.setRGB(v,v,v);
+      const v = .88 + G.rng()*.24;
+      if (kit.dress) tint.setRGB(v, lookOf(u.id, i), 0); else tint.setRGB(v,v,v);
       aliveIms[groupOf[i]].setColorAt(indexOf[i], tint);
       deadIm.setColorAt(i, tint); deadHorseIm?.setColorAt(i, tint);
       deadIm.setMatrixAt(i, ZERO_MAT); deadHorseIm?.setMatrixAt(i, ZERO_MAT);
