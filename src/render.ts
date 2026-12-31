@@ -1,6 +1,7 @@
 // render.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { soldierGeometry, type Pose } from './art/art';
+import { isLinear, lodFor, type Lod } from './art/troops18c';
 import { reloadVariantFor, manProgress, kneelsFrontRank } from './art/reload';
 import { contactDepth, contactRank, contactRole, knockdownPitch, matchedKillAnimation, meleePoseFor, strikeCycle } from './ballistics';
 import { BEHAVIOR, fawAimOffset } from './behavior';
@@ -264,7 +265,7 @@ function ensureRoleMeshes(u: Unit, um: { aliveIms: THREE.InstancedMesh[]; kit: a
         soldierGeometry(um.kit, 'stand'), um.aliveIms[0].material, Math.max(1, u.men.length));
       im.count = 0; im.frustumCulled = true;
       im.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 90);
-      im.castShadow = um.aliveIms[0].castShadow;
+      im.castShadow = um.aliveIms[0].castShadow; im.renderOrder = um.aliveIms[0].renderOrder;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       for (let i = 0; i < u.men.length; i++) im.setColorAt(i, tmpColor.setRGB(1, 1, 1));
       parent.add(im);
@@ -297,7 +298,7 @@ function ensureKneelMeshes(u: Unit, um: { aliveIms: THREE.InstancedMesh[] }): TH
       const im = new THREE.InstancedMesh(
         um.aliveIms[g].geometry, um.aliveIms[0].material, Math.max(1, u.men.length));
       im.count = 0; im.frustumCulled = false;
-      im.castShadow = um.aliveIms[0].castShadow;
+      im.castShadow = um.aliveIms[0].castShadow; im.renderOrder = um.aliveIms[0].renderOrder;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       for (let i = 0; i < u.men.length; i++) im.setColorAt(i, tmpColor.setRGB(1, 1, 1));
       parent.add(im);
@@ -571,6 +572,7 @@ const poseOpts: { role: 'fight'|'support'|'ready'; weapon: string; shield: boole
   { role: 'fight', weapon: '', shield: false, formation: '' };
 const roleSplitOn = new WeakMap<Unit, boolean>();
 const litterOn = new WeakMap<Unit, boolean>();
+const lodOf = new WeakMap<Unit, Lod>(), lodAt = new THREE.Vector3();
 
 /** Native nations' fighters: are they in cover, and do they keep low? Looks
  *  only at enemies the player can see, so a crouch never gives one away. */
@@ -777,23 +779,33 @@ export function renderMen() {
       const reloadBucket = reloadPoseActive
         ? Math.floor(groupPhase(0) * (pose === 'fire' ? 10 : 40)) : 0;
       const low = um.kit.dress ? readLow(u) : null;
-      const poseKey = pose + ':' + phaseBucket + ':' + reloadVariant + ':' + reloadBucket
+      // Fewer triangles the further off a regiment stands. Looks only.
+      const wasLod = lodOf.get(u) ?? 1, lod: Lod = isLinear(um.kit)
+        ? lodFor(wasLod, camera.position.distanceTo(lodAt.set(u.x, groundH(u.x, u.z), u.z)), G.quality) : 1;
+      if (lod !== wasLod) {
+        lodOf.set(u, lod);
+        um.deadIm.geometry = soldierGeometry({ ...um.kit, mounted: false }, 'fall', 0, { lod });
+      }
+      const poseKey = pose + ':' + phaseBucket + ':' + reloadVariant + ':' + reloadBucket + ':' + lod
         + (low ? `:${+low.low}${+low.cover}` : '');
       if (poseKey !== um.pose) { um.pose = poseKey;
         for (let g = 0; g < PHASE_GROUPS; g++)
           um.aliveIms[g].geometry = reloadPoseActive
             ? soldierGeometry(um.kit, pose, groupPhase(g),
-                { reloadVariant, crewRole: g, kneel: !!low && kneelsToFire(g, low.cover) })
+                { reloadVariant, crewRole: g, kneel: !!low && kneelsToFire(g, low.cover), lod })
             : soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS);
         if (low && !reloadPoseActive) for (let g = 0; g < PHASE_GROUPS; g++) {
           const stance = stanceFor(pose, g, low.low);
           if (stance) um.aliveIms[g].geometry = soldierGeometry(um.kit, pose,
             ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS, { stance });
         }
+        if (!reloadPoseActive && lod !== 1) for (let g = 0; g < PHASE_GROUPS; g++)
+          um.aliveIms[g].geometry = soldierGeometry(um.kit, pose,
+            ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS, { lod });
         const kneelSet = kneelMeshes.get(u);
         if (kneelSet && reloadPoseActive) for (let g = 0; g < PHASE_GROUPS; g++)
           kneelSet[g].geometry = soldierGeometry(um.kit, pose, groupPhase(g),
-            { reloadVariant, kneel: true, crewRole: g });
+            { reloadVariant, kneel: true, crewRole: g, lod });
       }
       const kneeling = reloadPoseActive && kneelsFrontRank(reloadVariant, u.formation, 0) && !contactSplit;
       for (const im of um.aliveIms) im.visible = visible;
@@ -845,25 +857,25 @@ export function renderMen() {
         const kneelSet = kneeling ? ensureKneelMeshes(u, um) : null;
         if (kneelSet) for (let g = 0; g < PHASE_GROUPS; g++)
           kneelSet[g].geometry = soldierGeometry(um.kit, pose, groupPhase(g),
-            { reloadVariant, kneel: true, crewRole: g });
+            { reloadVariant, kneel: true, crewRole: g, lod });
         poseOpts.role = 'fight'; poseOpts.variant = true; poseOpts.block = false;
         const variantPose = meleePoseFor(poseOpts) as Pose;
         if (roles) {
           const bucketFor = (w: number) =>
             Math.floor(G.battleTime * w / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS;
           roles.alt.geometry = soldierGeometry(um.kit, variantPose,
-            bucketFor(variantPose === 'thrust' ? 6 : 7) / PHASE_GROUPS);
+            bucketFor(variantPose === 'thrust' ? 6 : 7) / PHASE_GROUPS, { lod });
           poseOpts.role = 'fight'; poseOpts.variant = false; poseOpts.block = true;
-          roles.block.geometry = soldierGeometry(um.kit, meleePoseFor(poseOpts) as Pose);
+          roles.block.geometry = soldierGeometry(um.kit, meleePoseFor(poseOpts) as Pose, 0, { lod });
           poseOpts.role = 'support'; poseOpts.block = false;
           const supportPose = meleePoseFor(poseOpts) as Pose;
           const sb = bucketFor(supportPose === 'thrust' ? 6 : 7);
-          roles.supportA.geometry = soldierGeometry(um.kit, supportPose, sb / PHASE_GROUPS);
+          roles.supportA.geometry = soldierGeometry(um.kit, supportPose, sb / PHASE_GROUPS, { lod });
           roles.supportB.geometry = soldierGeometry(um.kit, supportPose,
-            ((sb + 2) % PHASE_GROUPS) / PHASE_GROUPS); // half-cycle offset: no chorus
+            ((sb + 2) % PHASE_GROUPS) / PHASE_GROUPS, { lod }); // half-cycle offset: no chorus
           poseOpts.role = 'ready';
           roles.ready.geometry = soldierGeometry(um.kit, meleePoseFor(poseOpts) as Pose,
-            bucketFor(1.7) / PHASE_GROUPS);
+            bucketFor(1.7) / PHASE_GROUPS, { lod });
         }
         // enemy direction in unit-local slot space + contact edge per enemy
         const rankGap = u.formation === 'loose' ? 2.4

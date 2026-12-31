@@ -3,6 +3,7 @@
 import { buildHorse, flattenGroup, soldierGeometry, type Pose } from './art/art';
 import { MAT as ARTMAT } from './art/geo';
 import { dressMaterial, lookOf } from './art/woodland-dress';
+import { TROOPS_FIRST, isLinear, linearMaterial } from './art/troops18c';
 import { kitFromUnitDef, type Kit } from './art/kits';
 import { G, angDiff, clamp, traitMods, type Soldier, type Unit } from './core';
 import { UNITS } from './data/units/index';
@@ -775,7 +776,8 @@ export function attachUnitVisuals(group: THREE.Group) {
     const kit = kitFor(u);
     const pose = poseFor(u);
     const { groupOf, indexOf, counts } = assignPhaseGroups(u);
-    const bodyMat = kit.dress ? dressMaterial(kit.dress, kit.dressRole ?? 'warrior') : ARTMAT.vc;
+    const bodyMat = kit.dress ? dressMaterial(kit.dress, kit.dressRole ?? 'warrior')
+      : isLinear(kit) ? linearMaterial(kit) : ARTMAT.vc;
     const aliveIms: THREE.InstancedMesh[] = [];
     for (let g = 0; g < PHASE_GROUPS; g++) {
       const im2 = new THREE.InstancedMesh(
@@ -784,6 +786,7 @@ export function attachUnitVisuals(group: THREE.Group) {
       im2.castShadow = G.quality === 'high'; im2.frustumCulled = true;
       im2.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 90);
       im2.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im2.renderOrder = TROOPS_FIRST;
       group.add(im2);
       aliveIms.push(im2);
     }
@@ -798,13 +801,14 @@ export function attachUnitVisuals(group: THREE.Group) {
     deadIm.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 130);
     deadIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const deadHorseIm = kit.mounted
-      ? new THREE.InstancedMesh(riderlessHorseGeometry(kit), ARTMAT.vc, u.men.length)
+      ? new THREE.InstancedMesh(riderlessHorseGeometry(kit), bodyMat, u.men.length)
       : null;
     if (deadHorseIm) {
       deadHorseIm.castShadow = G.quality === 'high'; deadHorseIm.frustumCulled = true;
       deadHorseIm.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 130);
       deadHorseIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     }
+    deadIm.renderOrder = TROOPS_FIRST; if (deadHorseIm) deadHorseIm.renderOrder = TROOPS_FIRST;
     const tint = new THREE.Color();
     u.men.forEach((m, i) => {
       const v = .88 + G.rng()*.24;
