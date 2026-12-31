@@ -116,16 +116,22 @@ test('pursuit cuts routers down and barely costs the pursuer', async () => {
 test('close enemy in the rear costs morale; idle one 40m off costs far less', async () => {
   const moraleAfter = setup => sceneWith(setup, `
     e.x = u.x; e.z = V.z;
+    const factors = [];
     for (let t = 0; t < 8; t++) {
       const ez = e.z; window.__game.simulate(0.5); e.x = u.x; e.z = ez;
+      factors.push(T.hud.moraleRead(u).factor);
     }
-    return { morale: u.morale, factor: T.hud.moraleRead(u).factor };`);
+    return { morale: u.morale, factors };`);
   const idle = await moraleAfter({ z: 40 });
   const close = await moraleAfter({ z: 20 });
   assert.ok(close.morale < idle.morale - 5,
     `expected close rear enemy to cost morale: idle40=${idle.morale}, close20=${close.morale}`);
-  assert.equal(close.factor, 'Flanked',
-    `expected HUD to name the flank threat, actual ${close.factor}`);
+  // With turn-about (#23) both units face round and engage by ~1.5s,
+  // so the label reads 'In melee' at 4s; 'Flanked' shows while the
+  // rear enemy is closing (0-3.5s). The panel must warn of the rear
+  // attack at some step, not necessarily the last one.
+  assert.ok(close.factors.includes('Flanked'),
+    `expected HUD to warn 'Flanked' at some step, actual ${close.factors.join(', ')}`);
 });
 
 test('square is steadier than line with cavalry near', async () => {

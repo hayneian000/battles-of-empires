@@ -1801,6 +1801,37 @@ function cachedSlots(u: Unit, alive: number):
   return entry;
 }
 const turnEpochState = new WeakMap<Unit, { facing: number; epoch: number }>();
+/** Turn about on the spot (issue #23): foot ordered more than 135deg
+ *  from its facing does not wheel the whole line round like a gate.
+ *  The unit facing flips to the new heading and the turn-epoch
+ *  re-dress below reassigns each man the slot nearest where he
+ *  already stands, so the rear rank becomes the front rank and
+ *  nobody is carried sideways. Men still visibly turn: render
+ *  smooths each man's facing at 2.4 rad/s, and the centre checks
+ *  its pace for ~0.7s while they come round. Cavalry, guns, pike
+ *  blocks, braced shapes, routers, men on walls and units already
+ *  in contact keep the old wheel. */
+const aboutFaceAt = new WeakMap<Unit, number>();
+function tryAboutFace(u: Unit, wantFacing: number): boolean {
+  if (Math.abs(angDiff(wantFacing, u.facing)) <= 2.36) return false; // >135deg
+  if (u.def.mounted && !u.dismounted) return false;
+  if (u.def.artillery || u.state === 'routing' || u.engaged) return false;
+  if (u.onWall || u.wallPath.length || u.ladderT > 0) return false;
+  if (bracedFormation(u.formation)) return false;
+  if (isPikeWeapon(u.def.weapon)) return false;
+  if (u.formation !== 'line' && u.formation !== 'column' &&
+      u.formation !== 'loose') return false;
+  u.facing = wantFacing;
+  aboutFaceAt.set(u, G.battleTime);
+  return true;
+}
+/** Centre pace factor while the men are still turning round. */
+function aboutFacePace(u: Unit): number {
+  const at = aboutFaceAt.get(u);
+  if (at === undefined) return 1;
+  const t = (G.battleTime - at) / 0.7;
+  return t >= 1 ? 1 : 0.2 + 0.8 * Math.max(0, t);
+}
 let slotStamp = new Int32Array(0);
 let slotStampGen = 0;
 const bannerRefCache = new WeakMap<Unit, {
@@ -2399,7 +2430,8 @@ export function updateUnitMovement(u: Unit, dt: number) {
     const effTurnRate = u.state === 'routing' ? turnRate
       : formationTurnRate(turnRate, getWidth(), bracedFormation(u.formation));
     const facingBefore = u.facing;
-    u.facing = turnFacingToward(u.facing, wantFacing, dt, effTurnRate);
+    if (!tryAboutFace(u, wantFacing))
+      u.facing = turnFacingToward(u.facing, wantFacing, dt, effTurnRate);
     if (mounted) {
       const turn = Math.abs(angDiff(u.facing, facingBefore));
       const dis = (chargeDisorder.get(u) || 0)
@@ -2448,6 +2480,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
     if (u.dismounted && !routingNow) speed = Math.min(speed, 1.9);
     if (!routingNow) speed *= clamp(1 - u.fatigue*.0035, .62, 1);
     if (!aligned && !routingNow) speed *= mounted ? .45 : .3; // horses swing through the turn; foot checks harder; routers exempt (lane K)
+    if (!routingNow) speed *= aboutFacePace(u); // men still turning round (#23)
     // Crew abandoning guns / slow foot still run for their lives.
     if (routingNow && !mounted) speed = Math.max(speed, 3.2);
     // Physical stall: aggregate solver pressure opposing the facing drags
@@ -2502,8 +2535,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
       const rate = u.def.artillery ? 0.14
         : isPikeWeapon(u.def.weapon) && !u.def.mounted
         ? pikeTurnRate(u.formation) : 1.2;
-      u.facing = turnFacingToward(u.facing, u.destFacing, dt,
-        formationTurnRate(rate, getWidth(), bracedFormation(u.formation)));
+      if (!tryAboutFace(u, u.destFacing))
+        u.facing = turnFacingToward(u.facing, u.destFacing, dt,
+          formationTurnRate(rate, getWidth(), bracedFormation(u.formation)));
     }
   }
   u.x = clamp(u.x, -232, 232); u.z = clamp(u.z, -172, 172);
