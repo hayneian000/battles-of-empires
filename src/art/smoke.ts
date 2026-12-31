@@ -1,12 +1,13 @@
-// Black-powder smoke for battles-of-empires (round 2: Ian asked for more
-// smoke during shooting). One pooled THREE.Points system = ONE draw call for
-// every volley and cannon on the field.
+// Black-powder smoke for battles-of-empires, in two halves:
+//  - SmokeBank (this file) is the bank the BATTLE sees. densityAt() feeds
+//    musket accuracy, so its numbers are gameplay: changing one changes
+//    battle results.
+//  - PowderFx (powder-fx.ts) is what the PLAYER sees: smoke, muzzle flash,
+//    flames and sparks in one draw call. Change looks there.
 //
-// Particles are ANALYTIC, not integrated: each particle stores birth, life,
-// origin, initial velocity and growth, and update(t) evaluates its position
-// in closed form. That makes the showcase deterministic under frame-stepped
-// capture (frame(t) always renders the same bank) and makes the game
-// integration trivial: schedule bursts at shot times, call update(battleTime).
+// Bank particles are ANALYTIC, not integrated: each stores birth, life,
+// origin, initial velocity and growth, and its position is evaluated in
+// closed form, so the same shots always give the same density.
 //
 // Era tuning (black powder is the point; footage gap #8):
 //  - 1700s musket volley: a SMALL puff per man along the front rank (combat
@@ -19,11 +20,12 @@
 //  - Cannon: one expanding cloud, life 6-11s, drifts and lingers.
 // One wind per battle (direction picked when the bank is constructed,
 // fixed for every particle all battle) advects the bank sideways;
-// buoyancy lifts it slowly as it thins. densityAt() uses the same
-// position/alpha curves as update(), so the accuracy hook sees the
-// bank the player sees.
+// buoyancy lifts it slowly as it thins. The drawn smoke uses the same
+// shots, muzzles and wind.
 import * as THREE from 'three';
-import { mulberry32, smokeTexture } from './geo.ts';
+import { FIXED_DT, getInterpAlpha } from '../contracts/timestep.ts';
+import { mulberry32 } from './geo.ts';
+import { PowderFx } from './powder-fx.ts';
 
 export interface SmokeBurstOpts {
   count: number;
@@ -50,32 +52,7 @@ interface Particle {
   alpha: number; shade: number;
 }
 
-const VERT = `
-attribute float aSize;
-attribute float aAlpha;
-attribute float aShade;
-varying float vAlpha;
-varying float vShade;
-void main() {
-  vAlpha = aAlpha;
-  vShade = aShade;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = aSize * 320.0 / max(1.0, -mv.z);
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const FRAG = `
-uniform sampler2D uTex;
-varying float vAlpha;
-varying float vShade;
-void main() {
-  vec4 tex = texture2D(uTex, gl_PointCoord);
-  vec3 col = mix(vec3(0.97, 0.95, 0.90), vec3(0.42, 0.43, 0.46), vShade);
-  gl_FragColor = vec4(col, tex.a * vAlpha);
-  if (gl_FragColor.a < 0.003) discard;
-}`;
-
-/** Alpha envelope shared by rendering and densityAt: fast fade-in, a
+/** Alpha envelope of a bank particle: fast fade-in, a
  *  dense plateau while the bank is fresh, then a long thinning tail.
  *  f = age/life. At f=0.5 the bank is at ~45% of peak, f=0.75 ~16%. */
 function alphaFactor(age: number, f: number): number {
@@ -105,14 +82,12 @@ export function smokeWindForSeed(seed: number): { x: number; z: number } {
 }
 
 export class SmokeBank {
-  readonly points: THREE.Points;
+  /** The drawn effect; add `points` to the scene. */
+  readonly fx: PowderFx;
+  readonly points: THREE.Object3D;
   readonly capacity: number;
   private particles: Particle[] = [];
   private cursor = 0;
-  private pos: Float32Array;
-  private size: Float32Array;
-  private alpha: Float32Array;
-  private shade: Float32Array;
   /** wind, units/s: one direction for the whole battle (every volley,
    *  both sides, drifts the same way), varied battle to battle. */
   wind: THREE.Vector3;
@@ -127,36 +102,14 @@ export class SmokeBank {
     // same way even after several battles in one session.
     const w = smokeWindForSeed(seed);
     this.wind = new THREE.Vector3(w.x, 0, w.z);
-    this.pos = new Float32Array(capacity * 3);
-    this.size = new Float32Array(capacity);
-    this.alpha = new Float32Array(capacity);
-    this.shade = new Float32Array(capacity);
     for (let i = 0; i < capacity; i++) {
       this.particles.push({
         birth: -1e9, life: 1, ox: 0, oy: -50, oz: 0,
         vx: 0, vy: 0, vz: 0, size0: 1, size1: 2, alpha: 0, shade: 0,
       });
-      this.pos[i * 3 + 1] = -50;
     }
-    const geo = new THREE.BufferGeometry();
-    const mkAttr = (arr: Float32Array, itemSize: number) => {
-      const a = new THREE.BufferAttribute(arr, itemSize);
-      a.setUsage(THREE.DynamicDrawUsage);
-      return a;
-    };
-    geo.setAttribute('position', mkAttr(this.pos, 3));
-    geo.setAttribute('aSize', mkAttr(this.size, 1));
-    geo.setAttribute('aAlpha', mkAttr(this.alpha, 1));
-    geo.setAttribute('aShade', mkAttr(this.shade, 1));
-    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 500);
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: VERT, fragmentShader: FRAG,
-      uniforms: { uTex: { value: smokeTexture() } },
-      transparent: true, depthWrite: false, depthTest: true,
-    });
-    this.points = new THREE.Points(geo, mat);
-    this.points.frustumCulled = false;
-    this.points.renderOrder = 10;
+    this.fx = new PowderFx(this.wind, seed);
+    this.points = this.fx.mesh;
   }
 
   /** Schedule a burst at absolute time `birth` from `origin` toward `dir`. */
@@ -186,17 +139,13 @@ export class SmokeBank {
   }
 
   // ---- era presets (per MAN: combat calls these once per shooter) -------
-  /** One 1700s musket shot: 4 puffs that merge with the neighbours' into
-   *  the continuous bank. A 43-shooter volley = ~160 particles (was 6 fat
-   *  emitters x 18 = 108 blobs). Sizes look large because the shared smoke
-   *  texture is very soft (effective radius ~half the point size); a first
-   *  screenshot pass at size 0.55->3.0/alpha 0.42 read as a dotted line of
-   *  faint spots, not a bank. Life 8-12s per footage. */
+  /** One 1700s musket shot. Life 8-12s per footage. */
   musketShot(birth: number, muzzle: THREE.Vector3, dir: THREE.Vector3, seed?: number) {
     this.burst(birth, muzzle, dir, {
       count: 4, speed: 2.6, spread: 0.55, life: [8, 12],
       size: [1.1, 4.2], alpha: 0.62, shade: 0.12, seed,
     });
+    this.fx.smallArm(birth, muzzle, dir, 1);
   }
 
   /** One 1877 breech-loader shot: visibly thinner and shorter-lived. */
@@ -205,6 +154,7 @@ export class SmokeBank {
       count: 3, speed: 2.3, spread: 0.45, life: [3, 5.5],
       size: [0.8, 2.6], alpha: 0.45, shade: 0.2, seed,
     });
+    this.fx.smallArm(birth, muzzle, dir, .7);
   }
 
   /** One cannon shot: expanding cloud that drifts and hangs. */
@@ -213,9 +163,10 @@ export class SmokeBank {
       count: 100, speed: 6.0, spread: 2.2, life: [6, 11],
       size: [1.8, 7.0], alpha: 0.58, shade: 0.22, seed,
     });
+    this.fx.cannon(birth, muzzle, dir);
   }
 
-  /** Closed-form particle position at age (shared by update/densityAt). */
+  /** Closed-form particle position at age . */
   private particlePos(p: Particle, age: number, out: { x: number; y: number; z: number }) {
     const dragK = 0.55; // initial jet decays with this rate
     const jet = (1 - Math.exp(-dragK * age)) / dragK;  // damped initial velocity
@@ -225,30 +176,10 @@ export class SmokeBank {
     out.z = p.oz + p.vz * jet + this.wind.z * windT;
   }
 
-  /** Evaluate every particle at absolute time t. Cheap: capacity iterations. */
+  /** Draw the smoke at battle time t. The battle steps 20 times a second;
+   *  drawing between steps keeps a 0.1s muzzle flash smooth. */
   update(t: number) {
-    const tmp = this.scratchPos;
-    for (let i = 0; i < this.capacity; i++) {
-      const p = this.particles[i];
-      const age = t - p.birth;
-      if (age < 0 || age > p.life) {
-        if (this.alpha[i] !== 0) { this.alpha[i] = 0; this.pos[i * 3 + 1] = -50; }
-        continue;
-      }
-      this.particlePos(p, age, tmp);
-      this.pos[i * 3] = tmp.x;
-      this.pos[i * 3 + 1] = tmp.y;
-      this.pos[i * 3 + 2] = tmp.z;
-      const f = age / p.life;
-      this.size[i] = p.size0 + (p.size1 - p.size0) * Math.pow(f, 0.35);
-      this.alpha[i] = p.alpha * alphaFactor(age, f);
-      this.shade[i] = p.shade;
-    }
-    const geo = this.points.geometry;
-    geo.getAttribute('position').needsUpdate = true;
-    geo.getAttribute('aSize').needsUpdate = true;
-    geo.getAttribute('aAlpha').needsUpdate = true;
-    geo.getAttribute('aShade').needsUpdate = true;
+    this.fx.update(t - (1 - getInterpAlpha()) * FIXED_DT);
   }
 
   /** How obscured is a point at time t? Sum of particle coverage there.
