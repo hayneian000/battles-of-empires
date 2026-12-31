@@ -67,8 +67,8 @@ moves are not built yet.
   walk over real ground. In summer, New York to Williamsburg takes 41 days (39
   in 1781) and Montreal to Ticonderoga 16 (14 in 1777). Staunton to
   Boonesborough is the worst match: 78 days against 54 in the table.
-- Falmouth, New Bern, Wilmington, Mobile and New Orleans can't build harbours,
-  because their bays aren't joined to the open sea on the movement grid.
+- Fleets can't use New Bern, Pensacola, Mobile or New Orleans yet, because their
+  waters aren't joined to the open sea on the movement grid.
 - Sea travel is slower than in history, on purpose, so a fleet can't reach the
   whole coast in one turn.
 - Settlement land is worked out from travel time inside each province. It is a
