@@ -13,3 +13,5 @@ history sources are in the Stage 1 and 2 versions of the map page.
 
 Modern reservoirs and canals are left out. The James River, several roads and
 all passes are drawn by hand.
+
+- Colony and town populations: [Populations of Great Britain and America](https://www.encyclopedia.com/history/encyclopedias-almanacs-transcripts-and-maps/populations-great-britain-and-america), encyclopedia.com. 1775 estimates.

@@ -259,6 +259,8 @@ for i,k in enumerate(play):
         if sc>best[0]:best=(sc,deg,ends)
     sc,deg,(e1,e2)=best;t=np.deg2rad(deg);mid=(e1-e2)/2
     pv.append(dict(k=k,n=M[k][0],o=M[k][1],x=round(float((cx+mid*np.cos(t))/S+X0),1),y=round(float((cy+mid*np.sin(t))/S+Y0),1),a=deg,len=round((e1+e2)/S,1),t=round(float(d[cy,cx])*2/S,1),area=int(m.sum()/S/S)))
+import people as PP;PP.check()
+for t in tw:t.update(PP.people(t['n']) or {})
 # routes: drawn roads, and the movement grid armies use
 W2=[('water',[(-73.55,45.5),(-73.27,45.3),(-73.33,45.0),(-73.36,44.5),(-73.40,44.1),(-73.39,43.84)]),
  ('water',[(-73.76,42.65),(-73.78,42.2),(-73.95,41.7),(-73.97,41.3),(-73.93,40.9),(-74.0,40.71)]),
@@ -279,7 +281,7 @@ cv2.imwrite('../map/coast.png',np.stack([np.clip(128+trail*8,0,255),np.clip(road
 CS=4;gw,gh=(X1-X0)//CS,(Y1-Y0)//CS
 small_=lambda a:cv2.resize(a.astype(np.float32),(gw,gh),interpolation=cv2.INTER_AREA)
 gl=small_(land)>.42;gl[:,gw-3:]=False;gl[:2,268:]=False;gh_=small_(np.maximum(h,0));gf=small_(fd)
-water=~gl;lab2,_=nd.label(water,np.ones((3,3)));sea=lab2==lab2[gh-20,gw-20]
+water=~gl;lab2,_=nd.label(water,np.ones((3,3)));sea=lab2==lab2[gh-20,gw-20];gu=((ns['pt'](-88.4,29.2)-np.array([X0,Y0]))/CS).astype(int);assert lab2[gu[1],gu[0]];sea|=lab2==lab2[gu[1],gu[0]] # the Gulf is its own sea: the map's edge cuts off the way round Florida
 speed=np.where(gh_>11,1.7,np.where(gh_>7,2.4,4.4-1.4*np.clip(gf*1.6,0,1)))
 cls=np.zeros((gh,gw),np.uint8);rg=cv2.resize((rb>90).astype(np.uint8)*255,(gw,gh),interpolation=cv2.INTER_AREA)>18
 cls[rg&gl]|=1
@@ -298,6 +300,9 @@ for k,p in sorted(routes,key=lambda r:{'path':0,'road':1}.get(r[0],2)):
 sea&=~gl;sea[:,gw-3:]=True;sea[:2,268:]=True;cls[sea]|=4;cls[fast>0]|=16
 yy,xx=np.mgrid[0:gh,0:gw];cxx,cyy=(xx+.5)*CS+X0,(yy+.5)*CS+Y0
 ch=rast(smooth([(-75.10,39.88),(-75.25,39.84),(-75.45,39.76),(-75.56,39.6),(-75.53,39.42),(-75.3,39.2)]))  # ships reach Philadelphia
+for c_ in ([(-77.02,35.10),(-76.75,34.98),(-76.5,35.08),(-76.2,35.12),(-75.98,35.05),(-75.85,34.95)], # New Bern
+ [(-87.21,30.38),(-87.29,30.32),(-87.3,30.15)],[(-88.02,30.66),(-88.0,30.4),(-88.03,30.1)], # Pensacola, Mobile
+ [(-90.04,29.93),(-89.9,29.72),(-89.6,29.5),(-89.4,29.25),(-89.35,28.9)]):ch|=rast(smooth(c_)) # New Orleans
 cls[ch]=(cls[ch]&~np.uint8(1))|4;sea|=ch
 for t in tw:
     if t['k']=='port':cls[(np.hypot(cxx-t['x'],cyy-t['y'])<15)&gl]|=8

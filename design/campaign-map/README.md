@@ -24,7 +24,11 @@ Each province has one main settlement (six building plots) and one to three
 minor ones (three plots). Every settlement owns the land around it. End a march
 at an enemy settlement with no enemy army beside it, and you can occupy, loot or
 raze it. Looting burns houses and drops each building a level. A razed place is
-empty, unowned land until an army stays four turns to resettle it. Forts fall as
+empty, unowned land until an army stays four turns to resettle it. Each place has
+people in three classes, and its houses are drawn from the number living in town.
+People grow 3.5% a year, faster with farms, and not at all beside an enemy army.
+Looting drives out a tenth and razing drives out everyone; most reach the nearest
+town of their side. Resettling takes 1,000 people from another settlement. Forts fall as
 easily as open towns for now, because sieges come later. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
 close. You can order both sides. Battles, money, recruiting and other nations'
@@ -45,6 +49,7 @@ moves are not built yet.
 | `tools/war.py`, `tools/run_wars.py` | Rough simulated wars. Results in `results.json` |
 | `tools/map-data.json` | The finished region and route data |
 | `tools/play-test.mjs` | Plays building and marching with a mouse, then by touch |
+| `tools/people.py` | Starting people for every settlement, with what is sourced and what is a guess |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
@@ -67,10 +72,13 @@ moves are not built yet.
   walk over real ground. In summer, New York to Williamsburg takes 41 days (39
   in 1781) and Montreal to Ticonderoga 16 (14 in 1777). Staunton to
   Boonesborough is the worst match: 78 days against 54 in the table.
-- Fleets can't use New Bern, Pensacola, Mobile or New Orleans yet, because their
-  waters aren't joined to the open sea on the movement grid.
+- The Gulf is its own sea, because the map's edge cuts off the way round Florida.
+  Fleets can't sail between the Atlantic and Pensacola, Mobile or New Orleans.
 - Sea travel is slower than in history, on purpose, so a fleet can't reach the
   whole coast in one turn.
+- Colony totals are 1775 estimates. How they are shared between settlements, most
+  town sizes, and the numbers for Canada, Florida, Louisiana, Kentucky and the
+  Native nations are guesses. `tools/people.py` marks which is which.
 - Settlement land is worked out from travel time inside each province. It is a
   game guess, not a record of real county lines.
 - Only Howe's, Clinton's and Lee's army sizes come from sources. The rest are
