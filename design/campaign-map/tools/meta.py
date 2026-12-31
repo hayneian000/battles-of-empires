@@ -2,7 +2,7 @@
 M={
 'NE':['Massachusetts Bay','US','US','Boston',-70.75,43.75,0,'The British left Boston in March 1776. It is safe for now, but three ports leave it open from the sea.','Joined: Massachusetts, its Maine district, and New Hampshire.'],
 'CT':['Connecticut and Rhode Island','US','US','Newport',-72.3,41.2,0,'Newport is a deep harbour in the middle of New England. Whoever holds it threatens Boston and New York at once.','Joined: two small colonies.'],
-'CH':['Champlain','US','GB','Ticonderoga',-73.35,44.25,0,'The door between Canada and New York. The lake carries an army where the woods would starve it.','Split from New York, with the disputed Hampshire Grants (now Vermont).'],
+'CH':['Champlain','US','GB','Bennington',-73.35,44.25,0,'The door between Canada and New York. The lake carries an army where the woods would starve it.','Split from New York, with the disputed Hampshire Grants (now Vermont).'],
 'UH':['Upper Hudson','US','US','Albany',-74.25,42.75,0,'Where the Hudson, Mohawk and Champlain routes meet. Lose it and New England is cut off.','Split from New York.'],
 'NY':['New York','US','US','New York',-74.5,41.75,0,'The best harbour on the coast and the mouth of the Hudson. General Howe is landing on Staten Island.','Split from New York colony: the city, Long Island and the lower Hudson.'],
 'NJ':['New Jersey','US','US','Trenton',-74.6,39.65,0,'Open country between two great cities. The Delaware closes its western side.','One colony.'],
