@@ -2635,6 +2635,15 @@ export function drawMinimap() {
     g.fillStyle = zn.kind==='marsh' ? 'rgba(110,96,58,.85)' : zn.kind==='woods' ? 'rgba(46,74,40,.9)' : 'rgba(120,116,104,.7)';
     g.beginPath(); g.arc(mx(zn.x), mz(zn.z), zn.r/460*W, 0, 7); g.fill();
   }
+  // Woods features as well as woods zones: Deep Forest authors its woods
+  // as feature strips with no zones (zones would change battle rules),
+  // and its small map showed an open field. Same green as a woods zone;
+  // maps with both just get it twice.
+  g.fillStyle = 'rgba(46,74,40,.9)';
+  for (const f of G.features) {
+    if (f.destroyed || f.def.kind !== 'woods') continue;
+    g.fillRect(mx(f.def.x-f.def.w/2), mz(f.def.z-f.def.d/2), f.def.w/460*W, f.def.d/340*H);
+  }
   if (G.scenario.river) { g.strokeStyle = '#4a86a0'; g.lineWidth = 5; g.beginPath();
     for (const r of G.scenario.river) { g.moveTo(mx(r.x1),mz(r.z1)); g.lineTo(mx(r.x2),mz(r.z2)); } g.stroke(); }
   for (const f of G.features) {
