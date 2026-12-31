@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sea battle (early test) - Battles of Empires</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+:root{color-scheme:dark;--ink:#f3e9d2;--dim:#cbbd9c;--panel:rgba(24,20,14,.88);--brass:#c9a24b;--red:#a93226;--deep:#181409;--line:#57451f}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:#d9b78c;color:var(--ink);font:16px/1.35 Georgia,'Times New Roman',serif;user-select:none;-webkit-user-select:none}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+button{font:bold 14px/1.1 Georgia,serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;min-height:44px;padding:4px 8px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,a:focus-visible{outline:3px solid var(--brass);outline-offset:1px}
+button[aria-pressed=true]{background:var(--ink);color:var(--deep)}
+button:disabled{color:#f3e9d273;cursor:default}
+#top{position:fixed;top:max(8px,env(safe-area-inset-top,0px));left:8px;right:8px;display:flex;justify-content:space-between;align-items:flex-start;gap:6px;pointer-events:none}
+#top>*{pointer-events:auto}
+#wind{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px 11px 5px 5px;font-size:13px;line-height:1.2}
+#wind svg{width:42px;height:42px;flex:none}#wind b{display:block;font-size:15px}
+#sys{display:flex;gap:6px}#sys button{min-width:44px}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;width:78px;margin-left:-39px;font-size:13px;font-weight:bold;text-align:center;text-shadow:0 1px 3px #000c}
+.tag span{white-space:nowrap;display:block;width:max-content;margin-left:50%;transform:translateX(-50%)}
+.tag i{display:block;height:5px;margin-top:2px;background:#0009;border-radius:3px;overflow:hidden}.tag u{display:block;height:100%}
+.tag.s{width:44px;margin-left:-22px}.tag.on i{outline:2px solid var(--ink)}
+.pop{position:absolute;left:0;top:0;font-weight:bold;font-size:21px;white-space:nowrap;text-shadow:0 2px 5px #000d}
+#power{position:fixed;top:68px;left:50%;transform:translateX(-50%);width:min(300px,62vw);height:9px;border-radius:5px;overflow:hidden;background:#0008;display:flex;justify-content:space-between;pointer-events:none}
+#power u{display:block;height:100%}
+#msg{position:fixed;left:50%;top:86px;transform:translateX(-50%);width:max-content;max-width:88vw;background:var(--panel);padding:7px 14px;border-radius:7px;text-align:center;opacity:0;transition:opacity .3s;pointer-events:none}
+#bar{position:fixed;left:8px;right:8px;bottom:max(8px,env(safe-area-inset-bottom,0px));max-width:760px;margin:auto;display:grid;gap:6px;pointer-events:none}
+#bar>*{pointer-events:auto}
+.row{display:flex;gap:6px}.row>*{flex:1}
+.ship{text-align:left;padding:7px 9px;min-height:62px}
+.ship span{display:grid;grid-template-columns:34px 1fr;gap:3px 6px;align-items:center;font-size:12px;font-weight:normal;margin-top:5px;line-height:1}
+.ship i{display:block;height:6px;border-radius:3px;background:#8886;overflow:hidden}.ship u{display:block;height:100%;background:currentColor}
+.ship .pips{display:flex;gap:4px;margin-top:9px}.pips i{flex:1;height:12px}.pips i.x{opacity:.3}
+#all{flex:0 0 54px}
+#fire,#begin{background:var(--red);border-color:#d98c6a}#fire:disabled{background:#4d2a22}#fire.rake{background:#f2b544;color:var(--deep)}
+#begin{flex:1.6}
+#veil{position:fixed;inset:0;display:grid;align-items:end;overflow:auto;background:linear-gradient(#18140900 5%,#181409b0 45%,#181409f2 80%)}
+#card{width:100%;max-width:760px;margin:0 auto;padding:24px max(20px,5vw) max(24px,env(safe-area-inset-bottom,0px))}
+#card h1{font-size:clamp(32px,8vw,48px);line-height:1.05;margin:0 0 8px;font-variant:small-caps;color:var(--brass)}
+#card p{margin:0 0 10px}#card ul{margin:0 0 16px;padding-left:20px}#card li{margin:4px 0}
+#pick{display:flex;gap:8px;margin:0 0 14px}#pick button{flex:1;font-size:15px;min-height:58px}#pick small{display:block;font-weight:normal;font-size:13px;margin-top:3px}
+#start{background:var(--red);border-color:#d98c6a;font-size:18px;min-height:50px;padding:6px 26px}
+.back{display:inline-block;color:var(--dim);padding:14px 10px}
+@media(max-width:560px){button{font-size:13px;padding:4px 5px}#bar,.row{gap:5px}}
+@media(max-height:480px){.ship span{display:none}.ship{min-height:44px}}
+@media(prefers-reduced-motion:reduce){#msg{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Sea battle"></canvas>
+<div id="labels" hidden></div>
+<div id="top">
+  <div id="wind"><svg viewBox="-24 -24 48 48" aria-hidden="true"><circle r="22" fill="#ffffff1c"/><g id="arrow"><path d="M0-18 10 0H4V17H-4V0H-10Z" fill="#f3e9d2"/></g></svg><div><b>Wind</b><span id="spd"></span></div></div>
+  <div id="sys"><button id="snd" aria-pressed="true">Sound</button><button id="fast" aria-pressed="false" hidden>2×</button><button id="pause" aria-pressed="false" hidden>Pause</button></div>
+</div>
+<div id="power" hidden aria-label="Fleet strength"><u style="background:#79b8e8"></u><u style="background:#ff8069"></u></div>
+<div id="msg" role="status"></div>
+<div id="bar" hidden>
+  <div class="row" id="cards"></div>
+  <div class="row" id="deploybar"><button id="left">Turn left</button><button id="right">Turn right</button><button id="reset">Reset</button><button id="begin">Start battle</button></div>
+  <div class="row" id="shots"></div>
+  <div class="row" id="fightbar"><button id="sail">Full sail</button><button id="hold" aria-pressed="false">Hold fire</button><button id="fire" disabled>Fire</button><button id="free" aria-pressed="false">Engage</button><button id="board" disabled>Board</button></div>
+</div>
+<div id="veil"><div id="card"></div></div>
+<script type="module" src="/src/naval/main.ts"></script>
+</body>
+</html>
