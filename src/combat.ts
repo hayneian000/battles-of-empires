@@ -181,6 +181,16 @@ export function effectiveFormation(u: Unit): string {
   return u.formation;
 }
 
+/** Formations the player may order (Ian Dec 31, #83): column reads as
+ *  a dense line in play, so it is not a player choice. The shape and
+ *  plan stay for scenarios and AI road columns (Posada), and a player
+ *  unit already spawned in column shows it as its current state until
+ *  it forms something else - then there is no way back. */
+export function playerFormations(u: Unit): string[] {
+  const fs = u.def.formations.filter(f => f !== 'column');
+  return u.formation === 'column' ? ['column', ...fs] : fs;
+}
+
 export function setFormation(u: Unit, f: string) {
   if (u.state === 'routing' || u.state === 'escaped') return; // no dressing a rout
   if (u.formation === f) return;

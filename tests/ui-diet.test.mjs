@@ -89,8 +89,8 @@ test('standing UX rules survive the diet', async () => {
 
   // formation is a dropdown, and picking from it forms the unit
   assert.equal(await a.eval(() => { const { G, hud } = window.T; hud.selectUnits([G.units[0]]);
-    const s = document.querySelector('#formSelect'); s.value = 'column';
-    s.dispatchEvent(new Event('change')); return s.tagName + ' ' + G.units[0].formation; }), 'SELECT column');
+    const s = document.querySelector('#formSelect'); s.value = 'loose';
+    s.dispatchEvent(new Event('change')); return s.tagName + ' ' + G.units[0].formation; }), 'SELECT loose');
   assert.equal((await a.box('#selPanel .sc-details'))?.shown ?? false, false, 'detail hidden at first');
   await a.click('#orderBtns [data-act="expand"]');
   assert.ok((await a.box('#selPanel .sc-details')).shown, 'More opens it');

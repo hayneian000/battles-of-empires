@@ -8,7 +8,7 @@
 // battles from the menu. Observer (aiVsAi) and the QA/debug default
 // startBattle path skip deployment entirely - AI plans and works
 // never touch the observer balance table.
-import { buildPhysics, setFormation } from './combat';
+import { buildPhysics, playerFormations, setFormation } from './combat';
 import { $, G, type FeatureRT, type Unit } from './core';
 import {
   DEPLOYABLES, DEPLOY_BLOCKING, aiDeploymentMoves, aiPlanVariant,
@@ -591,7 +591,7 @@ export function rotateSelected(delta: number) {
 export function cycleSelectedFormation() {
   if (!deploymentActive()) return;
   for (const u of G.selected.filter(x => x.side === G.playerSide)) {
-    const fs = u.def.formations;
+    const fs = playerFormations(u).filter(f => f !== 'column');
     const next = fs[(fs.indexOf(u.formation) + 1) % fs.length];
     if (canPlaceUnit(u, u.x, u.z, u.facing, u.width, next).ok)
       placeUnit(u, u.x, u.z, u.facing, u.width, next);
@@ -630,7 +630,7 @@ function wirePanel() {
     const sel = ev.target as HTMLSelectElement;
     if (sel.id !== 'deployFormSelect' || !S) return;
     for (const u of G.selected.filter(x => x.side === G.playerSide)) {
-      if (!u.def.formations.includes(sel.value)) continue;
+      if (sel.value === 'column' || !u.def.formations.includes(sel.value)) continue;
       const chk = canPlaceUnit(u, u.x, u.z, u.facing, u.width, sel.value);
       if (chk.ok) placeUnit(u, u.x, u.z, u.facing, u.width, sel.value);
       else toast(chk.reason, 'bad');
@@ -674,8 +674,8 @@ export function refreshDeployPanel(force = false) {
     <div class="deploy-row">
       <button class="obtn" data-act="rotL" aria-label="Rotate left">&#8634; 15&deg;</button>
       <button class="obtn" data-act="rotR" aria-label="Rotate right">15&deg; &#8635;</button>
-      ${u.def.formations.length > 1 ? `<select id="deployFormSelect" aria-label="Formation">
-        ${u.def.formations.map(f =>
+      ${playerFormations(u).length > 1 ? `<select id="deployFormSelect" aria-label="Formation">
+        ${playerFormations(u).map(f =>
           `<option value="${f}" ${f === u.formation ? 'selected' : ''}>${f}</option>`).join('')}
       </select>` : ''}
     </div>` : ''}

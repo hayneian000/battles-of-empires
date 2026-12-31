@@ -13,7 +13,7 @@ import {
 } from './command';
 import {
   coverDetailFor, maxAmmo, nearestEnemy, ownWagon, pickArtilleryTarget,
-  releaseRocks, setFormation, wagonStandPoint,
+  playerFormations, releaseRocks, setFormation, wagonStandPoint,
 } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { threatContactRead } from './threat-contact';
@@ -2241,7 +2241,7 @@ export function updateSelPanel() {
   const ammoLow = (w || art) && u.ammo <= Math.max(2, maxAmmo(u) * .25);
   const wagon = (w || art) ? ownWagon(u) : null;
   const structSig = [G.selected.map(x=>x.id).join(','), G.selExpanded?1:0,
-    u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, u.def.mounted?1:0, G.scenario.id,
+    u.def.formations.join('/'), u.formation, w?1:0, art?.canisterRange?1:0, u.def.mounted?1:0, G.scenario.id,
     meleeSum.eligible, fireSum.eligible, anyArtillery?1:0, anyCanister?1:0,
     anySmoke?1:0,
     inspectOnly?'inspect':'orders', G.aiVsAi?'ai':'',
@@ -2343,9 +2343,10 @@ export function updateSelPanel() {
   }
   // no Charge button: attack order auto-charges at proper distance
   // formation is a manual dropdown (Ian decision), never auto-changed
-  formSelect = u.def.formations.length > 1
+  const playerFs = playerFormations(u);
+  formSelect = playerFs.length > 1
     ? `<label class="form-dd" title="${formHint}"><span>Formation</span><select id="formSelect" aria-label="Formation">` +
-      u.def.formations.map(f => {
+      playerFs.map(f => {
         const short: Record<string,string> = u.def.missile
           ? { line:'68% fire', column:'+12% march, 40% fire',
           loose:'95% fire, 22% missile cover', square:'anti-cavalry, 34% fire',
@@ -2440,7 +2441,7 @@ export function handleOrderButton(act: string) {
   if (act === 'collapse') { G.selExpanded = false; G.selSig=''; updateSelPanel(); return; }
   if (act === 'formcycle') {
     for (const u of G.selected) {
-      const fs = u.def.formations;
+      const fs = playerFormations(u).filter(f => f !== 'column');
       const cavNear = G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
         Math.hypot(e.x-u.x, e.z-u.z) < 95);
       if (cavNear && fs.includes('square') && u.formation !== 'square') setFormation(u, 'square');
@@ -2545,7 +2546,7 @@ export function handleOrderButton(act: string) {
   else if (act.startsWith('form:')) {
     const f = act.slice(5);
     let any = false;
-    for (const u of list) if (u.def.formations.includes(f)) { setFormation(u, f); any = true; }
+    for (const u of list) if (f !== 'column' && u.def.formations.includes(f)) { setFormation(u, f); any = true; }
     toast(any ? `Forming ${formationLabel(f).toLowerCase()}. ${formationTip(list[0],f)}` :
       `${list[0].name} cannot form ${formationLabel(f).toLowerCase()}.`, any?'':'bad');
   }
