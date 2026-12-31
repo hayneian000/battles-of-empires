@@ -373,13 +373,15 @@ const FOOT_MARKER_CAP = 8192;
  *  up to `cap` markers; returns how many were visited. No rank,
  *  formation, or state filter: a selected man's triangle is the
  *  selection read, so rear ranks, square rear faces, wedge tails and
- *  routing men all count - only the dead drop out. Pure (no THREE/G)
+ *  routing men all count - only the dead and the escaped (gone from
+ *  the map, #70) drop out. Pure (no THREE/G)
  *  so tests/select-markers.test.mjs drives the real function. */
 export function visitSelectedFootMarkers(
   selected: readonly Unit[], cap: number,
   visit: (u: Unit, m: Soldier) => void): number {
   let n = 0;
   for (const u of selected) {
+    if (u.state === 'escaped') continue;
     for (const m of u.men) {
       if (!m.alive) continue;
       if (n >= cap) return n;
@@ -474,7 +476,7 @@ const overlaySelected: Unit[] = [];
 function updateOrderOverlays() {
   ensureOverlays();
   const selected = overlaySelected; selected.length = 0;
-  for (const u of G.selected) if (aliveMen(u) > 0 && unitVisible(u)) selected.push(u);
+  for (const u of G.selected) if (u.state !== 'escaped' && aliveMen(u) > 0 && unitVisible(u)) selected.push(u);
   // --- thin destination lines (capped, subtler as the selection grows)
   let shown = 0;
   const lineOpacity = selected.length > 6 ? .42 : .62;
@@ -693,12 +695,23 @@ export function renderMen() {
     if (simOwnsGuns) for (const gun of u.guns)
       if (interpStoredPos(gun.group, interpScratch))
         gun.group.position.set(interpScratch.x, interpScratch.y, interpScratch.z);
+    // Escaped (#70): the sim tick stops updating this unit, so its
+    // flag and guns would stay drawn at the edge forever. Hide them
+    // here; living men are hidden below, earlier bodies stay.
+    if (u.state === 'escaped') {
+      if (u.banner) u.banner.visible = false;
+      for (const gun of u.guns) gun.group.visible = false;
+    }
   }
   for (const pb of G.physBodies)
     if (interpStoredPos(pb, interpScratch))
       pb.mesh.position.set(interpScratch.x, interpScratch.y, interpScratch.z);
   for (const u of G.units) {
-    const visible = unitVisible(u);
+    // Escaped (#70): living men leave the map with the unit, but
+    // bodies of men who died earlier stay where they fell, so the
+    // dead meshes follow plain visibility and only the living hide.
+    const bodiesVisible = unitVisible(u);
+    const visible = bodiesVisible && u.state !== 'escaped';
     if (!simOwnsGuns) dressGunsOutsideBattle(u, visible);
     updateGhostMarker(u);
     const um = G.unitMeshes.get(u.id);
@@ -795,11 +808,11 @@ export function renderMen() {
           kneelSet[g].geometry = soldierGeometry(um.kit, pose, groupPhase(g),
             { reloadVariant, kneel: true, crewRole: g });
       }
-      const kneeling = reloadPoseActive && kneelsFrontRank(reloadVariant, u.formation, 0) && !contactSplit;
+      const kneeling = visible && reloadPoseActive && kneelsFrontRank(reloadVariant, u.formation, 0) && !contactSplit;
       for (const im of um.aliveIms) im.visible = visible;
-      um.deadIm.visible = visible;
-      if (um.deadHorseIm) um.deadHorseIm.visible = visible;
-      if (visible) {
+      um.deadIm.visible = bodiesVisible;
+      if (um.deadHorseIm) um.deadHorseIm.visible = bodiesVisible;
+      if (bodiesVisible) {
         const w = unitWidth(u);
         const aliveR = unitCullRadius(w, false), deadR = unitCullRadius(w, true);
         for (const im of um.aliveIms) setCullSphere(im, u, aliveR);
@@ -813,7 +826,7 @@ export function renderMen() {
       if (!visible || !contactSplit) hideRoleMeshes(u);
       if (!visible || !kneeling) hideKneelMeshes(u);
       if (!visible) { const rs = roleMeshes.get(u); if (rs) rs.litter.visible = false; }
-      if (visible) {
+      if (bodiesVisible) {
         const moving2 = u.speedNow > .25;
         // 'point' included: a stationary schiltron's levelled pikes
         // sway/breathe per man instead of freezing as one statue.
@@ -1207,7 +1220,7 @@ export function renderMen() {
     const routing = u.state === 'routing';
     for (const m of (um ? [] : u.men)) {
       const i = m.renderIdx;
-      if (!visible) {
+      if (!bodiesVisible || (u.state === 'escaped' && m.alive)) {
         for (const k of G.usedPartKeys) G.parts[k].setMatrixAt(i, ZERO_MAT);
         continue;
       }
@@ -1301,7 +1314,7 @@ export function renderMen() {
     // base ring also hides on the selected unit so the two never stack.
     const isSelected = G.selected.includes(u);
     const showBase = !!u.baseRing && !isSelected && u.side === G.playerSide && !G.aiVsAi &&
-      G.flagMode === 'obvious' && aliveMen(u) > 0 && unitVisible(u);
+      G.flagMode === 'obvious' && aliveMen(u) > 0 && visible;
     if (u.baseRing) u.baseRing.visible = showBase;
     if (u.ring) u.ring.visible = false;
     if (showBase) {
@@ -1435,7 +1448,7 @@ export function renderMen() {
     for (const el of G.extraRings) (el.material as THREE.LineBasicMaterial).opacity = .2;
     const u = G.selected[0];
     const range = u ? ringRange(u) : 0;
-    const show = G.showRangeRings && !!u && range > 0 && aliveMen(u) > 0;
+    const show = G.showRangeRings && !!u && u.state !== 'escaped' && range > 0 && aliveMen(u) > 0;
     G.rangeRing.visible = show;
     if (G.rangeRingInner) G.rangeRingInner.visible = show;
     if (show && u) {
@@ -1479,7 +1492,7 @@ export function renderMen() {
     G.extraRings.forEach((el, i) => {
       const uu = G.selected[i+1];
       const rr = uu ? ringRange(uu) : 0;
-      el.visible = G.showRangeRings && !!uu && rr > 0 && aliveMen(uu) > 0;
+      el.visible = G.showRangeRings && !!uu && uu.state !== 'escaped' && rr > 0 && aliveMen(uu) > 0;
       if (el.visible && uu) drawRing(el, uu, rr, 64);
     });
     // General rally rings (command.ts radius): the player's general
@@ -1503,6 +1516,7 @@ export function renderMen() {
       if (line.parent !== G.rangeRing.parent) G.rangeRing.parent?.add(line);
       const selected = !!gen && G.selected.includes(gen);
       const showGen = G.showRangeRings && !!gen && !gen.generalDead
+        && gen.state !== 'escaped'
         && aliveMen(gen) > 0 && !selected
         && (G.aiVsAi || side === G.playerSide);
       line.visible = showGen;

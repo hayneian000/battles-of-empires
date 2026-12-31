@@ -2206,6 +2206,14 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
 
 export function updateSelPanel() {
   const panel = $('selPanel');
+  // A selected unit that escapes leaves the map (#70): drop it from
+  // the selection so its panel, markers and rings go with it.
+  if (G.selected.some(x => x.state === 'escaped')) {
+    G.selected = G.selected.filter(x => x.state !== 'escaped');
+    G.selSig = '';
+    const cb = document.getElementById('clearSelBtn');
+    if (cb) cb.classList.toggle('hidden', G.selected.length === 0);
+  }
   const u = G.selected[0];
   panel.classList.toggle('expanded', G.selExpanded);
   if (!u || G.phase !== 'battle') { panel.classList.add('hidden'); panel.classList.remove('sc-open', 'sc-panel'); G.selSig = ''; G.panelStructSig = ''; return; }
