@@ -258,7 +258,7 @@ async function start(){
  const look=T=>{v.set(T.x,hAt(T.x,T.y),T.y).project(cam);if(v.y<.12||v.y>.8||Math.abs(v.x)>.8||C.d>420){G.d=Math.min(G.d,300);const o=.17*innerHeight*U.px.value*1.3*Math.min(1,300/C.d);G.x=T.x+Math.sin(G.yaw)*o;G.z=T.y+Math.cos(G.yaw)*o;lim()}};
  const flip=(T,o)=>{T.o=o;shade(T);owned();nation(...BB[T.id]);const e=plates[M.towns.indexOf(T)];e.style.setProperty('--c',COL[o]);e.classList.toggle('ruin',!!T.ruin);build(T)};
  // ---------- the main building: its level opens slots, and townspeople open its levels ----------
- const NEED=[0,1500,7000,20000,50000],LVN=['Village','Market town','Town','City','Great city'],SLOT=[1,2,3,5,6],LTIME=[0,3,5,8,12];
+ const NEED=[0,1500,5000,18000,45000],LVN=['Village','Market town','Town','City','Great city'],SLOT=[1,2,3,5,6],LTIME=[0,3,5,8,12];
  const top_=T=>T.m?5:3,level=T=>T.k=='fort'&&T.lv==1?'Outpost':LVN[T.lv-1],slots=T=>T.k=='fort'?Math.max(2,SLOT[T.lv-1]):SLOT[T.lv-1]; // a fort always has room for its defences and one more
  const cap_=(T,k)=>k=='walls'?3:Math.min(3,T.lv); // how good a building can get; defences don't depend on size
  const lives=T=>!!T.id&&!T.ruin&&T.k!='native';
@@ -266,7 +266,7 @@ async function start(){
  // when a place shrinks, its buildings shrink with it and the least developed close
  const shrink=T=>{const L=[];if(T.lv>1)T.lv--;for(const k in T.b)T.b[k]=Math.min(T.b[k],cap_(T,k));while(Object.keys(T.b).length>slots(T)){const k=Object.keys(T.b).sort((a,b)=>(a=='walls')-(b=='walls')||T.b[a]-T.b[b])[0];L.push(BT[k][T.b[k]]);delete T.b[k]}T.q=null;return L};
  // country people move into town, faster where there is work
- const room=T=>T.m?.6:.4,pullIn=T=>1+.5*['farms','market','harbour'].reduce((a,k)=>a+(T.b[k]||0),0),moveIn=T=>growth(T)&&T.tn<total(T)*room(T)?(total(T)-T.tn)*(T.m?.0027:.0018)*(1-T.tn/total(T)/room(T))*pullIn(T):0,gain=T=>growth(T)*T.tn+moveIn(T);
+ const free_=T=>total(T)-.6*T.pop[2],room=T=>T.m?.7:.35,pullIn=T=>1+.5*['farms','market','harbour'].reduce((a,k)=>a+(T.b[k]||0),0),moveIn=T=>growth(T)&&T.tn<free_(T)*room(T)?(free_(T)-T.tn)*(T.m?.0036:.0018)*(1-T.tn/free_(T)/room(T))*pullIn(T):0 /* people held on plantations can't choose to move, so fewer of them do */,gain=T=>growth(T)*T.tn+moveIn(T);
  // ---------- culture, satisfaction and unrest ----------
  const CN={US:'American',GB:'British',FR:'French',SP:'Spanish',NL:'Dutch',DK:'Danish'},CC={US:'#4a78c8',GB:'#c4392b',FR:'#e6dcc0',SP:'#e0b93c',NL:'#f08c32',DK:'#d98a92'},ruled=T=>!!T.cul&&!T.ruin&&('GB US SP FR NL DK'.includes(T.o||'-'));
  // how foreign a culture feels under each ruler: Quebec's French were promised their church and laws by Britain

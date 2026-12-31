@@ -26,8 +26,9 @@ and how good its other buildings can get. A level needs enough people living in 
 town, and country people move in each turn, faster with farms, a market or a harbour.
 Minor settlements stop at level 3. A place that falls 20% below its level's
 requirement drops a level, and buildings that no longer fit close. Defences use a
-slot but don't depend on size. The levels need 1,500, 7,000, 20,000 and 50,000
-townspeople, set so that nowhere starts at its top level. Every settlement owns the land around it. End a march
+slot but don't depend on size. The levels need 1,500, 5,000, 18,000 and 45,000
+townspeople, set so that hardly anywhere starts at its top level. Country people held in
+slavery move to town less, so plantation towns grow slowly. Every settlement owns the land around it. End a march
 at an enemy settlement with no enemy army beside it, and you can occupy, loot or
 raze it. Hold the mouse over almost anything for an explanation: towns, armies, mood,
 culture, people, buildings, slots and taxes. On touch, tap the underlined words, or
