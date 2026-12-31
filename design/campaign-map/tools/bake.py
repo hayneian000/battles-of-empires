@@ -9,8 +9,8 @@ from shapely.geometry import MultiPolygon,Polygon
 from pyproj import Transformer
 from scipy import ndimage as nd
 from skimage.segmentation import watershed
-X0,X1,Y0,Y1=-760,620,-640,560
-W=2048;S=W/(X1-X0);H=int(round((Y1-Y0)*S));print(W,H,S)
+X0,X1,Y0,Y1=-760,1160,-880,1500
+W=2850;S=W/(X1-X0);H=int(round((Y1-Y0)*S));print(W,H,S)
 rng=np.random.default_rng(1776)
 def polys(g):
     return [g] if g.geom_type=='Polygon' else [p for q in getattr(g,'geoms',[]) for p in polys(q)]
@@ -80,7 +80,7 @@ db=nd.distance_transform_edt(~rmask)/S;ds=nd.distance_transform_edt(~smask)/S
 rd=np.minimum(db-.3,ds)                      # river distance, 0 at centre
 rd=np.clip(rd,0,None)
 # province borders: grow cores so borders settle on rivers and ridges
-far=(lon<-94.35)&(lat>29.75)|(lat>49.3)&(lon<-67.2)
+far=(lat>53.6)
 idm=np.where(far&(idm==0),ids.index('x')+1,idm).astype(np.uint8);land|=far
 I=lambda k:ids.index(k)+1
 z=np.isin(idm,[I('WF'),I('CW'),I('MU')])&(lon>-90.75)&(lon<-85.0)
@@ -153,7 +153,7 @@ for i,k in enumerate(play):
             if len(v):o_[z]=np.bincount(v).argmax()
     mm=m[y0:y1,x0:x1];reg[y0:y1,x0:x1][mm]=o_[mm]
 t=next(t for t in tw if t['n']=='Niagara');k_+=1;t['id']=k_;t['o']='GB';reg[(np.hypot(gx-t['x'],gy-t['y'])<10)&(pid==play.index('HA')+1)]=k_
-print('settlements',k_);assert k_<=84
+print('settlements',k_);assert k_<=126
 def edge(a):
     m=np.zeros((H,W),bool);v=(a[:,1:]!=a[:,:-1]);m[:,1:]|=v;m[:,:-1]|=v;v=(a[1:]!=a[:-1]);m[1:]|=v;m[:-1]|=v;return m
 near=nd.binary_dilation(land,iterations=5)
@@ -169,7 +169,7 @@ def soft(n):
 r1=soft(noise(46,15,np.deg2rad(-42),2,3));r2=soft(noise(27,23,0,2,5));R2=r1*(1-north)+r2*north;R2=R2*R2*(3-2*R2)
 ms=G2(mt,4);h=G2(np.clip(e,0,2200)/1000*9.5,3)+ms*(.06+.94*R2)*11+noise(28,28,0,2,8)*1.0
 h=G2(h,1.7)
-zone=ms>.25;q=[np.percentile(h0[zone],99.7),np.percentile(h[zone],99.7),np.median(h0[zone]),np.median(h[zone])]
+zone=ms>.25;old=zone&(gx<620)&(gy>-640)&(gy<560);q=[np.percentile(h0[old],99.7),np.percentile(h[old],99.7),np.median(h0[old]),np.median(h[old])]
 k=np.clip((h-q[3])/(q[1]-q[3]),0,1.15);h=np.where(zone,h+k*(q[0]-q[1]),h);h=G2(h,1.1)
 P=lambda x:[round(float(v),1) for v in np.percentile(np.hypot(*np.gradient(x*1.5,1/S))[zone],[50,90,99,99.9])]
 print('peaks old/new',[round(float(np.percentile(x[zone],99.7)*1.5),1) for x in(h0,h)],h0.max()*1.5,h.max()*1.5,'slope old',P(h0),'new',P(h))
@@ -186,9 +186,10 @@ north2=np.clip((-gy+150)/600,0,1)[...,None]
 def C(x):return np.array([int(x[i:i+2],16) for i in(1,3,5)],np.float32)
 a=C('#97994e')*(1-north2)+C('#7f914f')*north2
 a=a*(1-n1[...,None]*.5)+C('#a89a55')*(n1[...,None]*.5)
+trop=np.clip((gy-640)/160,0,1)[...,None]*.55;a=a*(1-trop)+C('#7f9c45')*trop   # greener in the islands
 settled=np.zeros((H,W),np.float32)
 for i,k in enumerate(play):
-    if M[k][1]in('US','GB') or k in('SP',):settled[pid==i+1]=1
+    if M[k][1]in('US','GB') or k in('SP','SD','FA','DO','CU','CE','PR','DV','SE'):settled[pid==i+1]=1
 twn=np.zeros((H,W),np.float32)
 for t in T:
     x,y=ns['pt'](t[1],t[2]);r={1:34,2:26,3:20}[t[4]]
@@ -218,7 +219,7 @@ nm=np.stack([nz/L,-gyy/L,-gxx/L],-1)           # BGR: B up, G z, R x
 cv2.imwrite('../map/normal.jpg',np.clip(nm*127.5+127.5,0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,90])
 q=lambda x,m:np.clip(x/m*255,0,255).astype(np.uint8)
 cv2.imwrite('../map/lines.png',np.stack([q(rd,8),q(sd,20),q(pd,20)],-1),[cv2.IMWRITE_PNG_COMPRESSION,9])
-cv2.imwrite('../map/ids.png',reg*3,[cv2.IMWRITE_PNG_COMPRESSION,9])
+cv2.imwrite('../map/ids.png',reg*2,[cv2.IMWRITE_PNG_COMPRESSION,9])
 # mesh heights every 2 units
 nx,ny=(X1-X0)//2+1,(Y1-Y0)//2+1
 sx=((np.arange(nx)*2)*S-.5);sy=((np.arange(ny)*2)*S-.5);mx,my=np.meshgrid(sx,sy)
@@ -226,16 +227,16 @@ hm=cv2.remap(h,mx.astype(np.float32),my.astype(np.float32),cv2.INTER_LINEAR,bord
 cl=nd.binary_dilation(cv2.remap(land.astype(np.uint8),mx.astype(np.float32),my.astype(np.float32),cv2.INTER_NEAREST)>0,np.ones((3,3)),iterations=1);hm=np.where(cl,np.maximum(hm,.22),hm)
 hq=np.clip((hm+4)*1000,0,65535).astype('<u2');print('h max',hm.max(),nx,ny)
 # trees
-N=230000;tx=rng.uniform(X0+4,X1-4,N*3);ty=rng.uniform(Y0+4,Y1-4,N*3)
+N=560000;tx=rng.uniform(X0+4,X1-4,N*3);ty=rng.uniform(Y0+4,Y1-4,N*3)
 ix=((tx-X0)*S).astype(int);iy=((ty-Y0)*S).astype(int)
 den=np.where((pid>0)&(pid<=len(play)),fd,fd*.16)
 ok=(rng.random(N*3)<den[iy,ix]**1.35)&land[iy,ix];ok&=((pd[iy,ix]>2.3)&(nd_[iy,ix]>4.4)&(sd[iy,ix]>1.5))|(pid[iy,ix]>len(play))
-ok&=np.min([np.hypot(tx-ns['pt'](t[1],t[2])[0],ty-ns['pt'](t[1],t[2])[1]) for t in T if t[5]<=1],axis=0)>8.6
+for t in tw:ok&=np.hypot(tx-t['x'],ty-t['y'])>8.6
 tx,ty,ix,iy=tx[ok],ty[ok],ix[ok],iy[ok]
-con=rng.random(len(tx))<np.clip(ne[iy,ix]*.65+sth[iy,ix]*.6+np.clip((h[iy,ix]-9.6)/9.6,0,.6),.06,.9)
-sel=rng.permutation(len(tx))[:95000];print('trees',ok.sum(),len(sel))
+con=rng.random(len(tx))<np.clip(ne[iy,ix]*.65+sth[iy,ix]*.6*np.clip((700-gy[iy,ix])/150,0,1)+np.clip((h[iy,ix]-9.6)/9.6,0,.6),.06,.9)
+sel=rng.permutation(len(tx))[:135000];print('trees',ok.sum(),len(sel))
 offp=(pid[iy[sel],ix[sel]]>len(play))
-tr=np.stack([(tx[sel]-X0)*40,(ty[sel]-Y0)*40,con[sel]*1+offp*2],-1).astype('<u2')
+tr=np.stack([(tx[sel]-X0)*27,(ty[sel]-Y0)*27,con[sel]*1+offp*2],-1).astype('<u2')
 # labels: province name anchor and size from the shape
 pv=[]
 for i,k in enumerate(play):
@@ -280,7 +281,7 @@ trail=cv2.GaussianBlur(((nd.distance_transform_edt(rm!=255)-nd.distance_transfor
 cv2.imwrite('../map/coast.png',np.stack([np.clip(128+trail*8,0,255),np.clip(road*30,0,255),np.clip(128+coast*4,0,255)],-1).astype(np.uint8),[cv2.IMWRITE_PNG_COMPRESSION,9])
 CS=4;gw,gh=(X1-X0)//CS,(Y1-Y0)//CS
 small_=lambda a:cv2.resize(a.astype(np.float32),(gw,gh),interpolation=cv2.INTER_AREA)
-gl=small_(land)>.42;gl[:,gw-3:]=False;gl[:2,268:]=False;gh_=small_(np.maximum(h,0));gf=small_(fd)
+gl=small_(land)>.42;gl[:,gw-3:]=False;gh_=small_(np.maximum(h,0));gf=small_(fd)
 water=~gl;lab2,_=nd.label(water,np.ones((3,3)));sea=lab2==lab2[gh-20,gw-20];gu=((ns['pt'](-88.4,29.2)-np.array([X0,Y0]))/CS).astype(int);assert lab2[gu[1],gu[0]];sea|=lab2==lab2[gu[1],gu[0]] # the Gulf is its own sea: the map's edge cuts off the way round Florida
 speed=np.where(gh_>11,1.7,np.where(gh_>7,2.4,4.4-1.4*np.clip(gf*1.6,0,1)))
 cls=np.zeros((gh,gw),np.uint8);rg=cv2.resize((rb>90).astype(np.uint8)*255,(gw,gh),interpolation=cv2.INTER_AREA)>18
@@ -297,13 +298,15 @@ for k,p in sorted(routes,key=lambda r:{'path':0,'road':1}.get(r[0],2)):
     if k in('water','ice'):cls[m]|=1
     if k in('road','water','ice'):fast[m]=1
     if k=='ice' or (k=='water' and p[0][1]<-380 and p[-1][1]<-280 and p[-1][1]>p[0][1]):cls[m]|=2
-sea&=~gl;sea[:,gw-3:]=True;sea[:2,268:]=True;cls[sea]|=4;cls[fast>0]|=16
+sea&=~gl;sea[:,gw-3:]=True;cls[sea]|=4;cls[fast>0]|=16
 yy,xx=np.mgrid[0:gh,0:gw];cxx,cyy=(xx+.5)*CS+X0,(yy+.5)*CS+Y0
 ch=rast(smooth([(-75.10,39.88),(-75.25,39.84),(-75.45,39.76),(-75.56,39.6),(-75.53,39.42),(-75.3,39.2)]))  # ships reach Philadelphia
 for c_ in ([(-77.02,35.10),(-76.75,34.98),(-76.5,35.08),(-76.2,35.12),(-75.98,35.05),(-75.85,34.95)], # New Bern
  [(-87.21,30.38),(-87.29,30.32),(-87.3,30.15)],[(-88.02,30.66),(-88.0,30.4),(-88.03,30.1)], # Pensacola, Mobile
  [(-90.04,29.93),(-89.9,29.72),(-89.6,29.5),(-89.4,29.25),(-89.35,28.9)]):ch|=rast(smooth(c_)) # New Orleans
 cls[ch]=(cls[ch]&~np.uint8(1))|4;sea|=ch
+ice=np.zeros((gh,gw),np.uint8);cv2.fillPoly(ice,[np.round((np.array([ns['pt'](*q) for q in[(-72,46.2),(-64.2,45.95),(-61.4,45.6),(-60.5,47.0),(-59.3,47.6),(-58.6,49),(-56,51.6),(-56,53),(-72,53)]])-[X0,Y0])/CS).astype(np.int32)],1)
+cls[(ice>0)&sea]|=2                          # the Gulf of St. Lawrence freezes
 for t in tw:
     if t['k']=='port':cls[(np.hypot(cxx-t['x'],cyy-t['y'])<15)&gl]|=8
 cost=np.where(gl&~sea,np.clip(100/speed*1.06,1,250),0).astype(np.uint8)

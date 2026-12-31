@@ -1,6 +1,6 @@
 # Campaign map (design work)
 
-A 3D test map of eastern North America in early July 1776. It is a design
+A 3D test map of eastern North America and the Caribbean in early July 1776. It is a design
 mock-up, kept apart from the game. Nothing in `src/` uses it. Campaign code
 waits until Ian says the battle gate has passed (see `docs/DIRECTION.md`).
 
@@ -26,9 +26,12 @@ and how good its other buildings can get. A level needs enough people living in 
 town, and country people move in each turn, faster with farms, a market or a harbour.
 Minor settlements stop at level 3. A place that falls 20% below its level's
 requirement drops a level, and buildings that no longer fit close. Defences use a
-slot but don't depend on size. Every settlement owns the land around it. End a march
+slot but don't depend on size. The levels need 1,500, 7,000, 20,000 and 50,000
+townspeople, set so that nowhere starts at its top level. Every settlement owns the land around it. End a march
 at an enemy settlement with no enemy army beside it, and you can occupy, loot or
-raze it. Looting burns houses and drops each building a level. A razed place is
+raze it. Hold the mouse over almost anything for an explanation: towns, armies, mood,
+culture, people, buildings, slots and taxes. On touch, tap the underlined words, or
+hold a button. Looting burns houses and drops each building a level. A razed place is
 empty, unowned land until an army stays four turns to resettle it. Each place has
 people in three classes, and its houses are drawn from the number living in town.
 People grow 3.5% a year, faster with farms, and not at all beside an enemy army.
@@ -74,7 +77,8 @@ moves are not built yet.
 
 ## Decided by Ian, 30 December 2026
 
-- Start in July 1776, with the middle-sized map
+- Start in July 1776, with the middle-sized map. On 31 December Ian asked for
+  Newfoundland and the Caribbean as well
 - Britain and the United States are playable
 - Painted 3D look, with mountains rounded and kept fairly low
 - Armies move on the map, in two-week turns
@@ -91,13 +95,18 @@ moves are not built yet.
   walk over real ground. In summer, New York to Williamsburg takes 41 days (39
   in 1781) and Montreal to Ticonderoga 16 (14 in 1777). Staunton to
   Boonesborough is the worst match: 78 days against 54 in the table.
-- The Gulf is its own sea, because the map's edge cuts off the way round Florida.
-  Fleets can't sail between the Atlantic and Pensacola, Mobile or New Orleans.
+- Small islands are drawn 1.3 to 3.4 times too large, or a town would not fit on
+  them. St. Eustatius is also moved a little. `GROW` in `build.py` lists them.
+- France, Spain, the Dutch and the Danes hold islands but stay neutral: nobody can
+  attack them yet. The United States has no fleet, so it can't reach any island.
+- Births are set to 30% of the mainland rate in the Caribbean, as a rough stand-in
+  for the death rate there. The trade that brought enslaved people is not modelled.
+- Trinidad, Curaçao, Labrador, Mexico and Central and South America are scenery.
 - Sea travel is slower than in history, on purpose, so a fleet can't reach the
   whole coast in one turn.
 - Colony totals are 1775 estimates. How they are shared between settlements, most
-  town sizes, and the numbers for Canada, Florida, Louisiana, Kentucky and the
-  Native nations are guesses. `tools/people.py` marks which is which.
+  town sizes, and the numbers for Canada, Florida, Louisiana, Kentucky, the
+  islands and the Native nations are mostly guesses. `tools/people.py` marks which is which.
 - Tax has no payout until money is in, so light tax is always the better choice for
   now. The culture mix of every settlement is a guess.
 - A rising changes the owner directly. It will become a battle once battles are

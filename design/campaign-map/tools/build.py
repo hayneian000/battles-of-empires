@@ -68,7 +68,7 @@ def reg(fips,x,y):
     if s=='18':return 'IL' if y<40.3 else 'DT'
     if s=='26':return 'DT' if y<46 and x>-86.95 else 'x'
     return 'x'
-B=box(-94.6,24.8,-58.5,49.6)
+B=box(-100,9,-50,54)
 R={};
 lakes=json.load(open(G+'ne/ne_10m_lakes.geojson'))['features']
 keep=['Champlain','George','Ontario','Erie','Huron','Michigan','Superior','Saint Clair','Oneida','Cayuga','Seneca Lake','Winnipesaukee','Moosehead','Okeechobee','Georgian','Simcoe','North Channel','Saginaw Bay','Saint-Jean','Green Bay','Whitefish Bay','St. Marys River']
@@ -90,11 +90,44 @@ can=unary_union(list(prov.values())).intersection(B)
 us=unary_union(list(R.values()))
 can=can.difference(us.buffer(0.004))
 ns=unary_union([prov['Nova Scotia'],prov['New Brunswick'],prov['Prince Edward Island']]).difference(us)
+nfl=unary_union([p for p in getattr(prov['Newfoundland and Labrador'],'geoms',[]) if p.representative_point().y<51.75 and p.representative_point().x>-59.6])
 qcp=Polygon([(-74.9,44.9),(-74.6,45.75),(-73.6,46.35),(-72.6,46.85),(-71.4,47.15),(-70.3,47.75),(-69.2,48.4),(-68.3,49.0),(-66.8,48.6),(-68.6,47.9),(-69.9,47.0),(-70.35,46.3),(-70.3,45.5),(-71.3,44.7),(-74.9,44.7)])
 qc=can.intersection(qcp).difference(ns)
 cutp=Polygon([(-80,40),(-72.75,40),(-72.35,46.2),(-72.9,47.5),(-80,50)])
 R['MT'],R['QC'],R['NS']=qc.intersection(cutp),qc.difference(cutp),ns
-R['xc']=can.difference(qc).difference(ns)
+R['NF']=nfl
+R['xc']=can.difference(qc).difference(ns).difference(nfl.buffer(.01))
+# the islands. Each entry: region, country, places in it (None: all)
+CAR=[('BA','The Bahamas',None),('BA','Turks and Caicos Islands',None),('JA','Jamaica',None),('JA','Cayman Islands',None),('SD','Haiti',None),('DO','Dominican Republic',None),
+ ('CE','Cuba',f('Camagüey Holguín Granma Guantánamo')|{'Las Tunas','Santiago de Cuba'}),('CE','US Naval Base Guantanamo Bay',None),('CU','Cuba',0),('PR','Puerto Rico',None),
+ ('DV','United States Virgin Islands',None),('LI','British Virgin Islands',None),('LI','Anguilla',None),('SE','Saint Martin',None),('SE','Sint Maarten',None),('FA','Saint Barthelemy',None),
+ ('LI','Antigua and Barbuda',None),('LI','Saint Kitts and Nevis',None),('LI','Montserrat',None),('SE','Netherlands',{'St. Eustatius'}),('FA','France',{'Guadeloupe'}),('WI','Dominica',None),('FA','France',{'Martinique'}),('FA','Saint Lucia',None),
+ ('WI','Saint Vincent and the Grenadines',None),('WI','Grenada',None),('WI','Trinidad and Tobago',{'Eastern Tobago','Western Tobago'}),('BB','Barbados',None),('BM','Bermuda',None)]
+adm={}
+for z in json.load(open(G+'ne/ne_10m_admin_1_states_provinces.geojson'))['features']:
+    if z['properties']['admin'] in {c for _,c,_ in CAR}:adm.setdefault(z['properties']['admin'],{})[z['properties'].get('name')]=make_valid(shape(z['geometry']))
+# small islands are drawn larger than life, or a town would not fit on them: scale, shift in map units
+GROW={'Antigua and Barbuda':(1.7,0,0),'Saint Kitts and Nevis':(1.7,0,0),'Montserrat':(1.4,0,0),'St. Eustatius':(3.2,-9,-9),'Guadeloupe':(1.25,0,-3),'Dominica':(1.4,0,0),'Martinique':(1.3,0,0),'Saint Lucia':(1.45,0,0),
+ 'Saint Vincent and the Grenadines':(1.6,0,0),'Grenada':(1.7,0,0),'Barbados':(1.6,0,0),'Bermuda':(3.4,0,0),'New Providence':(1.8,0,0),'Saint Croix':(1.7,0,0)}
+from shapely.affinity import scale as sc_,translate as tr_
+isl={}
+def grown(g,n):
+    k,a,b=GROW[n];g=pr(g)
+    if n=='Bermuda':g=g.buffer(.5)
+    return tr_(sc_(g,k,k,origin='centroid'),a,b)
+used=set()
+for r,c,w in CAR:
+    P_=adm[c];ks=[k for k in P_ if (w is None or w==0 and (c,k) not in used or w and k in w)];used|={(c,k) for k in ks}
+    one=[k for k in ks if k in GROW];rest=[k for k in ks if k not in GROW]
+    for k in one:isl.setdefault(r,[]).append(grown(P_[k],k))
+    if rest:
+        g=unary_union([P_[k] for k in rest])
+        if c in GROW:
+            for p in ([g] if g.geom_type=='Polygon' else [unary_union([q for q in g.geoms if q.distance(max(g.geoms,key=lambda z:z.area))<.25]),*[q for q in g.geoms if q.distance(max(g.geoms,key=lambda z:z.area))>=.25]]):isl.setdefault(r,[]).append(grown(p,c) if p.area>.004 or c=='Bermuda' else pr(p))
+        else:isl.setdefault(r,[]).append(pr(g))
+isl={k:unary_union([make_valid(g) for g in v]) for k,v in isl.items()}
+R['xs']=land.intersection(Polygon([(-100,9),(-100,25.9),(-96.5,25.9),(-86,22.5),(-82,16),(-78,13),(-62.6,13),(-62.4,10.95),(-60.8,10.95),(-60.8,9)])).difference(us.buffer(.02))
+for k in isl:R[k]=None
 # cut lakes, project, simplify as coverage
 ids=[k for k in R]
 def polys(g):
@@ -102,8 +135,8 @@ def polys(g):
     return [p for q in getattr(g,'geoms',[]) for p in polys(q)]
 from shapely.geometry import MultiPolygon
 gs=[]
-cn={'MT','QC','NS','xc'}
-raw={k:MultiPolygon([p for p in polys(set_precision(pr(R[k]),.02)) if p.area>.5]) for k in ids}
+cn={'MT','QC','NS','xc','NF','xs'}|set(isl)
+raw={k:MultiPolygon([p for p in polys(set_precision(isl[k] if k in isl else make_valid(pr(R[k])),.02)) if p.area>.5]) for k in ids}
 us_i=[k for k in ids if k not in cn]
 try: sm=dict(zip(us_i,coverage_simplify([raw[k] for k in us_i],2.0)))
 except Exception as e:

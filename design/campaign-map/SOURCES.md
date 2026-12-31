@@ -15,3 +15,4 @@ Modern reservoirs and canals are left out. The James River, several roads and
 all passes are drawn by hand.
 
 - Colony and town populations: [Populations of Great Britain and America](https://www.encyclopedia.com/history/encyclopedias-almanacs-transcripts-and-maps/populations-great-britain-and-america), encyclopedia.com. 1775 estimates.
+- Jamaica and Barbados: the middle of the 1770 and 1780 estimates by John McCusker, as printed in [table 14.1](https://www.taylorfrancis.com/books/9780203989319/chapters/10.4324/9780203989319-14). Cuba is set to roughly the 1774 census total. Other islands, Nova Scotia and Newfoundland are guesses.
