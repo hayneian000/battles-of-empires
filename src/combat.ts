@@ -1,8 +1,8 @@
 // combat.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import {
-  artillerySupportStrength, canisterDiscipline, chargeBonusFade, chargeBurstFactor, chargeBurstThrough, chargeDisorder, chargeImpact, chargeImpactSpeed,
-  chargeKnockdowns, chargeRefusal, chargeStallAllowance, crewAbandonRead, noteChargeDisorder,
+  artillerySupportStrength, bayonetChargeImpact, canisterDiscipline, chargeBonusFade, chargeBurstFactor, chargeBurstThrough, chargeDisorder, chargeImpact, chargeImpactSpeed,
+  chargeKnockdowns, chargeRefusal, chargeStallAllowance, crewAbandonRead, disorderPenaltyAt, noteChargeDisorder,
   flankPressureRate, formationRanks, gaussian, gunCaptureRead, gunCrewMeleeFactor, gunsSilencedRead, hedgePowerFactor, isPikeWeapon, laneCasualtyPool, meleeContactMen, meleePushFactor, momentumSpend, moraleRippleShock, pikeBraceStrength, pikeCavGrindFactor, pikeCohesion, pikeGroundFromSurface, pikeMeleeFactor, pikeMissileFactor, pikePushFactor, resolveMusketShot, squareFaceIndex, sweptChargeEntry,
 } from './ballistics';
 import {
@@ -30,7 +30,7 @@ import {
   missileQualityHeightFactor, missileRangeFactor, sampleAt,
   surfaceMeleeFactor, type ExposureRead,
 } from './terrain-combat';
-import { aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isConcealed, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, spottingRangeFor, unitWidth, visibilityRange } from './units';
+import { aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
 import {
   DEPLOYABLES, bestDeployableCover, deployableChargeEffect,
   isDeployableKind, pointInRect, workRect,
@@ -393,7 +393,7 @@ export function nearestEnemy(u: Unit, maxDist: number, visibleOnly = true): Unit
     if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
     if (visibleOnly && e.hidden && !e.revealed) continue;
     const d = Math.hypot(e.x-u.x, e.z-u.z);
-    if (visibleOnly && isConcealed(e) && d > spottingRangeFor(e)) continue;
+    if (visibleOnly && unseenBy(u, e, d)) continue;
     if (d < bd) { bd = d; best = e; }
   }
   return best;
@@ -507,7 +507,7 @@ export function fireCandidates(u: Unit, rangeM: number, arc: number,
     if (opts.skipDeadGround
         && cachedCoverDetailFor(u, e, 0).terrainExposure <= 0.08
         && G.battleTime - e.lastFiredAt > 12) continue;
-    if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+    if (unseenBy(u, e, d)) continue;
     const engagedWithFriendly = G.units.some(f =>
       f.side === u.side && f !== u && f.state !== 'destroyed'
       && f.state !== 'escaped' && (f.engaged || e.engaged)
@@ -1287,6 +1287,22 @@ function updateGunState(u: Unit, dt: number) {
   } else if (!threat || threat.dist >= 26) s.cavOnGunsS = 0;
 }
 
+/** Ordered target hidden by trees, inside weapon range: the card
+ *  reason for arms that must not close through a wood to find a
+ *  shot (guns, parapet foot). Missile foot on an attack order
+ *  closes instead (movement.ts), so it needs no reason. */
+function orderedTargetHiddenByTrees(u: Unit): boolean {
+  const cs = peekCommandState(u);
+  const t = u.order === 'attack' && u.target ? u.target
+    : cs?.orderedTargetId != null
+      ? G.units.find(e => e.id === cs.orderedTargetId) : null;
+  if (!t || t.state === 'destroyed' || t.state === 'escaped') return false;
+  const range = u.def.artillery ? ARTILLERY[u.def.artillery].range
+    : u.def.missile ? WEAPONS[u.def.missile].range : 0;
+  if (!range || Math.hypot(t.x - u.x, t.z - u.z) > range * 1.02) return false;
+  return treesHide(u, t);
+}
+
 export function updateFire(u: Unit, dt: number) {
   u.chargeCd -= dt; // must tick in melee too, or a charge can never recharge
   // Gun state ticks even while reloading/routing: capture happens
@@ -1319,7 +1335,9 @@ export function updateFire(u: Unit, dt: number) {
   // Ducked/reloading/moving troops behind the parapet hold fire -
   // no shoot-through-invisible. Reload keeps ticking above, so the
   // step-up lead (visibility.PARAPET) spots them before the volley.
-  if (u.def.missile && inParapetWorks(u)) commandState(u).holdReason = '';
+  if (u.def.missile && inParapetWorks(u))
+    commandState(u).holdReason = orderedTargetHiddenByTrees(u)
+      ? 'target hidden by trees' : '';
   if (u.def.missile && inParapetWorks(u) && !onFiringStep(u)) return;
   if (isPerimeterFormation(effectiveFormation(u)) && u.def.missile && !u.def.artillery) {
     const w = WEAPONS[u.def.missile];
@@ -1333,7 +1351,7 @@ export function updateFire(u: Unit, dt: number) {
       if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
       if (e.hidden && !e.revealed) continue;
       const d = Math.hypot(e.x - u.x, e.z - u.z);
-      if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+      if (unseenBy(u, e, d)) continue;
       if (d > w.range * .92 || d >= bestD) continue;
       const face = squareFaceIndex(Math.atan2(e.x - u.x, -(e.z - u.z)), u.facing);
       if (faces[face] > 0) continue;
@@ -1435,7 +1453,8 @@ export function updateFire(u: Unit, dt: number) {
         }
       }
       commandState(u).holdReason = '';
-    } else commandState(u).holdReason = '';
+    } else commandState(u).holdReason = orderedTargetHiddenByTrees(u)
+      ? 'target hidden by trees' : '';
     if (target && u.speedNow < .5 && G.battleTime - u.stillSince > 5) { // unlimber/settle time
       const t = target;
       u.guns.forEach((gun, gi) => pushGunQueue(G.battleTime + gi*.45, u, gun, t));
@@ -1584,7 +1603,7 @@ function extentToward(u: Unit, dx: number, dz: number): number {
 // so a charge started point-blank stays weak until it is re-run.
 function updateChargeTracking() {
   for (const u of G.units) {
-    if (!u.def.mounted) continue;
+    if (u.def.artillery) continue; // foot tracked too: bayonet run-up (#17)
     let t = chargeTracks.get(u);
     if (!t) { t = { target: null, runUp: 0, lastX: u.x, lastZ: u.z, lastContactAt: -999, contactX: u.x, contactZ: u.z, approachAng: 0 }; chargeTracks.set(u, t); }
     const moved = Math.hypot(u.x - t.lastX, u.z - t.lastZ);
@@ -1599,7 +1618,7 @@ function updateChargeTracking() {
     if (charging && u.target && Math.hypot(u.x - u.target.x, u.z - u.target.z) < 70)
       t.approachAng = Math.max(t.approachAng,
         Math.abs(angDiff(Math.atan2(u.x - u.target.x, -(u.z - u.target.z)), u.target.facing)));
-    if (charging && u.speedNow > 3.1) t.runUp += moved;
+    if (charging && u.speedNow > (u.def.mounted ? 3.1 : 2.2)) t.runUp += moved;
     else if (u.speedNow < 1.2) t.runUp = 0; // pulled out and reformed
   }
 }
@@ -1699,8 +1718,73 @@ export function updateMeleeAndCharges(dt: number) {
       // Pursuit impact counts: galloping into routers cuts them down
       // (the old skip made cavalry pursuit harmless). A routing
       // cavalry unit itself delivers no impact.
-      if (!cav.def.mounted || cav.state === 'routing') continue;
+      if (cav.state === 'routing') continue;
       const dirX = (def.x-cav.x)/(d||1), dirZ = (def.z-cav.z)/(d||1);
+      // Bayonet charge impact (#17): formed foot at charge speed with
+      // an attack order on this defender. Shock/disorder priced in
+      // ballistics; steady front stands, shaken/flank breaks.
+      if (!cav.def.mounted || cav.dismounted) {
+        if (cav.def.artillery || def.state === 'routing'
+            || cav.chargeCd > 0 || cav.speedNow <= 2.2
+            || cav.target !== def
+            || (cav.order !== 'attack' && cav.order !== 'melee')) continue;
+        const frontGapF = d - extentToward(cav, dirX, dirZ)
+          - extentToward(def, -dirX, -dirZ);
+        // Decision point, not steel contact: bayonet shock lands as
+        // the formed body arrives (~12 m of front-rank gap); waiting
+        // for centre-distance contact let the defender wheel, volley
+        // point-blank and grind the charge down first (#17 lab).
+        if (frontGapF > 12) continue;
+        const trackF = chargeTracks.get(cav);
+        const angF = Math.max(
+          Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing)),
+          trackF?.approachAng ?? 0);
+        const flankF = angF > 1.25, rearF = angF > 2.35;
+        const squareF = effectiveFormation(def)==='square'
+          || effectiveFormation(def)==='shieldwall'
+          || effectiveFormation(def)==='schiltron';
+        const bracedF = !def.def.mounted && def.def.weapon==='spear'
+          && angF < .7 && def.speedNow < .55;
+        const defMenF = aliveMen(def);
+        const impactF = bayonetChargeImpact({
+          attackerMen: aliveMen(cav), defenderMen: defMenF,
+          flank: flankF, rear: rearF, defenderMorale: def.morale,
+          square: squareF, braced: bracedF,
+          loose: effectiveFormation(def) === 'loose',
+          runUpScale: Math.min(1, (trackF?.runUp ?? 0) / 25),
+        });
+        cav.chargeCd = 20; G.stats.charges++;
+        const defCasF = Math.round(impactF.casualties * (0.8+G.rng()*.4));
+        const atkCasF = Math.round(impactF.attackerCasualties * (0.8+G.rng()*.4));
+        applyCasualties(def, defCasF, cav, 1.2, dirX, dirZ,
+          Math.min(14, unitWidth(cav)/2 + 2));
+        applyCasualties(cav, atkCasF, def, .5, -dirX, -dirZ);
+        def.morale -= impactF.moraleShock;
+        const disorderF = chargeDisorder({
+          flank: flankF, rear: rearF, bracedSpears: bracedF, square: squareF,
+          impactCasFrac: defMenF ? defCasF / defMenF : 0,
+          loose: effectiveFormation(def) === 'loose',
+          defenderMen: defMenF,
+          defenderMounted: !!def.def.mounted && !def.dismounted,
+        });
+        // Foot stays in the rolled-up files (cavalry bursts through),
+        // so flank/rear disorder bites harder than the cavalry price.
+        noteChargeDisorder(def,
+          disorderF.moralePenalty * (flankF || rearF ? 2.4 : 1),
+          disorderF.seconds * (flankF || rearF ? 2.2 : 1), G.battleTime);
+        if (trackF) { trackF.runUp = 0; trackF.lastContactAt = G.battleTime;
+          trackF.contactX = cav.x; trackF.contactZ = cav.z; }
+        cav.order = 'melee'; cav.target = def;
+        // Only bayonet-armed foot (musket/rifle, as modelled in
+        // equipment.ts) announces a bayonet charge; Falxmen,
+        // Longbowmen and the rest announce a plain charge.
+        const chargeWord = cav.def.weapon === 'musket'
+          || cav.def.weapon === 'rifle' ? 'bayonet charge' : 'charge';
+        emitToast(`${cav.name}: ${chargeWord}${rearF?' in the rear':flankF?' in the flank':''} into ${def.name}!`,
+          cav.side === G.playerSide && !G.aiVsAi ? 'good' : 'bad');
+        contact = true;
+        continue;
+      }
       const frontGap = d - extentToward(cav, dirX, dirZ) - extentToward(def, -dirX, -dirZ);
       // Refusal/check: AI cavalry will not impale itself on a steady
       // formed square face - it checks, circles, takes fire, breaks
@@ -2009,6 +2093,10 @@ export function updateMeleeAndCharges(dt: number) {
         centOff > 2 ? Math.atan2(eInfo.centroidX-e.x, -(eInfo.centroidZ-e.z))
                     : Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
       if (eAng > 2.35) power *= 1.7; else if (eAng > 1.25) power *= 1.35;
+      // Rolled-up files fight badly (#17): formation disorder cuts
+      // the disordered regiment's OWN melee power (u, whose power
+      // this is) while it lasts, whoever caused it.
+      power *= 1 - Math.min(0.3, disorderPenaltyAt(u, G.battleTime) / 90);
       // Height melee from contact-rank heights (spec s3.1), not unit
       // centres: contact centroids sit where the fighting is, so a
       // unit whose front rank holds the crest gets the bonus even

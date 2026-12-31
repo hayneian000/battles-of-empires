@@ -57,7 +57,7 @@ import {
 import {
   difficultyTerrainScale, threatCostAt, type ThreatSource,
 } from './terrain-combat';
-import { isConcealed, isPlayer, spottingRangeFor, unitWidth } from './units';
+import { isPlayer, unitWidth, unseenBy } from './units';
 
 
 // === PURE ORDER ACK CORE BEGIN ===
@@ -452,7 +452,7 @@ function orderStamp(u: Unit): (x: number, z: number) => number {
         || e.state === 'escaped' || e.state === 'routing') continue;
     if (e.hidden && !e.revealed) continue;
     const d = Math.hypot(e.x - u.x, e.z - u.z);
-    if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+    if (unseenBy(u, e, d)) continue;
     if (e.def.artillery)
       threats.push({ x: e.x, z: e.z,
         range: ARTILLERY[e.def.artillery].range * 0.8, power: 0.9 });

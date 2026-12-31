@@ -581,6 +581,46 @@ export function chargeDisorder(opts: {
   return { moralePenalty: Math.min(6, frac * 35), seconds: 6 };
 }
 
+/**
+ * Bayonet charge impact (issue #17). Foot had no charge impact at
+ * all - only cavalry did - so a formed regiment charging a shaken
+ * or flanked enemy just walked into the melee grind and lost.
+ * Historically the bayonet decided by morale before steel: a shaken
+ * regiment, or one caught in flank/rear, breaks at contact; a fresh
+ * regiment facing the charge stands and fire beats the rush. So
+ * shock is priced by angle, relative men, and defender morale
+ * state, casualties stay modest, and formation disorder (above) is
+ * reused for the redress window. Square/braced faces present a
+ * front on the threatened side and take almost nothing frontally.
+ * runUpScale (0..1) keeps a point-blank lunge weak: shock needs a
+ * formed run, which is what stops a mindless rush paying.
+ */
+export function bayonetChargeImpact(opts: {
+  attackerMen: number; defenderMen: number;
+  flank: boolean; rear: boolean;
+  defenderMorale: number; square: boolean; braced: boolean;
+  loose?: boolean; runUpScale?: number;
+}): { casualties: number; attackerCasualties: number; moraleShock: number } {
+  const ratio = Math.min(1.6, Math.max(0.55,
+    Math.sqrt(Math.max(1, opts.attackerMen) / Math.max(1, opts.defenderMen))));
+  const runUp = Math.min(1, Math.max(0.3, opts.runUpScale ?? 1));
+  const faced = opts.square || (opts.braced && !opts.flank && !opts.rear);
+  const baseShock = faced ? 2 : opts.rear ? 60 : opts.flank ? 50 : 6;
+  const shaken = opts.defenderMorale < 38 ? 1.7
+    : opts.defenderMorale < 55 ? 1.25 : 1;
+  const moraleShock = baseShock * ratio * shaken * runUp
+    * (opts.loose ? 0.5 : 1);
+  const casFrac = (faced ? 0.01 : opts.rear ? 0.11 : opts.flank ? 0.09 : 0.03)
+    * ratio * runUp;
+  const casualties = opts.defenderMen * casFrac;
+  // Attacker pays at the face: frontal into steady foot is the
+  // expensive case, flank/rear contact is one-sided.
+  const atkFrac = (faced ? 0.05 : opts.rear ? 0.01 : opts.flank ? 0.02 : 0.045)
+    * runUp / ratio;
+  return { casualties, attackerCasualties: opts.attackerMen * atkFrac,
+    moraleShock };
+}
+
 // Disorder state per unit, keyed by the unit object (WeakMap, dies
 // with the unit; same pattern as morale.ts rout reasons). Combat
 // notes it at impact, morale/debug read the decaying penalty: files
