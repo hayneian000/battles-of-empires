@@ -17,13 +17,16 @@ export interface QualityProfile {
   litterDist: number;
   /** Max particle points drawn per frame (evenly strided sample). */
   particleDrawCap: number;
+  /** Camera-distance inside which each man is drawn on his own joints
+   *  (art/crowd.ts); beyond it units use the shared poses. */
+  soldierMotionDist: number;
   /** Renderer pixel-ratio cap. */
   pixelRatioCap: number;
 }
 
 export const QUALITY_PROFILES: Record<'high' | 'low', QualityProfile> = {
-  high: { roleSplitDist: 215, litterDist: 270, particleDrawCap: 9000, pixelRatioCap: 2 },
-  low: { roleSplitDist: 135, litterDist: 155, particleDrawCap: 4200, pixelRatioCap: 1 },
+  high: { roleSplitDist: 215, litterDist: 270, particleDrawCap: 9000, soldierMotionDist: 200, pixelRatioCap: 2 },
+  low: { roleSplitDist: 135, litterDist: 155, particleDrawCap: 4200, soldierMotionDist: 95, pixelRatioCap: 1 },
 };
 
 export function qualityProfile(quality: 'high' | 'low'): QualityProfile {

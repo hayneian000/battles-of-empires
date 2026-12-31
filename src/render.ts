@@ -1,6 +1,7 @@
 // render.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { soldierGeometry, type Pose } from './art/art';
+import { UnitCrowd, showShared } from './art/crowd';
 import { reloadVariantFor, manProgress, kneelsFrontRank } from './art/reload';
 import { contactDepth, contactRank, contactRole, knockdownPitch, matchedKillAnimation, meleePoseFor, strikeCycle } from './ballistics';
 import { BEHAVIOR, fawAimOffset } from './behavior';
@@ -11,10 +12,10 @@ import { soldierRadius, riderlessHorse, riderlessHorseCullSphere } from './movem
 import { camera, hemi, renderer, scene, sun, treePlan } from './scene';
 import { ringFadeAt, surfaceHAt } from './earthworks';
 import { concealAt, groundH } from './terrain';
-import { kneelsToFire, stanceFor, staysLow } from './art/woodland-stance';
+import { kneelsToFire, stanceFor, staysLow, type Stance } from './art/woodland-stance';
 import { PHASE_GROUPS, aliveMen, formationSlots, isLightGunFoot, isPerimeterFormation, poseFor, slotWorld, soldierFacing, turnManFacingToward, unitGhost, unitVisible, unitWidth } from './units';
 import { lodGate, particleStride, qualityProfile, unitCullRadius } from './engine-lod';
-import { interpFacingOf, interpPos, interpStoredFacingOf, interpStoredPos } from './contracts/timestep';
+import { FIXED_DT, getInterpAlpha, interpFacingOf, interpPos, interpStoredFacingOf, interpStoredPos } from './contracts/timestep';
 import { bannerIconOpacity, bannerIconWorldW } from './flags';
 import * as THREE from 'three';
 
@@ -195,7 +196,10 @@ function deadFacingOf(m: Soldier): number {
 const visualFacing = new WeakMap<Soldier, { facing: number; at: number }>();
 function smoothedFacing(m: Soldier, target: number): number {
   let v = visualFacing.get(m);
-  if (!v || G.battleTime < v.at) {
+  // Before the battle (deployment) battleTime stays 0 while placeUnit
+  // turns the regiment at once, so there is no turn to smooth: face the
+  // new way now, or the drawn men keep the old facing all deployment.
+  if (!v || G.battleTime < v.at || G.phase === 'deployment' || G.phase === 'briefing') {
     v = { facing: target, at: G.battleTime };
     visualFacing.set(m, v);
     return target;
@@ -340,13 +344,15 @@ function fallVarOf(m: Soldier): FallVar {
   const h = hash01(m.phase * 91.7 + m.unit.id * 13.1);
   const fling = Math.hypot(m.flingX, m.flingZ);
   if (fling > 0.5) {
-    v = { facing: Math.atan2(m.flingX, -m.flingZ), pitch: -(0.82 + h * 0.2), roll: (h - .5) * .5 };
+    v = { facing: Math.atan2(m.flingX, -m.flingZ), pitch: -(.94 + h * .05), roll: (h - .5) * .5 };
   } else if (h < 0.5) {
-    v = { facing: deadFacingOf(m) + (h - .25) * 1.1, pitch: 0.88 + h * .18, roll: (h - .25) * .4 };
+    v = { facing: deadFacingOf(m) + (h - .25) * 1.1, pitch: .94 + h * .1, roll: (h - .25) * .4 };
   } else if (h < 0.8) {
-    v = { facing: deadFacingOf(m) + (h - .65) * 1.4, pitch: -(0.85 + h * .15), roll: (h - .65) * .5 };
+    v = { facing: deadFacingOf(m) + (h - .65) * 1.4, pitch: -(.9 + h * .08), roll: (h - .65) * .5 };
   } else {
-    v = { facing: deadFacingOf(m) + (h - .9) * 2, pitch: (h - .9) * .8, roll: (h < .9 ? -1 : 1) * .92 };
+    // To one side: he twists as he goes and lands on his front. Flat on
+    // his side, his musket stood straight up and he looked half upright.
+    v = { facing: deadFacingOf(m) + (h < .9 ? -1 : 1) * 1.4 + (h - .9) * 2, pitch: -.96, roll: (h - .9) * 2 };
   }
   fallVars.set(m, v);
   return v;
@@ -543,7 +549,8 @@ function updateOrderOverlays() {
     const scale = clamp(G.cam.dist / 165, .8, 1.9);
     let n = 0;
     visitSelectedFootMarkers(selected, FOOT_MARKER_CAP, (u, m) => {
-      dummy.position.set(m.x, m.y + .16, m.z);
+      const at = crowdOn.get(u) ? drawnAt.get(m) ?? m : m; // under the man as drawn
+      dummy.position.set(at.x, m.y + .16, at.z);
       dummy.rotation.set(0, -(m.facing ?? soldierFacing(u, m)), 0);
       dummy.scale.setScalar(scale * (u.def.mounted ? 1.35 : 1));
       dummy.updateMatrix();
@@ -587,6 +594,15 @@ function readLow(u: Unit): { low: boolean; cover: boolean } {
   lowState.set(u, s);
   return s;
 }
+
+// Close-up soldiers (art/crowd.ts), one per unit, kept for the battle.
+const crowds = new WeakMap<Unit, UnitCrowd>();
+const crowdOn = new WeakMap<Unit, boolean>();
+const crowdFrustum = new THREE.Frustum(), crowdView = new THREE.Matrix4(), crowdSphere = new THREE.Sphere();
+const drawnAt = new WeakMap<Soldier, { x: number; z: number }>();
+const manScene = { x: 0, y: 0, z: 0, face: 0, group: 0, slotZ: 0, pose: '', strike: -1, jolt: 0, lungeX: 0, lungeZ: 0,
+  stance: undefined as Stance | undefined, kneel: false };
+const lieScene = { facing: 0, pitch: 0, roll: 0, lift: 0 };
 
 function setCullSphere(im: THREE.InstancedMesh, u: Unit, radius: number) {
   if (!im.boundingSphere)
@@ -661,6 +677,8 @@ const iconRefCache = new WeakMap<Unit, {
 
 export function renderMen() {
   if (!G.parts.torso) return;
+  camera.updateMatrixWorld(); // the camera has just moved
+  crowdFrustum.setFromProjectionMatrix(crowdView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   const simOwnsGuns = G.phase === 'battle' || G.phase === 'results';
   // Banner/gun/physics meshes: positions are written by the tick;
   // interpolate the stored prev->curr pair (repeatable, no drift).
@@ -825,7 +843,8 @@ export function renderMen() {
       }
       if (!visible || !contactSplit) hideRoleMeshes(u);
       if (!visible || !kneeling) hideKneelMeshes(u);
-      if (!visible) { const rs = roleMeshes.get(u); if (rs) rs.litter.visible = false; }
+      if (!visible) { const rs = roleMeshes.get(u); if (rs) rs.litter.visible = false;
+        const c = crowds.get(u); if (c) c.mesh.visible = false; }
       if (bodiesVisible) {
         const moving2 = u.speedNow > .25;
         // 'point' included: a stationary schiltron's levelled pikes
@@ -861,6 +880,39 @@ export function renderMen() {
             { reloadVariant, kneel: true, crewRole: g });
         poseOpts.role = 'fight'; poseOpts.variant = true; poseOpts.block = false;
         const variantPose = meleePoseFor(poseOpts) as Pose;
+        // Close up, every man moves on his own (art/crowd.ts). The shared
+        // poses below are still worked out: they are what a far unit shows.
+        crowdSphere.center.set(u.x, groundH(u.x, u.z), u.z); crowdSphere.radius = unitWidth(u) / 2 + 14;
+        const crowdNow = visible && lodGate(crowdOn.get(u) || false, camDistU, profile.soldierMotionDist)
+          && crowdFrustum.intersectsSphere(crowdSphere); // off screen: no work
+        let crowd = crowdNow ? crowds.get(u) : undefined;
+        const drillWith = u.def.mounted ? 'none' : reloadVariantFor(u.def.missile, u.def.artillery);
+        if (crowdNow && !crowd) {
+          crowd = new UnitCrowd(um.kit, drillWith, um.aliveIms[0].material as THREE.Material,
+            u.men.length, u.id, groundH, um.aliveIms[0].castShadow);
+          crowds.set(u, crowd); um.aliveIms[0].parent!.add(crowd.mesh);
+        }
+        if (crowdNow !== crowdOn.get(u)) {
+          crowdOn.set(u, crowdNow);
+          for (const im of um.aliveIms) showShared(im, !crowdNow);
+          const far = crowds.get(u); if (far) far.mesh.visible = crowdNow;
+        }
+        if (roles) for (const k of ROLE_KEYS) showShared(roles[k], !crowdNow);
+        if (kneelSet) for (const im of kneelSet) showShared(im, !crowdNow);
+        const rolePose = { alt: '', block: '', supportA: '', supportB: '', ready: 'idle' };
+        if (crowd && roles) {
+          rolePose.alt = variantPose;
+          poseOpts.role = 'fight'; poseOpts.variant = false; poseOpts.block = true;
+          rolePose.block = meleePoseFor(poseOpts);
+          poseOpts.role = 'support'; poseOpts.block = false;
+          rolePose.supportA = rolePose.supportB = meleePoseFor(poseOpts);
+        }
+        crowd?.begin({ time: G.battleTime - (G.phase === 'battle' ? (1 - getInterpAlpha()) * FIXED_DT : 0),
+          pose, mounted: !!u.def.mounted, variant: drillWith,
+          formation: u.formation, routing: u.state === 'routing', engaged: u.engaged,
+          square: isPerimeterFormation(u.formation) && u.state !== 'routing', onWall: u.onWall || u.climbed > 0,
+          charging: u.engaged || (pose === 'charge' && !!u.target && (u.order === 'attack' || u.order === 'melee')),
+          reload: u.reload, reloadTotal: u.reloadTotal, volleyAt: u.volleyAt, scale });
         if (roles) {
           const bucketFor = (w: number) =>
             Math.floor(G.battleTime * w / (Math.PI*2) * PHASE_GROUPS) % PHASE_GROUPS;
@@ -934,7 +986,7 @@ export function renderMen() {
             // aimOffset is per-man only: slots/footprint unchanged.
             let targetFacing = baseFacing + aimOffset;
             let yaw = -baseFacing + yawJitter;
-            let offX = 0, offZ = 0;
+            let offX = 0, offZ = 0, jolt = 0, strike = -1;
             let dest: THREE.InstancedMesh | null = null;
             let destKey: keyof typeof roleCounts | null = null;
             if (roles && threats.length) {
@@ -1030,6 +1082,8 @@ export function renderMen() {
                 m.pose = 'runner';
                 yaw += Math.PI * .55; // turning away
               }
+              jolt = knock + flinch;
+              if (inReach && knock === 0 && role !== 'ready') strike = mine.phase;
               swayPitch += knock + flinch +
                 (role === 'fight' ? Math.sin(ph) * .05
                   : role === 'ready' ? Math.sin(G.battleTime * .9 + m.phase * 1.7) * .02 : 0);
@@ -1066,11 +1120,21 @@ export function renderMen() {
               const pulse = cyc.striking ? Math.sin((cyc.phase - .38) / .2 * Math.PI) : 0;
               const fx = Math.sin(u.facing), fz = -Math.cos(u.facing);
               offX += fx * .34 * pulse; offZ += fz * .34 * pulse;
+              jolt = -.12 * pulse; strike = m.slotZ < 3 ? cyc.phase : -1; // the rear waits for room
               swayPitch += -.16 * pulse + (u.speedNow > 2.2 ? Math.sin(ph) * .03 : 0);
               m.pose = u.speedNow > 2.2 ? 'charge-strike' : 'melee-strike';
               m.poseT = G.battleTime;
             }
             interpPos(m, m.x, m.y, m.z, interpScratch);
+            if (crowd) {
+              const c = manScene;
+              c.x = interpScratch.x; c.y = interpScratch.y; c.z = interpScratch.z; c.face = m.facing;
+              c.group = g; c.slotZ = m.slotZ; c.pose = destKey ? rolePose[destKey] : pose;
+              c.strike = strike; c.jolt = jolt; c.lungeX = offX; c.lungeZ = offZ;
+              ({ stance: c.stance, kneel: c.kneel } = um.aliveIms[g].geometry.userData as { stance?: Stance; kneel: boolean });
+              crowd.man(i, c, um.aliveIms[g].instanceColor, slot);
+              if (!drawnAt.has(m)) drawnAt.set(m, crowd.shown(i)!);
+            }
             dummy.position.set(interpScratch.x + offX, interpScratch.y + bob, interpScratch.z + offZ);
             dummy.rotation.set(swayPitch, yaw, swayRoll, 'YXZ');
             dummy.scale.setScalar(scale);
@@ -1095,15 +1159,19 @@ export function renderMen() {
             const facing = u.def.mounted ? deadFacingOf(m) : fv.facing;
             const side = u.def.mounted ? .85 * m.deadT : 0;
             interpPos(m, m.x, m.y, m.z, interpScratch);
+            const pitch = u.def.mounted ? -Math.PI/2 * .94 : fv.pitch * Math.PI/2;
+            dummy.rotation.set(pitch * m.deadT, -facing, fv.roll * m.deadT, 'YXZ');
+            const lift = .2;
             dummy.position.set(
               interpScratch.x + Math.cos(facing) * side,
-              interpScratch.y + .12 * m.deadT,
+              interpScratch.y + lift * m.deadT,
               interpScratch.z + Math.sin(facing) * side);
-            dummy.rotation.set(
-              (u.def.mounted ? -Math.PI/2 * .94 : fv.pitch * Math.PI/2) * m.deadT,
-              -facing, fv.roll * m.deadT, 'YXZ');
             dummy.scale.setScalar(scale);
             dummy.updateMatrix();
+            lieScene.facing = facing; lieScene.pitch = pitch; lieScene.roll = fv.roll; lieScene.lift = lift;
+            // Close up he is still going down: the still body waits its turn.
+            if (crowd?.falling(i, interpScratch.x, interpScratch.y, interpScratch.z,
+                lieScene, m.deadT, um.aliveIms[g].instanceColor, slot)) dummy.matrix.copy(ZERO_MAT);
             const deadSlot = deadCount++;
             um.deadIm.setMatrixAt(deadSlot, dummy.matrix);
             const deadCol = um.deadIm.instanceColor;
@@ -1140,6 +1208,7 @@ export function renderMen() {
             }
           }
         });
+        if (crowd) { crowd.end(); setCullSphere(crowd.mesh, u, unitCullRadius(unitWidth(u), false)); }
         // Dropped-shield litter where shield men fell (Attila eval):
         // cheap instanced shields marking where the fight travelled.
         const litterVisible = lodGate(litterOn.get(u) || false, camDistU, profile.litterDist);
