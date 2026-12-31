@@ -25,7 +25,7 @@ import {
   bestGroundNear, difficultyTerrainScale, isCrossingSurface,
   routeBadness, sampleAt, scoreGround, type AiRole,
 } from './terrain-combat';
-import { aliveMen, isConcealed, spottingRangeFor, unitWidth } from './units';
+import { aliveMen, isConcealed, spottingRangeFor, treesHide, unitWidth, unseenBy } from './units';
 import { segmentAt } from './walls';
 
 // ============================================================ AI
@@ -583,11 +583,25 @@ function aiRole(u: Unit): AiRole {
 function terrainScale(): number {
   return difficultyTerrainScale(G.difficulty, G.aiVsAi);
 }
-/** Enemy this AI unit can honestly know about (no x-ray targeting). */
+/** Enemy this AI unit can honestly know about (no x-ray targeting). Trees
+ *  hide him from one regiment, not from the army: a sighting by any friend is
+ *  passed on. To shoot, a regiment still needs its own view (unseenBy). */
 function knownEnemy(u: Unit, e: Unit): boolean {
   if (e.hidden && !e.revealed) return false;
   const d = Math.hypot(e.x - u.x, e.z - u.z);
-  return !(isConcealed(e) && d > spottingRangeFor(e));
+  if (isConcealed(e) && d > spottingRangeFor(e)) return false;
+  return !treesHide(u, e) || G.units.some(f => f !== u && f.side === u.side
+    && f.state !== 'destroyed' && f.state !== 'escaped'
+    && !unseenBy(f, e, Math.hypot(e.x - f.x, e.z - f.z)));
+}
+function nearestKnown(u: Unit, maxDist: number): Unit | null {
+  let best: Unit | null = null, bd = maxDist;
+  for (const e of G.units) {
+    if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
+    const d = Math.hypot(e.x - u.x, e.z - u.z);
+    if (d < bd && knownEnemy(u, e)) { bd = d; best = e; }
+  }
+  return best;
 }
 function scoreOpts(u: Unit, enemy: Unit | null, facing = u.facing) {
   return {
@@ -764,6 +778,34 @@ function applyPressure(u: Unit, enemy: Unit | null, level: 0 | 1 | 2,
   orderMove(u, tx, tz, null, 0, true);
   u.run = !u.def.missile;
   return true;
+}
+
+/** Trees hide the whole enemy army: an attacking army still knows roughly
+ *  which way it lies. Each regiment walks on in its own lane, a bound at a
+ *  time, so the line stays a line and finds the enemy at close range. A unit
+ *  that is told to hold waits for them instead. */
+function feelForward(u: Unit, posture: AiPosture): void {
+  if (posture === 'defender' || u.hasDest || u.wallPath.length || u.onWall) return;
+  let ex = 0, ez = 0, en = 0, ox = 0, oz = 0, on = 0, trees = false, moving = false;
+  for (const e of G.units) {
+    if (e.state === 'destroyed' || e.state === 'escaped' || e.state === 'routing') continue;
+    if (e.side === u.side) {
+      ox += e.x; oz += e.z; on++;
+      if (e.plan === 'advance') moving = true;
+    } else if (!e.hidden || e.revealed) {
+      ex += e.x; ez += e.z; en++;
+      trees ||= treesHide(u, e);
+    }
+  }
+  // Skirmishers go only with a line that is attacking.
+  if (!en || !trees || !moving) return;
+  const dx = ex / en - ox / on, dz = ez / en - oz / on, d = Math.hypot(dx, dz);
+  if (d < 1) return;
+  const ahead = ((ex / en - u.x) * dx + (ez / en - u.z) * dz) / d;
+  if (ahead < 12) return;   // already level with them: stop and listen
+  const step = Math.min(30, ahead);
+  orderMove(u, u.x + dx / d * step, u.z + dz / d * step, Math.atan2(dx, -dz), 0, true);
+  u.run = false;
 }
 
 // ---- Agincourt horns: scenario state machine over the pure core ----
@@ -1067,7 +1109,7 @@ function threatFor(u: Unit): { unit: Unit; snap: ThreatSnap } | null {
           || e.state === 'escaped' || (e.hidden && !e.revealed)) continue;
       const d = Math.hypot(e.x - u.x, e.z - u.z);
       if (d > 420) continue;
-      if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+      if (unseenBy(u, e, d)) continue;
       consider(e);
     }
   }
@@ -1265,7 +1307,8 @@ function advanceLine(u: Unit, enemy: Unit, dEnemy: number,
       orderAttack(u, enemy, true, true); u.run = true; return;
     }
     const want = WEAPONS[u.def.missile].range * (u.def.missile==='rifle1877' ? .52 : .64);
-    if (dEnemy > want + 10) { aiAdvance(u, enemy, false); u.run = false; }
+    // Reported but not in view: keep closing until the trees open.
+    if (dEnemy > want + 10 || treesHide(u, enemy)) { aiAdvance(u, enemy, false); u.run = false; }
     else if (!bracedFormation(u.formation)) {
       // Explicit AI attack order, not FAW twist (faw-arc lane):
       // movement turns the formation at its bounded rate.
@@ -1386,7 +1429,7 @@ export function updateAI(u: Unit, dt: number) {
     else return;
   }
   if (updateAgincourtHorn(u)) return;
-  const enemy = nearestEnemy(u, 900);
+  const enemy = nearestKnown(u, 900);
   const posture = postureOf(G.scenario.id, u.side);
   const friendsEngaged = G.units.some(f => f.side===u.side && f.engaged);
   const level = currentStallLevel();
@@ -1411,7 +1454,10 @@ export function updateAI(u: Unit, dt: number) {
   }
   if (commit === 'assault' && u.side === 'a' && !u.def.general
       && !u.def.artillery && enemy && applyPressure(u, enemy, 2, posture)) return;
-  if (!enemy && level === 0) return;
+  if (!enemy && level === 0) {
+    if (u.plan === 'advance' || u.plan === 'screen' || u.plan === 'skirmish') feelForward(u, posture);
+    return;
+  }
   // ambush: wait hidden, spring when enemy close
   if (u.plan === 'ambush' && u.hidden && !u.revealed) {
     if (enemy && (dEnemy < 92 || G.ambushSprung)) {

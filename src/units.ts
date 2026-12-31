@@ -11,7 +11,7 @@ import { type Side } from './data/types';
 import { buildBanner, buildGun } from './scene';
 import { WALL_H } from './sim';
 import { concealAt, groundH, inWoods, terrainField } from './terrain';
-import { spottingRange } from './woods';
+import { TREE_SIGHT, spottingRange } from './woods';
 import { PARAPET, VIS, firingRevealS, firingStepUp, ghostAlpha, newVisState, rangeThreshold, updateVisibility, type VisEvidence, type VisState } from './visibility';
 import * as THREE from 'three';
 
@@ -122,6 +122,42 @@ export function spottingRangeFor(u: Unit): number {
     speed: u.speedNow, mounted: !!u.def.mounted,
     artillery: !!u.def.artillery, loose: u.formation === 'loose',
   });
+}
+
+/** Trees between two regiments hide them from each other, whatever ground
+ *  either stands on: a man on a forest road is not seen by someone deep in
+ *  the wood beside it, and firing does not make trees transparent.
+ *
+ *  Remembered per pair of 2m squares, and worked out from those squares, not
+ *  from the exact positions. So the answer never depends on who asked first,
+ *  and drawing the screen cannot change a battle. */
+const treeMemo = new WeakMap<object, { any: boolean; seen: Map<number, boolean> }>();
+export function treesHide(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+  const field = terrainField();
+  let memo = treeMemo.get(field);
+  if (!memo) {
+    memo = { any: field.canopy.some(c => c > .05), seen: new Map() };
+    treeMemo.set(field, memo);
+  }
+  if (!memo.any) return false;
+  const q = (p: { x: number; z: number }) =>
+    (Math.round(p.x / 2) + 2048) * 4096 + Math.round(p.z / 2) + 2048;
+  const qa = q(a), qb = q(b), lo = Math.min(qa, qb), hi = Math.max(qa, qb);
+  const key = lo * 16777216 + hi;
+  const known = memo.seen.get(key);
+  if (known !== undefined) return known;
+  const at = (k: number): [number, number] => [(Math.floor(k / 4096) - 2048) * 2, (k % 4096 - 2048) * 2];
+  const hidden = field.treeScreen(...at(lo), ...at(hi)) > TREE_SIGHT;
+  if (memo.seen.size > 60000) memo.seen.clear();
+  memo.seen.set(key, hidden);
+  return hidden;
+}
+
+/** The one rule for "u does not know where e is", for choosing targets and
+ *  for the computer's plans: a quiet unit in cover beyond its spotting range,
+ *  or too many trees between them. d is the distance between them. */
+export function unseenBy(u: Unit, e: Unit, d: number): boolean {
+  return (isConcealed(e) && d > spottingRangeFor(e)) || treesHide(u, e);
 }
 
 export function visibilityRange(): number {
