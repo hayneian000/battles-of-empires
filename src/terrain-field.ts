@@ -578,6 +578,27 @@ export class TerrainField {
     return this.losBlocker(ax, az, bx, bz, eyeH, targetH, opts) === null;
   }
 
+  /** How much wood stands between two points: metres of trees along the
+   *  line, each weighted by how well that wood hides (concealAt), counting
+   *  only where the line passes under the tree tops. Same both ways, and
+   *  without an end exemption: a wood's edge is thin, so it adds little. */
+  treeScreen(ax: number, az: number, bx: number, bz: number, eyeH = 1.7): number {
+    const dist = Math.hypot(bx - ax, bz - az);
+    if (dist < 1e-6) return 0;
+    const ya = this.heightAt(ax, az) + eyeH, yb = this.heightAt(bx, bz) + eyeH;
+    const n = Math.max(1, Math.ceil(dist / this.cell)), seg = dist / n;
+    let screen = 0;
+    for (let i = 0; i < n; i++) {
+      const t = (i + .5) / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const can = this.canopyAt(x, z);
+      if (can <= 0.05) continue;
+      // Tree tops as in losBlocker: about 2m + 6m x density.
+      if (this.heightAt(x, z) + 2 + 6 * can > ya + (yb - ya) * t)
+        screen += this.concealAt(x, z) * seg;
+    }
+    return screen;
+  }
+
   /** Canopy-depth integral along the shot line (fx,fz)->(tx,tz),
    *  capped at 30m of canopy (spec s3.2), 0..1. The first 6m at the
    *  shooter end are exempt (wood-edge rule, as losClear): an edge

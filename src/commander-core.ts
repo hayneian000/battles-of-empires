@@ -51,6 +51,7 @@ export interface ArmyState {
 export const CMD = {
   REVIEW_S: 2,
   STANDOFF_M: 70,        // musket volleys decide at 60-90 m
+  WOODS_M: 36,           // the same in thick woods, where nobody sees 50 m
   CONTACT_M: 86,         // close enough: stop and shoot
   LOST_CONTACT_M: 125,   // enemy fell back: advance again
   MUSKET_M: 165,         // stay outside this until the attack goes in

@@ -10,7 +10,7 @@ import {
 import { commandState } from './command';
 import { coverDetailFor, friendlyFireCheck, maxAmmo } from './combat';
 import { haltUnit, orderAttack, orderMove } from './orders';
-import { aliveMen, unitWidth } from './units';
+import { aliveMen, treesHide, unitWidth } from './units';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 
 /** Which sides use the commander. Tests compare new vs old AI with it. */
@@ -215,10 +215,11 @@ export function commanderTick(u: Unit, known: (u: Unit, e: Unit) => boolean): bo
     if (!near) return true;
     const d = Math.hypot(near.x - u.x, near.z - u.z);
     if (!t && d < 45) { orderAttack(u, near, true, true); return true; }
-    if (!t || d > (a.received ? CMD.STAND_FIRE_M : CMD.CONTACT_M + 12)) { // no useful shot from here: close
+    const blind = treesHide(u, near); // reported by friends, but not in our view
+    if (!t || blind || d > (a.received ? CMD.STAND_FIRE_M : CMD.CONTACT_M + 12)) { // no useful shot from here: close
       // Close straight ahead in our own lane, so regiments never stack.
       const n = toFrame(a, near.x, near.z), off = Math.abs(n.t - lane);
-      const stand = t ? CMD.STANDOFF_M : 45;
+      const stand = blind ? CMD.WOODS_M : t ? CMD.STANDOFF_M : 45;
       const back = Math.sqrt(Math.max(0, stand * stand - Math.min(off, stand) ** 2));
       const p = off > stand + 20
         ? fromFrame(a, n.s - 20, lane + Math.sign(n.t - lane) * (off - stand))

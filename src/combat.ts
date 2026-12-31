@@ -30,7 +30,7 @@ import {
   missileQualityHeightFactor, missileRangeFactor, sampleAt,
   surfaceMeleeFactor, type ExposureRead,
 } from './terrain-combat';
-import { aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isConcealed, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, spottingRangeFor, unitWidth, visibilityRange } from './units';
+import { aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
 import {
   DEPLOYABLES, bestDeployableCover, deployableChargeEffect,
   isDeployableKind, pointInRect, workRect,
@@ -393,7 +393,7 @@ export function nearestEnemy(u: Unit, maxDist: number, visibleOnly = true): Unit
     if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
     if (visibleOnly && e.hidden && !e.revealed) continue;
     const d = Math.hypot(e.x-u.x, e.z-u.z);
-    if (visibleOnly && isConcealed(e) && d > spottingRangeFor(e)) continue;
+    if (visibleOnly && unseenBy(u, e, d)) continue;
     if (d < bd) { bd = d; best = e; }
   }
   return best;
@@ -507,7 +507,7 @@ export function fireCandidates(u: Unit, rangeM: number, arc: number,
     if (opts.skipDeadGround
         && cachedCoverDetailFor(u, e, 0).terrainExposure <= 0.08
         && G.battleTime - e.lastFiredAt > 12) continue;
-    if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+    if (unseenBy(u, e, d)) continue;
     const engagedWithFriendly = G.units.some(f =>
       f.side === u.side && f !== u && f.state !== 'destroyed'
       && f.state !== 'escaped' && (f.engaged || e.engaged)
@@ -1287,6 +1287,22 @@ function updateGunState(u: Unit, dt: number) {
   } else if (!threat || threat.dist >= 26) s.cavOnGunsS = 0;
 }
 
+/** Ordered target hidden by trees, inside weapon range: the card
+ *  reason for arms that must not close through a wood to find a
+ *  shot (guns, parapet foot). Missile foot on an attack order
+ *  closes instead (movement.ts), so it needs no reason. */
+function orderedTargetHiddenByTrees(u: Unit): boolean {
+  const cs = peekCommandState(u);
+  const t = u.order === 'attack' && u.target ? u.target
+    : cs?.orderedTargetId != null
+      ? G.units.find(e => e.id === cs.orderedTargetId) : null;
+  if (!t || t.state === 'destroyed' || t.state === 'escaped') return false;
+  const range = u.def.artillery ? ARTILLERY[u.def.artillery].range
+    : u.def.missile ? WEAPONS[u.def.missile].range : 0;
+  if (!range || Math.hypot(t.x - u.x, t.z - u.z) > range * 1.02) return false;
+  return treesHide(u, t);
+}
+
 export function updateFire(u: Unit, dt: number) {
   u.chargeCd -= dt; // must tick in melee too, or a charge can never recharge
   // Gun state ticks even while reloading/routing: capture happens
@@ -1319,7 +1335,9 @@ export function updateFire(u: Unit, dt: number) {
   // Ducked/reloading/moving troops behind the parapet hold fire -
   // no shoot-through-invisible. Reload keeps ticking above, so the
   // step-up lead (visibility.PARAPET) spots them before the volley.
-  if (u.def.missile && inParapetWorks(u)) commandState(u).holdReason = '';
+  if (u.def.missile && inParapetWorks(u))
+    commandState(u).holdReason = orderedTargetHiddenByTrees(u)
+      ? 'target hidden by trees' : '';
   if (u.def.missile && inParapetWorks(u) && !onFiringStep(u)) return;
   if (isPerimeterFormation(effectiveFormation(u)) && u.def.missile && !u.def.artillery) {
     const w = WEAPONS[u.def.missile];
@@ -1333,7 +1351,7 @@ export function updateFire(u: Unit, dt: number) {
       if (e.side === u.side || e.state === 'destroyed' || e.state === 'escaped') continue;
       if (e.hidden && !e.revealed) continue;
       const d = Math.hypot(e.x - u.x, e.z - u.z);
-      if (isConcealed(e) && d > spottingRangeFor(e)) continue;
+      if (unseenBy(u, e, d)) continue;
       if (d > w.range * .92 || d >= bestD) continue;
       const face = squareFaceIndex(Math.atan2(e.x - u.x, -(e.z - u.z)), u.facing);
       if (faces[face] > 0) continue;
@@ -1435,7 +1453,8 @@ export function updateFire(u: Unit, dt: number) {
         }
       }
       commandState(u).holdReason = '';
-    } else commandState(u).holdReason = '';
+    } else commandState(u).holdReason = orderedTargetHiddenByTrees(u)
+      ? 'target hidden by trees' : '';
     if (target && u.speedNow < .5 && G.battleTime - u.stillSince > 5) { // unlimber/settle time
       const t = target;
       u.guns.forEach((gun, gi) => pushGunQueue(G.battleTime + gi*.45, u, gun, t));
