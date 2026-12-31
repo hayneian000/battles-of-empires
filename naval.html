@@ -68,7 +68,11 @@ button:disabled{color:#f3e9d273;cursor:default}
 #change{font-size:16px;min-height:50px;padding:6px 18px}
 .back{display:inline-block;color:var(--dim);padding:14px 0}
 @media(max-width:560px){#cards .ship{flex-basis:66px;padding:6px 6px}.ship b{font-size:12px}.type{grid-template-columns:84px 1fr auto;gap:8px;padding-right:6px;background:linear-gradient(100deg,#7fa3a6 0,#5d8488 84px,#2a2317 84px)}.type img{width:84px}.buy{grid-template-columns:40px 18px 40px}.buy button{width:40px}button{font-size:13px;padding:4px 4px}#bar,.row{gap:5px}.navies button{font-size:13px}.navies img{width:44px}#top button{padding:4px 6px}#wind{padding-right:8px;max-width:150px}}
-@media(max-height:480px){.ship .bars,.ship .pips{display:none}.ship{min-height:44px}}
+@media(max-height:480px){
+  .ship .bars,.ship .pips{display:none}.ship,button{min-height:38px}
+  #bar{max-width:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 6px}#bar .row:first-child{grid-column:1/-1}
+  #bar button{font-size:12px;padding:2px 3px}#power{top:12px}#msg{top:30px;padding:4px 10px}
+}
 @media(prefers-reduced-motion:reduce){#msg{transition:none}}
 </style>
 </head>
@@ -86,7 +90,7 @@ button:disabled{color:#f3e9d273;cursor:default}
   <div class="row"><div id="cards"></div><button id="all">All</button></div>
   <div class="row"><button id="box" aria-pressed="false">Box</button><button id="join">Join</button><button id="split">Split</button><button id="form">Astern</button><button id="left" aria-label="Turn left">↺ Turn</button><button id="right" aria-label="Turn right">Turn ↻</button><button id="shot">Round shot</button></div>
   <div class="row" id="deploybar"><button id="fleets">Fleets</button><button id="reset">Reset</button><button id="begin">Start battle</button></div>
-  <div class="row" id="fightbar"><button id="sail">Full sail</button><button id="hold" aria-pressed="false">Hold fire</button><button id="fire" disabled>Fire</button><button id="free" aria-pressed="false">Engage</button><button id="board" disabled>Board</button></div>
+  <div class="row" id="fightbar"><button id="sail">Full sail</button><button id="stop">Stop</button><button id="hold" aria-pressed="false">Hold fire</button><button id="fire" disabled>Fire</button><button id="free" aria-pressed="false">Engage</button><button id="board" disabled>Board</button></div>
 </div>
 <div id="helpcard" hidden></div>
 <div id="veil"><div id="card"></div></div>

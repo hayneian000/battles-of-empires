@@ -1,7 +1,7 @@
 // lines.ts - lines of ships: joining and splitting them, where each ship
 // goes in line astern or line abreast, and orders to whole lines.
 import type { Formation, Team } from './data.ts';
-import { afloat, bearing, clamp, dist, lineOf, type Battle, type Line, type Ship } from './battle.ts';
+import { CRUISE, afloat, bearing, clamp, dist, lineOf, type Battle, type Line, type Ship } from './battle.ts';
 
 export interface Pose { o: Ship; x: number; z: number; h: number }
 type Spot = { x: number; z: number };
@@ -20,7 +20,7 @@ export function formLine(b: Battle, ships: Ship[]): Line {
   if (old && liveIn(b, old).length === ships.length && ships.every(o => o.line === old.id)) return old;
   const rank = (o: Ship) => b.lines.findIndex(l => l.id === o.line) * 100 + (lineOf(b, o)?.ids.indexOf(o.id) ?? 0);
   const ids = [...ships].sort((p, q) => rank(p) - rank(q)).map(o => o.id);
-  const made: Line = { id: b.nextLine++, team: ships[0].team, ids, form: old?.form ?? 'astern', free: old?.free ?? false, posted: old?.posted ?? false, goal: old?.goal ?? null, think: b.rnd() };
+  const made: Line = { id: b.nextLine++, team: ships[0].team, ids, form: old?.form ?? 'astern', free: old?.free ?? false, posted: old?.posted ?? false, goal: old?.goal ?? null, wake: [], leader: -1, prey: old?.prey ?? null, think: b.rnd() };
   const at = old ? b.lines.indexOf(old) + 1 : b.lines.length;
   b.lines.splice(at, 0, made);
   for (const l of b.lines) if (l !== made) l.ids = l.ids.filter(i => !ids.includes(i));
@@ -45,7 +45,7 @@ export function autoLines(b: Battle, team: Team): void {
     const lines = Math.ceil(group.length / 4), size = Math.ceil(group.length / (lines || 1));
     for (let i = 0; i < group.length; i += size) {
       const ids = group.slice(i, i + size).map(o => o.id), id = b.nextLine++;
-      b.lines.push({ id, team, ids, form: 'astern', free: false, posted: false, goal: null, think: b.rnd() });
+      b.lines.push({ id, team, ids, form: 'astern', free: false, posted: false, goal: null, wake: [], leader: -1, prey: null, think: b.rnd() });
       for (const k of ids) b.ships[k].line = id;
     }
   }
@@ -99,10 +99,39 @@ export function turnedPoses(ships: Ship[], form: Formation, radians: number): Po
 
 const slowest = (ships: Ship[]): number => Math.min(...ships.map(o => o.c.speed));
 
-/** Send every ship to its own place. */
-export function orderPoses(b: Battle, poses: Pose[]): void {
-  for (const l of claimLines(b, poses.map(p => p.o))) { l.free = false; l.posted = true; l.goal = null; }
-  for (const p of poses) p.o.order = { k: 'go', x: p.x, z: p.z, h: p.h };
+/** Drop whatever a line was doing, ready for a new order. */
+function fresh(l: Line): void { l.free = l.posted = false; l.goal = l.prey = null; }
+function lead(b: Battle, l: Line, order: Line['goal']): void {
+  const first = steady(b, l)[0] ?? liveIn(b, l)[0];
+  l.goal = order;
+  if (first && order) first.order = order;
+}
+/** Side by side: every ship to her own place, the nearest taking the nearest. */
+function sendAbreast(b: Battle, l: Line, poses: Pose[]): void {
+  l.posted = true;
+  const p = poses.map(q => ({ ...q })), cost = (o: Ship, q: Spot) => dist(o, q) ** 2;
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++)
+      if (cost(p[i].o, p[j]) + cost(p[j].o, p[i]) < cost(p[i].o, p[i]) + cost(p[j].o, p[j]) - 1) { [p[i].o, p[j].o] = [p[j].o, p[i].o]; again = true; }
+  }
+  // Paced to arrive together.
+  const time = Math.max(1, ...p.map(q => dist(q.o, q) / q.o.c.speed));
+  for (const q of p) q.o.order = { k: 'go', x: q.x, z: q.z, h: q.h, pace: Math.max(q.o.c.speed * .45, dist(q.o, q) / time * 1.05), wait: true };
+}
+/**
+ * Sail a drawn line in battle. Astern, the leader goes to where the drag
+ * began and sails along it with the rest in his wake; abreast, ships take
+ * their places side by side.
+ */
+export function orderDrawn(b: Battle, poses: Pose[]): void {
+  for (const l of claimLines(b, poses.map(p => p.o))) {
+    fresh(l);
+    const mine = poses.filter(p => p.o.line === l.id), ships = mine.map(p => p.o), end = mine[0], tail = mine[mine.length - 1];
+    if (l.form === 'abreast' && mine.length > 1) { sendAbreast(b, l, mine); continue; }
+    const back = mine.length > 1 ? tail : { x: end.x - Math.sin(end.h) * 90, z: end.z - Math.cos(end.h) * 90 };
+    lead(b, l, { k: 'go', x: end.x, z: end.z, h: end.h, from: { x: back.x, z: back.z }, pace: slowest(ships) * (ships.length > 1 ? .9 : 1) });
+  }
 }
 /** Sail lines to a point. Several lines keep their places beside each other. */
 export function orderTo(b: Battle, lines: Line[], to: Spot): void {
@@ -110,38 +139,90 @@ export function orderTo(b: Battle, lines: Line[], to: Spot): void {
   for (const l of lines) {
     const ships = liveIn(b, l);
     if (!ships.length) continue;
-    const from = l.form === 'astern' ? steady(b, l)[0] ?? ships[0] : middle(ships), pace = slowest(ships) * (ships.length > 1 ? .9 : 1);
+    const from = l.form === 'astern' ? steady(b, l)[0] ?? ships[0] : middle(ships);
     base ??= { x: from.x, z: from.z, h: bearing(from, to) };
     const side = clamp((from.x - base.x) * Math.cos(base.h) - (from.z - base.z) * Math.sin(base.h), -220, 220);
     const x = to.x + Math.cos(base.h) * side, z = to.z - Math.sin(base.h) * side;
-    l.free = false; l.posted = l.form === 'abreast' && ships.length > 1;
-    if (l.posted) {
+    fresh(l);
+    if (l.form === 'abreast' && ships.length > 1) {
       const flat = linePoses(ships, 'abreast', 0, 0, base.h), m = middle(flat);
-      for (const p of shift(flat, x - m.x, z - m.z)) p.o.order = { k: 'go', x: p.x, z: p.z, h: p.h, pace };
-    } else (steady(b, l)[0] ?? ships[0]).order = l.goal = { k: 'go', x, z, pace };
+      sendAbreast(b, l, shift(flat, x - m.x, z - m.z));
+    } else lead(b, l, { k: 'go', x, z, pace: slowest(ships) * (ships.length > 1 ? .9 : 1) });
+  }
+}
+/** Hold on as they are heading, at easy sail. */
+export function orderAhead(b: Battle, lines: Line[]): void {
+  for (const l of lines) {
+    fresh(l);
+    const ships = liveIn(b, l), pace = ships.length ? slowest(ships) * CRUISE : 0;
+    l.posted = l.form === 'abreast' && ships.length > 1;
+    if (l.posted) for (const o of ships) o.order = { k: 'head', h: ships[0].h, sail: pace / o.c.speed };
+    else if (ships.length) { const first = steady(b, l)[0] ?? ships[0]; lead(b, l, { k: 'head', h: first.h, sail: pace / first.c.speed }); }
+  }
+}
+/** Heave to where they are. */
+export function orderStop(b: Battle, lines: Line[]): void {
+  for (const l of lines) { fresh(l); l.posted = true; for (const o of liveIn(b, l)) o.order = { k: 'stop' }; }
+}
+/** Attack in line: the leader takes the line past the enemy, guns bearing. */
+export function orderAttack(b: Battle, lines: Line[], prey: Ship): void {
+  for (const l of lines) {
+    fresh(l);
+    l.form = 'astern'; l.prey = prey.id; l.think = 0;
+    for (const o of liveIn(b, l)) o.focus = prey.id;
   }
 }
 /** Change formation under way: form up a little ahead of the leader. */
 export function reform(b: Battle, l: Line, form: Formation): void {
   l.form = form;
-  const ships = liveIn(b, l), lead = ships[0];
-  if (!lead || b.phase !== 'fight' || l.free) return;
-  orderTo(b, [l], { x: lead.x + Math.sin(lead.h) * 130, z: lead.z + Math.cos(lead.h) * 130 });
+  const ships = liveIn(b, l), first = ships[0];
+  if (!first || b.phase !== 'fight' || l.free) return;
+  orderTo(b, [l], { x: first.x + Math.sin(first.h) * 130, z: first.z + Math.cos(first.h) * 130 });
 }
-/** Followers steer for their station astern of the ship ahead. */
-export function keepLine(b: Battle, l: Line): void {
-  const line = steady(b, l);
-  // A follower who finds himself leading takes over the orders.
-  if (line[0]?.order.k === 'line') line[0].order = l.goal ?? { k: 'stop' };
-  for (let i = 1; i < line.length; i++) {
-    const o = line[i], lead = line[i - 1], gap = spacing(o, lead);
-    const dx = lead.x - Math.sin(lead.h) * gap - o.x, dz = lead.z - Math.cos(lead.h) * gap - o.z;
-    const d = Math.hypot(dx, dz), ahead = dx * Math.sin(o.h) + dz * Math.cos(o.h);
-    const near = { x: lead.x - Math.sin(lead.h) * gap * .45, z: lead.z - Math.cos(lead.h) * gap * .45 };
-    o.order = {
-      k: 'line', len: d,
-      h: d < 16 || ahead < 0 ? lead.h : d > gap * 2.2 ? Math.atan2(dx, dz) : bearing(o, near),
-      sail: ahead < -8 ? .06 : lead.v < 1.5 && d < 22 ? 0 : clamp(lead.v / o.c.speed + .12 + ahead / 60, .1, 1),
-    };
+
+/** The point `back` metres behind the front of a path, newest point first, and the way it runs there. */
+export function behind(path: Spot[], back: number): { x: number; z: number; h: number } {
+  let left = back;
+  for (let i = 1; i < path.length; i++) {
+    const p = path[i - 1], q = path[i], d = dist(p, q);
+    if (d >= left && d > 0) return { x: p.x + (q.x - p.x) * left / d, z: p.z + (q.z - p.z) * left / d, h: bearing(q, p) };
+    left -= d;
   }
+  const end = path[path.length - 1], h = path.length > 1 ? bearing(end, path[path.length - 2]) : 0;
+  return { x: end.x - Math.sin(h) * left, z: end.z - Math.cos(h) * left, h };
+}
+/** Followers sail in the leader's wake, each at her distance behind him. */
+export function keepLine(b: Battle, l: Line): void {
+  const line = steady(b, l), first = line[0];
+  if (!first) return;
+  if (first.id !== l.leader) {
+    // The next ship leads on along the same path; one who fell out rejoins at the tail.
+    if (l.wake.length) {
+      const near = l.wake.reduce((k, p, i) => (dist(p, first) < dist(l.wake[k], first) ? i : k), 0);
+      l.wake = l.wake.slice(near);
+      l.ids = [...line.map(o => o.id), ...l.ids.filter(i => !line.some(o => o.id === i))];
+    }
+    if (first.order.k === 'line') first.order = l.goal ?? { k: 'head', h: first.h, sail: CRUISE };
+    l.leader = first.id;
+  }
+  if (!l.wake.length) l.wake = line.map(o => ({ x: o.x, z: o.z }));
+  if (dist(l.wake[0], first) > 5) l.wake.unshift({ x: first.x, z: first.z });
+  if (l.wake.length > 160) l.wake.length = 160;
+  const path = [{ x: first.x, z: first.z }, ...l.wake], resting = first.order.k === 'stop' && first.v < 1.2;
+  let back = 0;
+  for (let i = 1; i < line.length; i++) {
+    const o = line[i];
+    back += spacing(line[i - 1], o);
+    const place = behind(path, back), aim = behind(path, Math.max(0, back - 26));
+    const ahead = (place.x - o.x) * Math.sin(o.h) + (place.z - o.z) * Math.cos(o.h), d = dist(o, place);
+    o.order = resting && d < 18 ? { k: 'line', len: 30, h: place.h, sail: 0 }
+      : { k: 'line', len: Math.max(30, d), h: bearing(o, aim), sail: clamp(first.v / o.c.speed + ahead / 45, ahead < -12 ? 0 : .08, 1) };
+  }
+}
+/** Ships side by side wait for the last to arrive, then sail on together. */
+export function keepAbreast(b: Battle, l: Line): void {
+  const line = steady(b, l);
+  if (line.length < 2 || !line.every(o => o.order.k === 'stop' && o.order.h !== undefined)) return;
+  const pace = slowest(line) * CRUISE;
+  for (const o of line) if (o.order.k === 'stop') o.order = { k: 'head', h: o.order.h!, sail: pace / o.c.speed };
 }

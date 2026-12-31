@@ -2,10 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEG } from '../src/naval/data.ts';
-import { createBattle } from '../src/naval/battle.ts';
+import { createBattle, dist, rakes, wrap } from '../src/naval/battle.ts';
+import { createMinds } from '../src/naval/captains.ts';
 import { beginBattle, resetFleet } from '../src/naval/deploy.ts';
-import { claimLines, drawnPoses, formLine, keepLine, linePoses, linesOf, orderTo, shipsIn, splitUp, turnedPoses } from '../src/naval/lines.ts';
+import { claimLines, drawnPoses, formLine, keepLine, linePoses, linesOf, orderAttack, orderDrawn, orderStop, orderTo, reform, shipsIn, splitUp, turnedPoses } from '../src/naval/lines.ts';
 import { fleetList, suggestFleet } from '../src/naval/navies.ts';
+import { open, run } from './naval-helper.mjs';
 
 function fresh({ size = 'fleet' } = {}) {
   const b = createBattle({ map: 'strait', seed: 1, factions: ['britain', 'france'], fleets: ['britain', 'france'].map(f => fleetList(suggestFleet(f, size))) });
@@ -95,4 +97,78 @@ test('when the leader is lost, the next ship leads the line on to where it was g
   lead.state = 'sunk';
   keepLine(b, l);
   assert.deepEqual([next.order.k, next.order.x, next.order.z], ['go', lead.order.x, lead.order.z]);
+});
+
+/** Four 74s in line astern in open water, heading north, and one far-off enemy. */
+function column() {
+  const b = open(Array(4).fill('britain-third'), ['france-third']), l = linesOf(b, 0)[0], ships = shipsIn(b, l);
+  ships.forEach((o, i) => Object.assign(o, { x: 0, z: -i * 68, h: 0, v: 6 }));
+  Object.assign(linesOf(b, 1)[0], { posted: true, think: Infinity }); // the enemy does nothing by himself
+  return { b, l, ships, sail: seconds => run(b, seconds, createMinds()) };
+}
+test('followers sail in the wake of their leader through a turn', () => {
+  const { b, l, ships, sail } = column(), wake = ships.map(o => ({ x: o.x, z: o.z }));
+  orderTo(b, [l], { x: 320, z: 0 });
+  let worst = 0;
+  for (let t = 0; t < 45; t++) { sail(1); wake.push({ x: ships[0].x, z: ships[0].z }); for (const o of ships.slice(1)) worst = Math.max(worst, Math.min(...wake.map(p => dist(p, o)))); }
+  assert.ok(worst < 38, `${worst.toFixed(0)} m off the leader's path`);
+});
+test('a line that arrives sails on slowly instead of stopping', () => {
+  const { b, l, ships, sail } = column();
+  orderTo(b, [l], { x: 0, z: 150 }); sail(45);
+  assert.ok(ships.every(o => o.v > 1.5 && o.v < o.c.speed * .7), ships.map(o => o.v.toFixed(1)).join(' '));
+});
+test('Stop heaves a line to', () => {
+  const { b, l, ships, sail } = column();
+  orderTo(b, [l], { x: 0, z: 900 }); sail(10);
+  const before = ships[0].v;
+  orderStop(b, [l]); sail(20);
+  assert.ok(before > 5, `was making ${before.toFixed(1)}`);
+  assert.ok(ships.every(o => o.v < .5), ships.map(o => o.v.toFixed(1)).join(' '));
+});
+test('a line drawn in battle ends up along the drag, heading the way it was drawn', () => {
+  const { b, l, ships, sail } = column();
+  orderDrawn(b, drawnPoses([{ ships, form: 'astern' }], { x: -120, z: 200 }, { x: 120, z: 200 }, 0));
+  let t = 0;
+  while (ships[0].x < 110 && t++ < 120) sail(1);
+  assert.ok(Math.abs(ships[0].z - 200) < 25 && Math.abs(wrap(ships[0].h - Math.PI / 2)) < .3, `leader at ${ships[0].x.toFixed(0)},${ships[0].z.toFixed(0)} heading ${ships[0].h.toFixed(2)} after ${t} s`);
+});
+test('ships side by side wait for the last one, then sail on together', () => {
+  const { b, l, ships, sail } = column();
+  reform(b, l, 'abreast'); sail(80);
+  assert.deepEqual(ships.map(o => o.order.k), Array(4).fill('head'));
+  assert.ok(ships.every(o => Math.abs(wrap(o.h - ships[0].h)) < .1), 'all on one heading');
+});
+test('attacking in line keeps the line and closes to gun range', () => {
+  const { b, l, ships, sail } = column(), prey = b.ships[4];
+  Object.assign(prey, { x: 120, z: 330, h: Math.PI / 2, order: { k: 'stop' } }); b.ships.forEach(o => { o.hold = false; });
+  orderAttack(b, [l], prey);
+  const fired = sail(45).filter(e => e.k === 'fire' && e.from !== prey.id).length;
+  assert.ok(fired >= 3, `${fired} broadsides`);
+  assert.equal(l.free, false);
+});
+test('when the ship under attack is beaten, the line turns on the next nearest', () => {
+  const b = open(Array(2).fill('britain-third'), Array(3).fill('france-third')), l = linesOf(b, 0)[0], [o, , one, two, three] = b.ships;
+  Object.assign(o, { x: 0, z: 0 }); Object.assign(one, { x: 50, z: 0 }); Object.assign(two, { x: 300, z: 0 }); Object.assign(three, { x: 150, z: 0 });
+  orderAttack(b, [l], one);
+  one.state = 'struck';
+  run(b, 2, createMinds());
+  assert.equal(l.prey, three.id);
+});
+
+/** Which ships of a column can be raked from dead astern and dead ahead. */
+const openEnds = (b, ships) => ships.map(o => [rakes(b, o.h, o), rakes(b, o.h + Math.PI, o)]);
+test('a closed line can only be raked at its two ends', () => {
+  const { b, ships } = column();
+  assert.deepEqual(openEnds(b, ships), [['', 'bow'], ['', ''], ['', ''], ['stern', '']]);
+});
+test('cutting a line opens the ships on both sides of the gap', () => {
+  const { b, ships } = column();
+  ships.slice(2).forEach(o => { o.z -= 60; }); // 128 m between the second and third
+  assert.deepEqual(openEnds(b, ships), [['', 'bow'], ['stern', ''], ['', 'bow'], ['stern', '']]);
+});
+test('ships let loose cover nobody', () => {
+  const { b, l, ships } = column();
+  l.free = true;
+  assert.deepEqual(openEnds(b, ships), Array(4).fill(['stern', 'bow']));
 });

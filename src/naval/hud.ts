@@ -1,6 +1,6 @@
 // hud.ts - line cards, buttons, labels over ships and the result card.
 import { SHOT } from './data.ts';
-import { afloat, bearing, boardTarget, isFleet, isFree, lineOf, pickTarget, rakeOf, windFactor, wrap, type Battle, type Line, type Ship } from './battle.ts';
+import { afloat, bearing, boardTarget, isFleet, isFree, lineOf, pickTarget, rakes, windFactor, wrap, type Battle, type Line, type Ship } from './battle.ts';
 import { linesOf, shipsIn } from './lines.ts';
 import { TEAM_COLOR, type ShipView } from './ships.ts';
 
@@ -36,6 +36,7 @@ function updateCard(b: Battle, l: Line, card: HTMLButtonElement, sel: Set<number
   else if (live.some(o => o.boarding !== null)) note = 'boarding';
   else if (live.some(o => o.aground > 0)) note = 'aground';
   else if (l.free) note = 'engaging';
+  else if (l.prey !== null) note = 'attacking';
   text(card.querySelector('b')!, lineName(b, l) + (note && `, ${note}`));
   if (ships.length > 1) ships.forEach((o, k) => {
     bars[k].style.width = `${afloat(o) ? o.hull * 100 : 0}%`;
@@ -63,7 +64,7 @@ export function updateHud(b: Battle, s: HudState): void {
   button('split').disabled = !ships.some(o => lineOf(b, o).ids.length > 1);
   button('form').disabled = !ships.some(o => lineOf(b, o).ids.length > 1);
   text($('form'), line?.form === 'abreast' ? 'Abreast' : 'Astern');
-  for (const id of ['left', 'right', 'shot', 'sail', 'hold', 'free']) button(id).disabled = !first;
+  for (const id of ['left', 'right', 'shot', 'sail', 'stop', 'hold', 'free']) button(id).disabled = !first;
   const power = $('power').children as HTMLCollectionOf<HTMLElement>;
   b.power.forEach((p, i) => { power[i].style.width = `${p * 50}%`; });
   if (fighting) {
@@ -73,7 +74,7 @@ export function updateHud(b: Battle, s: HudState): void {
     let can = false, rake = false;
     for (const o of ships) for (const side of [0, 1] as const) {
       const e = o.load[side] >= 1 && o.boarding === null ? pickTarget(b, o, side) : null;
-      if (e) { can = true; rake ||= rakeOf(bearing(o, e), e.h) !== ''; }
+      if (e) { can = true; rake ||= rakes(b, bearing(o, e), e) !== ''; }
     }
     button('fire').disabled = !can; $('fire').classList.toggle('rake', rake); text($('fire'), rake ? 'Rake!' : 'Fire');
     button('board').disabled = !ships.some(o => boardTarget(b, o));
@@ -128,10 +129,10 @@ export function updatePops(real: number, project: Project): void {
 
 export function helpText(coarse: boolean): string {
   const lines = coarse
-    ? ['Tap a ship to pick its line. Tap it again for that one ship.', 'In battle, tap the sea to sail there.', 'Hold a finger still, then drag, to draw a line: ships form along it and face the arrow.', 'Drag the sea to move the view. Two fingers zoom and turn it. Box selects with a drag.']
-    : ['Click a ship to pick its line, again for that one ship. Shift-click adds, Shift-drag draws a box.', 'Right-click the sea to sail there.', 'Right-drag to draw a line: ships form along it and face the arrow.', 'Drag the sea to move the view, Alt or middle-drag to turn it, scroll to zoom. Space pauses.'];
+    ? ['Tap a ship to pick its line. Tap it again for that one ship.', 'In battle, tap the sea to sail there, or an enemy to attack in line.', 'Hold a finger still, then drag, to draw a line: ships form along it and face the arrow.', 'Drag the sea to move the view. Two fingers zoom and turn it. Box selects with a drag.']
+    : ['Click a ship to pick its line, again for that one ship. Shift-click adds, Shift-drag draws a box.', 'Right-click the sea to sail there, or an enemy to attack in line.', 'Right-drag to draw a line: ships form along it and face the arrow.', 'Drag the sea to move the view, Alt or middle-drag to turn it, scroll to zoom. Space pauses.'];
   lines.push('Join makes one line of the ships you picked. Split sends them off alone.', 'Astern follows the leader in a column. Abreast sails side by side.',
-    'Cross a bow or stern to rake: about twice the damage.', 'Engage lets captains find their own shots.');
+    'Cross a bow or stern to rake: about twice the damage. Ships in a closed line cover each other, so only the two ends can be raked.', 'Engage lets captains find their own shots.');
   return `<ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul>`;
 }
 export function resultText(b: Battle): { title: string; body: string } {

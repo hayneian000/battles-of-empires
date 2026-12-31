@@ -138,13 +138,3 @@ test('ships under orders follow their leader in line', () => {
     assert.ok(d > 35 && d < 135, `gap ${i} is ${d}`);
   }
 });
-
-test('ships sent to places of their own arrive and take the heading asked for', () => {
-  const b = ready({ size: 'squadron', map: 'strait', seed: 4 }), minds = createMinds(), l = linesOf(b, 0)[0];
-  b.ships.forEach(o => { o.hold = true; if (o.team) o.z += 60; });
-  linesOf(b, 1).forEach(q => { q.think = Infinity; });
-  l.form = 'abreast';
-  orderTo(b, [l], { x: 40, z: -150 });
-  for (let t = 0; t < 20 * 60; t++) stepBattle(b, minds, 1 / 20);
-  for (const o of shipsIn(b, l)) assert.equal(o.order.k, 'stop', `${o.name} is still circling`);
-});

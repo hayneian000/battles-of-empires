@@ -65,8 +65,8 @@ interface NavyDef { name: string; adjective: string; from: number; trait: string
 
 const NAVY: Record<FactionId, NavyDef> = {
   britain: {
-    name: 'Great Britain', adjective: 'British', from: 1775, trait: 'Drilled gunners: reload 12% faster',
-    habits: { reload: .88 },
+    name: 'Great Britain', adjective: 'British', from: 1775, trait: 'Drilled gunners: reload 6% faster',
+    habits: { reload: .94 },
     roster: [
       { hull: 'first', name: 'First rate, 100', note: 'Three gun decks. Slow, and very hard to beat', max: 1 },
       { hull: 'third', name: 'Third rate, 74', note: 'The backbone of the line' },
@@ -96,7 +96,7 @@ const NAVY: Record<FactionId, NavyDef> = {
   },
   france: {
     name: 'France', adjective: 'French', from: 1778, trait: 'Fire high: far more sail damage. Finer hulls, 5% faster',
-    habits: { highShot: 2.4, speed: 1.05, reload: .95 },
+    habits: { highShot: 2.4, speed: 1.06, reload: .92 },
     roster: [
       { hull: 'first', name: 'Three-decker, 104', note: 'A fleet flagship', max: 1 },
       { hull: 'eighty', name: 'Eighty', note: 'The best two-decker of the war', max: 2 },
@@ -125,7 +125,7 @@ const NAVY: Record<FactionId, NavyDef> = {
   },
   dutch: {
     name: 'Dutch Republic', adjective: 'Dutch', from: 1780, trait: 'Flat hulls: ships up to 56 guns cross shoals. Stubborn crews',
-    habits: { crew: 1.12, hull: 1.04 },
+    habits: { crew: 1.12, hull: 1.05, reload: .96 },
     roster: [
       { hull: 'third', name: 'Sixty-eight', note: 'The largest they had ready', max: 3, tweak: { guns: 24, len: 48 } },
       { hull: 'fifty', name: 'Fifty-six', note: 'A two-decker that can cross a shoal', tweak: { guns: 20, hull: 690, deep: false, len: 44 } },

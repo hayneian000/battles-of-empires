@@ -8,8 +8,12 @@ export type Rake = '' | 'bow' | 'stern';
 export type Order =
   /** Heave to, turning to `h` if given. */
   | { k: 'stop'; h?: number }
-  /** Sail to a place, there take heading `h`, and on the way go no faster than `pace`. */
-  | { k: 'go'; x: number; z: number; h?: number; pace?: number }
+  /**
+   * Sail to a place, no faster than `pace`, and carry on slowly from there on
+   * heading `h`. With `from`, sail along the line drawn from there; `on` is
+   * set once the ship has reached it. With `wait`, heave to on arrival.
+   */
+  | { k: 'go'; x: number; z: number; h?: number; pace?: number; from?: { x: number; z: number }; on?: boolean; wait?: boolean }
   | { k: 'head'; h: number; sail: number }
   /** Keeping station astern of the ship ahead. */
   | { k: 'line'; h: number; sail: number; len: number };
@@ -40,7 +44,11 @@ export interface Line {
   /** Ships were given places of their own, so they do not follow the leader. */
   posted: boolean;
   /** The leader's orders, so the next ship can take over if he is lost. */
-  goal: Extract<Order, { k: 'go' }> | null;
+  goal: Order | null;
+  /** Where the leader has sailed, newest first: the path his line follows. */
+  wake: { x: number; z: number }[]; leader: number;
+  /** Attacking this ship in line; when it is beaten, the next nearest. */
+  prey: number | null;
   think: number;
 }
 export type SeaEvent =
@@ -111,6 +119,28 @@ export function rakeOf(shotDir: number, heading: number): Rake {
   const c = Math.cos(shotDir - heading);
   return c > RAKE_COS ? 'stern' : c < -RAKE_COS ? 'bow' : '';
 }
+/** Nearer than this, a ship in line covers the end of her neighbour. */
+export const COVER = 105;
+/**
+ * Which ends of a ship are covered. A closed line shows only its two ends to
+ * raking fire: ships let loose, or with a gap in the line, cover nobody.
+ */
+export function coverOf(b: Battle, o: Ship): { bow: boolean; stern: boolean } {
+  const l = lineOf(b, o), out = { bow: false, stern: false };
+  if (!l || l.free || l.ids.length < 2) return out;
+  for (const i of l.ids) {
+    const f = b.ships[i];
+    if (f === o || !afloat(f) || dist(o, f) > COVER) continue;
+    const c = Math.cos(bearing(o, f) - o.h);
+    if (c > .75) out.bow = true; else if (c < -.75) out.stern = true;
+  }
+  return out;
+}
+/** What a shot in this direction does to this ship as she lies now. */
+export function rakes(b: Battle, dir: number, e: Ship): Rake {
+  const r = rakeOf(dir, e.h);
+  return r && coverOf(b, e)[r] ? '' : r;
+}
 /** Is the bearing inside that side's broadside arc? */
 export const bears = (relative: number, side: Side): boolean =>
   Math.abs(wrap(relative - (side ? -1 : 1) * Math.PI / 2)) < ARC;
@@ -166,7 +196,7 @@ export function shotValue(b: Battle, o: Ship, side: Side, e: Ship): number {
   // Friends in the line of fire.
   if (b.ships.some(f => f !== o && f.team === o.team && afloat(f)
     && crosses(o.x, o.z, e.x, e.z, { x: f.x, z: f.z, r: 9 }, 0))) return 0;
-  return hitChance(d, o.c.range) * (rakeOf(dir, e.h) ? 2.4 : 1);
+  return hitChance(d, o.c.range) * (rakes(b, dir, e) ? 2.4 : 1);
 }
 
 export function pickTarget(b: Battle, o: Ship, side: Side): Ship | null {
@@ -183,7 +213,7 @@ export function fire(b: Battle, o: Ship, side: Side): boolean {
   if (b.phase !== 'fight' || !afloat(o) || o.load[side] < 1 || o.boarding !== null) return false;
   const e = pickTarget(b, o, side);
   if (!e) return false;
-  const d = dist(o, e), rake = rakeOf(bearing(o, e), e.h), p = hitChance(d, o.c.range);
+  const d = dist(o, e), rake = rakes(b, bearing(o, e), e), p = hitChance(d, o.c.range);
   const guns = Math.max(3, Math.round(o.c.guns * (.45 + .55 * o.crew)));
   o.load[side] = 0;
   b.stats[o.team].broadsides++;
@@ -282,6 +312,9 @@ export interface Minds {
   steer(b: Battle, o: Ship, want: number, len: number): number;
 }
 
+/** Easy sail, for a line that has got where it was going. */
+export const CRUISE = .45;
+
 function sailShip(b: Battle, o: Ship, minds: Minds, dt: number): void {
   if (o.aground > 0) {
     o.aground -= dt; o.v = 0;
@@ -291,17 +324,31 @@ function sailShip(b: Battle, o: Ship, minds: Minds, dt: number): void {
   let want = o.h, sail = 0, len = 200;
   const q = o.order;
   if (q.k === 'go') {
-    len = Math.hypot(q.x - o.x, q.z - o.z);
-    want = Math.atan2(q.x - o.x, q.z - o.z);
+    len = dist(o, q);
+    want = bearing(o, q);
     sail = o.set * Math.min(1, (q.pace ?? Infinity) / o.c.speed);
-    // Too close to turn onto it: ease off, and never circle a spot already passed.
-    const off = Math.abs(wrap(want - o.h));
-    if (len < 100 && off > .7) sail = Math.min(sail, .3);
-    if (len < 16 || (len < 55 && off > 1.6)) o.order = { k: 'stop', h: q.h };
+    let there = false;
+    if (q.from) {
+      const long = dist(q.from, q) || 1, ux = (q.x - q.from.x) / long, uz = (q.z - q.from.z) / long;
+      const along = (o.x - q.from.x) * ux + (o.z - q.from.z) * uz, aside = Math.abs((o.x - q.from.x) * uz - (o.z - q.from.z) * ux);
+      q.on ||= dist(o, q.from) < 70 || (along > -10 && aside < 40);
+      want = bearing(o, q.on ? { x: q.from.x + ux * (along + 75), z: q.from.z + uz * (along + 75) } : q.from);
+      len = q.on ? 200 : dist(o, q.from);
+      there = q.on && along >= long;
+    } else {
+      // Too close to turn onto it: ease off, and never circle a spot already passed.
+      const off = Math.abs(wrap(want - o.h));
+      if (len < 100 && off > .7) sail = Math.min(sail, .3);
+      there = len < 16 || (len < 55 && off > 1.6);
+    }
+    if (there) o.order = q.wait ? { k: 'stop', h: q.h } : { k: 'head', h: q.h ?? o.h, sail: CRUISE };
   } else if (q.k === 'head') { want = q.h; sail = q.sail; }
   else if (q.k === 'line') { want = q.h; sail = q.sail; len = Math.min(85, q.len + 20); }
   else if (q.h !== undefined) want = q.h;
-  if (Math.hypot(o.x, o.z) > b.map.bound) want = Math.atan2(-o.x, -o.z);
+  if (Math.hypot(o.x, o.z) > b.map.bound) {
+    want = Math.atan2(-o.x, -o.z);
+    if (q.k === 'head') q.h = want; // comes about for good, not only until it is back inside
+  }
   if (q.k !== 'stop') want = minds.steer(b, o, want, len);
 
   let top = o.c.speed * sail * (.35 + .65 * o.sail) * windFactor(b.windTo, o.h);

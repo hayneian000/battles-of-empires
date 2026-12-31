@@ -104,7 +104,7 @@ export function dispose(root: THREE.Object3D): void {
 }
 
 export function createScene(canvas: HTMLCanvasElement, coarse: boolean): SeaScene {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.6 : 2));
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, 1, 2, 4000);
   scene.fog = new THREE.Fog('#e8c69a', FOG_NEAR, FOG_FAR);

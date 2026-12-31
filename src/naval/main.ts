@@ -5,7 +5,7 @@ import { DEG, SHOT, SHOT_KINDS } from './data.ts';
 import { afloat, board, createBattle, dist, fire, isFleet, isFree, lineOf, stepBattle, type Battle, type SeaEvent, type Ship, type Side } from './battle.ts';
 import { createMinds } from './captains.ts';
 import { fleetList, suggestFleet } from './navies.ts';
-import { claimLines, drawnPoses, formLine, linePoses, linesOf, liveIn, orderPoses, orderTo, reform, shift, splitUp, turnedPoses, type Pose } from './lines.ts';
+import { claimLines, drawnPoses, formLine, linePoses, linesOf, liveIn, orderAhead, orderAttack, orderDrawn, orderStop, orderTo, reform, shift, splitUp, turnedPoses, type Pose } from './lines.ts';
 import { PROBLEM_TEXT, beginBattle, deployEnemy, makeRoom, place, problemWith, resetFleet, type Problem } from './deploy.ts';
 import { createScene } from './scene.ts';
 import { LinePreview, createShipView, type ShipView } from './ships.ts';
@@ -90,8 +90,10 @@ function toDeployment(): void {
 function toBattle(): void {
   if (!beginBattle(battle)) return;
   dropZone(); preview.hide();
-  cam.pitch = .46; cam.d = Math.min(cam.d, 520);
-  say(coarse ? 'Pick a line, then tap the sea to sail there' : 'Pick a line, then right-click the sea to sail there', 5);
+  orderAhead(battle, linesOf(battle, 0)); // under way from the start
+  frameFleet();
+  cam.z -= cam.d * .06; cam.d *= 1.12; cam.pitch = Math.min(cam.pitch, .72);
+  say(coarse ? 'Tap the sea to sail there, or an enemy to attack in line' : 'Right-click the sea to sail there, or an enemy to attack in line', 6);
 }
 function finish(): void {
   playing = false;
@@ -130,18 +132,20 @@ function toSegment(x: number, y: number, a: { x: number; y: number }, b: { x: nu
   const dx = b.x - a.x, dy = b.y - a.y, t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(a.x + dx * t - x, a.y + dy * t - y);
 }
-/** The ship under the pointer: anywhere on the hull or up the masts. */
-function shipAt(x: number, y: number): Ship | null {
+/** The ship under the pointer: anywhere on the hull or up the masts. With `team`, only that side's. */
+function shipAt(x: number, y: number, team?: number): Ship | null {
   let best: Ship | null = null, top = Infinity;
   for (const v of views) {
     const o = v.o;
-    if (!afloat(o)) continue;
+    if (!afloat(o) || (team !== undefined && o.team !== team)) continue;
     const foot = project(o.x, 2, o.z), sx = Math.sin(o.h) * v.L / 2, sz = Math.cos(o.h) * v.L / 2;
     if (!foot.seen) continue;
     const bow = project(o.x + sx, 4, o.z + sz), stern = project(o.x - sx, 4, o.z - sz), mast = project(o.x, v.top * .85, o.z);
     const wide = Math.hypot(mast.x - foot.x, mast.y - foot.y) * .22; // sails reach out from the mast
-    const d = Math.min(toSegment(x, y, bow, stern) - 4, toSegment(x, y, foot, mast) - wide);
-    if (d < (coarse ? 20 : 9) && d < top) { top = d; best = o; }
+    if (!mast.seen || !bow.seen || !stern.seen) continue; // partly behind the camera
+    const hull = toSegment(x, y, bow, stern), rig = toSegment(x, y, foot, mast), near = Math.min(hull, rig);
+    // Where ships overlap, the one whose middle is nearest wins, not the biggest.
+    if (Math.min(hull - 4, rig - wide) < (coarse ? 20 : 9) && near < top) { top = near; best = o; }
   }
   return best;
 }
@@ -243,7 +247,7 @@ function endDrag(kind: Drag, x: number, y: number): void {
   } else if (kind === 'draw' && drawn?.poses.length) {
     if (battle.phase === 'deploy') settle(drawn.poses);
     else if (!drawn.legal) say('Part of that line is on land');
-    else { orderPoses(battle, drawn.poses); warnShallow(drawn.poses); }
+    else { orderDrawn(battle, drawn.poses); warnShallow(drawn.poses); }
   } else if (kind === 'box' && boxFrom) {
     const [l, r] = [boxFrom.x, x].sort((a, b) => a - b), [t, d] = [boxFrom.y, y].sort((a, b) => a - b);
     choose(battle.ships.filter(o => { const p = project(o.x, 6, o.z); return !o.team && afloat(o) && p.seen && p.x >= l && p.x <= r && p.y >= t && p.y <= d; }));
@@ -267,11 +271,18 @@ listen(canvas, {
   cancel() { if (grab) put(grab.start); clearDrag(); },
   tap(p) {
     if (!playing || battle.phase === 'over' || p.button === 1) return;
-    const o = shipAt(p.x, p.y), at = waterAt(p.x, p.y), order = p.button === 2;
+    const order = p.button === 2, at = waterAt(p.x, p.y);
+    // An order is meant for the enemy, even with your own sails in the way.
+    const o = (order ? shipAt(p.x, p.y, 1) : null) ?? shipAt(p.x, p.y);
     if (o && !o.team && !order) { pick(o, p.shift); return; }
     if (o?.team && battle.phase === 'fight' && picked().length) {
-      for (const s of picked()) s.focus = o.id;
-      say(`Guns will favour the enemy ${o.name}`);
+      if (order || p.touch) {
+        orderAttack(battle, claimLines(battle, picked()), o);
+        say(`Attacking ${o.name} in line`);
+      } else {
+        for (const s of picked()) s.focus = o.id;
+        say(`Guns will favour the enemy ${o.name}`);
+      }
     } else if ((order || p.touch) && at) goTo(at);
     else if (!p.shift) sel.clear();
   },
@@ -282,6 +293,8 @@ listen(canvas, {
 // ---------------------------------------------------------------- keys and buttons
 
 const keys = new Set<string>();
+// A clicked button must not keep the keyboard, or Space would press it again instead of pausing.
+addEventListener('click', e => { if (e.detail && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur(); });
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'a' && playing) { e.preventDefault(); $('all').click(); return; }
@@ -293,6 +306,7 @@ addEventListener('keydown', e => {
   if (line) choose(liveIn(battle, line));
   if (k === 'escape') sel.clear();
   if (k === 'g') $('join').click();
+  if (k === 'x' && battle.phase === 'fight') $('stop').click();
   if (k === 'f' && battle.phase === 'fight') $('fire').click();
 });
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
@@ -317,7 +331,8 @@ $('join').onclick = () => {
   const ships = picked();
   if (ships.length < 2) return;
   const l = formLine(battle, ships);
-  l.posted = l.free = false; l.goal = null;
+  l.posted = l.free = false;
+  if (battle.phase === 'fight') orderAhead(battle, [l]);
   if (battle.phase === 'deploy') { // close up behind the leader where that fits
     const lead = ships.find(o => o.id === l.ids[0])!, why = place(battle, makeRoom(battle, linePoses(liveIn(battle, l), l.form, lead.x, lead.z, lead.h)));
     l.posted = !!why;
@@ -327,7 +342,8 @@ $('join').onclick = () => {
 $('split').onclick = () => {
   const ships = picked();
   splitUp(battle, ships);
-  for (const o of ships) { lineOf(battle, o).posted = true; if (o.order.k === 'line') o.order = { k: 'head', h: o.h, sail: .6 }; }
+  if (battle.phase === 'fight') orderAhead(battle, claimLines(battle, ships));
+  else for (const o of ships) lineOf(battle, o).posted = true;
 };
 $('form').onclick = () => {
   const lines = claimLines(battle, picked()), form = lines[0]?.form === 'astern' ? 'abreast' : 'astern';
@@ -366,12 +382,12 @@ $('free').onclick = () => {
   const s = picked();
   if (!s.length) return;
   const free = !isFree(battle, s[0]);
-  for (const l of claimLines(battle, s)) {
-    l.free = free; l.posted = false; l.goal = null;
-    if (!free) for (const o of liveIn(battle, l)) o.order = { k: 'head', h: o.h, sail: .7 };
-  }
+  const lines = claimLines(battle, s);
+  orderAhead(battle, lines);
+  if (free) for (const l of lines) { l.free = true; l.posted = false; }
   say(free ? 'Captains will find their own shots' : 'Back under your orders');
 };
+$('stop').onclick = () => { if (picked().length) { orderStop(battle, claimLines(battle, picked())); say('Heaving to'); } };
 $('board').onclick = () => { picked().some(o => board(battle, o)); };
 $('pause').onclick = () => { paused = !paused; };
 $('fast').onclick = () => { fast = !fast; };
@@ -414,7 +430,7 @@ function frame(now: number): void {
   const chosen = new Set(playing && battle.phase !== 'over' ? picked() : []), fighting = battle.phase === 'fight';
   for (const v of views) {
     const on = chosen.has(v.o), focused = !!v.o.team && [...chosen].some(o => o.focus === v.o.id);
-    v.update(battle, { time: clock, real, dt, chosen: on, focused, bad: on && !!grab?.why, fighting });
+    v.update(battle, { time: clock, real, dt, chosen: on, many: chosen.size > 1, focused, bad: on && !!grab?.why, fighting });
     if (fighting) effects.smoulder(v, battle.windTo, dt);
     if (playing) tagShip(battle, v, on, on && chosen.size === 1, project);
   }

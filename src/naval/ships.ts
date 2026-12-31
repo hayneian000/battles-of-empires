@@ -21,9 +21,9 @@ const SHADE_FRAGMENT = `varying vec2 u;uniform float a;void main(){
   gl_FragColor=vec4(mix(vec3(.02,.09,.12),vec3(.95,.96,.9),foam),max(smoothstep(1.,.45,r)*.5,foam*.6));}`;
 // Broadside arc: filled as far as that side has reloaded.
 const FAN_VERTEX = 'attribute float reach;varying float v;void main(){v=reach;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}';
-const FAN_FRAGMENT = `varying float v;uniform float load,far;uniform vec3 c;void main(){
-  if(v>far)discard;float k=v/far,edge=smoothstep(.975,1.,k);
-  gl_FragColor=vec4(c,(k<load?.2*(1.-k*.55):.04)+edge*.5);}`;
+const FAN_FRAGMENT = `varying float v;uniform float load,far,many;uniform vec3 c;void main(){
+  if(v>far)discard;float k=v/far,edge=smoothstep(.975,1.,k)*(1.-many);
+  gl_FragColor=vec4(c,(k<load?mix(.2*(1.-k*.55),.13,many):.04)+edge*.5);}`;
 
 function fanGeometry(side: number, range: number): THREE.BufferGeometry {
   const pos: number[] = [], reach: number[] = [], mid = (side ? -1 : 1) * Math.PI / 2, n = 20;
@@ -69,7 +69,7 @@ export function shipBody(o: { c: Ship['c'] }): { tilt: THREE.Group; model: Model
   return { tilt, model, sails, oars, flag };
 }
 
-export interface ViewState { time: number; real: number; dt: number; chosen: boolean; focused: boolean; bad: boolean; fighting: boolean }
+export interface ViewState { time: number; real: number; dt: number; chosen: boolean; many: boolean; focused: boolean; bad: boolean; fighting: boolean }
 export interface ShipView {
   o: Ship; B: number; H: number; L: number; top: number;
   update(b: Battle, s: ViewState): void;
@@ -95,7 +95,9 @@ export function createShipView(scene: THREE.Scene, o: Ship): ShipView {
   const wakeMat = washed(WAKE_FRAGMENT), wake = onWater(new THREE.PlaneGeometry(B * 3.4, L * 2.3).rotateX(-Math.PI / 2), wakeMat, 1);
   const fans = [0, 1].map(side => {
     const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: FAN_VERTEX, fragmentShader: FAN_FRAGMENT,
-      uniforms: { load: { value: 1 }, far: { value: 1 }, c: { value: new THREE.Color() } } });
+      // Each bit of water is filled once, so a line shows one shared arc.
+      stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+      uniforms: { many: { value: 0 }, load: { value: 1 }, far: { value: 1 }, c: { value: new THREE.Color() } } });
     return { m: onWater(fanGeometry(side, o.c.range), mat, 2), u: mat.uniforms, side: side as 0 | 1 };
   });
   const ringMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: .8, depthWrite: false });
@@ -114,7 +116,7 @@ export function createShipView(scene: THREE.Scene, o: Ship): ShipView {
       for (const s of sails) s.m.geometry.dispose();
       flag.geometry.dispose(); (flag.material as THREE.Material).dispose(); pennant.geometry.dispose(); cloth.dispose(); dispose(water);
     },
-    update(b, { time, real, dt, chosen, focused, bad, fighting }) {
+    update(b, { time, real, dt, chosen, many, focused, bad, fighting }) {
       const ok = o.state === 'ok', gone = o.state === 'sunk';
       if (gone) sunk += dt * (view.blownUp ? 4 : .8);
       roll += (o.heel - roll) * Math.min(1, real * 3);
@@ -152,7 +154,9 @@ export function createShipView(scene: THREE.Scene, o: Ship): ShipView {
         f.m.rotation.y = o.h;
         f.u.load.value = o.load[f.side];
         f.u.far.value = SHOT[o.shot].range;
-        f.u.c.value.set(o.load[f.side] >= 1 && pickTarget(b, o, f.side) ? '#ffc34d' : '#f3e9d2');
+        const bears = o.load[f.side] >= 1 && !!pickTarget(b, o, f.side);
+        f.u.c.value.set(bears ? '#ffc34d' : '#f3e9d2'); f.u.many.value = many ? 1 : 0;
+        f.m.renderOrder = bears ? 2 : 3; // a side that can fire shows over one that cannot
       }
       const q = o.order, line = fighting && ok && chosen && q.k === 'go' && !isFree(b, o);
       course.visible = mark.visible = line;
