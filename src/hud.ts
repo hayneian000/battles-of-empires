@@ -13,7 +13,7 @@ import {
 } from './command';
 import {
   coverDetailFor, maxAmmo, nearestEnemy, ownWagon, pickArtilleryTarget,
-  releaseRocks, setFormation, wagonStandPoint,
+  playerFormations, releaseRocks, setFormation, wagonStandPoint,
 } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { threatContactRead } from './threat-contact';
@@ -35,7 +35,7 @@ import { type Side } from './data/types';
 import { camera } from './scene';
 import { groundH, slopeAlong, terrainField } from './terrain';
 import { groundLabel, sampleAt } from './terrain-combat';
-import { aliveMen, isPlayer, unitGhost, unitVisible, unitWidth } from './units';
+import { aliveMen, isLightGunFoot, isPlayer, unitGhost, unitVisible, unitWidth } from './units';
 import * as THREE from 'three';
 
 
@@ -1972,7 +1972,7 @@ export function formationTip(u: Unit, f: string): string {
   const tips: Record<string,string> = {
     line: 'Line: 68% of men fire each volley, full frontage. Flank melee against you x1.35, rear x1.7',
     column: 'Column: +12% march speed, only 40% fire. Good for roads, passes, redeploying',
-    loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed, melee power x0.75',
+    loose: 'Loose order: 95% fire, 22% of incoming missiles absorbed (light troops with guns kneel when standing still: 30%), melee power x0.75',
     square: 'Square: cavalry charge impact ~x0.15 once formed (7s), only 34% fire, speed x0.52, dense artillery target',
     shieldwall: 'Shieldwall: frontal missile cover + charge blunted once formed (5s), speed x0.52. Braced spears: frontal charge x0.2, melee vs cavalry x1.6',
     testudo: 'Testudo: heavy missile cover once formed (5s), speed x0.52, weak if caught in melee from flank/rear (x1.35/x1.7)',
@@ -2206,6 +2206,14 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
 
 export function updateSelPanel() {
   const panel = $('selPanel');
+  // A selected unit that escapes leaves the map (#70): drop it from
+  // the selection so its panel, markers and rings go with it.
+  if (G.selected.some(x => x.state === 'escaped')) {
+    G.selected = G.selected.filter(x => x.state !== 'escaped');
+    G.selSig = '';
+    const cb = document.getElementById('clearSelBtn');
+    if (cb) cb.classList.toggle('hidden', G.selected.length === 0);
+  }
   const u = G.selected[0];
   panel.classList.toggle('expanded', G.selExpanded);
   if (!u || G.phase !== 'battle') { panel.classList.add('hidden'); panel.classList.remove('sc-open', 'sc-panel'); G.selSig = ''; G.panelStructSig = ''; return; }
@@ -2241,7 +2249,7 @@ export function updateSelPanel() {
   const ammoLow = (w || art) && u.ammo <= Math.max(2, maxAmmo(u) * .25);
   const wagon = (w || art) ? ownWagon(u) : null;
   const structSig = [G.selected.map(x=>x.id).join(','), G.selExpanded?1:0,
-    u.def.formations.join('/'), w?1:0, art?.canisterRange?1:0, u.def.mounted?1:0, G.scenario.id,
+    u.def.formations.join('/'), u.formation, w?1:0, art?.canisterRange?1:0, u.def.mounted?1:0, G.scenario.id,
     meleeSum.eligible, fireSum.eligible, anyArtillery?1:0, anyCanister?1:0,
     anySmoke?1:0,
     inspectOnly?'inspect':'orders', G.aiVsAi?'ai':'',
@@ -2343,16 +2351,22 @@ export function updateSelPanel() {
   }
   // no Charge button: attack order auto-charges at proper distance
   // formation is a manual dropdown (Ian decision), never auto-changed
-  formSelect = u.def.formations.length > 1
+  const playerFs = playerFormations(u);
+  formSelect = playerFs.length > 1
     ? `<label class="form-dd" title="${formHint}"><span>Formation</span><select id="formSelect" aria-label="Formation">` +
-      u.def.formations.map(f => {
+      playerFs.map(f => {
+        // Light foot with guns kneel standing still in loose order (30%),
+        // everyone else in loose order gets the plain 22%.
+        const looseShort = isLightGunFoot(u)
+          ? '95% fire, 30% cover if still'
+          : u.def.missile ? '95% fire, 22% missile cover' : '22% missile cover, melee x0.75';
         const short: Record<string,string> = u.def.missile
           ? { line:'68% fire', column:'+12% march, 40% fire',
-          loose:'95% fire, 22% missile cover', square:'anti-cavalry, 34% fire',
+          loose:looseShort, square:'anti-cavalry, 34% fire',
           schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
           testudo:'78% missile cover, slow', wedge:'charge x1.3' }
           : { line:'full frontage', column:'+12% march speed',
-          loose:'22% missile cover, melee x0.75', square:'anti-cavalry ring',
+          loose:looseShort, square:'anti-cavalry ring',
           schiltron:'anti-cavalry, slow', shieldwall:'50% missile cover, slow',
           testudo:'78% missile cover, slow', wedge:'charge x1.3' };
         return `<option value="${f}" ${f===u.formation?'selected':''}>${formationLabel(f)} - ${short[f] || ''}</option>`;
@@ -2440,7 +2454,7 @@ export function handleOrderButton(act: string) {
   if (act === 'collapse') { G.selExpanded = false; G.selSig=''; updateSelPanel(); return; }
   if (act === 'formcycle') {
     for (const u of G.selected) {
-      const fs = u.def.formations;
+      const fs = playerFormations(u).filter(f => f !== 'column');
       const cavNear = G.units.some(e => e.side !== u.side && e.def.mounted && e.state !== 'routing' &&
         Math.hypot(e.x-u.x, e.z-u.z) < 95);
       if (cavNear && fs.includes('square') && u.formation !== 'square') setFormation(u, 'square');
@@ -2545,7 +2559,7 @@ export function handleOrderButton(act: string) {
   else if (act.startsWith('form:')) {
     const f = act.slice(5);
     let any = false;
-    for (const u of list) if (u.def.formations.includes(f)) { setFormation(u, f); any = true; }
+    for (const u of list) if (f !== 'column' && u.def.formations.includes(f)) { setFormation(u, f); any = true; }
     toast(any ? `Forming ${formationLabel(f).toLowerCase()}. ${formationTip(list[0],f)}` :
       `${list[0].name} cannot form ${formationLabel(f).toLowerCase()}.`, any?'':'bad');
   }

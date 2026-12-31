@@ -15,8 +15,8 @@ import { loadChoice, showSetup } from './setup.ts';
 import { $, clearLabels, helpText, pop, press, resultText, say, tagShip, updateHud, updatePops, type Project } from './hud.ts';
 
 const STEP = 1 / 30;
-const coarse = matchMedia('(pointer:coarse)').matches, canvas = $('c') as HTMLCanvasElement;
-const sea = createScene(canvas, coarse), effects = new Effects(sea.scene, coarse), minds = createMinds(), preview = new LinePreview(sea.scene);
+const coarse = matchMedia('(pointer:coarse)').matches, calm = matchMedia('(prefers-reduced-motion:reduce)').matches, canvas = $('c') as HTMLCanvasElement;
+const sea = createScene(canvas, coarse), effects = new Effects(sea, coarse), minds = createMinds(), preview = new LinePreview(sea.scene);
 const cam = { x: 0, z: 0, yaw: 0, pitch: .45, d: 300 }, choice = loadChoice();
 /** Ids of the ships the player has picked. */
 const sel = new Set<number>();
@@ -394,7 +394,7 @@ function tell(e: SeaEvent): void {
   else if (e.k === 'board') { say(`${name} is boarding ${battle.ships[e.to].name}!`); pop(o, 'Boarding!', '#ffd36b'); }
   else if (e.k === 'strike') { say(o.team ? `${name} strikes her colours` : `${name} has been taken`); v.strikeFlag(); }
   else if (e.k === 'sink') say(`${name} is going down`);
-  else { say(`${name} blows up!`); v.blownUp = true; effects.explode(o); }
+  else { say(`${name} blows up!`); v.blowUp(); effects.explode(v, cam); }
 }
 
 let last = 0, owed = 0;
@@ -410,23 +410,25 @@ function frame(now: number): void {
   if (playing) keyCamera(real);
   placeCamera();
   sea.update(clock, battle.windTo);
-  effects.update(battle, dt);
+  effects.update(battle, views, dt);
+  if (effects.shake && !calm) {
+    sea.camera.position.x += Math.sin(clock * 71) * effects.shake * 1.6; sea.camera.position.y += Math.sin(clock * 83) * effects.shake * 1.3;
+    sea.camera.updateMatrixWorld();
+  }
   const chosen = new Set(playing && battle.phase !== 'over' ? picked() : []), fighting = battle.phase === 'fight';
   for (const v of views) {
     const on = chosen.has(v.o), focused = !!v.o.team && [...chosen].some(o => o.focus === v.o.id);
     v.update(battle, { time: clock, real, dt, chosen: on, focused, bad: on && !!grab?.why, fighting });
-    if (fighting) effects.smoulder(v, battle.windTo, dt);
     if (playing) tagShip(battle, v, on, on && chosen.size === 1, project);
   }
   updatePops(real, project);
   if (playing) updateHud(battle, { sel, paused, fast, sound: effects.sound, box: boxMode, yaw: cam.yaw });
   sea.renderer.render(sea.scene, sea.camera);
 }
-function resize(): void { sea.resize(); effects.resize(sea.renderer.getPixelRatio()); }
-addEventListener('resize', resize);
-resize();
+addEventListener('resize', sea.resize);
+sea.resize();
 setUp();
 openSetup();
 requestAnimationFrame(frame);
 /** Same idea as window.__game on the land page: for QA scripts. */
-Object.assign(window, { __naval: { get battle() { return battle; }, get views() { return views; }, sel, cam, project, minds, stepBattle, renderer: sea.renderer } });
+Object.assign(window, { __naval: { get battle() { return battle; }, get views() { return views; }, effects, sel, cam, project, minds, stepBattle, renderer: sea.renderer } });

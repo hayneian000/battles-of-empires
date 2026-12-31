@@ -30,7 +30,7 @@ import {
   missileQualityHeightFactor, missileRangeFactor, sampleAt,
   surfaceMeleeFactor, type ExposureRead,
 } from './terrain-combat';
-import { aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
+import { KNEEL_COVER, keepsLow, aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
 import {
   DEPLOYABLES, bestDeployableCover, deployableChargeEffect,
   isDeployableKind, pointInRect, workRect,
@@ -181,6 +181,16 @@ export function effectiveFormation(u: Unit): string {
   return u.formation;
 }
 
+/** Formations the player may order (Ian Dec 31, #83): column reads as
+ *  a dense line in play, so it is not a player choice. The shape and
+ *  plan stay for scenarios and AI road columns (Posada), and a player
+ *  unit already spawned in column shows it as its current state until
+ *  it forms something else - then there is no way back. */
+export function playerFormations(u: Unit): string[] {
+  const fs = u.def.formations.filter(f => f !== 'column');
+  return u.formation === 'column' ? ['column', ...fs] : fs;
+}
+
 export function setFormation(u: Unit, f: string) {
   if (u.state === 'routing' || u.state === 'escaped') return; // no dressing a rout
   if (u.formation === f) return;
@@ -254,7 +264,8 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
     formationCover = .5; formationName = 'Shieldwall';
   }
   if (target.formation === 'loose' && formationCover < .22) {
-    formationCover = .22; formationName = 'Loose order';
+    formationCover = keepsLow(target) ? KNEEL_COVER : .22;
+    formationName = keepsLow(target) ? 'Loose order, kneeling' : 'Loose order';
   }
   const shooterUnit = G.units.find(u2 =>
     Math.abs(u2.x-fromX) < 1 && Math.abs(u2.z-fromZ) < 1);

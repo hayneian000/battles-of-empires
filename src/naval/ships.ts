@@ -74,8 +74,15 @@ export interface ShipView {
   o: Ship; B: number; H: number; L: number; top: number;
   update(b: Battle, s: ViewState): void;
   strikeFlag(): void;
-  /** Blown up: goes down fast. */
-  blownUp: boolean;
+  /** The magazine went: breaks in two and goes down fast. */
+  blowUp(): void;
+  /** Seconds since she started to go down, 0 while afloat. */
+  sinking: number;
+  /** Going down, and part of the hull still shows. */
+  hullUp: boolean;
+  /** World position of a spot on board: share of the length (bow .5, stern
+   *  -.5), of the hull's height, and of the beam. Follows roll and trim. */
+  spot(along: number, up: number, across: number, out: THREE.Vector3): THREE.Vector3;
   remove(): void;
 }
 export function createShipView(scene: THREE.Scene, o: Ship): ShipView {
@@ -105,31 +112,68 @@ export function createShipView(scene: THREE.Scene, o: Ship): ShipView {
   const mark = onWater(new THREE.RingGeometry(3.5, 5.2, 24).rotateX(-Math.PI / 2), courseMat, 2);
   scene.add(root, water);
 
-  let roll = 0, sunk = 0;
+  // A blown-up hull is drawn twice, each copy cut off at the break.
+  let halves: { g: THREE.Group; end: 1 | -1; cut: THREE.Plane; mats: THREE.Material[] }[] = [];
+  const ease = (v: number) => { const k = Math.min(1, Math.max(0, v)); return k * k * (3 - 2 * k); };
+  /** How far down after `s` seconds: settles, then plunges. */
+  const depthAt = (s: number, quick: number) => H * .6 * ease(s * quick / 7) + Math.max(0, s * quick - 5) ** 1.7 * .5;
+
+  let roll = 0;
   const view: ShipView = {
-    o, B, H, L, top, blownUp: false,
+    o, B, H, L, top, sinking: 0, hullUp: false,
+    spot(along, up, across, out) { return tilt.localToWorld(out.set(across * B, up * H, along * L)); },
+    blowUp() {
+      if (halves.length) return;
+      sails.forEach((s, i) => { if (i % 2) s.m.visible = false; else s.m.geometry.setDrawRange(0, s.cuts[Math.min(1, s.cuts.length - 1)]); });
+      view.strikeFlag();
+      halves = ([1, -1] as const).map(end => {
+        const g = tilt.clone(), cut = new THREE.Plane(), mats: THREE.Material[] = [];
+        g.traverse(q => {
+          const m = q as THREE.Mesh;
+          if (!m.material) return;
+          m.material = (m.material as THREE.Material).clone();
+          m.material.clippingPlanes = [cut];
+          mats.push(m.material);
+        });
+        root.add(g);
+        return { g, end, cut, mats };
+      });
+      tilt.visible = false;
+    },
     strikeFlag() { flag.visible = pennant.visible = false; },
     remove() {
       scene.remove(root, water);
       for (const s of sails) s.m.geometry.dispose();
+      for (const h of halves) for (const m of h.mats) m.dispose();
       flag.geometry.dispose(); (flag.material as THREE.Material).dispose(); pennant.geometry.dispose(); cloth.dispose(); dispose(water);
     },
     update(b, { time, real, dt, chosen, focused, bad, fighting }) {
       const ok = o.state === 'ok', gone = o.state === 'sunk';
-      if (gone) sunk += dt * (view.blownUp ? 4 : .8);
+      if (gone) view.sinking += dt;
+      const s = view.sinking, quick = halves.length ? 1.7 : 1, depth = depthAt(s, quick);
+      view.hullUp = gone && depth < H + L * .3;
       roll += (o.heel - roll) * Math.min(1, real * 3);
-      root.visible = sunk < 34;
-      root.position.set(o.x, Math.sin(time * 1.1 + o.id * 2) * .4 - sunk * 1.7, o.z);
+      root.visible = depth < top + 8;
+      root.position.set(o.x, Math.sin(time * 1.1 + o.id * 2) * .4 * (1 - ease(s / 6)) - depth, o.z);
       root.rotation.y = o.h;
       const off = wrap(b.windTo - o.h), lean = Math.sin(off) * -.045 * Math.min(1, o.v / 8);
-      tilt.rotation.z = roll * -.7 + lean + Math.sin(time * .8 + o.id) * .016 + Math.min(.7, sunk * .03);
-      tilt.rotation.x = Math.sin(time * .95 + o.id * 3) * .012 - Math.min(.5, sunk * .025);
+      // Some go down by the bow, some by the stern, listing to either side.
+      const end = o.id % 2 ? 1 : -1, list = o.id % 4 < 2 ? 1 : -1;
+      tilt.rotation.z = roll * -.7 + lean + Math.sin(time * .8 + o.id) * .016 + list * (.16 * ease(s / 5) + .4 * ease((s - 5) / 9));
+      tilt.rotation.x = Math.sin(time * .95 + o.id * 3) * .012 + end * (.07 * ease(s / 6) + .7 * ease((s - 5) / 9));
+      for (const h of halves) { // broken ends go under first
+        h.g.rotation.set(-h.end * (.1 * ease(s / 1.5) + .75 * ease((s - 1) / 7)), 0, h.end * list * .35 * ease(s / 6));
+        h.g.position.z = h.end * (1 + 5 * ease(s / 3));
+        h.g.updateWorldMatrix(true, false);
+        h.cut.setComponents(0, .3 * h.end, h.end, 0).normalize().applyMatrix4(h.g.matrixWorld);
+      }
       const brace = Math.max(-.75, Math.min(.75, off * .45)), sheet = -Math.sin(off) * .5;
       const set = !ok ? .1 : o.order.k === 'stop' ? .2 : o.order.k === 'go' ? o.set : o.order.sail;
       sails.forEach(({ m, cuts, square }, i) => {
         m.rotation.y += ((square ? brace : sheet) - m.rotation.y) * Math.min(1, real * 1.5);
         m.scale.y += ((square ? .5 + .5 * set : .75 + .25 * set) - m.scale.y) * Math.min(1, real);
         // Topmost sails go first, and not from every mast at once.
+        if (gone) return; // sails stay as they were
         const n = cuts.length - 1, left = o.sail > .8 ? n : Math.max(0, Math.min(n, Math.ceil(n * o.sail * 1.15 - (i % 2) * .5)));
         m.geometry.setDrawRange(0, cuts[left]);
       });
@@ -141,7 +185,7 @@ export function createShipView(scene: THREE.Scene, o: Ship): ShipView {
       wake.position.set(o.x - Math.sin(o.h) * L * .85, .25, o.z - Math.cos(o.h) * L * .85);
       wakeMat.uniforms.a.value = gone ? 0 : Math.min(1, o.v / 12) * .75;
       shadeMat.uniforms.a.value = .35 + Math.min(.6, o.v / 16);
-      shade.visible = sunk < 6;
+      shade.visible = !gone;
       ring.visible = ok && (chosen || focused || bad);
       ring.position.set(o.x, .5, o.z);
       ringMat.color.set(bad ? '#ff3b20' : TEAM_COLOR[o.team]);
