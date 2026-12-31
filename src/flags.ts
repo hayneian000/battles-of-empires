@@ -8,7 +8,7 @@ export type FlagKey =
   | 'rome' | 'dacia' | 'wallachia' | 'moldavia' | 'hungary' | 'ottoman'
   | 'ottoman1877' | 'romania1877' | 'anglosaxon' | 'normandy' | 'scotland'
   | 'england' | 'france' | 'polandLithuania' | 'teutonic' | 'redcoats'
-  | 'bluecoats' | 'attackers' | 'defenders';
+  | 'bluecoats' | 'attackers' | 'defenders' | 'grandUnion' | 'plainColours';
 
 export const FLAG_INFO: Record<FlagKey, { label: string; primary: string }> = {
   rome: { label: 'Rome - SPQR', primary: '#a52a22' },
@@ -26,11 +26,25 @@ export const FLAG_INFO: Record<FlagKey, { label: string; primary: string }> = {
   france: { label: 'France - fleur-de-lis', primary: '#243a7a' },
   polandLithuania: { label: 'Poland-Lithuania - eagle & knight', primary: '#a52a22' },
   teutonic: { label: 'Teutonic Order - black cross', primary: '#e8e4da' },
-  redcoats: { label: 'Redcoats - Union Jack', primary: '#a52a22' },
+  redcoats: { label: 'Redcoats - Union flag (pre-1801)', primary: '#a52a22' },
   bluecoats: { label: 'Bluecoats - French royal', primary: '#2e4a8a' },
   attackers: { label: 'Attackers (siege test)', primary: '#a52a22' },
   defenders: { label: 'Defenders (siege test)', primary: '#3d5a80' },
+  grandUnion: { label: 'United States - Grand Union', primary: '#a52a22' },
+  plainColours: { label: 'Plain colours, no emblem yet', primary: '#8a7350' },
 };
+
+/** The colour that marks a side on the strength bar, small map, cards and
+ *  graphs. Normally its flag's main colour. Chosen armies (factionIds) use the
+ *  battle's own colours: two of them can fly flags of the same colour, or even
+ *  the same flag, and the sides must still be easy to tell apart. */
+export function sideColor(
+  sc: { id: string; factionA: string; factionB: string; colorA: number; colorB: number; factionIds?: object },
+  side: 'a' | 'b',
+): string {
+  if (sc.factionIds) return '#' + (side === 'a' ? sc.colorA : sc.colorB).toString(16).padStart(6, '0');
+  return FLAG_INFO[flagKeyFor(sc.id, side, side === 'a' ? sc.factionA : sc.factionB)].primary;
+}
 
 export function flagKeyFor(scenarioId: string, side: 'a' | 'b', faction: string): FlagKey {
   const f = faction.toLowerCase();
@@ -49,8 +63,12 @@ export function flagKeyFor(scenarioId: string, side: 'a' | 'b', faction: string)
   if (f.includes('france')) return 'france';
   if (f.includes('poland')) return 'polandLithuania';
   if (f.includes('teutonic')) return 'teutonic';
-  if (f.includes('redcoat')) return 'redcoats';
+  if (f.includes('redcoat') || f.includes('great britain')) return 'redcoats';
   if (f.includes('bluecoat')) return 'bluecoats';
+  if (f.includes('united states')) return 'grandUnion';
+  // No invented emblems: German colours still need research, and the Native
+  // nations' marker is for an advisor from each nation to settle.
+  if (f.includes('german states') || f.includes('six nations') || f.includes('cherokee')) return 'plainColours';
   return side === 'a' ? 'attackers' : 'defenders';
 }
 
@@ -186,6 +204,16 @@ function knight(g: G, x: number, y: number, s: number, color: string) {
   g.beginPath(); g.moveTo(x + s * .1, y - s * .42); g.lineTo(x + s * .42, y - s * .72); g.stroke(); // sword
 }
 
+/** The British union of 1707, filling w by h. No red diagonals before 1801. */
+function union(g: G, w: number, h: number) {
+  const cx = w / 2, cy = h / 2;
+  g.fillStyle = '#243a7a'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = WHITE; g.lineWidth = h * .2;
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(w, h); g.moveTo(w, 0); g.lineTo(0, h); g.stroke();
+  g.fillStyle = WHITE; g.fillRect(cx - h * .17, 0, h * .34, h); g.fillRect(0, cy - h * .17, w, h * .34);
+  g.fillStyle = '#a52a22'; g.fillRect(cx - h * .1, 0, h * .2, h); g.fillRect(0, cy - h * .1, w, h * .2);
+}
+
 export function drawFlag(g: G, key: FlagKey, w: number, h: number) {
   const cx = w / 2, cy = h / 2;
   switch (key) {
@@ -265,20 +293,41 @@ export function drawFlag(g: G, key: FlagKey, w: number, h: number) {
       g.fillRect(0, cy - h * .11, w, h * .22);
       break;
     case 'redcoats': {
+      // Union flag as flown c.1750: white saltire + red cross on blue.
+      // No red diagonal - that arrived with the 1801 union (Issue #27).
       g.fillStyle = '#243a7a'; g.fillRect(0, 0, w, h);
       g.strokeStyle = WHITE; g.lineWidth = h * .2;
-      g.beginPath(); g.moveTo(0, 0); g.lineTo(w, h); g.moveTo(w, 0); g.lineTo(0, h); g.stroke();
-      g.strokeStyle = '#a52a22'; g.lineWidth = h * .07;
       g.beginPath(); g.moveTo(0, 0); g.lineTo(w, h); g.moveTo(w, 0); g.lineTo(0, h); g.stroke();
       g.fillStyle = WHITE; g.fillRect(cx - h * .17, 0, h * .34, h); g.fillRect(0, cy - h * .17, w, h * .34);
       g.fillStyle = '#a52a22'; g.fillRect(cx - h * .1, 0, h * .2, h); g.fillRect(0, cy - h * .1, w, h * .2);
       break;
     }
     case 'bluecoats':
-      g.fillStyle = '#2e4a8a'; g.fillRect(0, 0, w, h);
-      g.strokeStyle = WHITE; g.lineWidth = h * .14;
-      g.strokeRect(h * .05, h * .05, w - h * .1, h - h * .1);
-      fleur(g, cx, cy, h * .85, GOLD);
+      // French colour of the period: blue quarters, narrow white cross,
+      // gold lilies. Mostly blue, so it cannot read as the white routing
+      // flash (Issue #27).
+      g.fillStyle = '#23468f'; g.fillRect(0, 0, w, h);
+      g.fillStyle = WHITE;
+      g.fillRect(cx - h * .075, 0, h * .15, h); g.fillRect(0, cy - h * .075, w, h * .15);
+      for (const [a, b] of [[.18, .19], [.82, .19], [.18, .81], [.82, .81]] as const)
+        fleur(g, w * a, h * b, h * .34, GOLD);
+      break;
+    case 'grandUnion': {
+      // 13 stripes, red first and last, under the British union of 1707:
+      // the red diagonals only came in 1801.
+      for (let i = 0; i < 13; i++) {
+        g.fillStyle = i % 2 ? WHITE : '#a52a22';
+        g.fillRect(0, h * i / 13, w, h / 13 + 1);
+      }
+      g.save(); g.beginPath(); g.rect(0, 0, w * .46, h * 7 / 13); g.clip();
+      union(g, w * .46, h * 7 / 13);
+      g.restore();
+      break;
+    }
+    case 'plainColours':
+      g.fillStyle = '#8a7350'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#5c4a30'; g.lineWidth = h * .12;
+      g.strokeRect(h * .06, h * .06, w - h * .12, h - h * .12);
       break;
     case 'defenders':
       g.fillStyle = '#3d5a80'; g.fillRect(0, 0, w, h);

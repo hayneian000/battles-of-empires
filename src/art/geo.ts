@@ -24,6 +24,10 @@ export interface Part {
   sx?: number; sy?: number; sz?: number;
   /** per-vertex color jitter amount 0..1 (breaks up flat faces) */
   jitter?: number;
+  /** Coloured by the man's outfit, not by `color` (woodland-dress.ts). */
+  dress?: { slot: number; looks: number; dim: number };
+  /** Fixed colour, but worn only in these outfits (bit per outfit). */
+  looks?: number;
 }
 
 const _m = new THREE.Matrix4();
@@ -64,6 +68,7 @@ export function mergeParts(parts: Part[], seed = 7): THREE.BufferGeometry {
   const rng = mulberry32(seed);
   const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [];
   for (const p of parts) {
+    if (p.looks === 0 || p.dress?.looks === 0) continue; // nobody wears it
     const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone();
     _e.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0);
     _q.setFromEuler(_e);
@@ -80,7 +85,8 @@ export function mergeParts(parts: Part[], seed = 7): THREE.BufferGeometry {
       if (jit > 0 && i % 3 === 0) _c.setHex(p.color).multiplyScalar(1 - jit / 2 + rng() * jit);
       pos.push(pa.getX(i), pa.getY(i), pa.getZ(i));
       nor.push(na.getX(i), na.getY(i), na.getZ(i));
-      col.push(_c.r, _c.g, _c.b);
+      if (p.dress) col.push(2 + p.dress.slot, p.dress.dim, p.dress.looks);
+      else col.push(_c.r, _c.g, _c.b + 2 * (p.looks ?? 0));
       uv.push(ua ? ua.getX(i) : 0, ua ? ua.getY(i) : 0);
     }
     g.dispose();
@@ -109,19 +115,22 @@ export const P = {
     g.rotateY(Math.PI / 4);
     return { geo: g, color, ...o };
   },
+  // Segment caps (Issue #27): at battle zoom a man is ~20px, so round
+  // parts past 7-8 sides are invisible triangles. Caps keep every kit
+  // (all eras) inside the phone triangle budget; silhouettes unchanged.
   cyl: (rTop: number, rBot: number, h: number, color: Col, o: Partial<Part> = {}, seg = 10): Part =>
-    ({ geo: new THREE.CylinderGeometry(rTop, rBot, h, seg), color, ...o }),
+    ({ geo: new THREE.CylinderGeometry(rTop, rBot, h, Math.min(seg, 7)), color, ...o }),
   sphere: (r: number, color: Col, o: Partial<Part> = {}, w = 10, h = 8): Part =>
-    ({ geo: new THREE.SphereGeometry(r, w, h), color, ...o }),
+    ({ geo: new THREE.SphereGeometry(r, Math.min(w, 8), Math.min(h, 6)), color, ...o }),
   ico: (r: number, color: Col, o: Partial<Part> = {}, detail = 0): Part =>
     ({ geo: new THREE.IcosahedronGeometry(r, detail), color, ...o }),
   cone: (r: number, h: number, color: Col, o: Partial<Part> = {}, seg = 10): Part =>
-    ({ geo: new THREE.ConeGeometry(r, h, seg), color, ...o }),
+    ({ geo: new THREE.ConeGeometry(r, h, Math.min(seg, 6)), color, ...o }),
   torus: (r: number, tube: number, color: Col, o: Partial<Part> = {}, arc = Math.PI * 2): Part =>
-    ({ geo: new THREE.TorusGeometry(r, tube, 6, 14, arc), color, ...o }),
+    ({ geo: new THREE.TorusGeometry(r, tube, 4, Math.min(14, 10), arc), color, ...o }),
   /** open curved shell (scutum, roof tiles, tent flap) */
   shell: (r: number, h: number, theta: number, color: Col, o: Partial<Part> = {}): Part => {
-    const g = new THREE.CylinderGeometry(r, r, h, 10, 1, true, -theta / 2, theta);
+    const g = new THREE.CylinderGeometry(r, r, h, 8, 1, true, -theta / 2, theta);
     return { geo: g, color, ...o };
   },
 };

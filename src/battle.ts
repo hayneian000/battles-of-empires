@@ -44,10 +44,19 @@ export function applyWeather() {
     scene.fog = new THREE.FogExp2(0xaebac0, G.scenario.fogDensity);
     hemi.intensity = 1.05; sun.color.set(0xe8e2d2); sun.intensity = 1.5;
   } else {
-    scene.background = new THREE.Color(0x9db8c8);
-    scene.fog = new THREE.FogExp2(0xa8bfc9, G.scenario.fogDensity);
-    hemi.color.set(0xcfe4f2); hemi.groundColor.set(0x5d6b46); hemi.intensity = .95;
-    sun.color.set(0xfff0d0); sun.intensity = 2.4;
+    // Painted clear weather (#28): warm haze, low warm sun (height
+    // in scene.ts applyCamera), olive bounce. Fog keeps each
+    // battle's authored density scaled to 60% - hazy distance
+    // without washing both armies out at farthest zoom. Sun pulled
+    // back from the sample's 4.1: that look had a full-screen grade
+    // darkening it, which #28 bans, so 3.2 here. Haze colour sits
+    // close to the sky dome's horizon cream (237,219,184) so the
+    // hills meet the sky without a hard grey-green edge.
+    scene.background = new THREE.Color(0xd6d0b6);
+    scene.fog = new THREE.FogExp2(0xd6d0b6, G.scenario.fogDensity * .6);
+    hemi.color.set(0xc6d6ea); hemi.groundColor.set(0x6a664c);
+    hemi.intensity = 1.15;
+    sun.color.set(0xffe7c0); sun.intensity = 3.2;
   }
   sun.castShadow = G.quality === 'high';
   renderer.shadowMap.enabled = G.quality === 'high';

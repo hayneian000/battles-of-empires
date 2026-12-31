@@ -31,7 +31,7 @@ import {
 } from './terrain-combat';
 import { rectDepth } from './woods';
 import { deployableCrossingFactor, isDeployableKind, pointInRect, workRect } from './deployment-core';
-import { aliveMen, formationSlots, isPerimeterFormation, slotWorld, soldierFacing, unitVisible, unitWidth } from './units';
+import { aliveMen, formationSlots, isPerimeterFormation, slotWorld, soldierFacing, unitVisible, unitWidth, unseenBy } from './units';
 import { foldSlotsToWidth, formationNarrowHalfWidth } from './pathfind';
 import { segmentAt } from './walls';
 import { EW, bandAt, standHeight, surfaceHAt } from './earthworks';
@@ -2329,6 +2329,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
       if (u.order === 'attack' && u.def.missile) stopAt = WEAPONS[u.def.missile].range * .8;
       else if (u.order === 'attack' && u.def.artillery) stopAt = ARTILLERY[u.def.artillery].range * .75;
       else if (u.def.mounted) stopAt = 5;
+      // Ordered to shoot at men it cannot see (deep in a wood): keep closing
+      // until they come into view. Guns stay out of the trees and say why.
+      const blind = u.order === 'attack' && !!u.def.missile && !u.def.artillery && d > 12 && unseenBy(u, t, d);
       // Lane 3k: target mounted the wall/parapet after the order -
       // ground cavalry stops short and faces the works instead of
       // pressing into the wall base trying to melee through it.
@@ -2347,7 +2350,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
           { x: t.x, z: t.z, onWall: false, h: 0 },
         ];
         u.wallSeg = null;
-      } else if (d > stopAt) { tx = t.x; tz = t.z; wantMove = true;
+      } else if (d > stopAt || blind) { tx = t.x; tz = t.z; wantMove = true;
         if (u.order === 'melee' && (u.def.mounted ? d < 85 : d < 34)) wantRun = true; }
       else if (!bracedFormation(u.formation)) {
         // Braced formations keep their facing in contact: turning to track

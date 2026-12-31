@@ -2,6 +2,7 @@
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
 import { buildHorse, flattenGroup, soldierGeometry, type Pose } from './art/art';
 import { MAT as ARTMAT } from './art/geo';
+import { dressMaterial, lookOf } from './art/woodland-dress';
 import { kitFromUnitDef, type Kit } from './art/kits';
 import { G, angDiff, clamp, traitMods, type Soldier, type Unit } from './core';
 import { UNITS } from './data/units/index';
@@ -11,7 +12,7 @@ import { type Side } from './data/types';
 import { buildBanner, buildGun } from './scene';
 import { WALL_H } from './sim';
 import { concealAt, groundH, inWoods, terrainField } from './terrain';
-import { spottingRange } from './woods';
+import { TREE_SIGHT, spottingRange } from './woods';
 import { PARAPET, VIS, firingRevealS, firingStepUp, ghostAlpha, newVisState, rangeThreshold, updateVisibility, type VisEvidence, type VisState } from './visibility';
 import * as THREE from 'three';
 
@@ -122,6 +123,43 @@ export function spottingRangeFor(u: Unit): number {
     speed: u.speedNow, mounted: !!u.def.mounted,
     artillery: !!u.def.artillery, loose: u.formation === 'loose',
   });
+}
+
+/** Trees between two regiments hide them from each other, whatever ground
+ *  either stands on: a man on a forest road is not seen by someone deep in
+ *  the wood beside it, and firing does not make trees transparent.
+ *
+ *  Remembered per pair of 2m squares, and worked out from those squares, not
+ *  from the exact positions. So the answer never depends on who asked first,
+ *  and drawing the screen cannot change a battle. slack above 1 sees a
+ *  little deeper: the player's view uses it so a regiment does not blink. */
+const treeMemo = new WeakMap<object, { any: boolean; seen: Map<number, number> }>();
+export function treesHide(a: { x: number; z: number }, b: { x: number; z: number }, slack = 1): boolean {
+  const field = terrainField();
+  let memo = treeMemo.get(field);
+  if (!memo) {
+    memo = { any: field.canopy.some(c => c > .05), seen: new Map() };
+    treeMemo.set(field, memo);
+  }
+  if (!memo.any) return false;
+  const q = (p: { x: number; z: number }) =>
+    (Math.round(p.x / 2) + 2048) * 4096 + Math.round(p.z / 2) + 2048;
+  const qa = q(a), qb = q(b), lo = Math.min(qa, qb), hi = Math.max(qa, qb);
+  const key = lo * 16777216 + hi;
+  const known = memo.seen.get(key);
+  if (known !== undefined) return known > TREE_SIGHT * slack;
+  const at = (k: number): [number, number] => [(Math.floor(k / 4096) - 2048) * 2, (k % 4096 - 2048) * 2];
+  const screen = field.treeScreen(...at(lo), ...at(hi));
+  if (memo.seen.size > 60000) memo.seen.clear();
+  memo.seen.set(key, screen);
+  return screen > TREE_SIGHT * slack;
+}
+
+/** The one rule for "u does not know where e is", for choosing targets and
+ *  for the computer's plans: a quiet unit in cover beyond its spotting range,
+ *  or too many trees between them. d is the distance between them. */
+export function unseenBy(u: Unit, e: Unit, d: number): boolean {
+  return (isConcealed(e) && d > spottingRangeFor(e)) || treesHide(u, e);
 }
 
 export function visibilityRange(): number {
@@ -276,25 +314,29 @@ export function unitVisible(u: Unit): boolean {
   const nearest = friends[0]?.d ?? Infinity;
   const wasVisible = st.phase === 'visible';
   let evidence: VisEvidence = 'weak';
+  // What our men can shoot at, the player can see: the same rule for
+  // both, or they would fire on an empty-looking wood.
+  const field = terrainField();
+  const h = wasVisible ? 2.2 : 1.7;
+  const sees = (f: Unit) => !treesHide(f, u, wasVisible ? VIS.exitMult : 1)
+    && field.losClear(f.x, f.z, u.x, u.z,
+      sightHeightFor(f, h), sightHeightFor(u, h), { canopyBlock: Infinity });
+  const inShot = friends.slice(0, 4).some(({ f, d }) => !unseenBy(f, u, d) && sees(f));
   if (nearest <= (wasVisible ? VIS.closeExitM : VIS.closeEnterM)) {
     evidence = 'strong'; // melee/close range: always visible
   } else if (ducked) {
     evidence = 'none'; // behind the parapet: hidden at any range
-  } else if (isConcealed(u)
+  } else if (!inShot && isConcealed(u)
       && nearest >= rangeThreshold(spottingRangeFor(u), wasVisible)) {
     evidence = 'none';
   } else if (nearest > rangeThreshold(visibilityRange(), wasVisible)) {
     evidence = 'none';
   } else if (nearest < (wasVisible ? 300 : 340)) {
     // Dead ground: visible only if one of the nearest friendly units
-    // actually sees it over the crest/through the wood edge. Gate and
+    // actually sees it over the crest and through the trees. Gate and
     // eye height both carry hysteresis: stricter to spot, easier to
     // keep, so a crest-line unit does not toggle as attackers move.
-    const field = terrainField();
-    const h = wasVisible ? 2.2 : 1.7;
-    const seen = friends.slice(0, 4).some(({ f, d }) => d < 340
-      && field.losClear(f.x, f.z, u.x, u.z,
-        sightHeightFor(f, h), sightHeightFor(u, h)));
+    const seen = friends.slice(0, 4).some(({ f, d }) => d < 340 && sees(f));
     evidence = seen ? 'weak' : 'none';
   }
   if (deploying && evidence === 'weak') evidence = 'strong';
@@ -388,7 +430,7 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
   // above and shieldwall/testudo (4) are untouched, and charge depth is
   // computed from formation + men in combat, not from these slots.
   const missileFoot = !u.def.mounted && !!u.def.missile &&
-    ['musket','rifle1877','arquebus','handgun','bow','compositeBow','crossbow'].includes(u.def.missile);
+    ['musket','rifle1877','arquebus','handgun','bow','compositeBow','crossbow'].includes(WEAPONS[u.def.missile]?.like ?? u.def.missile);
   let ranks = scaledRanks(missileFoot ? 2 : 3), spacing = .82, rankGap = 1.15;
   // Pike line: 4 dressed ranks (deep-scaled with troop density),
   // tighter files, points of ranks 1-4 presented (ballistics
@@ -602,7 +644,7 @@ export function createUnits() {
       // walking as before; ai.ts sets u.run explicitly per plan, and
       // AI-vs-AI is unchanged (both sides spawn run:false).
       fireAtWill: true, run: !G.aiVsAi && spawn.side === G.playerSide,
-      meleeMode: spawn.def.startsWith('dragoon'), order: 'idle', target: null,
+      meleeMode: spawn.def.startsWith('dragoon') || def.missile === 'carbine', order: 'idle', target: null,
       plan: spawn.plan || 'advance', hidden: !!spawn.hidden, revealed: !spawn.hidden,
       tag: spawn.tag || '', recentCas: 0, casAcc: 0, aiTimer: G.rng()*1.2, chargeCd: 0,
       lastFiredAt: -99, speedNow: 0, kills: 0, casualties: 0, artilleryMode: 'round',
@@ -733,10 +775,11 @@ export function attachUnitVisuals(group: THREE.Group) {
     const kit = kitFor(u);
     const pose = poseFor(u);
     const { groupOf, indexOf, counts } = assignPhaseGroups(u);
+    const bodyMat = kit.dress ? dressMaterial(kit.dress, kit.dressRole ?? 'warrior') : ARTMAT.vc;
     const aliveIms: THREE.InstancedMesh[] = [];
     for (let g = 0; g < PHASE_GROUPS; g++) {
       const im2 = new THREE.InstancedMesh(
-        soldierGeometry(kit, pose, g / PHASE_GROUPS), ARTMAT.vc, Math.max(1, counts[g]));
+        soldierGeometry(kit, pose, g / PHASE_GROUPS), bodyMat, Math.max(1, counts[g]));
       im2.count = counts[g];
       im2.castShadow = G.quality === 'high'; im2.frustumCulled = true;
       im2.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 90);
@@ -750,7 +793,7 @@ export function attachUnitVisuals(group: THREE.Group) {
     // kit.id+pose and only this call site asks for 'fall', so no collision
     // with the mounted rig.)
     const deadIm = new THREE.InstancedMesh(
-      soldierGeometry({ ...kit, mounted: false }, 'fall'), ARTMAT.vc, u.men.length);
+      soldierGeometry({ ...kit, mounted: false }, 'fall'), bodyMat, u.men.length);
     deadIm.castShadow = G.quality === 'high'; deadIm.frustumCulled = true;
     deadIm.boundingSphere = new THREE.Sphere(new THREE.Vector3(u.x, 0, u.z), 130);
     deadIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -764,7 +807,8 @@ export function attachUnitVisuals(group: THREE.Group) {
     }
     const tint = new THREE.Color();
     u.men.forEach((m, i) => {
-      const v = .88 + G.rng()*.24; tint.setRGB(v,v,v);
+      const v = .88 + G.rng()*.24;
+      if (kit.dress) tint.setRGB(v, lookOf(u.id, i), 0); else tint.setRGB(v,v,v);
       aliveIms[groupOf[i]].setColorAt(indexOf[i], tint);
       deadIm.setColorAt(i, tint); deadHorseIm?.setColorAt(i, tint);
       deadIm.setMatrixAt(i, ZERO_MAT); deadHorseIm?.setMatrixAt(i, ZERO_MAT);

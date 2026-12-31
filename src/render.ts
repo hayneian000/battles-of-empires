@@ -774,6 +774,16 @@ export function renderMen() {
         roleCounts.alt = roleCounts.block = roleCounts.supportA =
           roleCounts.supportB = roleCounts.ready = 0;
         drawnHorsePts.length = 0;
+        // Dead/riderless compaction (#26): corpses and loose horses are
+        // packed into the front slots of deadIm/deadHorseIm and the
+        // meshes' count is set to the packed total below, so the GPU
+        // never processes a living man's zero-scaled corpse instance
+        // (~2.45M invisible triangles at battle start). Each packed
+        // slot keeps the man's own matrix and per-man tint. The tint
+        // is read from his alive-mesh slot (same tint, never rewritten)
+        // rather than his dead-mesh roster slot, which packing itself
+        // overwrites - reading that would corrupt later corpses.
+        let deadCount = 0, horseCount = 0;
         kneelCounts[0] = kneelCounts[1] = kneelCounts[2] = kneelCounts[3] = 0;
         const kneelSet = kneeling ? ensureKneelMeshes(u, um) : null;
         if (kneelSet) for (let g = 0; g < PHASE_GROUPS; g++)
@@ -1006,8 +1016,7 @@ export function renderMen() {
             } else {
               um.aliveIms[g].setMatrixAt(slot, dummy.matrix);
             }
-            um.deadIm.setMatrixAt(i, ZERO_MAT);
-            um.deadHorseIm?.setMatrixAt(i, ZERO_MAT);
+            // Living: no dead/horse instance at all (compaction above).
           } else {
             // Frozen body with death-direction variety (fallVarOf):
             // flung men fall along the fling, others back/face/side.
@@ -1025,7 +1034,12 @@ export function renderMen() {
               -facing, fv.roll * m.deadT, 'YXZ');
             dummy.scale.setScalar(scale);
             dummy.updateMatrix();
-            um.deadIm.setMatrixAt(i, dummy.matrix);
+            const deadSlot = deadCount++;
+            um.deadIm.setMatrixAt(deadSlot, dummy.matrix);
+            const deadCol = um.deadIm.instanceColor;
+            const aliveCol = um.aliveIms[g].instanceColor;
+            if (deadCol && aliveCol) deadCol.setXYZ(deadSlot,
+              aliveCol.getX(slot), aliveCol.getY(slot), aliveCol.getZ(slot));
             um.aliveIms[g].setMatrixAt(slot, ZERO_MAT);
             if (um.deadHorseIm) {
               const rh = riderlessHorse(m);
@@ -1033,7 +1047,6 @@ export function renderMen() {
                 // Despawned / cap-refused / led away: draw nothing.
                 // No anchor fallback, or the horse reappears standing
                 // at the corpse (and casts its shadow) forever.
-                um.deadHorseIm.setMatrixAt(i, ZERO_MAT);
               } else {
                 if (rh) {
                   dummy.position.set(rh.x, groundH(rh.x, rh.z), rh.z);
@@ -1045,7 +1058,13 @@ export function renderMen() {
                 }
                 dummy.scale.setScalar(scale);
                 dummy.updateMatrix();
-                um.deadHorseIm.setMatrixAt(i, dummy.matrix);
+                const horseSlot = horseCount++;
+                um.deadHorseIm.setMatrixAt(horseSlot, dummy.matrix);
+                const horseCol = um.deadHorseIm.instanceColor;
+                const aliveCol2 = um.aliveIms[g].instanceColor;
+                if (horseCol && aliveCol2) horseCol.setXYZ(horseSlot,
+                  aliveCol2.getX(slot), aliveCol2.getY(slot),
+                  aliveCol2.getZ(slot));
                 drawnHorsePts.push(dummy.position.x, dummy.position.z);
               }
             }
@@ -1099,9 +1118,16 @@ export function renderMen() {
           if (im.instanceColor) im.instanceColor.needsUpdate = true;
         }
         for (const im of um.aliveIms) im.instanceMatrix.needsUpdate = true;
+        // Only the packed corpses draw (#26); zero dead = no draw call.
+        um.deadIm.count = deadCount;
+        um.deadIm.visible = deadCount > 0;
         um.deadIm.instanceMatrix.needsUpdate = true;
+        if (um.deadIm.instanceColor) um.deadIm.instanceColor.needsUpdate = true;
         if (um.deadHorseIm) {
+          um.deadHorseIm.count = horseCount;
           um.deadHorseIm.instanceMatrix.needsUpdate = true;
+          if (um.deadHorseIm.instanceColor)
+            um.deadHorseIm.instanceColor.needsUpdate = true;
           // Body and shadow share this sphere, centred on the horses
           // themselves: visible at every zoom wherever they wandered,
           // culled only when the horses (not the unit) are off-screen.

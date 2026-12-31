@@ -5,7 +5,7 @@ import { playIntro } from './cinematic';
 import { $, G, clamp, doctrineText, isCoarse } from './core';
 import { countUnits } from './grammar';
 import { UNITS } from './data/units/index';
-import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
+import { drawFlag, flagKeyFor, sideColor } from './flags';
 import { ALL_SCENARIOS, FACTION_IDS, HISTORY, MENU_SCENARIOS, ROMANIAN_IDS, introForScenario } from './data/index';
 import { FACTION_TRAITS, MEDIEVAL_CHAPTER } from './data/factions';
 import {
@@ -21,6 +21,7 @@ import {
   arenaOptsFromParams, arenaParams, arenaScenario, normalizeArenaOpts,
   type ArenaOpts,
 } from './data/arena';
+import { armyMode, buildArmyBattle, mountArmyPicker } from './army-picker';
 import { serializeMap, validateMap, type MapDef } from './data/map-format';
 import type { ScenarioDef, Side } from './data/types';
 import { resize } from './scene';
@@ -142,7 +143,7 @@ export function drawDeployment(sc: ScenarioDef) {
   for (const s of sc.units) {
     const def = UNITS[s.def];
     g.save(); g.translate(mx(s.x), mz(s.z)); g.rotate(s.facing);
-    g.fillStyle = FLAG_INFO[flagKeyFor(sc.id, s.side, s.side==='a' ? sc.factionA : sc.factionB)].primary;
+    g.fillStyle = sideColor(sc, s.side);
     if (s.hidden) g.globalAlpha = .55;
     const wpx = def?.mounted ? 15 : def?.artillery ? 17 : 21;
     g.fillRect(-wpx/2, -5, wpx, 10);
@@ -452,6 +453,7 @@ export function wireUI() {
     const enemyScale = even ? 1
       : G.difficulty==='easy' ? .85 : G.difficulty==='hard' ? 1.15 : 1;
     let sc2 = customBattleScenario(scale, G.customOpts.terrain, G.customOpts.side==='blue', enemyScale);
+    if (armyMode()) return buildArmyBattle(sc2, scale, enemyScale);
     if (builderCount() > 0) sc2 = customFromPoints(sc2, builderArmy, G.customOpts.side==='blue' ? 'blue' : 'red');
     return sc2;
   };
@@ -556,6 +558,7 @@ export function wireUI() {
     if (startBtn?.parentElement) startBtn.parentElement.insertBefore(wrap, startBtn);
     renderBuilder();
   }
+  mountArmyPicker();
   // UI diet: these controls live only in the pause sheet (statically in
   // index.html); re-appending orders them after the range/advisor/flags
   // toggles above, with Exit to Main Menu last and full-width.

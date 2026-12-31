@@ -6,7 +6,13 @@ compositeBow,Composite bow,180,5,1,0.42,1,58,26,0,janissaryBow;akinci;ottomanArc
 crossbow,Crossbow,150,14,0.55,0.8,0.35,70,20,0,crossbowman;czechMercenary,"Slow to span, but punches through mail and plate."
 handgun,Handgun,80,36,1.7,0.85,0,180,10,0.8,handgunner,"Early hand cannon on a tiller. Terrifying noise, wild accuracy."
 arquebus,Arquebus,115,32,1.25,0.9,0,220,14,1,janissary;sekban,"Matchlock arquebus. Slow, smoky, lethal through armor."
-musket,Smoothbore musket,145,26,1,0.92,0,260,16,1,lineInfRed;lineInfBlue;grenadierRed;grenadierBlue;lightInfRed;lightInfBlue;dragoonRed;dragoonBlue;rifleLightRed,Flintlock musket. Volleys at 60-90m decide 1700s battles.
+musket,Smoothbore musket,145,26,1,0.92,0,260,16,1,lineInfRed;lineInfBlue;grenadierRed;grenadierBlue;lightInfRed;lightInfBlue;usContinental;usState;usDelaware;usVeteran;usGuard;usLight;gbLoyalist;gbRangers;deMusketeer;deFusilier;deGarrison;deGrenadier;deLight;frLine;frGrenadier;frChasseur;frDeuxPonts;frColonial;frVolunteers;dragoonRed;dragoonBlue;rifleLightRed,Flintlock musket. Volleys at 60-90m decide 1700s battles.
 rifle1877,Breech-loading rifle,340,7.5,0.52,0.95,0,380,40,0.55,romanianInf1877;romanianHunter1877;russianInf1877;ottomanInf1877;ottomanReserve1877,1877 breechloader (Peabody / Martini type). Accurate at ranges muskets could not reach.
+musketBritish,"Musket, quick drill",145,23,1,0.92,0,260,16,1,gbLine;gbGrenadier;gbGuards;gbHighland;gbLight,"Same musket as everyone, loaded faster by constant drill."
+musketMilitia,"Musket, little drill",140,32,1.2,0.92,0,260,16,1,usMilitia;gbLoyalMilitia,Little practice: slow to load and wide of the mark.
+rifleAmerican,Long rifle,230,50,0.6,0.92,0,260,16,1,usRifle;snRifle;ckHunter,"Reaches far beyond a musket, but takes twice as long to load."
+rifleJager,Jäger rifle,200,42,0.65,0.92,0,260,16,1,deJager,"Shorter hunting rifle: quicker to load than the American one, less reach."
+tradeMusket,Trade musket,130,29,1.05,0.92,0,260,16,1,snWarrior;snYoung;snVeteran;snScout;snBrant;snChief;ckWarrior;ckTown;ckCanoe;ckScout;ckLeader,Light trade gun. Best close in.
+carbine,Carbine,90,34,1.25,0.92,0,260,10,1,usDragoon;gbDragoon;deDragoon;deMounted;frDragoon,Short cavalry musket for a few shots before closing.
 longbow,Longbow,210,5.5,1.05,0.55,1,58,34,0,longbowman,"Welsh/English longbow. Outranges the war bow, shoots more than three times as fast as a crossbow, and kills horses and unarmoured men in storms; good plate mostly turns it, which is why stakes and mud matter."
 arbalest,Arbalest,165,16,0.5,0.85,0.35,76,18,0,genoeseCrossbowman,"Steel-prod crossbow of professional Genoese companies. Slow to span with windlass and stirrup, murderous through mail at moderate range."

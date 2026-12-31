@@ -1,11 +1,14 @@
 // Procedural troop art for battles-of-empires.
 // Local space matches the game: soldier faces -Z, feet at y=0, ~1.95 tall
-// before the game's 1.16 render scale. Proportions are deliberately heroic:
-// big head/hat, wide coat block, oversized weapon - readable at battle zoom.
+// before the game's 1.16 render scale. Older eras keep heroic proportions
+// (big head/hat, wide coat block); c.1750 kits (era '1750', Issue #27) use
+// natural build with a slightly large head, so gaps show between men in
+// line and hats no longer merge into a black bar.
 import * as THREE from 'three';
 import { P, MAT, mergeParts, meshOf, shade, mulberry32, triCount, type Part } from './geo.ts';
 import { KITS, SKIN_TONES, kitSignature, type Kit, type HatKind, type ShieldKind } from './kits.ts';
 import { buildWeapon, type WeaponKind } from './equipment.ts';
+import { dressForearm, dressHead, dressShin, dressThigh, dressTorso, dressUpperArm } from './woodland-dress.ts';
 import type { ReloadVariant } from './reload.ts';
 import { sampleReloadPose, presentPose, propsFor, type PoseState, type PropKind } from './reload-pose.ts';
 
@@ -61,18 +64,24 @@ export function hatParts(kind: HatKind, color: number, facings: number): Part[] 
       P.torus(0.23, 0.075, shade(color, 0.9), { y: 0.05, rx: Math.PI / 2, rz: 0.15 }),
       P.cone(0.09, 0.24, facings, { y: 0.34 }, 8),
     ];
-    case 'tricorn': return [
-      P.cyl(0.2, 0.22, 0.2, color, { y: 0.14 }, 11),
-      P.cyl(0.4, 0.42, 0.05, shade(color, 0.92), { y: 0.05, sz: 0.82 }, 14),             // brim
-      P.box(0.78, 0.16, 0.06, color, { y: 0.12, z: -0.3, rx: -0.5 }),                    // cocked front
-      P.box(0.06, 0.16, 0.6, color, { x: -0.36, y: 0.12, rz: 0.5 }),
-      P.box(0.06, 0.16, 0.6, color, { x: 0.36, y: 0.12, rz: -0.5 }),
-      P.sphere(0.055, facings, { x: -0.3, y: 0.16, z: -0.18 }),                          // cockade
-    ];
-    case 'mitre': return [
-      P.taper(0.3, 0.42, 0.58, color, { y: 0.32, sz: 0.72 }),
-      P.box(0.34, 0.4, 0.04, GOLD, { y: 0.34, z: -0.17 }),                               // front plate
-      P.sphere(0.07, facings, { y: 0.66 }),
+    case 'tricorn': { // cocked hat c.1750: three upturned brim panels, pale edging
+      const parts: Part[] = [P.sphere(0.155, color, { y: 0.03, sy: 0.8 }, 7, 5)];
+      const pts = [[0, -0.27], [-0.25, 0.15], [0.25, 0.15]];
+      for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) {
+        const [ax, az] = pts[i], [bx, bz] = pts[j];
+        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+        const len = Math.hypot(bx - ax, bz - az), ry = -Math.atan2(bz - az, bx - ax);
+        parts.push(P.box(len, 0.135, 0.03, color, { x: mx * .93, y: 0.075, z: mz * .93, ry }));
+        parts.push(P.box(len, 0.02, 0.022, 0x7d745f, { x: mx * .93, y: 0.15, z: mz * .93, ry })); // hat edging
+      }
+      parts.push(P.box(0.07, 0.09, 0.03, facings, { x: -0.13, y: 0.14, z: -0.09, ry: 1.05 }));   // cockade
+      return parts;
+    }
+    case 'mitre': return [ // tall cloth grenadier cap, front plate in facings colour
+      P.cyl(0.05, 0.17, 0.42, color, { y: 0.22, z: -0.09, sz: 0.35 }, 7),
+      P.cyl(0.165, 0.17, 0.09, color, { y: 0.02 }, 7),
+      P.cone(0.15, 0.4, shade(color, .75), { y: 0.2, z: 0.02 }, 6),
+      P.sphere(0.045, 0xe9e2cf, { y: 0.44, z: -0.05 }, 5, 4),                              // pompom
     ];
     case 'shako': return [
       P.cyl(0.21, 0.19, 0.36, color, { y: 0.2 }, 12),
@@ -155,7 +164,46 @@ export function buildShield(kind: ShieldKind, color: number): THREE.Group {
 }
 
 // ---------------------------------------------------------------- body parts
+
+// c.1750 coat (Issue #27): slim body, coat skirts with facings turnbacks,
+// waistcoat panel, lapels, crossbelt + cartridge box + hide pack for foot,
+// waist belt for horse, queue and neck stock. Trim is in large solid
+// blocks (lapels/turnbacks/cuffs), never pale speckle, so regiments read
+// as solid colour on an upright phone.
+function torso1750(kit: Kit, coat: number): Part[] {
+  const f = kit.facings, belt = 0xe6dcc0, p: Part[] = [];
+  p.push(P.cyl(0.225, 0.185, 0.6, coat, { y: 0.32, sz: 0.68 }, 7));
+  p.push(P.sphere(0.225, coat, { y: 0.6, sy: 0.42, sz: 0.68 }, 7, 5));                 // shoulders
+  p.push(P.cyl(0.085, 0.1, 0.13, 0xefe8d8, { y: 0.7 }, 6));                           // neck stock
+  if (!kit.mounted) p.push(P.cyl(0.19, 0.31, 0.46, shade(coat, 0.93), { y: -0.19, z: 0.03, sz: 0.74 }, 7)); // coat skirts
+  else p.push(P.cyl(0.19, 0.28, 0.24, shade(coat, 0.93), { y: -0.08, z: 0.05, sz: 0.8 }, 7));
+  p.push(P.box(0.13, 0.62, 0.03, kit.waistcoat ?? kit.legs, { y: 0.25, z: -0.148 })); // waistcoat
+  for (const s of [-1, 1]) {
+    p.push(P.box(0.065, 0.44, 0.03, f, { x: s * 0.115, y: 0.37, z: -0.142, rz: s * 0.1, ry: -s * 0.35 })); // lapels
+    if (!kit.mounted) {
+      p.push(P.box(0.09, 0.3, 0.03, f, { x: s * 0.2, y: -0.25, z: -0.14, rz: s * 0.25, ry: -s * 0.75 })); // turnbacks
+      p.push(P.box(0.05, 0.3, 0.03, f, { x: s * 0.07, y: -0.25, z: 0.245, rz: s * 0.12, rx: -0.2 }));   // coat tails
+    }
+  }
+  if (kit.crossbelt) {
+    p.push(P.box(0.065, 0.74, 0.02, belt, { y: 0.3, z: -0.172, rz: 0.55 }));           // crossbelt, front
+    p.push(P.box(0.065, 0.7, 0.02, belt, { y: 0.33, z: 0.158, rz: -0.55 }));           // crossbelt, back
+    p.push(P.box(0.2, 0.16, 0.09, 0x2a211a, { x: 0.17, y: -0.03, z: 0.21 }));          // cartridge box
+    p.push(P.box(0.3, 0.27, 0.15, 0x54391f, { x: -0.02, y: 0.4, z: 0.22, jitter: 0.12 })); // hide pack
+    p.push(P.box(0.31, 0.09, 0.16, 0x6e6048, { x: -0.02, y: 0.55, z: 0.22 }));         // pack flap
+  } else {
+    p.push(P.box(0.4, 0.06, 0.3, belt, { y: 0.06 }));                                  // waist belt
+  }
+  p.push(P.cyl(0.025, 0.035, 0.24, 0x4a3524, { y: 0.66, z: 0.17 }, 5));                // queue
+  if (kit.armor === 'cuirass')
+    p.push(P.cyl(0.235, 0.2, 0.46, 0x3b3f45, { y: 0.36, sz: 0.72 }, 7));               // dark cuirass over coat
+  if (kit.commander)
+    p.push(P.box(0.08, 0.8, 0.02, 0xc9a24b, { y: 0.3, z: -0.18, rz: -0.55 }));         // gold sash
+  return p;
+}
 function torsoParts(kit: Kit, coat: number): Part[] {
+  if (kit.dress) return dressTorso(kit.dress, kit.dressRole ?? 'warrior');
+  if (kit.era === '1750') return torso1750(kit, coat);
   const parts: Part[] = [];
   const f = kit.facings;
   // coat body: wide shoulders tapering to waist, skirt flare below belt
@@ -202,15 +250,24 @@ function torsoParts(kit: Kit, coat: number): Part[] {
 }
 
 function armMesh(kit: Kit, coat: number, skin: number, side: 1 | -1): { shoulder: THREE.Group; elbow: THREE.Group; hand: THREE.Group } {
+  const slim = kit.era === '1750';
   const shoulder = new THREE.Group();
-  const upper = meshOf([
+  const upper = meshOf(kit.dress ? dressUpperArm() : slim ? [
+    P.cyl(0.085, 0.07, 0.36, coat, { y: -0.16 }, 6),
+    P.sphere(0.09, coat, {}, 6, 4),
+  ] : [
     P.cyl(0.105, 0.09, 0.36, coat, { y: -0.16, jitter: 0.05 }, 8),
     P.sphere(0.13, coat, { y: 0.0 }, 9, 7),
   ]);
   shoulder.add(upper);
   const elbow = new THREE.Group();
   elbow.position.y = -0.34;
-  const fore = meshOf([
+  const fore = meshOf(kit.dress ? dressForearm(kit.dressRole ?? 'warrior') : slim ? [
+    P.cyl(0.068, 0.06, 0.28, coat, { y: -0.13 }, 6),
+    P.cyl(0.095, 0.088, 0.14, kit.facings, { y: -0.27 }, 6),                                        // cuff in facings
+    P.cyl(0.05, 0.05, 0.08, 0xefe8d8, { y: -0.36 }, 5),                                             // shirt cuff
+    P.sphere(0.06, skin, { y: -0.42, sz: 1.2 }, 5, 4),                                              // hand
+  ] : [
     P.cyl(0.085, 0.075, 0.32, coat, { y: -0.14 }, 8),
     P.cyl(0.11, 0.1, 0.13, kit.facings, { y: -0.3 }, 9),                                            // cuff
     P.sphere(0.085, skin, { y: -0.42, sz: 1.15 }, 8, 7),                                            // hand
@@ -220,27 +277,37 @@ function armMesh(kit: Kit, coat: number, skin: number, side: 1 | -1): { shoulder
   hand.position.y = -0.44;
   elbow.add(hand);
   shoulder.add(elbow);
-  shoulder.position.set(side * 0.37, 1.46, 0);
+  // 1750 shoulders sit on the slim torso; hand-to-weapon distances in the
+  // reload/aim poses are pinned by tests/uniforms-1750.test.mjs.
+  shoulder.position.set(side * (slim ? 0.29 : 0.37), 1.46, 0);
   shoulder.rotation.z = side * -0.12;
   return { shoulder, elbow, hand };
 }
 
 function legMesh(kit: Kit, side: 1 | -1): { hip: THREE.Group; knee: THREE.Group } {
+  const slim = kit.era === '1750';
   const hip = new THREE.Group();
   const boot = kit.armor === 'plate' || kit.armor === 'cuirass' ? STEEL_D : 0x33291f;
-  const thigh = meshOf([
+  const thigh = meshOf(kit.dress ? dressThigh() : slim ? [
+    P.cyl(0.105, 0.078, 0.44, kit.legs, { y: -0.2 }, 6),
+  ] : [
     P.cyl(0.125, 0.1, 0.42, kit.legs, { y: -0.2, jitter: 0.05 }, 8),
   ]);
   hip.add(thigh);
   const knee = new THREE.Group();
   knee.position.y = -0.42;
-  const shin = meshOf([
+  const shin = meshOf(kit.dress ? dressShin() : slim ? [
+    // foot: pale gaiter with dark garter; mounted: tall black boot
+    P.cyl(0.078, 0.052, 0.4, kit.mounted ? 0x1f1813 : 0xe6e0d0, { y: -0.18 }, 6),
+    P.cyl(0.08, 0.08, 0.03, 0x241c16, { y: -0.01 }, 6),
+    P.box(0.095, 0.08, 0.25, 0x1f1813, { y: -0.385, z: -0.06 }),                                    // shoe, toe -Z
+  ] : [
     P.cyl(0.095, 0.08, 0.38, kit.mounted ? 0x2e2620 : kit.legs, { y: -0.17 }, 8),                   // boot top if mounted
     P.box(0.15, 0.09, 0.3, boot, { y: -0.38, z: -0.06 }),                                           // foot, toe -Z
   ]);
   knee.add(shin);
   hip.add(knee);
-  hip.position.set(side * 0.15, 0.84, 0);
+  hip.position.set(side * (slim ? 0.105 : 0.15), 0.84, 0);
   return { hip, knee };
 }
 
@@ -292,7 +359,14 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   const headG = new THREE.Group();
   headG.name = 'socket:head';
   headG.position.y = 1.66;
-  const headParts: Part[] = [
+  const headParts: Part[] = kit.dress ? dressHead(kit.dress, kit.dressRole ?? 'warrior') : kit.era === '1750' ? [
+    // natural head, slightly large; hair mass behind, queue on the torso
+    P.sphere(0.135, skin, { sy: 1.2 }, 7, 6),
+    P.sphere(0.145, 0x6d5842, { y: 0.03, z: 0.03, sy: 1.02 }, 7, 5),
+    P.box(0.035, 0.06, 0.05, shade(skin, 0.9), { y: -0.01, z: -0.135 }),                            // nose
+    P.box(0.026, 0.02, 0.02, 0x241d18, { x: -0.05, y: 0.03, z: -0.122 }),                           // eyes
+    P.box(0.026, 0.02, 0.02, 0x241d18, { x: 0.05, y: 0.03, z: -0.122 }),
+  ] : [
     P.sphere(0.21, skin, { sy: 1.08 }, 12, 10),
     P.box(0.07, 0.1, 0.07, shade(skin, 0.92), { y: -0.03, z: -0.2 }),                               // nose
     P.box(0.045, 0.045, 0.03, 0x241d18, { x: -0.075, y: 0.04, z: -0.19 }),                          // eyes
@@ -303,7 +377,7 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   const head = meshOf(headParts, MAT.vcSmooth, 13);
   head.name = 'head';
   headG.add(head);
-  const hat = meshOf(hatParts(kit.hat, kit.hatColor, kit.facings), MAT.vc, 17);
+  const hat = meshOf(kit.dress ? [] : hatParts(kit.hat, kit.hatColor, kit.facings), MAT.vc, 17);
   hat.name = 'hat';
   hat.position.y = 0.1;
   headG.add(hat);
@@ -323,7 +397,7 @@ export function buildSoldier(kit: Kit, opts: SoldierOpts = {}): SoldierRig {
   g.add(legL.hip, legR.hip);
 
   const weaponKind = (opts.reloadVariant && VARIANT_WEAPON[opts.reloadVariant]) || kit.weapon;
-  const weapon = buildWeapon(weaponKind);
+  const weapon = buildWeapon(weaponKind, !kit.dress); // no bayonets on trade guns
   weapon.name = 'weapon';
   if (weaponKind === 'falx') weapon.scale.setScalar(1.4);
   if (weaponKind === 'gladius' || weaponKind === 'saber') weapon.scale.setScalar(1.2);

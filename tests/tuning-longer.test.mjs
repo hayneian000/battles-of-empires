@@ -1,11 +1,9 @@
-// Tuning-longer pins (Dec 24 2026, docs/qa/tuning-longer.md):
-// observer overnight on 9b3753e showed battles collapsing by rout
-// cascade in ~2-3 min (Agincourt 150-192s, Rovine 0/6, Hastings
-// Norman 2/6, Targoviste 22-24s raid-objective artefact). These
-// assertions pin the damped cascade so a later edit does not
-// silently restore the instant-collapse numbers: morale target
-// weights, charge shock caps, ripple, army-collapse adjudication
-// points, and reserve wave commitment share.
+// Shared morale/collapse/reserve rules (issue #45 PR1: the wiring
+// test pinning grind/missile/fatigue/drift constants was removed -
+// pacing numbers may change without a test fixing battle length;
+// Ian Dec 31, same rules every battle). What stays checks behaviour
+// every battle uses: morale cascade, charge shock, ripple, army
+// collapse adjudication, reserve wave commitment.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -117,14 +115,4 @@ test('reserves commit as a wave: engaged men share, not any friend engaged', () 
   assert.ok(engagedMenShare(units, 'b') >= COUNTERATTACK_ENGAGED_SHARE,
     'counterattack wings react earlier than reserves');
   assert.equal(engagedMenShare([], 'b'), 0);
-});
-
-test('wiring: grind/missile/fatigue/morale-drift constants are the tuned ones', () => {
-  const combat = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
-  const morale = readFileSync(new URL('../src/morale.ts', import.meta.url), 'utf8');
-  assert.match(combat, /fighters \* \.0085 \* power/, 'melee grind -15%');
-  assert.match(combat, /killChance \* \.68/, 'missile lethality damped');
-  assert.match(combat, /fatigue \+ dt\*\.65/, 'melee fatigue slower');
-  assert.match(morale, /target < u\.morale \? 1\.7 : 1\.0/, 'morale drift damped');
-  assert.match(morale, /threatContactRead\(u,/, 'tiered threat-contact supersedes 48m proximity radius');
 });

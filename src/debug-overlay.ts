@@ -11,7 +11,7 @@
 //   ?debug=0            forces off for the session, overrides remembered
 // Turning the pause toggle off clears the remembered opt-in.
 import { getBattleSeed } from './battle';
-import { moraleTarget } from './ballistics';
+import { disorderPenaltyAt, lossShockAt, moraleTarget } from './ballistics';
 import { generalRadius, peekCommandState } from './command';
 import { G, angDiff, traitMods, type Unit } from './core';
 import { generalOf, rallyReasonFor, routReasonFor, terrainMoraleFor } from './morale';
@@ -95,8 +95,10 @@ function moraleFactors(u: Unit) {
     base: u.def.morale,
     lossFraction: r2(1 - alive / Math.max(1, u.initial)),
     recentCasualties: r2(u.recentCas),
+    lossShock: r2(lossShockAt(u)),
     men: alive,
     flankThreat, rearThreat, nearbyRouting,
+    disorderPenalty: disorderPenaltyAt(u, G.battleTime),
     generalNear, generalDead: !!gen?.generalDead,
     fatigue: r2(u.fatigue),
     winningMelee: u.engaged && u.morale > 55,
@@ -107,7 +109,8 @@ function moraleFactors(u: Unit) {
     morale: r2(u.morale),
     target: r2(moraleTarget({ ...inputs,
       lossFraction: 1 - alive / Math.max(1, u.initial),
-      recentCasualties: u.recentCas, fatigue: u.fatigue })),
+      recentCasualties: u.recentCas, lossShock: lossShockAt(u),
+      fatigue: u.fatigue })),
     factors: inputs,
     terrainLabel: terrain.label,
     general: gen ? { ...unitRef(gen), dist: r2(genDist),

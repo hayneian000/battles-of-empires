@@ -1,5 +1,5 @@
 // deployment-core.ts - pure deployment-phase + deployable-works math.
-// Imports nothing at runtime (type-only data types), so node tests pin
+// Imports only the army lists (plain data) at runtime, so node tests pin
 // the numbers directly, like ballistics.ts / walls.ts.
 //
 // Design (Ian, Total War fandom earthworks): before the battle the
@@ -14,6 +14,7 @@
 // Works are destructible by artillery. Stakes/abatis at Agincourt,
 // Crecy, Plevna etc. stay authored features; this system is the
 // player/AI-placed layer on top.
+import { ARMY_UNITS } from './data/armies/index.ts';
 import type { FeatureKind, Side } from './data/types.ts';
 
 export type DeployableKind = 'earthwork' | 'gabion' | 'cheval';
@@ -106,6 +107,12 @@ export function deployableBudget(scenarioId: string): number {
   return 0;
 }
 
+/** American war armies: ordinary foot, the kind an army can take any number of. */
+function isArmyLineFoot(key: string): boolean {
+  const u = ARMY_UNITS[key];
+  return !!u && u.role === 'infantry' && !u.limit;
+}
+
 export interface DeployUnitLike {
   defKey: string;
   side: Side;
@@ -127,7 +134,7 @@ export function deployableOptions(
   const out: DeployableKind[] = [];
   const lineFoot = !u.mounted && !u.artillery && !u.general &&
     (u.defKey.startsWith('lineInf') || u.defKey === 'ottomanInf1877' ||
-     u.defKey.startsWith('militia'));
+     u.defKey.startsWith('militia') || isArmyLineFoot(u.defKey));
   if (lineFoot) out.push('earthwork');
   if (lineFoot && scenarioId === 'custom') out.push('cheval');
   if (u.artillery && !u.general) out.push('gabion');

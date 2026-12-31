@@ -53,6 +53,7 @@ conflict source.
 | src/deployment.ts | battle setup (app) | deployment phase runtime: zone visual, panel, placement validity, AI deployment plans, placed works |
 | src/deployment-core.ts | combat (pure) | deployment zone geometry, deployable catalog/cover/charge math, AI plan variants (unit-tested) |
 | src/hud.ts | HUD/UI | bottom unit-card tray (portrait cards, melee-mode badge, filter tabs/medallion), HUD, selected panel (mixed toggles, rally/order read), minimap, observer journal, results, toast/advisor, rotate hint |
+| src/army-picker.ts | HUD/UI | custom battle: pick two American war armies, a year and the troops (lists in src/data/armies/) |
 | src/menu.ts | HUD/UI | menu, briefing, deployment diagram, wireUI, pause/speed/quality |
 | src/input.ts | input/gestures | pointer/keyboard, tap/box select, formation drag preview, camera pan |
 | src/gestures.ts | input/gestures | pure gesture classification (unit-tested) |

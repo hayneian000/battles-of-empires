@@ -50,3 +50,5 @@ Each stage ends with Ian playing it. No stage starts before the last passes.
 
 The five historical battles stay playable and get no new work, except where
 an engine fix needs it. The custom 1700s battle and siege are the main scope.
+All battles share one set of rules. Historical battles must load and run, but
+their balance is not protected.

@@ -21,7 +21,7 @@ const modelFor = (key) => ARTILLERY[key].bolt ? buildBallista()
 test('instance count: every artillery type builds its full battery', () => {
   const types = Object.keys(ARTILLERY).sort();
   assert.deepEqual(types,
-    ['ballista', 'bombard', 'cannon1700', 'cannon1877', 'scorpion']);
+    ['ballista', 'bombard', 'cannon1700', 'cannon1877', 'gun3', 'gun4', 'gun6', 'gun8', 'scorpion']);
   let totalPieces = 0, totalMeshes = 0;
   for (const key of types) {
     const art = ARTILLERY[key];
@@ -47,7 +47,7 @@ test('instance count: every artillery type builds its full battery', () => {
   }
   console.log(`[arty instances] ${types.length} types, ${totalPieces} pieces ` +
     `per full set, ${totalMeshes} merged meshes`);
-  assert.equal(totalPieces, 3 + 3 + 2 + 4 + 4);
+  assert.equal(totalPieces, 3 + 3 + 2 + 4 + 4 + (3 + 3 + 4 + 4)); // last four: American war guns
   assert.equal(totalMeshes, totalPieces * 2);
 });
 

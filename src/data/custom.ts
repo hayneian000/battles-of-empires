@@ -51,6 +51,49 @@ export const SIEGE: ScenarioDef = {
   ],
 };
 
+/** Custom battlefield 3: closed oak forest. Woods are laid as overlapping
+ *  strips, so there is no thin seam to see along. What they leave open is
+ *  what the armies fight over: a clearing in the middle and one towards each
+ *  flank, and a road that enters the middle one from two different sides, so
+ *  nobody sees its whole length. A shallow brook crosses all three. */
+const oak = (x1: number, x2: number, z1: number, z2: number) => ({
+  kind: 'woods' as const, x: (x1 + x2) / 2, z: (z1 + z2) / 2, w: x2 - x1, d: z2 - z1,
+  woods: { species: 'oak' as const } });
+const FOREST: Pick<ScenarioDef, 'title' | 'signature' | 'heightProfile' | 'features' | 'zones' | 'river' | 'road'> = {
+  title: 'Custom Battle: Deep Forest, 1700s',
+  signature: 'Close-range volleys among the trees, clearings worth holding, a road for the guns.',
+  features: [
+    oak(-228, -148, -160, 160),                             // west
+    oak(-162, -76, -160, -16), oak(-162, -76, 56, 160),     // west clearing between them
+    oak(-90, -36, -160, 160),
+    oak(-50, 8, -160, -32), oak(24, 50, -160, -32),         // road in from the north
+    oak(-50, -24, 32, 160), oak(-8, 50, 32, 160),           // road in from the south
+    oak(36, 90, -160, 160),
+    oak(76, 162, -160, -58), oak(76, 162, 14, 160),         // east clearing between them
+    oak(148, 228, -160, 160),                               // east
+  ],
+  // Low knoll on each flank by the brook; neither army starts uphill.
+  heightProfile: { slopeZ: 0, hills: [[-125, 0, 3, 40], [125, 0, 3, 40]] },
+  zones: [],
+  river: [
+    { x1: -300, z1: 58, x2: -215, z2: 38, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3, name: 'Forest brook' },
+    { x1: -215, z1: 38, x2: -150, z2: 32, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: -150, z1: 32, x2: -95, z2: 20, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: -95, z1: 20, x2: -40, z2: 17, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: -40, z1: 17, x2: 0, z2: 6, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: 0, z1: 6, x2: 48, z2: 4, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: 48, z1: 4, x2: 100, z2: -12, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: 100, z1: -12, x2: 160, z2: -18, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: 160, z1: -18, x2: 215, z2: -30, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+    { x1: 215, z1: -30, x2: 300, z2: -38, width: 4.5, width2: 4.5, depth: .35, depth2: .35, ford: true, current: .3 },
+  ],
+  road: [
+    { x1: -16, z1: 160, x2: -16, z2: 30, cls: 'track', width: 6 },
+    { x1: -16, z1: 30, x2: 16, z2: -30, cls: 'track', width: 6 },
+    { x1: 16, z1: -30, x2: 16, z2: -160, cls: 'track', width: 6 },
+  ],
+};
+
 export function customBattleScenario(sizeScale: number, terrain: number, playerBlue: boolean, enemyScale: number): ScenarioDef {
   const red = !playerBlue;
   const p = red ? 'Red' : 'Blue', e = red ? 'Blue' : 'Red';
@@ -103,5 +146,21 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
       {x1:140,z1:-2,x2:220,z2:-8,width:11,width2:10,depth:1.45,depth2:1.35,current:0.35},    ] : undefined,
     road:[{x1:-120,z1:150,x2:90,z2:-150,cls:'road',width:8}],
     units:[...mk('a',p,sizeScale), ...mk('b',e,sizeScale*enemyScale)],
+    ...(terrain === 3 ? FOREST : {}),
   };
+}
+
+/** Resolve a scenario id for the debug/QA entry points (BOE-143).
+ *  'test' is the menu Field Battle: the standard 1700s custom scenario,
+ *  same as 'custom' (startObserver already mapped it so; startScenario
+ *  and startDeployment silently fell back to the first menu battle).
+ *  Unknown ids throw instead of starting the wrong battle: a typo in a
+ *  QA script must fail loudly, not produce plausible wrong results. */
+export function resolveScenarioId(id: string, scenarios: ScenarioDef[]): ScenarioDef {
+  if (id === 'siege') return SIEGE;
+  if (id === 'custom' || id === 'test') return customBattleScenario(1, 0, false, 1);
+  const sc = scenarios.find(s => s.id === id);
+  if (!sc) throw new Error(
+    `unknown scenario id "${id}" (known: ${[...scenarios.map(s => s.id), 'siege', 'custom', 'test'].join(', ')})`);
+  return sc;
 }

@@ -1,23 +1,13 @@
-// Targoviste raid shape (Dec 25 tuning, Ian: exception 2-4 min median,
-// raiders fight through pickets and the waking camp to the sultan's
-// tent, not ride straight; staged alarm + distance/blockers, no unit
-// slowing, no new timer; Wallachia 40-60% AI-vs-AI over 20 seeds).
-// Baseline at c58533d (commander custom-only): see
-// docs/qa/targoviste-dec25.md. Root causes pinned here:
-//  - pickets sat south (z=74) behind the camp, awake but irrelevant to
-//    a north raid; the guard-line stakes gap was 43m wide directly in
-//    front of the sultan's tent with nobody standing in it;
-//  - alarm saturated in ~12s of contact (melee +7/s per contact pair),
-//    so the 25/50/75 waking waves were not staged in time;
-//  - raid AI ordered every raider straight to the tent area and only
-//    fought the sultan himself; tents burned by proximity even while
-//    the raider beside them was in melee with the guard.
-// Pure cores extracted exactly as run; wiring asserted statically.
+// Targoviste raid mechanics (issue #45 PR1: layout/balance pins removed
+// per Ian Dec 31 - same rules every battle, historical balance not
+// protected; picket/gap/blocker placement tests deleted). What stays
+// tests code only this battle uses (alarm staging, raid blockers,
+// picket actions, tent burning), which issue #45 keeps while the code
+// stays. Pure cores extracted exactly as run; wiring asserted statically.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { SCENARIOS } from './data-helper.mjs';
 
 function extract(file, beginMark, endMark) {
   const src = readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -38,41 +28,6 @@ const obj = extract('../src/objectives.ts',
 const aiSrc = readFileSync(new URL('../src/ai.ts', import.meta.url), 'utf8');
 const objSrc = readFileSync(new URL('../src/objectives.ts', import.meta.url), 'utf8');
 const combatSrc = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
-const sc = SCENARIOS.find(s => s.id === 'targoviste');
-const stakes = sc.features.filter(f => f.kind === 'stakes')
-  .sort((a, b) => a.x - b.x);
-const gap = stakes.length === 2
-  ? { lo: stakes[0].x + stakes[0].w / 2, hi: stakes[1].x - stakes[1].w / 2 }
-  : null;
-
-test('pickets stand north of the guard line, awake, covering the gap', () => {
-  const pickets = sc.units.find(u => (u.name || '').includes('Camp pickets'));
-  assert.ok(pickets, 'pickets in order of battle');
-  assert.equal(pickets.plan, 'screen', 'screen plan = alarm wave 0, awake');
-  assert.ok(pickets.z < stakes[0].z,
-    `pickets z=${pickets.z} north of guard line z=${stakes[0].z} (was south z=74)`);
-  assert.ok(pickets.x > gap.lo - 20 && pickets.x < gap.hi + 20,
-    `pickets x=${pickets.x} cover gap ${gap.lo}..${gap.hi}`);
-});
-
-test('guard line gap is a funnel with infantry blockers on both flanks', () => {
-  assert.ok(gap && gap.hi - gap.lo <= 24,
-    `stakes gap ${gap && (gap.hi - gap.lo)}m wide (was 43m, straight at the tent)`);
-  assert.ok(sc.objective.x > gap.lo && sc.objective.x < gap.hi + 10,
-    'gap still leads to the grand-tent area, not a sealed wall');
-  const blockers = sc.units.filter(u => u.side === 'b' && u.plan === 'hold'
-    && Math.abs(u.z - stakes[0].z) <= 14);
-  assert.ok(blockers.length >= 2,
-    `camp infantry on the guard line: ${blockers.map(u => u.name || u.def)}`);
-  assert.ok(blockers.some(u => u.x < gap.lo), 'west flank blocker');
-  assert.ok(blockers.some(u => u.x > gap.hi), 'east flank blocker');
-  // Reserve cavalry close enough to intercept the north exit once awake.
-  const sipahi = sc.units.filter(u => u.def === 'sipahi');
-  for (const s of sipahi)
-    assert.ok(Math.hypot(s.x - sc.objective.x, s.z - sc.objective.z) <= 105,
-      `sipahi at ${s.x},${s.z} within intercept distance of the tent`);
-});
-
 test('alarm gains stage the waking waves in time, not seconds', () => {
   // Pure rates: a single melee contact must not saturate the meter.
   assert.ok(obj.ALARM_MELEE_PER_S <= 0.6,

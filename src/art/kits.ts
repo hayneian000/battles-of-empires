@@ -1,7 +1,9 @@
 // Troop kit definitions: one row per era/faction silhouette.
 // Colors are strong faction blocks first, historical detail second - at battle
 // zoom a man is 20 pixels tall, so coat + hat + shield + weapon must carry it.
+import { weaponKind } from '../data/weapons/index.ts';
 import type { WeaponKind } from './equipment.ts';
+import type { Dress, DressRole } from './woodland-dress.ts';
 
 // Swappable-part catalogs (asset skeleton, docs/ASSET_SKELETON.md):
 // a Kit is one shared skeleton (art.ts buildSoldier) + one choice from
@@ -34,11 +36,14 @@ export interface Kit {
   shieldColor: number;
   weapon: WeaponKind;
   crossbelt?: boolean; // white diagonal belt (1700s readability cheat, historical)
+  waistcoat?: number;  // 1750 waistcoat panel colour (defaults to legs)
   cloak?: number;      // cloak color if worn
   plume?: number;
   mounted?: boolean;
   horse?: number;
   commander?: boolean;
+  dress?: Dress;       // Native nations: own clothes per man (woodland-dress.ts)
+  dressRole?: DressRole;
   scale?: number;      // slight size variation, commanders a touch bigger
   note: string;        // historical basis / deliberate stylization
 }
@@ -93,26 +98,82 @@ export const KITS: Kit[] = [
     hat: 'furCap', hatColor: 0xe8e0cc, armor: 'cuirass', shield: 'none', shieldColor: 0xe8e0cc, weapon: 'sword',
     cloak: 0xf2ead6, mounted: true, horse: 0xe2d8c2, commander: true, scale: 1.07,
     note: 'His famous white cloak and white horse - the one commander you can spot across a whole battlefield, as at Calugareni.' },
-  { id: 'lineRed', name: 'Line Infantry (Red)', era: '1700s', coat: 0xa82c26, facings: 0xe8e2d2, legs: 0xe0dac8,
-    hat: 'tricorn', hatColor: 0x26221e, armor: 'coat', shield: 'none', shieldColor: 0xa82c26, weapon: 'musket',
-    crossbelt: true,
-    note: 'Red coat, white crossbelt, tricorn, bayonet fixed. The crossbelt is the single best readability device of the era.' },
-  { id: 'lineBlue', name: 'Line Infantry (Blue)', era: '1700s', coat: 0x2c4a8a, facings: 0xe8e2d2, legs: 0xe0dac8,
-    hat: 'tricorn', hatColor: 0x26221e, armor: 'coat', shield: 'none', shieldColor: 0x2c4a8a, weapon: 'musket',
-    crossbelt: true,
-    note: 'French blue counterpart for the custom battle; identical silhouette, opposite color block.' },
-  { id: 'grenadier', name: 'Grenadier', era: '1700s', coat: 0x2c4a8a, facings: 0xc93a30, legs: 0xe0dac8,
-    hat: 'mitre', hatColor: 0x8a2c26, armor: 'coat', shield: 'none', shieldColor: 0x2c4a8a, weapon: 'musket',
-    crossbelt: true, scale: 1.05,
-    note: 'Tall mitre cap and bigger build - elite infantry should look elite before you read the card.' },
-  { id: 'hussar', name: 'Hussar', era: '1700s', coat: 0x2e6b8a, facings: 0xd8b95a, legs: 0xa82c26,
-    hat: 'busby', hatColor: 0x2b2620, armor: 'coat', shield: 'none', shieldColor: 0x2e6b8a, weapon: 'saber',
-    mounted: true, horse: 0x6b4a2e,
-    note: 'Pelisse over one shoulder, gold braid suggestion, red breeches, fur busby, curved saber.' },
-  { id: 'cuirassier', name: 'Cuirassier', era: '1700s', coat: 0x2c3a5e, facings: 0xd8b95a, legs: 0xd8d2c0,
-    hat: 'cuirassHelm', hatColor: 0xb9b2a2, armor: 'cuirass', shield: 'none', shieldColor: 0x2c3a5e, weapon: 'sword',
-    mounted: true, horse: 0x3f2f22,
-    note: 'Polished breastplate catching the sun is the whole point of heavy cavalry.' },
+  // ---- c.1750 custom battle (Issue #27): one data row per uniform.
+  // Red = British, Blue = French. Ian may still change the French white
+  // line coat, so keep these as plain rows, no logic. Era '1750' also
+  // selects the slimmer proportions + coat-tail torso in art.ts.
+  { id: 'lineRed', name: 'Line Infantry (British)', era: '1750', coat: 0xb0241c, facings: 0xd9c48c, legs: 0xe9e2cf,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0xb0241c, weapon: 'musket',
+    crossbelt: true, waistcoat: 0x7d211b,
+    note: 'Red coat, buff facings, cocked hat, white crossbelt and pack. Coat stays solid red at phone zoom.' },
+  { id: 'lineBlue', name: 'Line Infantry (French)', era: '1750', coat: 0xcfcabb, facings: 0x2450a4, legs: 0xd8d3c4,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0xcfcabb, weapon: 'musket',
+    crossbelt: true, waistcoat: 0x2450a4,
+    note: 'Pale grey-white coat, blue facings and waistcoat (planner pick, Ian may change): clearest against red at every zoom.' },
+  { id: 'grenadierRed', name: 'Grenadiers (British)', era: '1750', coat: 0xb0241c, facings: 0xd9c48c, legs: 0xe9e2cf,
+    hat: 'mitre', hatColor: 0xa32b22, armor: 'coat', shield: 'none', shieldColor: 0xb0241c, weapon: 'musket',
+    crossbelt: true, waistcoat: 0x7d211b, scale: 1.05,
+    note: 'Red coat, tall cloth mitre cap, bigger build. Was sharing the blue grenadier kit before Issue #27.' },
+  { id: 'grenadierBlue', name: 'Grenadiers (French)', era: '1750', coat: 0x2450a4, facings: 0xa8322a, legs: 0xe9e2cf,
+    hat: 'furCap', hatColor: 0x241b15, armor: 'coat', shield: 'none', shieldColor: 0x2450a4, weapon: 'musket',
+    crossbelt: true, waistcoat: 0xe9e2cf, scale: 1.05,
+    note: 'Blue coat, red facings, fur cap - the French grenadier silhouette against the British mitre.' },
+  { id: 'lightRed', name: 'Light Infantry (British)', era: '1750', coat: 0xb0241c, facings: 0x4c6b3a, legs: 0x8a7a5c,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0xb0241c, weapon: 'musket',
+    crossbelt: true, waistcoat: 0x7d211b, scale: 0.97,
+    note: 'Red coat, green facings, cocked hat (shako was wrong for c.1750).' },
+  { id: 'lightBlue', name: 'Light Infantry (French)', era: '1750', coat: 0x2450a4, facings: 0xd0a93c, legs: 0xe9e2cf,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0x2450a4, weapon: 'musket',
+    crossbelt: true, waistcoat: 0xe9e2cf, scale: 0.97,
+    note: 'Blue coat, yellow facings, cocked hat.' },
+  { id: 'rifleRed', name: 'Rifle Skirmishers', era: '1750', coat: 0x46603a, facings: 0xa32b22, legs: 0x8a7a5c,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0x46603a, weapon: 'musket',
+    crossbelt: true, waistcoat: 0x35482c,
+    note: 'Green coat lightened from the old near-black green so the regiment reads from far away on a phone.' },
+  { id: 'heavyCavRed', name: 'Heavy Cavalry (British)', era: '1750', coat: 0xa32b22, facings: 0xd9c48c, legs: 0xd8c69a,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'cuirass', shield: 'none', shieldColor: 0xa32b22, weapon: 'sword',
+    waistcoat: 0x7d211b, mounted: true, horse: 0x2e211a,
+    note: 'Red coat under a dark cuirass, cocked hat (crested helmet was wrong for c.1750).' },
+  { id: 'heavyCavBlue', name: 'Heavy Cavalry (French)', era: '1750', coat: 0x2450a4, facings: 0xa8322a, legs: 0xd8c69a,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'cuirass', shield: 'none', shieldColor: 0x2450a4, weapon: 'sword',
+    waistcoat: 0xe9e2cf, mounted: true, horse: 0x2e211a,
+    note: 'Blue coat, red facings, dark cuirass, cocked hat.' },
+  { id: 'dragoonRed', name: 'Dragoons (British)', era: '1750', coat: 0xb0241c, facings: 0xd9c48c, legs: 0xd8c69a,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0xb0241c, weapon: 'musket',
+    waistcoat: 0x7d211b, mounted: true, horse: 0x6e452b,
+    note: 'Red coat, cocked hat, musket on horseback.' },
+  { id: 'dragoonBlue', name: 'Dragoons (French)', era: '1750', coat: 0x2450a4, facings: 0xe9e2cf, legs: 0xd8c69a,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0x2450a4, weapon: 'musket',
+    waistcoat: 0xe9e2cf, mounted: true, horse: 0x6e452b,
+    note: 'Blue coat, cocked hat, musket on horseback.' },
+  { id: 'hussarRed', name: 'Hussars (British)', era: '1750', coat: 0xa32b22, facings: 0xd8b95a, legs: 0x2e3a5d,
+    hat: 'busby', hatColor: 0x2b2620, armor: 'coat', shield: 'none', shieldColor: 0xa32b22, weapon: 'saber',
+    waistcoat: 0x7d211b, mounted: true, horse: 0x6e452b,
+    note: 'Red dolman with gold braid facings, fur busby, curved saber. Not in the custom-battle table; kept side-coloured.' },
+  { id: 'hussarBlue', name: 'Hussars (French)', era: '1750', coat: 0x2450a4, facings: 0xd8b95a, legs: 0x8a2e2e,
+    hat: 'busby', hatColor: 0x2b2620, armor: 'coat', shield: 'none', shieldColor: 0x2450a4, weapon: 'saber',
+    waistcoat: 0xe9e2cf, mounted: true, horse: 0x6e452b,
+    note: 'Blue dolman, gold braid, red breeches, fur busby.' },
+  { id: 'artilleryRed', name: 'Foot Artillery (British)', era: '1750', coat: 0xb0241c, facings: 0x2f4a86, legs: 0xe9e2cf,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0xb0241c, weapon: 'sword',
+    waistcoat: 0x7d211b,
+    note: 'Ian decided: red coats with blue cuffs. Was blue before Issue #27, read as the other side.' },
+  { id: 'artilleryBlue', name: 'Foot Artillery (French)', era: '1750', coat: 0x2450a4, facings: 0xa8322a, legs: 0xe9e2cf,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0x2450a4, weapon: 'sword',
+    waistcoat: 0xe9e2cf,
+    note: 'Blue coat, red facings.' },
+  { id: 'horseArtilleryBlue', name: 'Horse Artillery (French)', era: '1750', coat: 0x2450a4, facings: 0xa8322a, legs: 0xd8c69a,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0x2450a4, weapon: 'sword',
+    waistcoat: 0xe9e2cf,
+    note: 'Blue coat, red facings. Crew serves on foot like the foot artillery (def is not mounted).' },
+  { id: 'generalRed', name: 'General (British)', era: '1750', coat: 0xb0241c, facings: 0xd9c48c, legs: 0xd8c69a,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0xb0241c, weapon: 'sword',
+    waistcoat: 0x7d211b, mounted: true, horse: 0x3a2a20, commander: true, scale: 1.04,
+    note: 'Red coat, gold sash (commander marker in art.ts), cocked hat.' },
+  { id: 'generalBlue', name: 'General (French)', era: '1750', coat: 0x2450a4, facings: 0xe9e2cf, legs: 0xd8c69a,
+    hat: 'tricorn', hatColor: 0x1f1b19, armor: 'coat', shield: 'none', shieldColor: 0x2450a4, weapon: 'sword',
+    waistcoat: 0xe9e2cf, mounted: true, horse: 0x3a2a20, commander: true, scale: 1.04,
+    note: 'Blue coat, gold sash, cocked hat.' },
   { id: 'romanian1877', name: 'Romanian Infantry', era: '1877', coat: 0x2e3d5c, facings: 0xa82c26, legs: 0x7a8aa8,
     hat: 'kepi', hatColor: 0x2e3d5c, armor: 'coat', shield: 'none', shieldColor: 0x2e3d5c, weapon: 'rifle',
     crossbelt: true,
@@ -132,18 +193,23 @@ export const SKIN_TONES = [0xe8b98f, 0xd9a06f, 0xc98a58, 0xb87a4e, 0xf0c8a0];
 // kitFor is now a one-line delegate; behavior identical.
 
 /** Hand-authored kits for signature defs; everything else synthesizes
- *  from its UnitDef colors/hat/shield/weapon below. Note grenadier /
- *  hussar / cuirassier kits are shared red+blue (blue coat) - a known
- *  visual debt, see docs/ASSET_SKELETON.md. */
+ *  from its UnitDef colors/hat/shield/weapon below. Every c.1750 def
+ *  has its own row (Issue #27): red and blue never share a coat. */
 export const KIT_ID_BY_DEF: Record<string, string> = {
   legionary: 'legionary', romanGeneral: 'trajan', falxman: 'falxman',
   dacianArcher: 'dacianArcher', wallachianInf: 'wallachian',
   wallachianArcher: 'wallachianArcher', knight: 'knight',
   janissary: 'janissary', janissaryBow: 'janissary', sipahi: 'sipahi',
   boyarCavalry: 'boyar', lineInfRed: 'lineRed', lineInfBlue: 'lineBlue',
-  grenadierRed: 'grenadier', grenadierBlue: 'grenadier',
-  hussarRed: 'hussar', hussarBlue: 'hussar',
-  heavyCavRed: 'cuirassier', heavyCavBlue: 'cuirassier',
+  grenadierRed: 'grenadierRed', grenadierBlue: 'grenadierBlue',
+  lightInfRed: 'lightRed', lightInfBlue: 'lightBlue',
+  rifleLightRed: 'rifleRed',
+  hussarRed: 'hussarRed', hussarBlue: 'hussarBlue',
+  heavyCavRed: 'heavyCavRed', heavyCavBlue: 'heavyCavBlue',
+  dragoonRed: 'dragoonRed', dragoonBlue: 'dragoonBlue',
+  artilleryRed: 'artilleryRed', artilleryBlue: 'artilleryBlue',
+  horseArtilleryBlue: 'horseArtilleryBlue',
+  generalRed: 'generalRed', generalBlue: 'generalBlue',
   romanianInf1877: 'romanian1877', ottomanInf1877: 'ottoman1877',
 };
 
@@ -167,6 +233,17 @@ const WEAPON_FROM_DEF: Record<string, WeaponKind> = {
   axe: 'axe', club: 'axe', handgun: 'handgun',
 };
 
+/** Native nations' units: which clothes, and what sets the unit apart. */
+const DRESS_BY_DEF: Record<string, [Dress, DressRole]> = {
+  snWarrior: ['sixNations', 'warrior'], snYoung: ['sixNations', 'warrior'],
+  snVeteran: ['sixNations', 'veteran'], snRifle: ['sixNations', 'scout'],
+  snScout: ['sixNations', 'scout'], snBrant: ['sixNations', 'volunteers'],
+  snChief: ['sixNations', 'leader'],
+  ckWarrior: ['cherokee', 'warrior'], ckTown: ['cherokee', 'warrior'],
+  ckCanoe: ['cherokee', 'veteran'], ckHunter: ['cherokee', 'scout'],
+  ckScout: ['cherokee', 'scout'], ckLeader: ['cherokee', 'leader'],
+};
+
 /** Kit for a unit def: hand-authored when mapped (and mounted-ness
  *  agrees), else synthesized from the def's own visual fields. Every
  *  def therefore has a kit; adding a def needs no art work, adding a
@@ -174,15 +251,16 @@ const WEAPON_FROM_DEF: Record<string, WeaponKind> = {
 export function kitFromUnitDef(defKey: string, d: KitSourceDef): Kit {
   const known = KIT_BY_ID[KIT_ID_BY_DEF[defKey] || ''];
   if (known && !!known.mounted === !!d.mounted) return known;
+  const [dress, dressRole] = DRESS_BY_DEF[defKey] ?? [];
   return {
-    id: defKey, name: d.name, era: '', coat: d.coat,
+    id: defKey, name: d.name, era: dress ? '1750' : '', dress, dressRole, coat: d.coat,
     facings: d.shieldColor, legs: d.legs,
     hat: HAT_FROM_DEF[d.hat] || 'cap', hatColor: d.hatColor,
     armor: d.armor > .65 ? 'plate' : d.armor > .4 ? 'mail'
       : d.armor > .15 ? 'coat' : 'none',
     shield: d.shieldType, shieldColor: d.shieldColor,
-    weapon: WEAPON_FROM_DEF[d.weapon] || 'sword',
-    crossbelt: !!d.missile && (d.missile === 'musket' || d.missile === 'rifle1877'),
+    weapon: dress ? 'musket' : WEAPON_FROM_DEF[d.weapon] || 'sword',
+    crossbelt: !dress && !!d.missile && ['musket', 'rifle1877'].includes(weaponKind(d.missile)),
     mounted: !!d.mounted, horse: d.horseColor ?? 0x6b4a2e,
     commander: !!d.general, note: '',
   };
@@ -196,7 +274,8 @@ export function kitSignature(kit: Kit): string {
   return [
     kit.id, kit.coat, kit.facings, kit.legs, kit.hat, kit.hatColor,
     kit.armor, kit.shield, kit.shieldColor, kit.weapon,
-    kit.crossbelt ? 1 : 0, kit.cloak ?? '', kit.plume ?? '',
+    kit.crossbelt ? 1 : 0, kit.cloak ?? '', kit.plume ?? '', kit.waistcoat ?? '',
+    kit.commander ? 1 : 0, kit.dress ?? '', kit.dressRole ?? '',
     kit.mounted ? 1 : 0, kit.horse ?? '', kit.scale ?? '',
   ].join(':');
 }

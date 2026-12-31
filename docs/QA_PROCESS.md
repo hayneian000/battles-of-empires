@@ -179,3 +179,51 @@ Red-green proof (Dec 22 2026, not committed): breaking idle steering
 sign, render phaseBucket sign) each turn the suites red; restoring turns
 them green. Re-run this proof whenever the harness mirror or contracts
 change.
+
+## Test rules: one rule each (Issue #43, Ian Dec 31 2026)
+
+Goal: when a test fails or changes, a reviewer can tell why from that
+one test. A change to one part of the game breaks only the tests about
+that part.
+
+1. One test checks one rule, and its name says the rule in plain words.
+2. Use the smallest setup that shows it: a plain function first, then a
+   few units, then a whole battle only if the rule is about whole
+   battles.
+3. Check what the game does, not how the code is written. Do not read
+   game source as text, and do not run code cut out of the game, when
+   the real game can be loaded (`scripts/replay-headless.mjs` runs it
+   without a browser, `tests/app-harness.mjs` in Chrome).
+4. Set up the situation directly. Do not wait for a battle to happen
+   to reach it.
+5. A failure message gives the expected and actual values.
+6. Data checks print plain rows a reviewer can read ("Line Infantry
+   morale 74 to 80"), not fingerprints. Any changed number must still
+   fail the check.
+7. One file covers one subject, so unrelated changes do not collide
+   in the same file.
+8. Historical battles share the one set of rules (docs/DIRECTION.md):
+   they must load and run, but no test protects their balance, layout
+   or briefing wording.
+
+Replacing a test, in every PR:
+
+- Tests or docs only; no `src/` change rides along.
+- List each old test and the new test that replaces it.
+- For each replaced test, break the rule in a throwaway copy and show
+  the new test fails; say in the PR what was broken.
+- No rule loses its check. A test that protects nothing is listed for
+  Ian, not quietly deleted.
+- The Checks run is not slower than before.
+
+### Good example
+
+`tests/regiment-breaking.test.mjs` (Issue #18): each test names one
+rule - "quick losses rout a line regiment: 55% in 30s", "gradual
+losses hold: 60% over 5 minutes still standing at 40%". The setup is
+the smallest that shows the rule: it feeds casualty rates straight
+into the real `lossShockStep`/`moraleTarget` functions, no battle
+needed, and failures print the actual morale and rout time. A morale
+change breaks these tests; a change to orders, screens or data does
+not. (Its last "wiring" test reads source text - that is the old
+pattern rule 3 replaces, kept only until a behaviour test covers it.)

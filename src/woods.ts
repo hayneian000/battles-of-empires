@@ -213,6 +213,12 @@ export function spottingRange(conceal: number, opts: {
   return range;
 }
 
+/** Trees a man can see through before a regiment beyond them is lost to
+ *  view, in terrain-field treeScreen units. Two armies deep in one wood meet
+ *  at about 48m in oak, 47m in pine and 45m in coppice. An orchard hides
+ *  next to nothing, and a wood's edge sees out and is seen. */
+export const TREE_SIGHT = 42;
+
 /** Cavalry charge speed factor through canopy (spec s3.2: charge
  *  bonus x0.4 in canopy > 0.3, graded here): open 1, edge canopy
  *  0.2 -> 0.87, deep oak 0.85 -> 0.45 (the old flat woods factor),

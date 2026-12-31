@@ -25,10 +25,10 @@ import * as THREE from 'three';
 // (verified: no caller mutates the result), so sharing is safe.
 const traitModsCache = new Map<string, Record<string, number>>();
 export function traitMods(side: Side): Record<string, number> {
-  const cacheKey = G.scenario.id + ':' + side;
+  const ids = G.scenario.factionIds ?? FACTION_IDS[G.scenario.id];
+  const cacheKey = `${G.scenario.id}:${ids ? ids[side] : ''}:${side}`;
   const hit = traitModsCache.get(cacheKey);
   if (hit) return hit;
-  const ids = FACTION_IDS[G.scenario.id];
   const fac = ids ? (FACTION_TRAITS as any)[side === 'a' ? ids.a : ids.b] : null;
   const out: Record<string, number> = {};
   if (fac) for (const t of fac.traits) for (const k in t.mods) out[k] = (out[k] ?? (k.endsWith('Mult') ? 1 : 0)) * (k.endsWith('Mult') ? t.mods[k] : 1) + (k.endsWith('Mult') ? 0 : t.mods[k]);
@@ -37,7 +37,7 @@ export function traitMods(side: Side): Record<string, number> {
 }
 
 export function doctrineText(side: Side): string {
-  const ids = FACTION_IDS[G.scenario.id];
+  const ids = G.scenario.factionIds ?? FACTION_IDS[G.scenario.id];
   const fac = ids ? (FACTION_TRAITS as any)[side === 'a' ? ids.a : ids.b] : null;
   return fac ? fac.traits.map((t:any) => `${t.label}: ${t.detail}`).join(' ') : '';
 }
