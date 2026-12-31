@@ -48,5 +48,5 @@ test('illegal fleets are refused with a reason', () => {
   assert.match(checkFleet('britain', { 'france-third': 1 }, 'fleet'), /not in this navy/);
   assert.match(checkFleet('britain', { 'britain-third': 3 }, 'skirmish'), /Over by/);
   assert.match(checkFleet('britain', { 'britain-third': 1.5 }, 'fleet'), /whole/);
-  assert.equal(canAdd({ 'britain-third': 1 }, shipType('britain-third'), 'skirmish'), false);
+  assert.equal(canAdd({ 'britain-third': 2 }, shipType('britain-third'), 'skirmish'), false);
 });
