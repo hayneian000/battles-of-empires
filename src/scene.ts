@@ -206,6 +206,12 @@ function fadeOccludingEarthwork() {
   });
 }
 
+// Painted sky dome (#28), set by buildTerrain in clear weather.
+// It follows the camera (applyCamera): fixed at the map centre, its
+// far side (radius 1150) passes the camera far plane (1400) from
+// the map edge at full zoom and leaves a grey hole in the sky.
+let skyDome: THREE.Mesh | null = null;
+
 export function applyCamera() {
   maybeFrameStartCamera();
   // bound the camera so the map-edge void is never in frame (Ian approved)
@@ -219,8 +225,16 @@ export function applyCamera() {
   const tx = G.cam.x, tz = G.cam.z, ty = groundH(G.cam.x, G.cam.z);
   camera.position.set(tx - Math.sin(G.cam.yaw) * cp * G.cam.dist, ty + sp * G.cam.dist, tz + Math.cos(G.cam.yaw) * cp * G.cam.dist);
   camera.lookAt(tx, ty + 2, tz);
+  // Sky dome centred on the camera: whole shell inside the far
+  // plane at any map position/zoom. worldGroup sits at the origin,
+  // so camera world position is the dome's local position.
+  if (skyDome) skyDome.position.copy(camera.position);
   fadeOccludingEarthwork();
-  sun.position.set(tx + Math.sin(G.scenario.sunAngle) * 260, 300, tz + Math.cos(G.scenario.sunAngle) * 260);
+  // Low warm sun in clear weather (#28 painted light); other
+  // weathers keep the high sun their authored looks were tuned with.
+  sun.position.set(tx + Math.sin(G.scenario.sunAngle) * 260,
+    G.scenario.weather === 'clear' ? 175 : 300,
+    tz + Math.cos(G.scenario.sunAngle) * 260);
   sun.target.position.set(tx, 0, tz);
 }
 
@@ -253,35 +267,68 @@ export function canvasTexture(size: number, draw: (g: CanvasRenderingContext2D, 
   return t;
 }
 
-export const grassTex = canvasTexture(512, (g, s) => {
-  g.fillStyle = '#6d7f45'; g.fillRect(0,0,s,s);
-  const r = mulberry32(77);
-  for (let i = 0; i < 9000; i++) {
-    const shades = ['#657a40','#71854a','#778c50','#6a7f45','#70854c','#7c8f52'];
-    g.fillStyle = shades[Math.floor(r()*shades.length)];
-    g.fillRect(r()*s, r()*s, 2+r()*7, 2+r()*5);
-  }
-  for (let i = 0; i < 260; i++) { g.fillStyle = 'rgba(120,104,64,.35)'; g.beginPath(); g.arc(r()*s, r()*s, 3+r()*14, 0, 7); g.fill(); }
-});
+// Painted landscape (#28): tiling value-noise (fbm) ground layers
+// instead of painted rectangles, which read as visible blocks at
+// close zoom. Smooth multi-octave noise through a 3-stop palette:
+// no hard texel edges close in, and the terrain shader fades the
+// detail out with distance so regiments stay readable on a phone.
+function fbmTex(seed: number, stops: number[][], base: number,
+    stretch = 1, furrow = 0) {
+  return canvasTexture(512, (g, s) => {
+    const r = mulberry32(seed);
+    const oct: Float32Array[] = [], ns: number[][] = [];
+    for (let o = 0; o < 6; o++) {
+      const nx = base << o, ny = Math.max(2, Math.round((base << o) / stretch));
+      const a = new Float32Array(nx * ny);
+      for (let i = 0; i < a.length; i++) a[i] = r();
+      oct.push(a); ns.push([nx, ny]);
+    }
+    const img = g.createImageData(s, s);
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      let v = 0, w = 0, am = 1;
+      for (let o = 0; o < 6; o++) {
+        const [nx, ny] = ns[o];
+        const fx = x / s * nx, fy = y / s * ny;
+        const ix = Math.floor(fx), iy = Math.floor(fy);
+        let tx = fx - ix, ty = fy - iy;
+        tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+        const a = oct[o], x1 = (ix + 1) % nx, y1 = ((iy + 1) % ny) * nx,
+          y0 = (iy % ny) * nx, x0 = ix % nx;
+        v += am * ((a[y0 + x0] * (1 - tx) + a[y0 + x1] * tx) * (1 - ty)
+          + (a[y1 + x0] * (1 - tx) + a[y1 + x1] * tx) * ty);
+        w += am; am *= .72;
+      }
+      v = Math.min(1, Math.max(0, (v / w - .5) * 2.1 + .5));
+      if (furrow) v = v * .55 + .45 * (.5 + .5
+        * Math.sin(x / s * Math.PI * 2 * 8 + (v - .5) * 1.2));
+      const k = v * (stops.length - 1),
+        i = Math.min(stops.length - 2, Math.floor(k)), t = k - i;
+      const p = (y * s + x) * 4;
+      for (let c = 0; c < 3; c++)
+        img.data[p + c] = stops[i][c] + (stops[i + 1][c] - stops[i][c]) * t;
+      img.data[p + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  });
+}
+// Olive fields, warm earth (painted sample, look 'a' palette).
+// Grass stops are light enough that dark regiments keep their
+// staging contrast on a phone (PR #46 review: the first palette
+// halved grass brightness, green riflemen 2.9 -> 1.7 contrast).
+// Mean sits a little above the old staging grass (#6d7f45 base)
+// because the low sun lights flat ground less than the high one.
+const GROUND_PAL = {
+  grass: [[92,112,60],[120,138,78],[154,164,100]],
+  dirt: [[112,94,68],[136,116,84],[160,140,106]],
+  plough: [[80,66,48],[104,86,62],[130,110,82]],
+};
+
+export const grassTex = fbmTex(77, GROUND_PAL.grass, 5);
 
 // Splat layers (Lane B): sampled in world space by the terrain
 // material shader (tile sizes in metres there), so terrain + apron
 // share one material and there is no UV seam at the border.
-export const dirtTex = canvasTexture(512, (g, s) => {
-  g.fillStyle = '#7d6440'; g.fillRect(0,0,s,s);
-  const r = mulberry32(101);
-  for (let i = 0; i < 11000; i++) {
-    const shades = ['#6e5736','#8a6f47','#937851','#5f4b2e','#a08358'];
-    g.fillStyle = shades[Math.floor(r()*shades.length)];
-    g.fillRect(r()*s, r()*s, 2+r()*8, 2+r()*5);
-  }
-  for (let i = 0; i < 420; i++) { // stones + clods
-    g.fillStyle = r() < .5 ? 'rgba(150,142,128,.8)' : 'rgba(74,58,36,.8)';
-    g.beginPath(); g.arc(r()*s, r()*s, 1.5+r()*3.5, 0, 7); g.fill();
-  }
-  for (let i = 0; i < 160; i++) { g.fillStyle = 'rgba(104,116,66,.35)';
-    g.beginPath(); g.arc(r()*s, r()*s, 3+r()*10, 0, 7); g.fill(); }
-});
+export const dirtTex = fbmTex(101, GROUND_PAL.dirt, 6);
 
 export const screeTex = canvasTexture(512, (g, s) => {
   g.fillStyle = '#7d7466'; g.fillRect(0,0,s,s);
@@ -302,24 +349,9 @@ export const screeTex = canvasTexture(512, (g, s) => {
     g.beginPath(); g.arc(r()*s, r()*s, 2+r()*7, 0, 7); g.fill(); }
 });
 
-export const ploughTex = canvasTexture(512, (g, s) => {
-  // Furrows: 8 ridges per tile, shaded crest-to-trough, clodded.
-  // Tile is 7.2m in the shader, so one furrow ~= 0.9m.
-  const r = mulberry32(303);
-  for (let x = 0; x < s; x++) {
-    const t = (x / (s/8)) % 1;
-    const shade = 0.72 + 0.5 * Math.sin(t * Math.PI); // trough dark, crest lit
-    g.fillStyle = `rgb(${Math.floor(104*shade)},${Math.floor(80*shade)},${Math.floor(50*shade)})`;
-    g.fillRect(x, 0, 1, s);
-  }
-  for (let i = 0; i < 9000; i++) {
-    const shades = ['#5d4830','#7a5f3c','#8a6c44','#4e3c26'];
-    g.fillStyle = shades[Math.floor(r()*shades.length)];
-    g.fillRect(r()*s, r()*s, 2+r()*6, 2+r()*9); // clods stretched along furrow
-  }
-  for (let i = 0; i < 220; i++) { g.fillStyle = 'rgba(110,124,70,.3)';
-    g.beginPath(); g.arc(r()*s, r()*s, 2+r()*8, 0, 7); g.fill(); }
-});
+// Furrows: 8 ridges per tile (tile is 7.2m in the shader, so one
+// furrow ~= 0.9m), wobbled by the noise so they read ploughed, not ruled.
+export const ploughTex = fbmTex(303, GROUND_PAL.plough, 8, 5, 1);
 
 export const wetTex = canvasTexture(512, (g, s) => {
   // Marsh / mud: saturated olive-brown, reed flecks, puddle sheen.
@@ -763,6 +795,29 @@ export function buildTerrain(group: THREE.Group) {
           roadC *= mix(vec3(0.86, 0.84, 0.82), vec3(0.50, 0.47, 0.45),
             smoothstep(0.1, 0.9, sod)) * mix(1.12, 0.86, mid);
         #endif
+        // Painted ground (#28): large-scale warm/cool macro variation
+        // breaks the tile repeat at normal zoom; fine detail is
+        // strongest close in and fades to the layer average with
+        // distance, so at phone zoom the field goes quiet and the
+        // regiments carry the contrast, not the grass.
+        float mac = sin(wxz.x*.031+sin(wxz.y*.027)*2.)
+          * sin(wxz.y*.037+sin(wxz.x*.021)*2.);
+        grassC *= mix(vec3(.88,.94,.88), vec3(1.12,1.06,.94), .5+.5*mac);
+        float det = texture2D(map, wxz/1.9).g*.5
+          + texture2D(map, wxz.yx/.7).g*.5;
+        // Denominator is the grass texture's mean green (linear),
+        // so detail varies around 1 instead of darkening the field
+        // overall (the old .19 sat above the mean and cost ~13%).
+        float dk = 1. + (det/.26 - 1.) * .55;
+        float far = smoothstep(35., 130., length(vViewPosition));
+        vec3 gAvg = texture2D(map, wxz/10., 7.).rgb
+          * mix(vec3(.90,.95,.90), vec3(1.10,1.05,.95), .5+.5*mac);
+        grassC *= dk;
+        grassC = mix(grassC, gAvg, far*.82);
+        ploughC = mix(ploughC, texture2D(uPlough, wxz/7.2, 7.).rgb*.9,
+          far*.6);
+        dirtC *= mix(1., dk, .6);
+        ploughC *= mix(1., dk, .4);
         float grassW = max(0.0, 1.0 - vSplat.x - vSplat.y
           - vSplat.z - vSplat.w - vMisc.x);
         diffuseColor.rgb *= grassC * grassW + dirtC * vSplat.x
@@ -1005,7 +1060,7 @@ export function buildTerrain(group: THREE.Group) {
     // Horizontal boundaries (row lines), then vertical (offset per row).
     for (let row = Math.ceil(-D/2 / PARCEL_D); row <= D/2 / PARCEL_D; row++)
       for (let x = -W/2 + 8; x < W/2 - 8; x += 3.4)
-        if (hr2() < .74 && eligible(x, row * PARCEL_D))
+        if (hr2() < .93 && eligible(x, row * PARCEL_D))
           spots.push({ x, z: row * PARCEL_D, horiz: true });
     for (let row = Math.floor(-D/2 / PARCEL_D); row < D/2 / PARCEL_D; row++) {
       // Same row offset parcelAt uses (hash replicated via parcelAt
@@ -1015,29 +1070,48 @@ export function buildTerrain(group: THREE.Group) {
       while (bx > -W/2) bx -= PARCEL_W;
       for (; bx < W/2; bx += PARCEL_W)
         for (let z = row * PARCEL_D + 4; z < (row + 1) * PARCEL_D - 3; z += 3.4)
-          if (hr2() < .74 && eligible(bx, z))
+          if (hr2() < .93 && eligible(bx, z))
             spots.push({ x: bx, z, horiz: false });
     }
     if (spots.length) {
-      const capped = spots.slice(0, 1000);
-      const scrubGeo = new THREE.IcosahedronGeometry(1, 1);
+      // Cap is a safety bound only: a 520x400 map generates at most
+      // ~2,350 parcel-boundary spots before eligibility, so 2,400
+      // keeps every eligible row (60 tris each, one draw). The old
+      // slice(0, 1000) dropped the last-generated rows - the
+      // north-south hedges at the south end, around the player's
+      // own army. If a bigger map ever exceeds the cap, thin evenly
+      // by stride instead of slicing one end of the field off.
+      const CAP = 2400;
+      const capped = spots.length <= CAP ? spots
+        : spots.filter((_, i) => i % Math.ceil(spots.length / CAP) === 0);
+      // Joined-up waist-high rows (#28): three overlapping leaf blobs
+      // per instance, instances ~4.7-5.8m long on 3.4m spacing, top
+      // 0.9-1.1m. Clearly lower and lighter than the authored cover
+      // hedges (buildFeature hedgeRow: ~1.8m, dark), so the eye does
+      // not read cover where the sim charges none. Gaps remain only
+      // where eligible() already excludes roads/water/woods/works/
+      // deployments.
+      const scrubGeo = hedgeGeo();
       const scrubMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff, roughness: 1, flatShading: true,
+        color: 0xffffff, roughness: 1, vertexColors: true,
       });
       const scrub = new THREE.InstancedMesh(scrubGeo, scrubMat, capped.length);
       scrub.name = 'hedgeScrub';
       scrub.receiveShadow = true;
+      scrub.castShadow = G.quality === 'high';
       const dummy = new THREE.Object3D();
       const col = new THREE.Color();
       capped.forEach((s, i) => {
-        const long = 1.6 + hr2() * 1.0, high = .36 + hr2() * .24;
-        dummy.position.set(s.x + (hr2()-.5)*.8, groundH(s.x, s.z) + high*.55,
-          s.z + (hr2()-.5)*.8);
-        dummy.rotation.set(0, (s.horiz ? 0 : Math.PI/2) + (hr2()-.5)*.35, 0);
-        dummy.scale.set(long, high, .85 + hr2() * .5);
+        dummy.position.set(s.x + (hr2()-.5)*.5, groundH(s.x, s.z),
+          s.z + (hr2()-.5)*.5);
+        dummy.rotation.set(0, (s.horiz ? 0 : Math.PI/2) + (hr2()-.5)*.18, 0);
+        // y scale puts the geometry top (~0.97m) at 0.93-1.08m:
+        // #28 asks field hedges 0.9-1.1m tall.
+        dummy.scale.set(2.15 + hr2()*.5, .96 + hr2()*.15, .95 + hr2()*.35);
         dummy.updateMatrix();
         scrub.setMatrixAt(i, dummy.matrix);
-        col.setHSL(.27 + hr2()*.05, .40, .16 + hr2()*.08, THREE.SRGBColorSpace);
+        col.setHSL(.215 + hr2()*.05, .34, .30 + hr2()*.08,
+          THREE.SRGBColorSpace);
         scrub.setColorAt(i, col);
       });
       group.add(scrub);
@@ -1131,7 +1205,52 @@ export function buildTerrain(group: THREE.Group) {
     }));
   hills.name = 'backdropHills';
   group.add(hills);
-  if (!night) {
+  // Painted sky (#28), clear weather only: gradient dome with soft
+  // procedural clouds, warm horizon haze into a blue zenith. One
+  // draw, no full-screen pass. Other weathers keep the flat
+  // background + cloud blobs below (Agincourt overcast, Targoviste
+  // night and Vaslui fog are authored looks, not this job's to redo).
+  skyDome = null;
+  if (G.scenario.weather === 'clear') {
+    const v3 = (a: number[]) => new THREE.Color()
+      .setRGB(a[0], a[1], a[2], THREE.SRGBColorSpace);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(1150, 32, 20),
+      new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+        toneMapped: false, fog: false,
+        uniforms: { a: { value: v3([.93,.86,.72]) },
+          b: { value: v3([.66,.75,.80]) }, c: { value: v3([.33,.48,.62]) } },
+        vertexShader: `varying vec3 p;
+          void main(){ p = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix
+              * vec4(position, 1.); }`,
+        fragmentShader: `varying vec3 p; uniform vec3 a, b, c;
+          float h(vec2 q){ return fract(sin(dot(q, vec2(127.1,311.7)))
+            * 43758.5); }
+          float n(vec2 q){ vec2 i = floor(q), f = fract(q);
+            f = f*f*(3.-2.*f);
+            return mix(mix(h(i), h(i+vec2(1,0)), f.x),
+              mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+          float fbm(vec2 q){ float v = 0., m = .5;
+            for (int i = 0; i < 5; i++){ v += m*n(q); q = q*2.03+7.; m *= .5; }
+            return v; }
+          void main(){ vec3 d = normalize(p); float y = max(0., d.y);
+            vec3 k = mix(a, b, smoothstep(0., .16, y));
+            k = mix(k, c, smoothstep(.12, .6, y));
+            vec2 q = d.xz / (y + .13);
+            float m = fbm(q*.85 + 3.);
+            float cl = smoothstep(.46, .72, m) * smoothstep(.0, .07, y);
+            float sh = fbm(q*.85 + 3.25);
+            vec3 cc = mix(a*1.12+.05, mix(b, a, .45)*.80,
+              smoothstep(.40, .75, sh));
+            k = mix(k, cc, cl*.85);
+            gl_FragColor = vec4(k, 1.);
+            #include <colorspace_fragment>
+          }` }));
+    sky.name = 'skyDome'; sky.renderOrder = -10;
+    sky.frustumCulled = false; // centred on the camera, always in frame
+    skyDome = sky;
+    group.add(sky);
+  } else if (!night) {
     const cloudParts: Parameters<typeof mergeParts>[0] = [];
     for (let i = 0; i < 16; i++) {
       const cx = (hr()-.5)*1100, cy = 285+hr()*70, cz = (hr()-.5)*950; // above max camera height: never occludes ground
@@ -1807,6 +1926,52 @@ function addFunnelFill(group: THREE.Group, leafIM: THREE.InstancedMesh,
   };
 }
 
+// Painted foliage (#28): an icosphere pushed uneven by a position
+// sine hash, with vertex colours darkening toward the underside so
+// crowns/hedges have a lit top and a shaded belly instead of one
+// flat mint ball. Normals stay radial (smooth), not flat-shaded.
+function leafBlob(r: number, detail: number, x: number, y: number,
+    z: number, flat: number, sd = 0) {
+  const g = new THREE.IcosahedronGeometry(r, detail);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const nn = new Float32Array(p.count * 3), c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const a = p.getX(i) / r, b = p.getY(i) / r, d = p.getZ(i) / r;
+    const k = 1 + .16 * Math.sin(a * 5.1 + sd) * Math.sin(b * 4.3 + 1 + sd)
+      + .13 * Math.sin(d * 6.2 + a * 3 + sd * 2)
+      + .06 * Math.sin(a * 13 + b * 11 + d * 9);
+    p.setXYZ(i, a * r * k + x, b * r * k * flat + y, d * r * k + z);
+    const l = Math.hypot(a, b, d) || 1;
+    nn.set([a / l, b / l, d / l], i * 3);
+    const t = .5 + .5 * b;
+    const v = (.42 + .75 * t) * (1 + .5 * (k - 1));
+    c.set([v * (1 + .1 * t), v, v * (1 - .12 * t)], i * 3);
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+function mergeLeaf(parts: THREE.BufferGeometry[]) {
+  const out = new THREE.BufferGeometry();
+  for (const n of ['position', 'normal', 'color'] as const) {
+    const arrs = parts.map(q => q.attributes[n].array as Float32Array);
+    const all = new Float32Array(arrs.reduce((sum, a) => sum + a.length, 0));
+    let o = 0;
+    for (const a of arrs) { all.set(a, o); o += a.length; }
+    out.setAttribute(n, new THREE.BufferAttribute(all, 3));
+  }
+  return out;
+}
+// One field-hedge instance: three blobs along +x, top ~0.97m before
+// instance scale (scaled to 0.9-1.1m at placement). Detail 0
+// (20 tris/blob) is 60 tris per instance; the uneven push + vertex
+// shading carries the look.
+function hedgeGeo() {
+  return mergeLeaf([leafBlob(.55, 0, -.5, .38, 0, .95, 1),
+    leafBlob(.6, 0, .1, .45, .08, 1, 2.3),
+    leafBlob(.5, 0, .62, .36, -.06, .95, 4)]);
+}
+
 export function buildTrees(group: THREE.Group) {
   // Lane C (spec s3.2): placement is planned in woods.ts from species
   // data - density by species (coppice stools pack, orchard rows
@@ -1831,14 +1996,16 @@ export function buildTrees(group: THREE.Group) {
     const c = new THREE.Mesh(new THREE.ConeGeometry(r,h,8),
       new THREE.MeshStandardMaterial({color:0xffffff})); c.position.y = y; pineGroup.add(c); });
   const canopyGeo = flattenGroup(pineGroup);
-  const oakGroup = new THREE.Group();
-  // Rounder, taller crown (was scale.y .85 blobs spread wide: from the
-  // deployment camera the canopy read as a dark flattened disc hiding
-  // the unit under it). Blobs now stack up more than out.
-  [[2.35,5.7,0,0],[1.6,7.1,1.0,.45],[1.45,6.9,-1.05,-.35],[1.25,8.0,0,-.7]].forEach(([r,y,x,z]) => {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(r,8,7),
-      new THREE.MeshStandardMaterial({color:0xffffff})); b.position.set(x,y,z); b.scale.y=1.05; oakGroup.add(b); });
-  const blobGeo = flattenGroup(oakGroup);
+  // Uneven leaf-blob crown (#28), same stacked-up footprint as the
+  // old sphere blobs (wide crowns hide units from the deployment
+  // camera) but lumpy, with darker undersides. One detail-1 blob +
+  // detail-0 satellites: 180 tris/tree, less than the spheres' ~450.
+  const blobGeo = mergeLeaf([leafBlob(2.0, 1, 0, 5.0, 0, .9, 0),
+    leafBlob(1.5, 0, 1.25, 6.2, .5, .95, 1),
+    leafBlob(1.45, 0, -1.25, 5.9, -.4, .95, 2),
+    leafBlob(1.3, 0, .1, 7.3, -.4, 1, 3),
+    leafBlob(1.15, 0, -.3, 4.7, 1.4, .9, 4),
+    leafBlob(1.1, 0, .6, 4.8, -1.5, .9, 5)]);
   const trunkIM = new THREE.InstancedMesh(trunkGeo, MAT.trunk, count);
   // Material colour is WHITE: the per-instance HSL (species hue/light
   // in woods.ts) is the canopy colour. A green material colour here
@@ -1846,7 +2013,7 @@ export function buildTrees(group: THREE.Group) {
   // near-black. transparent so deployment can fade the canopy (below)
   // without a material rebuild.
   const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, transparent: true });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, transparent: true });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, vertexColors: true, transparent: true });
   const agincourt = G.scenario.id === FIELD_ID;
   // Agincourt fades only the crowns over men (canopyReveal), so the
   // rest of the wood stays solid while deploying.
@@ -1884,7 +2051,12 @@ export function buildTrees(group: THREE.Group) {
     trunkIM.setMatrixAt(i, dummy.matrix);
     pineIM.setMatrixAt(i, t.shape === 'pine' ? dummy.matrix : zero);
     leafIM.setMatrixAt(i, t.shape === 'pine' ? zero : dummy.matrix);
-    if (agincourt) col.setHSL(...autumnHsl(t.x, t.z)); else col.setHSL(t.hue, t.sat, t.light);
+    // SRGBColorSpace (#28): without it the species HSL was treated
+    // as linear and washed out to mint. Agincourt autumn values are
+    // authored dark for the old path; leave that battle untouched.
+    if (agincourt) col.setHSL(...autumnHsl(t.x, t.z));
+    else col.setHSL(t.hue - .04, t.sat * .95, Math.min(.46, t.light * 1.1),
+      THREE.SRGBColorSpace);
     pineIM.setColorAt(i, col); leafIM.setColorAt(i, col);
   });
   // D14: a battle with no authored woods (Plevna's bare downs) plans
@@ -1920,7 +2092,7 @@ export function buildTrees(group: THREE.Group) {
     dummy.updateMatrix();
     scrubIM.setMatrixAt(i, dummy.matrix);
     if (agincourt) col.setHSL(.17 + (i % 5) * .012, .40, .045 + (i % 7) * .006);
-    else col.setHSL(b.hue, 0.42, 0.24 + (i % 7) * 0.012);
+    else col.setHSL(.2, .34, 0.24 + (i % 7) * 0.012, THREE.SRGBColorSpace);
     scrubIM.setColorAt(i, col);
   });
   if (!plan.scrub.length) scrubIM.setMatrixAt(0, zero);
