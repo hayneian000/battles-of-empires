@@ -39,6 +39,8 @@ export interface Line {
   free: boolean;
   /** Ships were given places of their own, so they do not follow the leader. */
   posted: boolean;
+  /** The leader's orders, so the next ship can take over if he is lost. */
+  goal: Extract<Order, { k: 'go' }> | null;
   think: number;
 }
 export type SeaEvent =

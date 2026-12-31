@@ -317,7 +317,7 @@ $('join').onclick = () => {
   const ships = picked();
   if (ships.length < 2) return;
   const l = formLine(battle, ships);
-  l.posted = l.free = false;
+  l.posted = l.free = false; l.goal = null;
   if (battle.phase === 'deploy') { // close up behind the leader where that fits
     const lead = ships.find(o => o.id === l.ids[0])!, why = place(battle, makeRoom(battle, linePoses(liveIn(battle, l), l.form, lead.x, lead.z, lead.h)));
     l.posted = !!why;
@@ -367,7 +367,7 @@ $('free').onclick = () => {
   if (!s.length) return;
   const free = !isFree(battle, s[0]);
   for (const l of claimLines(battle, s)) {
-    l.free = free; l.posted = false;
+    l.free = free; l.posted = false; l.goal = null;
     if (!free) for (const o of liveIn(battle, l)) o.order = { k: 'head', h: o.h, sail: .7 };
   }
   say(free ? 'Captains will find their own shots' : 'Back under your orders');

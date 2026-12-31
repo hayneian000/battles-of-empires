@@ -19,7 +19,7 @@ as an early test. Lives on the long-running `design/naval` branch (Ian, 31 Dec
 - **Seas:** Islet, Strait and Lake narrows. The coastal battery is gone for now
   (Ian).
 - Rules, captains, lines and deployment have no drawing in them and use only
-  the battle's seed. 27 tests cover them.
+  the battle's seed. 44 tests cover them, one rule each.
 - New `naval` domain in `docs/ownership.json`; it imports nothing from the land
   game. Built by its own step (`vite.naval.config.ts`).
 
