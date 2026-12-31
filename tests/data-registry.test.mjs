@@ -4,8 +4,12 @@
 // core.ts's import-time patches applied (Object.assign merges, schiltron
 // formations, Agincourt marsh->mud). This suite recomputes every hash from
 // the src/data registry: identical hashes = identical scenario deployment,
-// men, history, intros, units, weapons, and faction data after the move.
-// A deliberate data change regenerates the fixture in the same commit.
+// men, history, intros, and faction data after the move.
+// Unit, weapon and artillery data are plain rows in the snapshot (#43
+// step 2), one named row per def with every field, so a deliberate number
+// change edits that row in the same commit and review shows the old and
+// new values ("Line Infantry morale 80 to 74"). Any changed field still
+// fails, with expected vs actual in the failure message.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -27,6 +31,31 @@ function stable(v) {
   return v;
 }
 const hash = v => createHash('sha256').update(JSON.stringify(stable(v))).digest('hex').slice(0, 16);
+
+// Plain-row check replacing the old unit/weapon/artillery hash
+// fingerprints: every field of every row must match the snapshot row.
+// Collects all differences so one failure lists each changed field as
+// 'unit lineInfRed "Line Infantry" morale: expected 80, actual 74'.
+function assertPlainRows(kind, actual, expectedRows) {
+  const fmt = v => v === undefined ? '(missing)' : JSON.stringify(v);
+  const diffs = [];
+  for (const [id, want] of Object.entries(expectedRows))
+    if (!(id in actual))
+      diffs.push(`${kind} ${id} "${want.name}": row in snapshot, missing from data`);
+  for (const [id, row] of Object.entries(actual)) {
+    const want = expectedRows[id];
+    if (!want) {
+      diffs.push(`${kind} ${id} "${row.name}": row in data, missing from snapshot`);
+      continue;
+    }
+    for (const field of new Set([...Object.keys(want), ...Object.keys(row)]))
+      if (JSON.stringify(want[field]) !== JSON.stringify(row[field]))
+        diffs.push(`${kind} ${id} "${want.name}" ${field}: expected ${fmt(want[field])}, actual ${fmt(row[field])}`);
+  }
+  assert.deepEqual(diffs, [],
+    `${kind} data differs from the plain rows in tests/data-snapshot.json:\n` +
+    `${diffs.join('\n')}\nIf deliberate, edit the named row(s) in the same commit.`);
+}
 
 test('glob discovery finds exactly the 12 battles, in menu order', () => {
   assert.equal(battleFiles.length, 12, `battle files: ${battleFiles.join(', ')}`);
@@ -58,11 +87,21 @@ test('snapshot parity: scenario, history, intro, men identical to pre-split', ()
   assert.equal(hash(customBattleScenario(1, 0, false, 1)), snap.custom, 'custom scenario');
 });
 
-test('snapshot parity: units, weapons, artillery, factions identical', () => {
-  assert.equal(hash(UNITS), snap.units, 'UNITS table (incl. baked schiltron formations)');
+test('unit data matches the plain rows in data-snapshot.json', () => {
+  // Incl. baked schiltron formations: formations is a row field.
+  assertPlainRows('unit', UNITS, snap.unitRows);
   assert.deepEqual(Object.keys(UNITS), snap.unitKeys, 'UNITS key order (builder iteration)');
-  assert.equal(hash(WEAPONS), snap.weapons, 'WEAPONS table');
-  assert.equal(hash(ARTILLERY), snap.artillery, 'ARTILLERY table');
+});
+
+test('weapon data matches the plain rows in data-snapshot.json', () => {
+  assertPlainRows('weapon', WEAPONS, snap.weaponRows);
+});
+
+test('artillery data matches the plain rows in data-snapshot.json', () => {
+  assertPlainRows('artillery', ARTILLERY, snap.artilleryRows);
+});
+
+test('snapshot parity: factions and history keys identical', () => {
   assert.equal(hash(FACTION_TRAITS), snap.factionTraits, 'FACTION_TRAITS');
   assert.deepEqual(FACTION_IDS, snap.factionIds, 'FACTION_IDS');
   assert.deepEqual(Object.keys(HISTORY).sort(), snap.historyKeys, 'HISTORY keys');
