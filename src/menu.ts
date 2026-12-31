@@ -5,7 +5,7 @@ import { playIntro } from './cinematic';
 import { $, G, clamp, doctrineText, isCoarse } from './core';
 import { countUnits } from './grammar';
 import { UNITS } from './data/units/index';
-import { FLAG_INFO, drawFlag, flagKeyFor } from './flags';
+import { drawFlag, flagKeyFor, sideColor } from './flags';
 import { ALL_SCENARIOS, FACTION_IDS, HISTORY, MENU_SCENARIOS, ROMANIAN_IDS, introForScenario } from './data/index';
 import { FACTION_TRAITS, MEDIEVAL_CHAPTER } from './data/factions';
 import {
@@ -143,7 +143,7 @@ export function drawDeployment(sc: ScenarioDef) {
   for (const s of sc.units) {
     const def = UNITS[s.def];
     g.save(); g.translate(mx(s.x), mz(s.z)); g.rotate(s.facing);
-    g.fillStyle = FLAG_INFO[flagKeyFor(sc.id, s.side, s.side==='a' ? sc.factionA : sc.factionB)].primary;
+    g.fillStyle = sideColor(sc, s.side);
     if (s.hidden) g.globalAlpha = .55;
     const wpx = def?.mounted ? 15 : def?.artillery ? 17 : 21;
     g.fillRect(-wpx/2, -5, wpx, 10);

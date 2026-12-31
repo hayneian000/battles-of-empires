@@ -58,7 +58,7 @@ export function armyBattle(base: ScenarioDef, b: ArmyBattle): ScenarioDef {
     factionA: mine.name, factionB: enemy.name,
     // No doctrine bonuses: these ids have no entry in FACTION_TRAITS.
     factionIds: { a: `war:${b.mine}`, b: `war:${b.enemy}` },
-    colorA: mine.color, colorB: b.mine === b.enemy ? 0xd9c27a : enemy.color,
+    colorA: mine.color, colorB: b.mine === b.enemy ? 0xf2ead2 : enemy.color,
     units: [
       ...deployArmy(mine, b.pick, 'a').map(u => ({ ...u, scale })),
       ...deployArmy(enemy, enemyPick, 'b').map(u => ({ ...u, scale: scale * (b.enemyScale ?? 1) })),

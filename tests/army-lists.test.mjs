@@ -8,7 +8,7 @@ import {
 } from '../src/data/armies/index.ts';
 import { customBattleScenario } from '../src/data/custom.ts';
 import { FACTION_TRAITS } from '../src/data/factions.ts';
-import { flagKeyFor } from '../src/flags.ts';
+import { FLAG_INFO, flagKeyFor, sideColor } from '../src/flags.ts';
 import { deployableOptions } from '../src/deployment-core.ts';
 import { UNITS } from '../src/data/units/index.ts';
 import { ARTILLERY, WEAPONS } from '../src/data/weapons/index.ts';
@@ -240,4 +240,28 @@ test('20,000 random legal armies: nobody overlaps, everyone is on the field', ()
       if (d < 13) assert.fail(`${tag()}: ${s[i].def} and ${s[j].def} are ${d.toFixed(1)} m apart`);
     }
   }
+});
+
+test('the two sides never share a colour on the strength bar and small map', () => {
+  // Distance in CIE Lab: about 25 is a difference nobody can miss.
+  const lab = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c > .04045 ? ((c + .055) / 1.055) ** 2.4 : c / 12.92));
+    const f = t => (t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const x = f((.4124 * r + .3576 * g + .1805 * b) / .9505), y = f(.2126 * r + .7152 * g + .0722 * b),
+      z = f((.0193 * r + .1192 * g + .9505 * b) / 1.089);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  };
+  const base = customBattleScenario(1, 0, false, 1);
+  const GRASS = '#5b7a3a';   // the small map's ground
+  for (const a of ALL) for (const b of ALL) {
+    const sc = armyBattle(base, { mine: a.id, enemy: b.id, year: 1780, pick: buyArmy(a, { year: 1780 }) });
+    const [p, q] = [sideColor(sc, 'a'), sideColor(sc, 'b')];
+    assert.match(p, /^#[0-9a-f]{6}$/);
+    for (const [x, y] of [[p, q], [p, GRASS], [q, GRASS]])
+      assert.ok(Math.hypot(...lab(x).map((v, i) => v - lab(y)[i])) >= 25, `${a.name} v ${b.name}: ${x} and ${y} look alike`);
+  }
+  // Every other battle keeps its flag colours.
+  assert.equal(sideColor(base, 'a'), FLAG_INFO.redcoats.primary);
+  assert.equal(sideColor(base, 'b'), FLAG_INFO.bluecoats.primary);
 });

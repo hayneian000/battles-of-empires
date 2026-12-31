@@ -16,7 +16,7 @@ import {
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { threatContactRead } from './threat-contact';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
-import { FLAG_INFO } from './flags';
+import { sideColor } from './flags';
 import { ARMY_UNITS } from './data/armies/index';
 import { FACTION_IDS, HISTORY } from './data/index';
 import { FACTION_TRAITS } from './data/factions';
@@ -30,7 +30,7 @@ import { generalOf, rallyReasonFor, routReasonFor, sideStrength, terrainMoraleFo
 import { objectiveMarkerVisible, objectiveText, withdrawPlan } from './objectives';
 import { haltUnit, lastPathFor, orderAttack, orderMove } from './orders';
 import { type Side } from './data/types';
-import { camera, sideFlagKey } from './scene';
+import { camera } from './scene';
 import { groundH, slopeAlong, terrainField } from './terrain';
 import { groundLabel, sampleAt } from './terrain-combat';
 import { aliveMen, isPlayer, unitGhost, unitVisible, unitWidth } from './units';
@@ -606,8 +606,8 @@ function drawObserverGraph(cv: HTMLCanvasElement) {
   const g = cv.getContext('2d'); if (!g) return;
   const W = cv.width, H = cv.height;
   g.fillStyle = 'rgba(16,12,7,.92)'; g.fillRect(0, 0, W, H);
-  const colA = FLAG_INFO[sideFlagKey('a')].primary;
-  const colB = FLAG_INFO[sideFlagKey('b')].primary;
+  const colA = sideColor(G.scenario, 'a');
+  const colB = sideColor(G.scenario, 'b');
   const last = obs.samples[obs.samples.length - 1];
   const maxFight = Math.max(50, G.initialMen.a, G.initialMen.b,
     ...obs.samples.map(s => Math.max(s.aFight, s.bFight)));
@@ -658,7 +658,7 @@ export function renderObserverPanels() {
     for (const [suffix, side] of [['LegendA', 'a'], ['LegendB', 'b']] as const) {
       const el = document.getElementById(prefix + suffix);
       if (el) { el.textContent = side === 'a' ? G.scenario.factionA : G.scenario.factionB;
-        el.style.color = FLAG_INFO[sideFlagKey(side)].primary; }
+        el.style.color = sideColor(G.scenario, side); }
     }
     const journal = document.getElementById(prefix + 'Journal');
     if (journal) journal.innerHTML = obs.events.length
@@ -1568,7 +1568,7 @@ export function buildUnitCards() {
   const counts: Record<TrayFilter, number> = { all: units.length, melee: 0, missile: 0, cav: 0 };
   for (const u of units) counts[trayBucket(u.def)]++;
   const side = G.aiVsAi ? 'a' : G.playerSide;
-  const factionCol = FLAG_INFO[sideFlagKey(side)].primary;
+  const factionCol = sideColor(G.scenario, side);
   const banner = side === 'a' ? G.scenario.bannerA : G.scenario.bannerB;
   const tab = (f: TrayFilter, label: string) =>
     `<button class="tray-tab${f === 'all' ? ' on' : ''}" data-filter="${f}" role="tab" ` +
@@ -1629,7 +1629,7 @@ export function buildUnitCards() {
     const b = document.createElement('button');
     b.className = 'unit-card'; b.dataset.unitId = String(u.id); b.dataset.role = role;
     b.setAttribute('role', 'option');
-    b.style.setProperty('--faction', FLAG_INFO[sideFlagKey(u.side)].primary);
+    b.style.setProperty('--faction', sideColor(G.scenario, u.side));
     b.title = `${u.name} (${u.side === 'a' ? G.scenario.factionA : G.scenario.factionB}): ${u.def.note}` +
       (u.def.general
         ? ` Rally radius ${Math.round(generalRadius(traitMods(u.side).auraRadius || 1))}m: +${GENERAL_MORALE_BONUS} morale inside, routing units rally in ~${RALLY_SECONDS_NEAR_GENERAL}s (vs ${RALLY_SECONDS_ALONE}s alone). If he falls: -16 morale nearby, -6 far off, -${GENERAL_DEATH_TARGET_PENALTY} ongoing, no rally bonus.`
@@ -1650,7 +1650,7 @@ export function buildUnitCards() {
         coat: hexCol(u.def.coat), legs: hexCol(u.def.legs),
         hatColor: hexCol(u.def.hatColor), shieldColor: hexCol(u.def.shieldColor),
         horse: hexCol(u.def.horseColor ?? 0x4a3626),
-        faction: FLAG_INFO[sideFlagKey(u.side)].primary, era,
+        faction: sideColor(G.scenario, u.side), era,
       })}</span>` +
       `<span class="uc-name">${escapeHtml(u.name)}</span>` +
       `<span class="uc-mode hidden"></span>` +
@@ -1856,9 +1856,9 @@ export function updateHUD(force = false) {
   // never a fixed red-player/blue-enemy pair.
   const balWrap = $('balanceWrap');
   balWrap.style.setProperty('--bal-a',
-    FLAG_INFO[sideFlagKey(G.aiVsAi ? 'a' : G.playerSide)].primary);
+    sideColor(G.scenario, G.aiVsAi ? 'a' : G.playerSide));
   balWrap.style.setProperty('--bal-b',
-    FLAG_INFO[sideFlagKey(G.aiVsAi ? 'b' : G.playerSide === 'a' ? 'b' : 'a')].primary);
+    sideColor(G.scenario, G.aiVsAi ? 'b' : G.playerSide === 'a' ? 'b' : 'a'));
   if (G.aiVsAi) {
     const fa = G.scenario.factionA, fb = G.scenario.factionB;
     const A = sideStrength('a'), B = sideStrength('b');
@@ -2657,13 +2657,13 @@ export function drawMinimap() {
       const ghost = unitGhost(u);
       if (ghost) {
         g.globalAlpha = ghost.alpha;
-        g.strokeStyle = FLAG_INFO[sideFlagKey(u.side)].primary; g.lineWidth = 1.4;
+        g.strokeStyle = sideColor(G.scenario, u.side); g.lineWidth = 1.4;
         g.strokeRect(mx(ghost.x)-3, mz(ghost.z)-3, 6, 6);
         g.globalAlpha = 1;
       }
       continue;
     }
-    g.fillStyle = FLAG_INFO[sideFlagKey(u.side)].primary;
+    g.fillStyle = sideColor(G.scenario, u.side);
     if (u.state==='routing') g.fillStyle = '#e8e2d2';
     const s = u.side===G.playerSide ? 7 : 5;
     g.fillRect(mx(u.x)-s/2, mz(u.z)-s/2, s, s);

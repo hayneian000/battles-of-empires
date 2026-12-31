@@ -34,6 +34,18 @@ export const FLAG_INFO: Record<FlagKey, { label: string; primary: string }> = {
   plainColours: { label: 'Plain colours, no emblem yet', primary: '#8a7350' },
 };
 
+/** The colour that marks a side on the strength bar, small map, cards and
+ *  graphs. Normally its flag's main colour. Chosen armies (factionIds) use the
+ *  battle's own colours: two of them can fly flags of the same colour, or even
+ *  the same flag, and the sides must still be easy to tell apart. */
+export function sideColor(
+  sc: { id: string; factionA: string; factionB: string; colorA: number; colorB: number; factionIds?: object },
+  side: 'a' | 'b',
+): string {
+  if (sc.factionIds) return '#' + (side === 'a' ? sc.colorA : sc.colorB).toString(16).padStart(6, '0');
+  return FLAG_INFO[flagKeyFor(sc.id, side, side === 'a' ? sc.factionA : sc.factionB)].primary;
+}
+
 export function flagKeyFor(scenarioId: string, side: 'a' | 'b', faction: string): FlagKey {
   const f = faction.toLowerCase();
   if (scenarioId === 'plevna') return side === 'a' ? 'romania1877' : 'ottoman1877';

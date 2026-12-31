@@ -36,6 +36,9 @@ test('pick two armies, change the troops, and fight with exactly that army', asy
 
   await app.click('#startBtn');
   await app.waitFor(() => window.T.G.phase === 'deployment');
+  const bar = await app.eval(() => { window.T.hud.updateHud?.();
+    const s = document.getElementById('balanceWrap').style; return [s.getPropertyValue('--bal-a'), s.getPropertyValue('--bal-b')]; });
+  assert.equal(bar[0], '#2e4a8a'); assert.equal(bar[1], '#9fc0ea');
   const b = await app.eval(() => ({
     a: window.T.G.scenario.factionA, b: window.T.G.scenario.factionB, year: window.T.G.scenario.year,
     mine: window.T.G.units.filter(u => u.side === 'a').map(u => u.defKey ?? u.spawnDef ?? u.def.name).sort(),

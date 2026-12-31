@@ -5,7 +5,7 @@ import { armyUnit, OPEN_ORDER } from './define.ts';
 import type { ArmyList } from './types.ts';
 
 export const SIX_NATIONS: ArmyList = {
-  id: 'sixNations', name: 'Six Nations', from: 1776, color: 0x5b7a3a,
+  id: 'sixNations', name: 'Six Nations', from: 1776, color: 0x8a5bb5,
   units: [
     armyUnit({ key: 'snWarrior', name: 'Warriors', role: 'light', cost: 135, men: 48, morale: 73, melee: 1.2, charge: .9, speed: 2,
       missile: 'tradeMusket', formations: OPEN_ORDER, hat: 'none', coat: 0xb9a27c,

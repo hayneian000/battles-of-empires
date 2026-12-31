@@ -28,6 +28,11 @@ about the same points.
   stay on the field, and a year must be a whole number. A new test places 20,000
   random legal armies.
 
+- **From the review of this change:** the United States and Great Britain both
+  showed red on the strength bar and small map, because those take the flag's
+  main colour. Chosen armies now use the battle's own two colours everywhere,
+  and a test checks every pairing, each army against itself included.
+
 Battles through the real screen after that fix, computer against computer, 1780,
 random seeds: Britain beat France 2 of 2, Six Nations 2 of 2, Cherokee 2 of 3,
 the United States 1 of 2, and lost both to the German states. Too few to price by.
