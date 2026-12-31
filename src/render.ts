@@ -10,7 +10,8 @@ import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { soldierRadius, riderlessHorse, riderlessHorseCullSphere } from './movement';
 import { camera, scene, treePlan } from './scene';
 import { ringFadeAt, surfaceHAt } from './earthworks';
-import { groundH } from './terrain';
+import { concealAt, groundH } from './terrain';
+import { kneelsToFire, stanceFor, staysLow } from './art/woodland-stance';
 import { PHASE_GROUPS, aliveMen, formationSlots, isPerimeterFormation, poseFor, slotWorld, soldierFacing, turnManFacingToward, unitGhost, unitVisible, unitWidth } from './units';
 import { lodGate, particleStride, qualityProfile, unitCullRadius } from './engine-lod';
 import { interpFacingOf, interpPos, interpStoredFacingOf, interpStoredPos } from './contracts/timestep';
@@ -536,6 +537,20 @@ const poseOpts: { role: 'fight'|'support'|'ready'; weapon: string; shield: boole
 const roleSplitOn = new WeakMap<Unit, boolean>();
 const litterOn = new WeakMap<Unit, boolean>();
 
+/** Native nations' fighters: are they in cover, and do they keep low? Looks
+ *  only at enemies the player can see, so a crouch never gives one away. */
+const lowState = new WeakMap<Unit, { at: number; low: boolean; cover: boolean }>();
+function readLow(u: Unit): { low: boolean; cover: boolean } {
+  const s = lowState.get(u) ?? { at: -99, low: false, cover: false };
+  if (Math.abs(G.battleTime - s.at) < .5) return s;
+  let near = Infinity;
+  for (const e of G.units) if (e.side !== u.side && e.state !== 'destroyed' && e.state !== 'escaped' && unitVisible(e))
+    near = Math.min(near, Math.hypot(e.x - u.x, e.z - u.z));
+  s.at = G.battleTime; s.cover = concealAt(u.x, u.z) > .28; s.low = staysLow(s.low, s.cover, near);
+  lowState.set(u, s);
+  return s;
+}
+
 function setCullSphere(im: THREE.InstancedMesh, u: Unit, radius: number) {
   if (!im.boundingSphere)
     im.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius);
@@ -726,13 +741,16 @@ export function renderMen() {
         : pose === 'fire' ? Math.max(0, Math.min(1, (G.battleTime - u.volleyAt) / .45)) : 0;
       const reloadBucket = reloadPoseActive
         ? Math.floor(groupPhase(0) * (pose === 'fire' ? 10 : 40)) : 0;
-      const poseKey = pose + ':' + phaseBucket + ':' + reloadVariant + ':' + reloadBucket;
+      const low = um.kit.dress ? readLow(u) : null;
+      const poseKey = pose + ':' + phaseBucket + ':' + reloadVariant + ':' + reloadBucket
+        + (low ? `:${+low.low}${+low.cover}` : '');
       if (poseKey !== um.pose) { um.pose = poseKey;
         for (let g = 0; g < PHASE_GROUPS; g++)
           um.aliveIms[g].geometry = reloadPoseActive
             ? soldierGeometry(um.kit, pose, groupPhase(g),
-                { reloadVariant, crewRole: g })
-            : soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS);
+                { reloadVariant, crewRole: g, kneel: !!low && kneelsToFire(g, low.cover) })
+            : soldierGeometry(um.kit, pose, ((phaseBucket + g) % PHASE_GROUPS) / PHASE_GROUPS,
+                { stance: low ? stanceFor(pose, g, low.low) : undefined });
         const kneelSet = kneelMeshes.get(u);
         if (kneelSet && reloadPoseActive) for (let g = 0; g < PHASE_GROUPS; g++)
           kneelSet[g].geometry = soldierGeometry(um.kit, pose, groupPhase(g),

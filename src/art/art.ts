@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { P, MAT, mergeParts, meshOf, shade, mulberry32, triCount, type Part } from './geo.ts';
 import { KITS, SKIN_TONES, kitSignature, type Kit, type HatKind, type ShieldKind } from './kits.ts';
 import { buildWeapon, type WeaponKind } from './equipment.ts';
+import { applyStance, type Stance } from './woodland-stance.ts';
 import { dressForearm, dressHead, dressShin, dressThigh, dressTorso, dressUpperArm } from './woodland-dress.ts';
 import type { ReloadVariant } from './reload.ts';
 import { sampleReloadPose, presentPose, propsFor, type PoseState, type PropKind } from './reload-pose.ts';
@@ -869,6 +870,8 @@ const GALLOP_FREQ = 14; // = render charge cycleW; stride-matched to 10.6 m/s ga
  *  Static poses (stand/aim/fire/point/fall/charge-on-foot/seated) ignore
  *  phase and share one cached geometry across phase groups. */
 export interface GeometryOpts {
+  /** Native nations' men: how they hold themselves (woodland-stance.ts). */
+  stance?: Stance;
   reloadVariant?: ReloadVariant;
   kneel?: boolean;
   crewRole?: number;
@@ -893,7 +896,7 @@ export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0,
   // weapon on a same-id kit must not return stale geometry (lane R).
   const key = variantPose
     ? `${kitSignature(kit)}:${pose}:${effPhase}:${opts.reloadVariant}:${opts.kneel ? 'k' : ''}${opts.crewRole ?? ''}`
-    : `${kitSignature(kit)}:${pose}:${effPhase}`;
+    : `${kitSignature(kit)}:${pose}:${effPhase}${opts.stance ? ':' + opts.stance : ''}`;
   let geo = _geoCache.get(key);
   if (!geo) {
     if (kit.mounted && !variantPose) {
@@ -909,6 +912,7 @@ export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0,
       else if (pose === 'fire' && variantPose) s.setPose(pose, effPhase * .45);
       else if (freq) s.setPose(pose, effPhase * (Math.PI * 2 / freq));
       else s.setPose(pose);
+      if (opts.stance && !variantPose) applyStance(s.group, opts.stance);
       geo = flattenGroup(s.group);
     }
     _geoCache.set(key, geo);
