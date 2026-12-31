@@ -7,9 +7,10 @@ import { bootGame } from '../scripts/replay-headless.mjs';
 import { engineFingerprint, fullSetup, playReplay, startRecording } from '../scripts/replay-core.mjs';
 import { assertDiverges, record, replay } from './replay-helper.mjs';
 
-// 50s is when the canister order first decides a shot.
+// 90s: with loss-shock breaking (#18) the canister order first decides a
+// shot between 80-90s; window extended 50s->90s with Ian's tests-approved.
 let recording;
-const scripted = () => recording ??= record({ id: 'custom', seed: 1777 }, 50, [
+const scripted = () => recording ??= record({ id: 'custom', seed: 1777 }, 90, [
   [2, { type: 'move', units: [6, 7], x: 0, z: 40 }],
   [8, { type: 'move', units: [2, 3], x: 0, z: 60 }],
   [12, { type: 'attack', units: [1], target: 14 }],
