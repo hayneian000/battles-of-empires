@@ -153,3 +153,57 @@ test('a player attack order through trees closes until it can fire', async () =>
   assert.deepEqual(app.errors, []);
   await app.close();
 });
+
+test('an attack order also reaches an enemy who stands still and silent in the trees', async () => {
+  const app = await openApp();
+  const r = await app.eval(async () => {
+    const { G, battle, sim, command } = window.T, out = [];
+    for (const [d, fires] of [[70, true], [100, true], [70, false]]) {
+      await window.__game.startBattle({ aiVsAi: false, seed: 5 });
+      battle.startBattle({ ...G.scenario, road: undefined, zones: [], river: undefined,
+        features: [{ kind: 'woods', x: 0, z: 0, w: 420, d: 310, woods: { species: 'oak' } }] }, 'a', false, 5);
+      G.phase = 'battle'; G.simming = true;
+      const [me, foe, gun] = [/^lineInf/, /^lineInf/, /^artillery/].map((k, i) =>
+        G.units.find(u => u.side === (i === 1 ? 'b' : 'a') && k.test(u.defKey)));
+      const move = (u, x, z) => { for (const s of u.men) { s.x += x - u.x; s.z += z - u.z; } u.x = x; u.z = z; };
+      G.units = G.units.filter(u => u === me || u === foe || u === gun);
+      move(me, 0, d / 2); move(foe, 0, -d / 2); move(gun, 60, 70);
+      for (const u of [me, gun]) { u.target = foe; u.order = 'attack'; u.hasDest = false; }
+      const ammo = me.ammo, gz = gun.z; let at = 0, why = '';
+      while (G.battleTime < 120 && !at) {
+        move(foe, 0, -d / 2); foe.hasDest = false; foe.ammo = 0; if (fires) foe.lastFiredAt = G.battleTime;
+        sim.stepSim();
+        why ||= command.commandState(gun).holdReason;
+        if (me.ammo < ammo) at = Math.hypot(me.x - foe.x, me.z - foe.z);
+      }
+      out.push({ d, fires, at, left: Math.hypot(me.x - foe.x, me.z - foe.z), time: G.battleTime, gunMoved: Math.abs(gun.z - gz), why });
+    }
+    return out;
+  });
+  for (const x of r) {
+    assert.ok(x.at > 10 && x.at < 56, `shoots once he is in view: ${JSON.stringify(x)}`);
+    assert.ok(x.gunMoved < 5 && /trees/.test(x.why), `guns stay and say why: ${JSON.stringify(x)}`);
+  }
+  await app.close();
+});
+
+test('dragoons ordered to shoot stop at carbine range, they do not ride into melee', async () => {
+  const app = await openApp();
+  const r = await app.eval(async () => {
+    const { G, orders, sim } = window.T;
+    await window.__game.startBattle({ aiVsAi: false, seed: 5 });
+    const me = G.units.find(u => u.side === 'a' && u.def.mounted && u.def.missile);
+    const foe = G.units.find(u => u.side === 'b' && /^lineInf/.test(u.defKey));
+    G.phase = 'battle'; G.simming = true; G.units = G.units.filter(u => u === me || u === foe);
+    const move = (u, x, z) => { for (const s of u.men) { s.x += x - u.x; s.z += z - u.z; } u.x = x; u.z = z; };
+    move(me, 0, 75); orders.orderAttack(me, foe, false, true);
+    let near = 999;
+    while (G.battleTime < 60) {
+      move(foe, 0, -60); foe.ammo = 0; foe.lastFiredAt = G.battleTime;
+      sim.stepSim(); near = Math.min(near, Math.hypot(me.x - foe.x, me.z - foe.z));
+    }
+    return { near, order: me.order };
+  });
+  assert.ok(r.near > 40 && r.order === 'attack', JSON.stringify(r));
+  await app.close();
+});
