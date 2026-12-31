@@ -54,7 +54,7 @@ const SILVER = 0xd3d9de, HAIR = 0x1b1512, HIDE = 0x8a6039, HIDE_D = 0x6b4728;
 /** Cloth hung over the left shoulder and round the back, wider at the hem. */
 const drape = (top: number, hem: number, h: number, y: number, color = 0): Part => {
   const geo = new THREE.CylinderGeometry(top, hem, h, 8, 1, true, -2.35, 3.5);
-  return { geo, color, y, z: 0.0, sz: 0.86 };
+  return { geo, color, x: -0.04, y, z: 0.02, sz: 0.74 };
 };
 
 /** Neighbours in line get different outfits. No sim randomness is used. */
@@ -66,7 +66,10 @@ export function dressTorso(d: Dress, role: DressRole): Part[] {
   const loyal = role === 'volunteers' ? LOYALIST : 0, native = ALL & ~loyal;
   // Loose shirt to mid thigh, no waistcoat or lapels.
   p.push(worn(P.cyl(0.215, 0.21, 0.6, 0, { y: 0.32, sz: 0.7 }, 7), SHIRT));
-  p.push(worn(P.sphere(0.225, 0, { y: 0.6, sy: 0.4, sz: 0.68 }, 7, 5), SHIRT));
+  p.push(worn(P.sphere(0.213, 0, { y: 0.6, sy: 0.3, sz: 0.7 }, 7, 5), SHIRT));
+  // Shoulders slope from the neck and end at the sleeve's own width.
+  for (const s of [-1, 1])
+    p.push(worn(P.cyl(0.088, 0.078, 0.24, 0, { x: s * 0.18, y: 0.6, rz: s * 1.2, sz: 0.96 }, 6), SHIRT));
   const hem = six ? 0.34 : 0.4;
   p.push(worn(P.cyl(0.21, 0.275, hem, 0, { y: 0.02 - hem / 2, sz: 0.76 }, 7), SHIRT, ALL, 0.9));
   p.push(worn(P.cyl(0.08, 0.1, 0.12, 0, { y: 0.71 }, 6), SKIN));                         // bare neck
@@ -92,14 +95,14 @@ export function dressTorso(d: Dress, role: DressRole): Part[] {
   // Blanket over the left shoulder.
   if (role !== 'scout') {
     const who = role === 'leader' ? ALL : role === 'volunteers' ? 0x05 : six ? 0x2a : 0x22;
-    p.push(worn(drape(0.25, 0.4, 0.92, 0.22), BLANKET, who));
-    p.push(only(drape(0.386, 0.398, 0.07, -0.16, 0xd9b64e), who));                        // striped edge
-    p.push(worn(P.sphere(0.16, 0, { x: -0.2, y: 0.62, sy: 0.55, sz: 0.95 }, 6, 4), BLANKET, who));
+    p.push(worn(drape(0.31, 0.43, 0.92, 0.2), BLANKET, who));
+    p.push(only(drape(0.421, 0.431, 0.07, -0.2, 0xd9b64e), who));                        // striped edge
+    p.push(worn(P.sphere(0.17, 0, { x: -0.22, y: 0.6, sy: 0.55, sz: 0.9 }, 7, 5), BLANKET, who));
     p.push(worn(P.taper(0.2, 0.09, 0.5, 0, { x: -0.1, y: 0.46, z: -0.155, rz: 0.62, sz: 0.25 }), BLANKET, who, 0.92));
   }
   // Trade silver: brooches, more for veterans; a gorget for leaders.
   const brooch = (x: number, y: number, who: number) =>
-    p.push(only(P.box(0.05, 0.05, 0.015, SILVER, { x, y, z: -0.163, rz: Math.PI / 4 }), who));
+    p.push(only(P.box(0.05, 0.05, 0.015, SILVER, { x, y, z: y > 0.45 ? -0.128 : -0.14, rz: Math.PI / 4, ry: -x * 4 }), who));
   const some = role === 'scout' ? 0 : role === 'veteran' || role === 'leader' ? ALL : 0x4d & native;
   if (some) for (const y of [0.24, 0.38]) for (const x of [-0.1, 0.1]) brooch(x, y, some);
   if (role === 'veteran' || role === 'leader') for (const x of [-0.1, 0.1]) brooch(x, 0.5, ALL);
@@ -140,11 +143,11 @@ export function dressHead(d: Dress, role: DressRole): Part[] {
 }
 
 export function dressUpperArm(): Part[] {
-  return [worn(P.cyl(0.095, 0.09, 0.36, 0, { y: -0.16 }, 6), SHIRT), worn(P.sphere(0.095, 0, {}, 6, 4), SHIRT)];
+  return [worn(P.cyl(0.076, 0.082, 0.31, 0, { y: -0.185 }, 6), SHIRT), worn(P.sphere(0.079, 0, { y: -0.03 }, 6, 4), SHIRT)];
 }
 export function dressForearm(role: DressRole): Part[] {
   const p = [
-    worn(P.cyl(0.085, 0.07, 0.26, 0, { y: -0.12 }, 6), SHIRT, ALL, 0.95),
+    worn(P.cyl(0.082, 0.07, 0.27, 0, { y: -0.12 }, 6), SHIRT, ALL, 0.95),
     worn(P.cyl(0.046, 0.044, 0.14, 0, { y: -0.32 }, 5), SKIN),
     worn(P.sphere(0.06, 0, { y: -0.42, sz: 1.2 }, 5, 4), SKIN),
   ];
