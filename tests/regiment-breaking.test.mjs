@@ -14,7 +14,6 @@
 // no melee, no fatigue.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { lossShockStep, moraleTarget, routReasons } from '../src/ballistics.ts';
 
 function pace({ base = 80, men0 = 64, lossFrac, seconds, generalNear = false, settle = 30 }) {
@@ -118,10 +117,5 @@ test('rout reasons name the pace of losses', () => {
   });
   assert.deepEqual(reasons, ['heavy losses', 'sudden casualties']);
 });
-
-test('wiring: morale.ts feeds loss shock, recentCas drain unchanged', () => {
-  const morale = readFileSync(new URL('../src/morale.ts', import.meta.url), 'utf8');
-  assert.match(morale, /lossShock/, 'morale.ts passes the long-memory term');
-  assert.match(morale, /u\.recentCas = Math\.max\(0, u\.recentCas - dt \* 1\.1\)/,
-    'recentCas drain untouched (AI/disorder/under-fire read it)');
-});
+// Wiring (loss shock fed in, recentCas drain) is behavior-tested
+// in tests/morale-routing-behavior.test.mjs (#43 step 5).

@@ -4,9 +4,9 @@
 // bayonet attack closing instead of stopping to shoot.
 // Pure core extracted from hud.ts and exercised exactly as the game
 // runs it; panel, card and M key asserted on the running app
-// (tests/app-harness.mjs). The combat/orders/movement half is still a
-// source check: sim code, outside the UI conversion. Live seeded
-// behaviour: scripts/qa-melee-mode.mjs.
+// (tests/app-harness.mjs). The combat/orders/movement half (fire
+// suppression, attack-order stop vs close) is behaviour-tested in
+// tests/combat-behavior.test.mjs (#43 step 5).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,8 +15,6 @@ import { closeApp, openApp } from './app-harness.mjs';
 import { UNITS } from '../src/data/units/index.ts';
 
 const hud = readFileSync(new URL('../src/hud.ts', import.meta.url), 'utf8');
-const combat = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
-const orders = readFileSync(new URL('../src/orders.ts', import.meta.url), 'utf8');
 
 function extract(src, begin, end) {
   const a = src.indexOf(begin), b = src.indexOf(end);
@@ -116,20 +114,6 @@ test('mixed selection: label counts, toggle scope, unify-ON-first', () => {
   assert.equal(fireAtWillLabel(f), 'Fire at will: MIXED (1/2 on)');
 });
 
-test('combat suppresses fire-at-will in melee mode, reload still ticks', () => {
-  const fire = combat.slice(combat.indexOf('export function updateFire'),
-    combat.indexOf('// ============================================================ charge state'));
-  assert.match(fire,
-    /u\.order === 'melee' \|\| \(u\.meleeMode && u\.def\.missile && !u\.def\.artillery\)/,
-    'idle/moving melee-mode units do not shoot');
-  assert.match(fire, /u\.reload -= dt; return;/,
-    'reload ticks while suppressed so OFF resumes at once');
-  // suppression is before the square-face and volley paths
-  assert.ok(fire.indexOf('u.meleeMode') < fire.indexOf('squareFaceReload.get'),
-    'square faces also hold in melee mode');
-  assert.ok(fire.indexOf('u.meleeMode') < fire.indexOf('fireVolley(u, target)'));
-});
-
 let app;
 before(async () => { app = await openApp(); });
 after(closeApp);
@@ -214,11 +198,4 @@ test('attack orders: bayonet closes, fire mode stops, guns advance to range', as
     assert.deepEqual(got, [want, 'b'], `${arm}, melee mode ${meleeMode}`);
   }
   assert.deepEqual(app.errors, []);
-  assert.match(orders, /closing to melee - will not stop to fire/);
-  // movement: melee order stop distance is contact, attack+missile
-  // stops at 80% weapon range (the bayonet charge does not stop)
-  const movement = readFileSync(new URL('../src/movement.ts', import.meta.url), 'utf8');
-  assert.match(movement, /let stopAt = 4\.5;/);
-  assert.match(movement,
-    /u\.order === 'attack' && u\.def\.missile\) stopAt = WEAPONS\[u\.def\.missile\]\.range \* \.8;/);
 });
