@@ -1422,6 +1422,66 @@
     #arenaPanel{max-height:calc(100dvh - var(--stack-top,150px)
       - var(--tray-h) - 16px)}
   }
+
+  /* ---------- issue #19: upright phone selection ----------
+     Selecting a regiment used to stack the full panel (291px) on
+     the full card tray (211px): 22-24% of a 402x874 screen stayed
+     clear and the front line sat under the panel. Now, portrait
+     with the panel open, the tray yields its card row (the panel
+     already names the selection; pause/speed/camera/medallion/
+     clear stay in the foot, cards return on deselect) and the
+     compact panel keeps Run/Halt/Fire/Melee/Formation/More and
+     every secondary order one tap away. Stat tiles sit behind
+     More, with the full card. The
+     same compact panel applies sideways, where the stat rows
+     were clipped; the sideways tray and the laptop layout are
+     untouched. Geometry: tests/phone-upright-panel.test.mjs. */
+  @media (max-width:760px) and (orientation:portrait),
+         (orientation:landscape) and (pointer:coarse){
+    body #selPanel:not(.expanded) .sc-grid{display:none}
+    /* trim compact chrome so the extra order row still fits
+       sideways without clipping the stat rows */
+    body #selPanel.sc-panel:not(.expanded){padding:6px 9px}
+    body #selPanel:not(.expanded) .sc-compact-name{font-size:15px}
+    body #selPanel:not(.expanded) .sc-bars{margin-top:4px}
+    body #selPanel:not(.expanded) .sel-aggregate{font-size:12px;line-height:1.25}
+    body #selPanel:not(.expanded) .sc-orders{margin-top:5px}
+    body #orderBtns{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+    body .sc-order-group{display:contents}
+    body .sc-order-label{display:none}
+    body .sc-order-btns{display:contents}
+    body #orderBtns .form-wrap{grid-column:span 2;min-width:0}
+  }
+  @media (orientation:landscape) and (pointer:coarse){
+    body #selPanel.sc-panel:not(.expanded){
+      width:min(264px,calc(100vw - 16px));
+      max-width:min(264px,calc(100vw - 16px))}
+    /* two columns, clear of the 44px close button at top right:
+       four columns ran the ammo figure under it (review #92) */
+    body #selPanel:not(.expanded) .sc-bars{
+      grid-template-columns:repeat(2,1fr);gap:3px 6px;margin-right:48px}
+    body #selPanel:not(.expanded) .sc-bar-row{
+      grid-template-columns:12px minmax(0,1fr) 26px;gap:3px;font-size:10px}
+    /* narrow panel: order labels wrap to two lines at 44px,
+       never three (61px rows clipped the stat rows) */
+    body #selPanel.sc-panel:not(.expanded) .obtn{
+      font-size:10.5px;padding:3px 1px;line-height:1.1}
+  }
+  @media (max-width:760px) and (orientation:portrait){
+    body:has(#selPanel:not(.hidden)){--tray-h:104px;--panel-reserve:330px}
+    body:has(#selPanel.expanded:not(.hidden)){--panel-reserve:380px}
+    body:has(#selPanel:not(.hidden)) .tray-scroll,
+    body:has(#selPanel:not(.hidden)) .tray-tabs,
+    body:has(#selPanel:not(.hidden)) .tray-collapse{display:none}
+    body:has(#selPanel:not(.hidden)) .tray-selname{display:block}
+    /* the controls hint and rotate tip (140px of the left stack)
+       yield while orders are open; the advisor stays, and both
+       tips return on deselect unless dismissed */
+    body:has(#selPanel:not(.hidden)) #hint,
+    body:has(#selPanel:not(.hidden)) #rotateHint{display:none}
+    body:has(#selPanel:not(.hidden)) .tray-foot-cam .tray-round{
+      width:44px;min-width:44px;height:44px;min-height:44px}
+  }
 </style>
 </head>
 <body>
