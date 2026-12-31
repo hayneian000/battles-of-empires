@@ -2,22 +2,18 @@
 // redoubt garrisons toggled at sub-second scale because spotting was
 // a binary function of the tick - LOS over the crest flipping as
 // attackers moved, and rifle reload 7.5s outlasting the old flat 6s
-// firing reveal. Pure tracker in src/visibility.ts; evidence wiring
-// in units.ts asserted as static contract (units.ts cannot be
-// imported by node). Live seeded counts: QA measure script, numbers
-// in docs/changelog/visibility-hysteresis.md.
+// firing reveal. Pure tracker in src/visibility.ts. In-game wiring
+// (who is spotted, ghost/minimap, parapet sight heights) is
+// behaviour-tested in tests/screens-behavior.test.mjs (#43 step 5).
+// Live seeded counts: QA measure script, numbers in
+// docs/changelog/visibility-hysteresis.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
   PARAPET, VIS, firingRevealS, firingStepUp, ghostAlpha, newVisState,
   rangeThreshold, updateVisibility,
 } from '../src/visibility.ts';
 
-const units = readFileSync(new URL('../src/units.ts', import.meta.url), 'utf8');
-const render = readFileSync(new URL('../src/render.ts', import.meta.url), 'utf8');
-const hud = readFileSync(new URL('../src/hud.ts', import.meta.url), 'utf8');
-const combat = readFileSync(new URL('../src/combat.ts', import.meta.url), 'utf8');
 
 // Feed evidence at 4Hz (the unitVisible cache cadence) for `seconds`;
 // fn(t) -> evidence. Returns sampled phases.
@@ -161,26 +157,6 @@ test('seeded Plevna-like garrison: transitions bounded vs raw binary', () => {
   assert.ok(trans <= 4, `tracker bounded (${trans})`);
 });
 
-test('units.ts wiring: observer all-visible, close/melee strong, ghost frozen', () => {
-  assert.match(units, /u\.side === G\.playerSide \|\| G\.aiVsAi/);
-  assert.match(units, /updateVisibility\(visState\(u\), now, 'strong'/,
-    'observer/own side keeps tracker warm (no blink on take-control)');
-  assert.match(units, /u\.engaged \|\| u\.state === 'routing'/);
-  assert.match(units, /firingRevealFor\(u\)/);
-  assert.match(units, /VIS\.closeExitM : VIS\.closeEnterM/);
-  assert.match(units, /rangeThreshold\(spottingRangeFor\(u\), wasVisible\)/);
-  assert.match(units, /rangeThreshold\(visibilityRange\(\), wasVisible\)/);
-  assert.match(units, /wasVisible \? 300 : 340/, 'dead-ground gate hysteresis');
-  assert.match(units, /u\.hidden && !u\.revealed\) \{ visStates\.delete\(u\); return false; \}/,
-    'scripted ambush never leaves a ghost');
-  assert.match(units, /x: st\.lastX, z: st\.lastZ/, 'ghost at frozen last-known');
-  // Ghost marker rendered (ring) + minimap, men/banner still gated on
-  // unitVisible so a ghost is never pickable/x-ray.
-  assert.match(render, /updateGhostMarker\(u\)/);
-  assert.match(render, /unitGhost\(u\)/);
-  assert.match(hud, /unitGhost\(u\)/);
-});
-
 test('parapet: on firing step only when about to fire / just fired', () => {
   const base = { inWorks: true, missile: true, mounted: false,
     artillery: false, speed: 0, reload: 7.5, sinceFired: 99,
@@ -254,27 +230,14 @@ test('parapet cycle: spotted before volley, ghost while ducked, bounded', () => 
   assert.ok(transitionsOf(rPhases) <= 1, 'only the initial spot');
 });
 
-test('parapet wiring: shared sight heights, no flat fire in or out ducked', () => {
-  assert.match(units, /export function sightHeightFor/);
-  assert.match(units, /base \+ PARAPET\.stepHeightM/);
-  assert.match(units, /PARAPET\.duckedHeightM/);
-  assert.match(units, /sightHeightFor\(f, h\), sightHeightFor\(u, h\)/,
-    'spotting LOS uses parapet sight heights');
-  assert.match(units, /!ducked && now - u\.lastFiredAt <= firingRevealFor\(u\)/,
-    'firing reveal does not render through parapet while ducked');
-  assert.match(combat, /eyeH: shooterUnit \? sightHeightFor\(shooterUnit, 1\.7\) : 1\.7/);
-  assert.match(combat, /targetH: sightHeightFor\(target, 1\.7\)/,
-    'shooting exposure uses the same sight heights as spotting');
-  assert.match(combat, /duckedBehindParapet\(target\)/);
-  assert.match(combat, /canTargetFlat: false, deadGround: true/,
-    'flat fire cannot shoot ducked defenders through the work');
-  assert.match(combat, /inParapetWorks\(u\) && !onFiringStep\(u\)\) return;/,
-    'ducked defenders hold fire: no shoot-through-invisible');
-  // Moving through a work is exposed, not ducked: no invisible +
-  // flat-fire-immune troops mid-stride crossing a trench/redoubt.
-  assert.match(units, /u\.state !== 'routing' && u\.speedNow < 0\.8\s+&& inParapetWorks\(u\) && !onFiringStep\(u\)/,
-    'ducked requires stationary');
-  // Ghost rings die with the battle worldGroup, never leak via scene.
-  assert.match(render, /\(G\.worldGroup \?\? scene\)\.add\(ring\)/);
-  assert.match(render, /ghostWorld !== G\.worldGroup/);
+test('kept wiring check: ghost ring map cleared when the world swaps (#65 review)', async () => {
+  // The ring itself is behaviour-tested in screens-behavior (drawn
+  // at last-known, gone next battle). The map clear has no visible
+  // behaviour to test: the old world group is removed wholesale, so
+  // a stale entry only leaks memory keyed by a dead unit object.
+  // Its old check line stays, per the #65 review options.
+  const { readFileSync } = await import('node:fs');
+  const render = readFileSync(new URL('../src/render.ts', import.meta.url), 'utf8');
+  assert.match(render, /ghostWorld !== G\.worldGroup\) \{ ghostRings\.clear\(\)/,
+    'stale ghost rings dropped when the battle world is swapped');
 });
