@@ -1,5 +1,7 @@
 // hud.ts - owned module, see docs/OWNERSHIP.md. Split from main.ts by
 // scripts/split-main.mjs; behavior-preserving. Shared state lives in core.G.
+import { kitFromUnitDef } from './art/kits';
+import { nativeFigureSvg } from './art/native-portrait';
 import { meleeMoraleRead } from './ballistics';
 import { rallyRead } from './ballistics'; // lane O rally blocker read
 import { BEHAVIOR, OUT_OF_ARC_WORD, fawAimOffset, isFallingBack, stanceOf, toggleStance } from './behavior';
@@ -1131,6 +1133,12 @@ export function readClass(r: MoraleRead | null): string {
 // shield/weapon/horse colours, faction colour, era) - no copied
 // assets, textures, icons or external images.
 
+/** The Six Nations and Cherokee get their own card figure; others none. */
+function nativeFigure(defKey: string, def: Unit['def']): string | undefined {
+  const kit = kitFromUnitDef(defKey, def);
+  return kit.dress && nativeFigureSvg(kit.dress, kit.dressRole ?? 'warrior');
+}
+
 // === PURE CARD TRAY CORE BEGIN ===
 // Pure so tests/ui-card-tray.test.mjs can extract and exercise it
 // exactly as the game runs it (hud.ts cannot be imported by node).
@@ -1223,6 +1231,8 @@ export interface PortraitOpts {
   role: CardRole; weapon: string; hat: string; shield: string;
   coat: string; legs: string; hatColor: string; shieldColor: string;
   horse: string; faction: string; era: EraBucket;
+  /** A whole figure drawn elsewhere (Native nations: art/native-portrait.ts). */
+  figure?: string;
 }
 
 /** Original soldier portrait, 64x84 viewBox. Filled silhouettes:
@@ -1333,7 +1343,11 @@ export function portraitSvg(o: PortraitOpts): string {
   };
 
   let body = '';
-  if (o.role === 'cavalry' || o.role === 'general') {
+  if (o.figure) {
+    body = (o.role === 'general'
+      ? `<path d="M8 78 V8" stroke="${wood}" stroke-width="2.2"/><path d="M8 8 h14 l-4 5 4 5 H8 Z" fill="${faction}"/>` : '') +
+      `<g transform="translate(0 1)">${o.figure}</g>`;
+  } else if (o.role === 'cavalry' || o.role === 'general') {
     body = (o.role === 'general'
       ? `<path d="M14 78 V8" stroke="${wood}" stroke-width="2.6"/>` +
         `<path d="M14 8 h20 l-5 6 5 6 H14 Z" fill="${faction}"/>` +
@@ -1650,7 +1664,7 @@ export function buildUnitCards() {
         coat: hexCol(u.def.coat), legs: hexCol(u.def.legs),
         hatColor: hexCol(u.def.hatColor), shieldColor: hexCol(u.def.shieldColor),
         horse: hexCol(u.def.horseColor ?? 0x4a3626),
-        faction: sideColor(G.scenario, u.side), era,
+        faction: sideColor(G.scenario, u.side), era, figure: nativeFigure(u.defKey, u.def),
       })}</span>` +
       `<span class="uc-name">${escapeHtml(u.name)}</span>` +
       `<span class="uc-mode hidden"></span>` +
