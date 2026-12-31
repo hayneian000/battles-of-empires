@@ -82,3 +82,28 @@ test('the picture: light foot of another army kneel near a seen enemy, and when 
   assert.deepEqual(app.errors, []);
   await app.close();
 });
+
+test('the Formation menu says it briefly and stays inside the panel', async () => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
+    const app = await openApp({ viewport });
+    const r = await app.eval(async () => {
+      const { G, hud } = window.T;
+      await window.__game.startBattle({ aiVsAi: false, seed: 5 });
+      return [/^lightInf/, /^artillery/].map(kind => {
+        const u = G.units.find(x => x.side === G.playerSide && kind.test(x.defKey));
+        hud.selectUnits([u]);
+        const menu = document.querySelector('#formSelect'), box = menu.getBoundingClientRect();
+        return { key: u.defKey, right: box.right, width: box.width,
+          panel: document.querySelector('#selPanel').getBoundingClientRect().right,
+          loose: menu.querySelector('[value="loose"]').textContent };
+      });
+    });
+    for (const m of r) {
+      assert.ok(m.width > 150, `${m.key}: menu is on screen, ${m.width} px wide`);
+      assert.ok(m.right <= m.panel, `${viewport.width}: ${m.key} menu ends at ${m.right}, panel at ${m.panel}`);
+    }
+    assert.match(r[0].loose, /30% cover if still/);
+    assert.doesNotMatch(r[1].loose, /30%/, 'gunners do not kneel for cover');
+    await app.close();
+  }
+});

@@ -2358,7 +2358,7 @@ export function updateSelPanel() {
         // Light foot with guns kneel standing still in loose order (30%),
         // everyone else in loose order gets the plain 22%.
         const looseShort = isLightGunFoot(u)
-          ? '95% fire, Cover 30% · Loose order, kneeling'
+          ? '95% fire, 30% cover if still'
           : u.def.missile ? '95% fire, 22% missile cover' : '22% missile cover, melee x0.75';
         const short: Record<string,string> = u.def.missile
           ? { line:'68% fire', column:'+12% march, 40% fire',
