@@ -25,7 +25,7 @@ M={
 'MU':['Muscogee country','MU','MU','Coweta',-85.35,32.75,0,'The largest land power in the south. Both sides court it with trade goods.','Joins the Upper and Lower Creek towns. “Creek” was the English name.'],
 'KY':['Kentucky','CO','CO','Boonesborough',-86.2,37.1,1,'A few new settlements on hunting land that the Shawnee, Cherokee and others claim.','Contested ground with no owner at the start. Includes the Cumberland valley.'],
 'SP':['Louisiana','SP','SP','New Orleans',-92.3,32.1,1,'Spain’s port at the mouth of the Mississippi, and a back door for American gunpowder.','Cut short in the west. It went on far beyond the map.'],
-'NS':['Nova Scotia','GB','GB','Halifax',-65.2,45.6,1,'Britain’s main naval base on this coast.','Included modern New Brunswick in 1776.'],
+'NS':['Nova Scotia','GB','GB','Halifax',-65.2,45.6,1,'Britain’s main naval base on this coast. Most settlers here came from New England, but few want to fight for either side.','Included modern New Brunswick in 1776.'],
 'DT':['Upper Lakes','OT','OT','Detroit',-84.4,42.9,2,'A British fort in Anishinaabe and Wyandot country.','Far too many nations for one region. It would need more work.'],
 'IL':['Illinois Country','OT','OT','Kaskaskia',-88.3,39.4,2,'French villages and many nations, with a very thin British presence.','Joins Illinois, Miami and Wea lands, among others.'],
 'CI':['Chickasaw country','OT','OT','Chickasaw towns',-88.6,34.9,2,'A strong nation on the Mississippi, friendly to Britain.','Rough edges.'],

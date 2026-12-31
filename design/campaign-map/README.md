@@ -18,8 +18,23 @@ and passes, and British ones can sail from ports. Fleets sail about twice as far
 as a road march. Boarding takes 10 days and landing another 10. Click a town to see and add buildings, which go up
 on the map. Click open land for its province:
 every settlement and army in it, and one tax for all of yours. Harbours speed up boarding and landing, depots give armies extra
-days, and farms grow the town. Markets, barracks and defences have no effect
-yet, and building is free. 
+days, and farms grow the town. Defences have no effect
+yet.
+
+Each side has a purse. Taxes by class, plantations, markets and sea trade fill it, and
+Britain also gets £20,000 a turn from London. Soldiers cost £1 a turn each, and buildings
+cost £3,000 to £60,000. In debt, nothing can be built and 2% of the men go home each turn.
+Congress can print £30,000, which raises every price 6%. Looting pays ten turns of a
+town's tax, and razing five.
+
+Country people grow food and everyone eats it, armies included. It is shared between
+neighbouring provinces a side holds, and by sea between open harbours. An enemy fleet
+close by shuts a harbour, and ice shuts the St. Lawrence in winter. When a group of
+provinces eats more than it grows and its stores run out, the hungriest go short: people
+leave and get angry, and soldiers there lose 3% a turn. All the numbers are first guesses.
+
+A fort always keeps its defences. Only forts and old stone towns can reach level 3
+defences. 
 
 Each province has one main settlement and one to three minor ones. Every place has
 a main building, and its level (village to great city) sets how many slots it has
@@ -52,7 +67,7 @@ satisfaction.
 An army keeps its orders until it arrives, and its route stays on the map. Forts fall as
 easily as open towns for now, because sieges come later. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
-close. You can order both sides. Battles, money, recruiting and other nations'
+close. You can order both sides. Battles, recruiting and other nations'
 moves are not built yet.
 
 ## Rebuild it
@@ -75,6 +90,7 @@ moves are not built yet.
 | `tools/level-test.mjs` | Checks slots, settlement levels, shrinking and knocking down |
 | `tools/unrest-test.mjs` | Plays culture, tax, raids and risings, and checks the People panel on both screen sizes |
 | `tools/prov-test.mjs` | Opens province panels and uses them. Add `desk` or `phone` to run one size |
+| `tools/econ-test.mjs` | Checks taxes, wages, prices, printing, debt, food and hunger |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
@@ -110,8 +126,7 @@ moves are not built yet.
 - Colony totals are 1775 estimates. How they are shared between settlements, most
   town sizes, and the numbers for Canada, Florida, Louisiana, Kentucky, the
   islands and the Native nations are mostly guesses. `tools/people.py` marks which is which.
-- Tax has no payout until money is in, so light tax is always the better choice for
-  now. The culture mix of every settlement is a guess.
+- The culture mix of every settlement is a guess.
 - A rising changes the owner directly. It will become a battle once battles are
   linked to the map.
 - Settlement land is worked out from travel time inside each province. It is a

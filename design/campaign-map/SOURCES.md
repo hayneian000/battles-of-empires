@@ -16,3 +16,4 @@ all passes are drawn by hand.
 
 - Colony and town populations: [Populations of Great Britain and America](https://www.encyclopedia.com/history/encyclopedias-almanacs-transcripts-and-maps/populations-great-britain-and-america), encyclopedia.com. 1775 estimates.
 - Jamaica and Barbados: the middle of the 1770 and 1780 estimates by John McCusker, as printed in [table 14.1](https://www.taylorfrancis.com/books/9780203989319/chapters/10.4324/9780203989319-14). Cuba is set to roughly the 1774 census total. Other islands, Nova Scotia and Newfoundland are guesses.
+- New England settlers in Nova Scotia: [The 1776 siege of Fort Cumberland](https://parks.canada.ca/lhn-nhs/nb/beausejour/culture/histoire-history/siege-1776), Parks Canada, and [When Nova Scotia Almost Joined the American Revolution](https://www.smithsonianmag.com/history/when-nova-scotia-almost-joined-american-revolution-180963564/), Smithsonian. The percentages on the map are guesses.
