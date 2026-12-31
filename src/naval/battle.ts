@@ -1,26 +1,23 @@
 // battle.ts - sea battle rules. No drawing and no DOM, so tests and
 // simulated battles run it directly. All chance comes from the seed.
-import {
-  ARC, BATTLES, CLASS, DEG, RAKE_COS, SHOT,
-  type BattleDef, type BattleId, type Circle, type ClassDef, type SeaMap, type ShipClass, type ShotKind, type Team,
-} from './data.ts';
+import { ARC, DEG, MAPS, RAKE_COS, SHOT, type Circle, type Formation, type MapId, type SeaMap, type ShotKind, type Team } from './data.ts';
+import { NAVIES, shipType, type FactionId, type ShipType } from './navies.ts';
 
 export type Side = 0 | 1; // 0 port, 1 starboard
 export type Rake = '' | 'bow' | 'stern';
 export type Order =
-  | { k: 'stop' }
-  | { k: 'go'; x: number; z: number }
+  /** Heave to, turning to `h` if given. */
+  | { k: 'stop'; h?: number }
+  /** Sail to a place, there take heading `h`, and on the way go no faster than `pace`. */
+  | { k: 'go'; x: number; z: number; h?: number; pace?: number }
   | { k: 'head'; h: number; sail: number }
   /** Keeping station astern of the ship ahead. */
   | { k: 'line'; h: number; sail: number; len: number };
 
 export interface Ship {
-  id: number; team: Team; cls: ShipClass; c: ClassDef; battery: boolean;
-  squadron: number;
-  /** Taken out of its squadron's line by the player. */
-  solo: boolean;
-  /** A solo ship whose captain chooses his own course. */
-  free: boolean;
+  id: number; team: Team; c: ShipType; name: string;
+  /** Id of the line it sails in. Every ship is in exactly one. */
+  line: number;
   x: number; z: number; h: number; v: number; heel: number;
   /** 1 = untouched, 0 = gone. */
   hull: number; sail: number; crew: number;
@@ -36,21 +33,30 @@ export interface Ship {
   boarding: number | null;
   think: number; aim: number;
 }
-export interface Squadron { name: string; free: boolean; ids: number[]; think: number }
+export interface Line {
+  id: number; team: Team; ids: number[]; form: Formation;
+  /** Captains choose their own courses. */
+  free: boolean;
+  /** Ships were given places of their own, so they do not follow the leader. */
+  posted: boolean;
+  think: number;
+}
 export type SeaEvent =
   | { k: 'fire'; from: number; to: number; side: Side; guns: number; d: number; rake: Rake; p: number }
-  | { k: 'ground' | 'strike' | 'sink' | 'explode' | 'silence'; id: number }
+  | { k: 'ground' | 'strike' | 'sink' | 'explode'; id: number }
   | { k: 'board'; from: number; to: number };
 export interface TeamStats { broadsides: number; rakes: number; damage: number; rakeDamage: number }
 interface Ball { at: number; from: number; to: number; hit: boolean; kind: ShotKind; rake: Rake }
 
 export interface Battle {
-  id: BattleId; def: BattleDef; map: SeaMap;
+  map: SeaMap; factions: [FactionId, FactionId];
+  /** Damage scale: bigger fleets need tougher ships to last 5 to 10 minutes. */
+  damage: number;
   phase: 'deploy' | 'fight' | 'over';
   t: number; rnd: () => number;
   /** Direction the wind blows towards. */
   windTo: number;
-  ships: Ship[]; squadrons: [Squadron[], Squadron[]];
+  ships: Ship[]; lines: Line[]; nextLine: number;
   balls: Ball[]; events: SeaEvent[]; stats: [TeamStats, TeamStats];
   startGuns: [number, number];
   /** Share of each fleet's guns still fighting. */
@@ -109,56 +115,56 @@ export const bears = (relative: number, side: Side): boolean =>
 
 export const enemiesOf = (b: Battle, o: Ship): Ship[] => b.ships.filter(e => e.team !== o.team && afloat(e));
 export const gunsLeft = (b: Battle, team: Team): number =>
-  b.ships.reduce((n, o) => n + (o.team === team && !o.battery && afloat(o) ? o.c.guns : 0), 0);
-export const isFree = (b: Battle, o: Ship): boolean => (o.solo ? o.free : !!b.squadrons[o.team][o.squadron]?.free);
-export const isFleet = (b: Battle): boolean => b.def.fleet.some(s => s.ships.length > 1);
+  b.ships.reduce((n, o) => n + (o.team === team && afloat(o) ? o.c.guns * o.c.weight : 0), 0);
+/** The line a ship sails in. */
+export const lineOf = (b: Battle, o: Ship): Line => b.lines.find(l => l.id === o.line)!;
+export const isFree = (b: Battle, o: Ship): boolean => lineOf(b, o).free;
+/** Big enough that a beaten side breaks off instead of fighting to the last ship. */
+export const isFleet = (b: Battle): boolean => b.ships.length > 6;
 
-export function createBattle(id: BattleId, seed: number): Battle {
-  const def = BATTLES[id], rnd = seeded(seed);
-  const stat = (): TeamStats => ({ broadsides: 0, rakes: 0, damage: 0, rakeDamage: 0 });
+export interface BattleSetup { map: MapId; seed: number; /** Ship type ids for each side. */ fleets: [string[], string[]]; factions: [FactionId, FactionId] }
+/** The enemy reloads this much slower, to leave room for a human's attention. */
+const ENEMY_RELOAD = 1.15;
+
+export function createBattle({ map, seed, fleets, factions }: BattleSetup): Battle {
+  const rnd = seeded(seed), stat = (): TeamStats => ({ broadsides: 0, rakes: 0, damage: 0, rakeDamage: 0 });
   const b: Battle = {
-    id, def, map: def.map, phase: 'deploy', t: 0, rnd,
+    map: MAPS[map], factions, damage: clamp(1.15 - .024 * (fleets[0].length + fleets[1].length), .48, 1), phase: 'deploy', t: 0, rnd,
     windTo: (rnd() < .5 ? 1 : -1) * (70 + rnd() * 40) * DEG,
-    ships: [], squadrons: [[], []], balls: [], events: [], stats: [stat(), stat()],
+    ships: [], lines: [], nextLine: 1, balls: [], events: [], stats: [stat(), stat()],
     startGuns: [0, 0], power: [1, 1], result: null,
   };
-  const add = (team: Team, cls: ShipClass, squadron: number): Ship => {
-    const o: Ship = {
-      id: b.ships.length, team, cls, c: CLASS[cls], battery: cls === 'battery', squadron, solo: false, free: false,
-      x: 0, z: 0, h: team ? Math.PI : 0, v: 0, heel: 0, hull: 1, sail: 1, crew: 1, load: [1, 1],
-      shot: 'ball', hold: false, focus: null, order: { k: 'stop' }, set: 1, state: 'ok',
-      aground: 0, refloat: 0, boarding: null, think: rnd(), aim: rnd() * .2,
-    };
-    b.ships.push(o);
-    return o;
-  };
-  for (const team of [0, 1] as Team[]) def.fleet.forEach((s, q) => {
-    b.squadrons[team].push({ name: s.name, free: false, ids: s.ships.map(c => add(team, c, q).id), think: rnd() });
-  });
-  if (def.map.battery) Object.assign(add(1, 'battery', -1), def.map.battery);
+  for (const team of [0, 1] as Team[]) {
+    const first = Math.floor(rnd() * 16);
+    fleets[team].forEach((id, i) => {
+      const c = shipType(id), names = NAVIES[c.colours].names;
+      b.ships.push({
+        id: b.ships.length, team, c, name: names[(first + i) % names.length], line: 0,
+        x: 0, z: 0, h: team ? Math.PI : 0, v: 0, heel: 0, hull: 1, sail: 1, crew: 1, load: [1, 1],
+        shot: 'ball', hold: false, focus: null, order: { k: 'stop' }, set: 1, state: 'ok',
+        aground: 0, refloat: 0, boarding: null, think: rnd(), aim: rnd() * .2,
+      });
+    });
+  }
   b.startGuns = [gunsLeft(b, 0), gunsLeft(b, 1)];
   return b;
 }
 
 // ---------------------------------------------------------------- guns
 
-/** Island in the way. A battery fires over its own shore. */
-function landBetween(b: Battle, from: Ship, to: Ship): boolean {
-  const own = (o: Ship, c: Circle) => o.battery && dist(o, c) < c.r + 8;
-  return b.map.islands.some(c => !own(from, c) && !own(to, c) && crosses(from.x, from.z, to.x, to.z, c, -6));
-}
+const landBetween = (b: Battle, p: Ship, q: Ship): boolean => b.map.islands.some(c => crosses(p.x, p.z, q.x, q.z, c, -6));
 
 /** How good a shot is there at `e` from this side: 0 = none. */
 export function shotValue(b: Battle, o: Ship, side: Side, e: Ship): number {
   const d = dist(o, e);
   if (d > o.c.range * SHOT[o.shot].range) return 0;
   const dir = bearing(o, e);
-  if (!o.battery && !bears(dir - o.h, side)) return 0;
+  if (!bears(dir - o.h, side)) return 0;
   if (landBetween(b, o, e)) return 0;
-  // Friends in the line of fire. A battery stands high enough to clear them.
-  if (!o.battery && b.ships.some(f => f !== o && f.team === o.team && !f.battery && afloat(f)
+  // Friends in the line of fire.
+  if (b.ships.some(f => f !== o && f.team === o.team && afloat(f)
     && crosses(o.x, o.z, e.x, e.z, { x: f.x, z: f.z, r: 9 }, 0))) return 0;
-  return hitChance(d, o.c.range) * (e.battery ? .3 : rakeOf(dir, e.h) ? 2.4 : 1);
+  return hitChance(d, o.c.range) * (rakeOf(dir, e.h) ? 2.4 : 1);
 }
 
 export function pickTarget(b: Battle, o: Ship, side: Side): Ship | null {
@@ -175,7 +181,7 @@ export function fire(b: Battle, o: Ship, side: Side): boolean {
   if (b.phase !== 'fight' || !afloat(o) || o.load[side] < 1 || o.boarding !== null) return false;
   const e = pickTarget(b, o, side);
   if (!e) return false;
-  const d = dist(o, e), rake: Rake = e.battery ? '' : rakeOf(bearing(o, e), e.h), p = hitChance(d, o.c.range);
+  const d = dist(o, e), rake = rakeOf(bearing(o, e), e.h), p = hitChance(d, o.c.range);
   const guns = Math.max(3, Math.round(o.c.guns * (.45 + .55 * o.crew)));
   o.load[side] = 0;
   b.stats[o.team].broadsides++;
@@ -196,10 +202,6 @@ function strike(b: Battle, o: Ship): void {
 function hurt(b: Battle, e: Ship, hull: number, sail: number, crew: number): void {
   if (!afloat(e)) return;
   e.hull = Math.max(0, e.hull - hull / e.c.hull);
-  if (e.battery) {
-    if (!e.hull) { e.state = 'struck'; b.events.push({ k: 'silence', id: e.id }); }
-    return;
-  }
   e.sail = Math.max(.05, e.sail - sail / 100);
   e.crew -= crew / e.c.crew;
   if (!e.hull) {
@@ -209,7 +211,7 @@ function hurt(b: Battle, e: Ship, hull: number, sail: number, crew: number): voi
     b.events.push({ k: magazine ? 'explode' : 'sink', id: e.id });
     if (magazine) for (const o of b.ships) {
       const d = dist(o, e);
-      if (o !== e && !o.battery && d < 75) hurt(b, o, 170 * (1 - d / 90), 18, 45);
+      if (o !== e && d < 75) hurt(b, o, 170 * (1 - d / 90), 18, 45);
     }
   } else if (e.crew < .24 || (e.hull < .2 && b.rnd() < .03)) strike(b, e);
 }
@@ -221,11 +223,11 @@ function landBalls(b: Battle): void {
   for (const q of due) {
     const e = b.ships[q.to];
     if (!q.hit || !afloat(e)) continue;
-    const k = SHOT[q.kind], m = q.rake === 'stern' ? 2.6 : q.rake === 'bow' ? 1.9 : 1, scale = b.def.damage;
-    const hull = k.hull * (.8 + b.rnd() * .4) * m * scale, st = b.stats[b.ships[q.from].team];
+    const from = b.ships[q.from], k = SHOT[q.kind], m = q.rake === 'stern' ? 2.6 : q.rake === 'bow' ? 1.9 : 1, scale = b.damage * from.c.weight;
+    const hull = k.hull * (.8 + b.rnd() * .4) * m * scale, st = b.stats[from.team];
     st.damage += hull;
     if (q.rake) st.rakeDamage += hull;
-    hurt(b, e, hull, k.sail * (q.rake ? 1.3 : 1) * scale, k.crew * m * scale);
+    hurt(b, e, hull, k.sail * (q.rake ? 1.3 : 1) * scale * from.c.highShot * 900 / (e.c.hull + 300), k.crew * m * scale);
   }
 }
 
@@ -241,7 +243,7 @@ export function boardTarget(b: Battle, o: Ship): Ship | null {
   let best: Ship | null = null, near = 46;
   for (const e of enemiesOf(b, o)) {
     const d = dist(o, e);
-    if (d < near && !e.battery && e.boarding === null) { near = d; best = e; }
+    if (d < near && e.boarding === null) { near = d; best = e; }
   }
   return best;
 }
@@ -252,12 +254,13 @@ export function board(b: Battle, o: Ship): boolean {
   b.events.push({ k: 'board', from: o.id, to: e.id });
   return true;
 }
+export const fighters = (o: Ship): number => o.crew * o.c.crew * o.c.boarding;
 /** Both crews wear each other down until one ship gives in. */
 function boardingFight(b: Battle, o: Ship, dt: number): void {
   const e = b.ships[o.boarding!];
   o.v *= 1 - 2 * dt;
   if (o.id > e.id) return; // each pair fights once
-  const mine = o.crew * o.c.crew, theirs = e.crew * e.c.crew, k = .075 * dt;
+  const mine = fighters(o), theirs = fighters(e), k = .075 * dt;
   o.crew -= k * theirs / o.c.crew * (.7 + b.rnd() * .6);
   e.crew -= k * mine / e.c.crew * (.7 + b.rnd() * .6);
   const d = dist(o, e);
@@ -288,15 +291,19 @@ function sailShip(b: Battle, o: Ship, minds: Minds, dt: number): void {
   if (q.k === 'go') {
     len = Math.hypot(q.x - o.x, q.z - o.z);
     want = Math.atan2(q.x - o.x, q.z - o.z);
-    // A leader keeps a little in hand so his line can stay with him.
-    sail = o.set * (!o.solo && b.squadrons[o.team][o.squadron].ids.length > 1 ? .82 : 1);
-    if (len < 16) o.order = { k: 'stop' };
+    sail = o.set * Math.min(1, (q.pace ?? Infinity) / o.c.speed);
+    // Too close to turn onto it: ease off, and never circle a spot already passed.
+    const off = Math.abs(wrap(want - o.h));
+    if (len < 100 && off > .7) sail = Math.min(sail, .3);
+    if (len < 16 || (len < 55 && off > 1.6)) o.order = { k: 'stop', h: q.h };
   } else if (q.k === 'head') { want = q.h; sail = q.sail; }
   else if (q.k === 'line') { want = q.h; sail = q.sail; len = Math.min(85, q.len + 20); }
+  else if (q.h !== undefined) want = q.h;
   if (Math.hypot(o.x, o.z) > b.map.bound) want = Math.atan2(-o.x, -o.z);
   if (q.k !== 'stop') want = minds.steer(b, o, want, len);
 
-  const top = o.c.speed * sail * (.35 + .65 * o.sail) * windFactor(b.windTo, o.h);
+  let top = o.c.speed * sail * (.35 + .65 * o.sail) * windFactor(b.windTo, o.h);
+  if (sail) top = Math.max(top, o.c.oars * Math.min(1, sail * 1.5));
   o.v += (top - o.v) * (1 - Math.exp(-dt * (top < o.v ? .35 : .5)));
   const rate = o.c.turn * DEG * (.45 + .55 * clamp(o.v / (o.c.speed * .6), 0, 1)) * dt;
   const turn = clamp(wrap(want - o.h), -rate, rate);
@@ -322,13 +329,13 @@ function sailShip(b: Battle, o: Ship, minds: Minds, dt: number): void {
 
 function keepApart(b: Battle): void {
   for (const o of b.ships) {
-    if (o.battery || o.state === 'sunk') continue;
+    if (o.state === 'sunk') continue;
     for (const c of b.map.islands) {
       const d = dist(c, o) || 1, r = c.r + 9;
       if (d < r) { o.x = c.x + (o.x - c.x) / d * r; o.z = c.z + (o.z - c.z) / d * r; o.v *= .96; }
     }
   }
-  const hulls = b.ships.filter(o => !o.battery && o.state !== 'sunk');
+  const hulls = b.ships.filter(o => o.state !== 'sunk');
   for (let i = 0; i < hulls.length; i++) for (let j = i + 1; j < hulls.length; j++) {
     const p = hulls[i], q = hulls[j], d = dist(p, q) || 1;
     if (d >= 19 || p.boarding === q.id) continue;
@@ -358,15 +365,15 @@ export function stepBattle(b: Battle, minds: Minds, dt: number): void {
       o.x += Math.sin(o.h) * o.v * dt; o.z += Math.cos(o.h) * o.v * dt;
       continue;
     }
-    const reload = o.c.reload * (o.team ? b.def.enemyReload : 1) * (1.6 - .6 * o.crew);
+    const reload = o.c.reload * (o.team ? ENEMY_RELOAD : 1) * (1.6 - .6 * o.crew);
     o.load[0] = Math.min(1, o.load[0] + dt / reload);
     o.load[1] = Math.min(1, o.load[1] + dt / reload);
     if (o.boarding !== null) { boardingFight(b, o, dt); continue; }
-    if (!o.battery) sailShip(b, o, minds, dt);
+    sailShip(b, o, minds, dt);
     if (!o.hold && (o.aim -= dt) <= 0) {
       o.aim = .15;
       fire(b, o, 0);
-      if (!o.battery) fire(b, o, 1);
+      fire(b, o, 1);
     }
   }
   keepApart(b);

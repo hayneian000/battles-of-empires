@@ -1,26 +1,29 @@
-// Sea battle rules, played without drawing (src/naval/battle.ts, captains.ts).
+// Sea battle rules, played without drawing (src/naval/battle.ts, captains.ts, lines.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BATTLES, DEG } from '../src/naval/data.ts';
+import { DEG, MAPS, SIZES } from '../src/naval/data.ts';
 import { createBattle, fire, pickTarget, rakeOf, shotValue, stepBattle, windFactor } from '../src/naval/battle.ts';
 import { createMinds } from '../src/naval/captains.ts';
 import { beginBattle, deployEnemy, resetFleet } from '../src/naval/deploy.ts';
+import { linesOf, orderTo, shipsIn } from '../src/naval/lines.ts';
+import { FACTIONS, fleetList, suggestFleet } from '../src/naval/navies.ts';
 
-function ready(id, seed) {
-  const b = createBattle(id, seed);
+const PAIR = ['britain-third', 'britain-frigate'];
+function ready({ size, map = 'islet', seed = 1, factions = ['britain', 'france'], fleets } = {}) {
+  const b = createBattle({ map, seed, factions, fleets: fleets ?? (size ? factions.map(f => fleetList(suggestFleet(f, size))) : [PAIR, PAIR]) });
   resetFleet(b, 0); deployEnemy(b); beginBattle(b);
   return b;
 }
-function play(id, seed, limit = 1500) {
-  const b = ready(id, seed), minds = createMinds(true);
+function play(options, limit = 1500) {
+  const b = ready(options), minds = createMinds(true);
   while (b.phase === 'fight' && b.t < limit) { stepBattle(b, minds, 1 / 20); b.events.length = 0; }
   return b;
 }
 const state = b => JSON.stringify([b.t, b.result, b.ships.map(o => [o.x, o.z, o.h, o.hull, o.crew, o.state])]);
 /** Two ships alone in open water, `o` heading north and `e` to its port side. */
-function duel(heading, d = 80) {
-  const b = ready('skirmish', 5), [o, , e] = b.ships;
-  b.ships.forEach((s, i) => Object.assign(s, { x: -300 + i * 5, z: 380 }));
+function duel(heading, d = 80, seed = 5) {
+  const b = ready({ seed }), [o, , e] = b.ships;
+  b.ships.forEach((s, i) => Object.assign(s, { x: -300 + i * 40, z: 380 }));
   Object.assign(o, { x: -250, z: -200, h: 0 });
   Object.assign(e, { x: -250 + d, z: -200, h: heading });
   return { b, o, e };
@@ -48,9 +51,8 @@ test('guns only bear on the side facing the enemy', () => {
 test('raking does about twice the damage of a plain broadside', () => {
   const total = heading => {
     let sum = 0;
-    for (let i = 0; i < 40; i++) {
-      const { b, o, e } = duel(heading);
-      for (let k = 0; k < i; k++) b.rnd();
+    for (let i = 1; i <= 40; i++) {
+      const { b, o, e } = duel(heading, 80, i * 31);
       b.ships.forEach(s => { s.hold = true; });
       assert.ok(fire(b, o, 0));
       const still = { think() {}, steer: (_, s) => s.h };
@@ -73,43 +75,69 @@ test('islands and friendly ships block a shot', () => {
   assert.equal(shotValue(b, o, 0, e), 0);
 });
 
-test('a two-decker ordered onto a shoal runs aground and floats off, a frigate crosses', () => {
-  const run = index => {
-    const b = ready('skirmish', 9), o = b.ships[index], shoal = b.map.shoals[1], minds = createMinds();
-    b.ships.forEach((s, i) => { s.hold = true; if (i !== index) Object.assign(s, { x: 380, z: (i - 2) * 60 - 150 }); });
-    b.squadrons[1].forEach(q => { q.ids.length = 0; });
-    b.ships.filter(s => s.team).forEach(s => { s.solo = true; });
-    Object.assign(o, { x: shoal.x, z: shoal.z - 110, h: 0, order: { k: 'go', x: shoal.x, z: shoal.z } });
-    let hit = 0;
-    for (let t = 0; t < 1600; t++) { stepBattle(b, minds, 1 / 20); hit += b.events.filter(e => e.k === 'ground' && e.id === o.id).length; b.events.length = 0; }
-    return { hit, o };
+/** Sail one ship of the first fleet over the middle of a shoal; returns how often it struck. */
+function overShoal(id) {
+  const b = ready({ fleets: [[id, 'britain-sloop'], ['france-sloop']], seed: 9 }), o = b.ships.find(s => s.c.id === id), shoal = b.map.shoals[1], minds = createMinds();
+  b.ships.forEach((s, i) => { s.hold = true; if (s !== o) Object.assign(s, { x: 400, z: i * 60 - 150 }); });
+  b.lines = b.lines.filter(l => !l.team && l.ids.includes(o.id));
+  b.lines.forEach(l => { l.ids = [o.id]; });
+  b.ships = b.ships.map(s => (s === o ? s : { ...s, state: 'struck', v: 0 }));
+  b.ships.push({ ...b.ships.find(s => s.team), id: b.ships.length, state: 'ok', line: o.line, x: 420, z: 200, hold: true }); // keeps the battle open
+  Object.assign(o, { x: shoal.x, z: shoal.z - 110, h: 0, order: { k: 'go', x: shoal.x, z: shoal.z } });
+  let hit = 0;
+  for (let t = 0; t < 1600; t++) { stepBattle(b, { ...minds, think() {} }, 1 / 20); hit += b.events.filter(e => e.k === 'ground' && e.id === o.id).length; b.events.length = 0; }
+  return { hit, o };
+}
+test('deep ships run aground on a shoal and float off, shallow ones cross', () => {
+  const deep = overShoal('britain-third');
+  assert.ok(deep.hit >= 1, 'a 74 crossed the shoal');
+  assert.ok(deep.o.aground <= 0, 'still aground after 80 seconds');
+  assert.equal(overShoal('britain-frigate').hit, 0);
+  assert.equal(overShoal('dutch-fifty').hit, 0, 'Dutch two-deckers are flat enough');
+});
+
+test('oars drive a galley straight into the wind faster than a frigate can sail there', () => {
+  const speed = id => {
+    const b = ready({ fleets: [[id], ['france-sloop']], seed: 3 }), o = b.ships[0];
+    Object.assign(o, { x: -200, z: -300, h: b.windTo + Math.PI, order: { k: 'head', h: b.windTo + Math.PI, sail: 1 } });
+    for (let t = 0; t < 200; t++) stepBattle(b, { think() {}, steer: (_, s, want) => want }, 1 / 20);
+    return o.v;
   };
-  const big = run(0), small = run(1);
-  assert.ok(big.hit >= 1, 'two-decker crossed the shoal');
-  assert.ok(big.o.aground <= 0, 'still aground after 80 seconds');
-  assert.equal(small.hit, 0);
+  assert.ok(speed('us-galley') > speed('us-frigate') * 1.3);
 });
 
 test('the same seed plays the same battle, another seed does not', () => {
-  assert.equal(state(play('squadron', 11)), state(play('squadron', 11)));
-  assert.notEqual(state(play('squadron', 11)), state(play('squadron', 12)));
+  assert.equal(state(play({ size: 'squadron', seed: 11 })), state(play({ size: 'squadron', seed: 11 })));
+  assert.notEqual(state(play({ size: 'squadron', seed: 11 })), state(play({ size: 'squadron', seed: 12 })));
 });
 
-test('every battle size reaches a result with sane numbers', () => {
-  for (const id of Object.keys(BATTLES)) for (const seed of [3, 4]) {
-    const b = play(id, seed);
-    assert.ok(b.result, `${id} seed ${seed} never ended`);
-    for (const o of b.ships) assert.ok([o.x, o.z, o.h, o.v, o.hull, o.crew].every(Number.isFinite), `${id} ship ${o.id}`);
-  }
+test('every navy, size and sea reaches a result with sane numbers', () => {
+  const maps = Object.keys(MAPS), sizes = Object.keys(SIZES);
+  FACTIONS.forEach((f, i) => sizes.forEach((size, k) => {
+    const what = `${f} ${size} ${maps[(i + k) % 3]}`, b = play({ size, map: maps[(i + k) % 3], seed: 40 + i, factions: [f, FACTIONS[(i + 1 + k) % 5]] });
+    assert.ok(b.result, `${what} never ended`);
+    for (const o of b.ships) assert.ok([o.x, o.z, o.h, o.v, o.hull, o.crew].every(Number.isFinite), `${what} ship ${o.id}`);
+  }));
 });
 
 test('ships under orders follow their leader in line', () => {
-  const b = ready('fleet', 21), minds = createMinds(), line = b.squadrons[0][0].ids.map(i => b.ships[i]);
-  b.squadrons[1].forEach(q => { q.think = Infinity; });
-  line[0].order = { k: 'go', x: -200, z: -240 };
+  const b = ready({ size: 'fleet', map: 'strait', seed: 21 }), minds = createMinds(), l = linesOf(b, 0)[0], line = shipsIn(b, l);
+  linesOf(b, 1).forEach(q => { q.think = Infinity; });
+  orderTo(b, [l], { x: -200, z: -190 });
   for (let t = 0; t < 20 * 14; t++) stepBattle(b, minds, 1 / 20);
+  assert.ok(Math.hypot(line[0].x + 200, line[0].z + 190) < 200, 'the leader is on his way');
   for (let i = 1; i < line.length; i++) {
     const d = Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z);
-    assert.ok(d > 35 && d < 130, `gap ${i} is ${d}`);
+    assert.ok(d > 35 && d < 135, `gap ${i} is ${d}`);
   }
+});
+
+test('ships sent to places of their own arrive and take the heading asked for', () => {
+  const b = ready({ size: 'squadron', map: 'strait', seed: 4 }), minds = createMinds(), l = linesOf(b, 0)[0];
+  b.ships.forEach(o => { o.hold = true; if (o.team) o.z += 60; });
+  linesOf(b, 1).forEach(q => { q.think = Infinity; });
+  l.form = 'abreast';
+  orderTo(b, [l], { x: 40, z: -150 });
+  for (let t = 0; t < 20 * 60; t++) stepBattle(b, minds, 1 / 20);
+  for (const o of shipsIn(b, l)) assert.equal(o.order.k, 'stop', `${o.name} is still circling`);
 });

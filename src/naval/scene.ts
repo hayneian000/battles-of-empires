@@ -1,10 +1,10 @@
-// scene.ts - renderer, sky, sea, islands and the coastal battery.
+// scene.ts - renderer, sky, sea and islands.
 import * as THREE from 'three';
 import type { SeaMap } from './data.ts';
 
 const HORIZON = 'vec3(.91,.776,.604)';
 const SUN = new THREE.Vector3(-.62, .42, .55).normalize();
-const FOG_NEAR = 700, FOG_FAR = 2100, MAX_PADS = 10;
+const FOG_NEAR = 1000, FOG_FAR = 2700, MAX_PADS = 16, MAX_TREES = 420;
 
 export const lambert = (color: string, more: THREE.MeshLambertMaterialParameters = {}) => new THREE.MeshLambertMaterial({ color, ...more });
 
@@ -55,7 +55,6 @@ void main(){
 
 const ripple = (x: number, z: number) => Math.sin(x * .11) * Math.sin(z * .13 + 1) + .5 * Math.sin(x * .27 + z * .19);
 
-/** Ground height, with a level shelf for the battery. */
 function heightOn(map: SeaMap, x: number, z: number): number {
   let h = -9;
   for (const c of map.islands) {
@@ -63,10 +62,6 @@ function heightOn(map: SeaMap, x: number, z: number): number {
     h = Math.max(h, d < 1 ? 1 + (1 - d * d) * c.r * .58 : 1 - (d - 1) * 30);
   }
   if (h > 1) h += ripple(x, z) * Math.min(4, (h - 1) * .3);
-  if (map.battery) {
-    const d = Math.hypot(x - map.battery.x, z - map.battery.z);
-    if (d < 26) h = h * Math.max(0, (d - 16) / 10) + 8 * Math.min(1, (26 - d) / 10);
-  }
   return h;
 }
 
@@ -85,34 +80,18 @@ function islandMeshes(map: SeaMap, circles: SeaMap['islands']): THREE.Object3D[]
   const ground = grid.toNonIndexed();
   ground.computeVertexNormals();
   grid.dispose();
-  const trees = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), lambert('#ffffff', { flatShading: true }), 170);
+  const trees = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), lambert('#ffffff', { flatShading: true }), MAX_TREES);
   const m = new THREE.Matrix4();
   let n = 0;
-  for (let a = 1; n < 170 && a < 4000; a++) {
+  for (let a = 1; n < MAX_TREES && a < 9000; a++) {
     const x = x0 + (a * 61.803 % (x1 - x0)), z = z0 + (a * 37.77 % (z1 - z0)), h = heightOn(map, x, z);
-    if (h < 7 || (map.battery && Math.hypot(x - map.battery.x, z - map.battery.z) < 30)) continue;
+    if (h < 7) continue;
     const s = .7 + (a * .37 % 1) * .7;
     trees.setMatrixAt(n, m.makeScale(s, s * 1.15, s).setPosition(x, h + 2.4 * s, z));
     trees.setColorAt(n++, k.set(['#3f6233', '#4f7337', '#6b8440', '#35552f'][a % 4]));
   }
   trees.count = n;
   return [new THREE.Mesh(ground, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })), trees];
-}
-
-function batteryMesh(at: { x: number; z: number }): THREE.Group {
-  const g = new THREE.Group(), stone = lambert('#a99b83', { flatShading: true }), dark = lambert('#8a7d69', { flatShading: true });
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, turn = 0) => {
-    const mesh = new THREE.Mesh(geo, mat); mesh.position.set(x, y, z); mesh.rotation.y = turn; g.add(mesh);
-  };
-  g.position.set(at.x, 7, at.z);
-  add(new THREE.CylinderGeometry(13, 15, 9, 6, 1), stone, 0, 3, 0);
-  add(new THREE.CylinderGeometry(11, 11, .6, 6), lambert('#c9b88f'), 0, 7.6, 0);
-  for (let i = 0; i < 12; i++) { const a = i / 6 * Math.PI + .13; add(new THREE.BoxGeometry(3.6, 3, 2.4), dark, Math.sin(a) * 12, 9, Math.cos(a) * 12, a); }
-  const iron = lambert('#1d1a18');
-  for (let i = 0; i < 6; i++) { const a = i / 3 * Math.PI + .4; add(new THREE.CylinderGeometry(.6, .8, 6, 6).rotateX(Math.PI / 2), iron, Math.sin(a) * 12, 9.3, Math.cos(a) * 12, a); }
-  add(new THREE.BoxGeometry(7, 6, 8), lambert('#7a5b41'), 0, 10, 0);
-  add(new THREE.BoxGeometry(.5, 20, .5), lambert('#6a4a2c'), 0, 17, 0);
-  return g;
 }
 
 /** Free a finished group's geometry and materials. */
@@ -171,7 +150,6 @@ export function createScene(canvas: HTMLCanvasElement, coarse: boolean): SeaScen
           land!.add(m);
         }
       });
-      if (map.battery) land.add(batteryMesh(map.battery));
     },
     update(time, windTo) { uniforms.t.value = time; uniforms.w.value.set(Math.sin(windTo), Math.cos(windTo)); },
     resize() {

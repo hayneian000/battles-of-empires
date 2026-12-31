@@ -1,26 +1,35 @@
-## agent/naval-mvp - sea battle MVP with a deployment phase
+## design/naval - sea battles: five navies, drawn lines and a deployment phase
 
-A first playable sea battle on its own page, `naval.html`, linked from the
-main menu as an early test. Asked for by Ian on 31 Dec 2026 after he played
-the throwaway prototype.
+A playable sea battle on its own page, `naval.html`, linked from the main menu
+as an early test. Lives on the long-running `design/naval` branch (Ian, 31 Dec
+2026).
 
-- Three sizes: 2 v 2, 5 v 5 and 10 v 10, in squadrons that follow their
-  leader in line. Five kinds of ship, three kinds of shot, raking, boarding,
-  running aground, and a coastal battery on the 10 v 10 map.
-- Deployment: drag a squadron (or one ship) inside the gold zone, turn it,
-  reset, then Start battle. Ships cannot start on land, on a shoal too
-  shallow for them, outside the zone or on top of each other. The enemy
-  deploys first, in one of three ways picked by the seed.
-- Rules, captains and deployment have no drawing in them and use only the
-  battle's seed. 15 new tests cover them.
-- New `naval` domain in `docs/ownership.json`. It imports nothing from the
-  land game and shares no state with it.
-- The page is built by its own step (`vite.naval.config.ts`), so the land
-  build and `vite.config.ts` are unchanged.
-- Simulated battles, computer against computer: about 4 minutes for 2 v 2 and
-  5 v 5, about 6 to 7 for 10 v 10.
+- **Navies:** Britain, the United States, France, Spain and the Dutch Republic,
+  with 6 or 7 ship types each, a trait each, period ensigns, and a fleet bought
+  with points. The Americans have no ship of the line of their own, only
+  French 74s on loan. Prices come from fighting value, never typed by hand.
+- **Lines:** pick, box, join and split ships freely. A right-drag (on touch,
+  hold then drag) draws a line astern or abreast, in deployment and in battle,
+  the way formation drags work on land.
+- **Deployment fixes:** ships can be grabbed by hull or sails, slide along the
+  zone edge, and step to the nearest free water instead of being refused.
+- **Art:** hulls painted per navy with stern windows, gunports and rigging;
+  seven rigs from three-decker to gunboat; sails come down with damage. Hull
+  paint is our own choice to tell navies apart, not researched.
+- **Seas:** Islet, Strait and Lake narrows. The coastal battery is gone for now
+  (Ian).
+- Rules, captains, lines and deployment have no drawing in them and use only
+  the battle's seed. 27 tests cover them.
+- New `naval` domain in `docs/ownership.json`; it imports nothing from the land
+  game. Built by its own step (`vite.naval.config.ts`).
 
-Gaps: no real phone tested. Holding a line is not yet clearly better than
-letting captains loose; line morale is next. No link to the campaign.
+Simulated round robin, computer against computer with suggested fleets: each
+navy wins 40 to 63% of fleet battles and 36 to 66% of squadron battles. Fleet
+battles last about 6 minutes, squadron battles about 4.
+
+Gaps: no real phone or laptop tested. Holding a line is not yet clearly better
+than letting captains loose; line morale is next. Galleys and gunboats fire
+broadsides, though the real ones carried their heavy guns in the bow. Ship
+names are from the period but not matched to rates. No campaign link.
 `docs/DIRECTION.md` and `README.md` still say playable naval combat is
 undecided; that wording is Ian's to change.

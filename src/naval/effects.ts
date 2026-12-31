@@ -53,7 +53,7 @@ export class Effects {
   }
 
   broadside(b: Battle, e: Extract<SeaEvent, { k: 'fire' }>, from: ShipView, to: ShipView, listener: { x: number; z: number }, many: boolean): void {
-    const o = from.o, aim = Math.atan2(to.o.x - o.x, to.o.z - o.z), out = o.battery ? aim : o.h + (e.side ? -1 : 1) * Math.PI / 2;
+    const o = from.o, out = o.h + (e.side ? -1 : 1) * Math.PI / 2;
     const sx = Math.sin(out), sz = Math.cos(out), n = Math.min(e.guns, many ? 10 : 18);
     for (let i = 0; i < n; i++) this.later.push({ at: b.t + i * Math.min(.12, .055 * e.guns / n), run: () => {
       const along = (.5 - i / (n - 1 || 1)) * from.L * .72, y = from.H * (.4 + .3 * (i % 2));
@@ -82,7 +82,7 @@ export class Effects {
   /** Fires on badly hurt ships and musketry while boarding. */
   smoulder(v: ShipView, windTo: number, dt: number): void {
     const o = v.o;
-    if (!dt || o.state !== 'ok' || o.battery) return;
+    if (!dt || o.state !== 'ok') return;
     if (o.hull < .45 && Math.random() < dt * (5 - 8 * o.hull)) this.puff(SOOT, o.x + spread(12), v.H + 2, o.z + spread(12), Math.sin(windTo) * 4, 7, Math.cos(windTo) * 4, 5, 3, 3, .42);
     if (o.boarding !== null && Math.random() < dt * 14) this.puff(Math.random() < .4 ? FLASH : SMOKE, o.x + spread(16), v.H + 2, o.z + spread(16), spread(6), 2, spread(6), 3, 2, .8, .7);
   }
