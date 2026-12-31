@@ -16,7 +16,8 @@ to deselect, right-click to move or attack. On touch, tap the army, then tap
 where to send it. Armies march along roads, rivers
 and passes, and British ones can sail from ports. Fleets sail about twice as far
 as a road march. Boarding takes 10 days and landing another 10. Click a town to see and add buildings, which go up
-on the map. Harbours speed up boarding and landing, depots give armies extra
+on the map. Click open land for its province:
+every settlement and army in it, and one tax for all of yours. Harbours speed up boarding and landing, depots give armies extra
 days, and farms grow the town. Markets, barracks and defences have no effect
 yet, and building is free. 
 
@@ -73,6 +74,7 @@ moves are not built yet.
 | `tools/route-test.mjs` | Checks that orders and routes stay put |
 | `tools/level-test.mjs` | Checks slots, settlement levels, shrinking and knocking down |
 | `tools/unrest-test.mjs` | Plays culture, tax, raids and risings, and checks the People panel on both screen sizes |
+| `tools/prov-test.mjs` | Opens province panels and uses them. Add `desk` or `phone` to run one size |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
