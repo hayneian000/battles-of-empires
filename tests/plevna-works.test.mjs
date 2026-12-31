@@ -30,8 +30,6 @@ const covers = (kind, x, z) => p.features.some(f => {
   const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
   return Math.abs(lx) <= f.w / 2 && Math.abs(lz) <= f.d / 2;
 });
-const men = side => p.units.filter(u => u.side === side)
-  .reduce((n, u) => n + Math.round(UNITS[u.def].men * (u.scale || 1)), 0);
 
 test('plevna works: tiered belts in assault order, no wire', () => {
   // Along the Grivita 1 axis (x=-40) from the assault start south:
@@ -54,8 +52,8 @@ test('plevna works: tiered belts in assault order, no wire', () => {
     /Gun emplacement/, /Flank trench/])
     assert.match(labels, want);
   assert.ok(!/wire/i.test(labels), 'no barbed wire in 1877');
-  console.log(`[plevna-works] features=${p.features.length} men a=${men('a')} b=${men('b')}`);
-  assert.ok(men('a') >= 740 && men('b') <= 580, 'balance-tuning force shape kept');
+  console.log(`[plevna-works] features=${p.features.length}`);
+  // Historical force-shape pin removed under #45 (balance not protected).
 });
 
 test('plevna works: offset gaps, traverses, covered communications', () => {
