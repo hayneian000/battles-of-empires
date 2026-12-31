@@ -30,7 +30,16 @@ def people(n):
     f=w+k*(1-HELD);r=dict(pop=[round(f*UPPER),round(f*(1-UPPER)),round(k*HELD)])
     r['tn']=min(TOWN.get(n,300 if n in('Ticonderoga','Crown Point','Fort Pitt','Wheeling','Natchez','Ninety Six','Boonesborough','Harrodsburg','Niagara','St. Johns') else 800),sum(r['pop']))
     return r
+# Culture, in percent: American, British (loyal to the Crown), French, Spanish. All guesses. Historians have no agreed split by town.
+CUL={'Boston':(88,12),'Worcester':(94,6),'Portsmouth':(85,15),'Falmouth':(84,16),'Newport':(74,26),'Hartford':(92,8),'New Haven':(84,16),'Bennington':(84,16),'Ticonderoga':(75,25),'Crown Point':(72,28),
+ 'Albany':(70,30),'Saratoga':(68,32),'Schenectady':(66,34),'New York':(50,50),'Kingston':(76,24),'White Plains':(55,45),'Trenton':(80,20),'New Brunswick':(68,32),'Morristown':(86,14),
+ 'Philadelphia':(68,32),'Lancaster':(78,22),'Reading':(82,18),'Fort Pitt':(80,20),'Wheeling':(84,16),'Baltimore':(85,15),'Annapolis':(76,24),'Williamsburg':(86,14),'Norfolk':(60,40),'Staunton':(90,10),'Winchester':(88,12),
+ 'New Bern':(72,28),'Edenton':(80,20),'Wilmington':(60,40),'Salisbury':(62,38),'Charleston':(74,26),'Georgetown':(80,20),'Beaufort':(66,34),'Camden':(58,42),'Ninety Six':(52,48),'Savannah':(55,45),'Sunbury':(78,22),'Augusta':(58,42),
+ 'Quebec':(0,8,92),'Trois-Rivières':(0,3,97),'Montreal':(0,7,93),'St. Johns':(0,10,90),'St. Augustine':(0,80,0,20),'New Smyrna':(0,30,0,70),'Pensacola':(0,75,15,10),'Mobile':(0,40,58,2),'Natchez':(5,90,5,0),
+ 'New Orleans':(0,5,75,20),'Natchitoches':(0,0,80,20),'Boonesborough':(88,12),'Harrodsburg':(88,12),'Niagara':(0,100)}
+def culture(n):return {k:v/100 for k,v in zip(('US','GB','FR','SP'),CUL.get(n,())) if v}
 def check():
+    assert all(sum(v)==100 for v in CUL.values()) and set(CUL)==set(SHARE)|set(EST)
     for c in S:
         for i in(1,2):
             t=sum(x[i] for v in SHARE.values() for x in v if x[0]==c);assert abs(t-1)<.011,(c,i,t)

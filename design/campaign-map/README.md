@@ -28,7 +28,18 @@ empty, unowned land until an army stays four turns to resettle it. Each place ha
 people in three classes, and its houses are drawn from the number living in town.
 People grow 3.5% a year, faster with farms, and not at all beside an enemy army.
 Looting drives out a tenth and razing drives out everyone; most reach the nearest
-town of their side. Resettling takes 1,000 people from another settlement. Forts fall as
+town of their side. Resettling takes 1,000 people from another settlement.
+
+Each settlement has a mix of cultures, and each class has a satisfaction score. A
+foreign culture, tax, troops in people's homes and a recent capture lower it. A
+meeting house and a garrison raise it. Under 40, raids start: people stop growing
+and armies there lose 2 days of marching. Under 20 for two turns, people rise. With
+no troops there, the settlement joins the side that shares its culture. With troops,
+the rising fails and they lose 5% of their men. Calm rule slowly shifts culture
+towards the owner. The buttons at the top left colour the map by owner, culture or
+satisfaction.
+
+An army keeps its orders until it arrives, and its route stays on the map. Forts fall as
 easily as open towns for now, because sieges come later. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
 close. You can order both sides. Battles, money, recruiting and other nations'
@@ -50,6 +61,8 @@ moves are not built yet.
 | `tools/map-data.json` | The finished region and route data |
 | `tools/play-test.mjs` | Plays building and marching with a mouse, then by touch |
 | `tools/people.py` | Starting people for every settlement, with what is sourced and what is a guess |
+| `tools/route-test.mjs` | Checks that orders and routes stay put |
+| `tools/unrest-test.mjs` | Plays culture, tax, raids and risings, and checks the People panel on both screen sizes |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
@@ -79,6 +92,10 @@ moves are not built yet.
 - Colony totals are 1775 estimates. How they are shared between settlements, most
   town sizes, and the numbers for Canada, Florida, Louisiana, Kentucky and the
   Native nations are guesses. `tools/people.py` marks which is which.
+- Tax has no payout until money is in, so light tax is always the better choice for
+  now. The culture mix of every settlement is a guess.
+- A rising changes the owner directly. It will become a battle once battles are
+  linked to the map.
 - Settlement land is worked out from travel time inside each province. It is a
   game guess, not a record of real county lines.
 - Only Howe's, Clinton's and Lee's army sizes come from sources. The rest are

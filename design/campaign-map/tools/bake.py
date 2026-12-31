@@ -260,7 +260,7 @@ for i,k in enumerate(play):
     sc,deg,(e1,e2)=best;t=np.deg2rad(deg);mid=(e1-e2)/2
     pv.append(dict(k=k,n=M[k][0],o=M[k][1],x=round(float((cx+mid*np.cos(t))/S+X0),1),y=round(float((cy+mid*np.sin(t))/S+Y0),1),a=deg,len=round((e1+e2)/S,1),t=round(float(d[cy,cx])*2/S,1),area=int(m.sum()/S/S)))
 import people as PP;PP.check()
-for t in tw:t.update(PP.people(t['n']) or {})
+for t in tw:t.update(PP.people(t['n']) or {});t.update(dict(cul=PP.culture(t['n'])) if PP.culture(t['n']) else {})
 # routes: drawn roads, and the movement grid armies use
 W2=[('water',[(-73.55,45.5),(-73.27,45.3),(-73.33,45.0),(-73.36,44.5),(-73.40,44.1),(-73.39,43.84)]),
  ('water',[(-73.76,42.65),(-73.78,42.2),(-73.95,41.7),(-73.97,41.3),(-73.93,40.9),(-74.0,40.71)]),

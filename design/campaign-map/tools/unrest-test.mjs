@@ -1,0 +1,28 @@
+// Culture, tax and unrest: the People tab, map views, raids, risings with and without troops, and slow culture change.
+import {createRequire} from 'module';import http from 'http';import fs from 'fs';const r=createRequire(import.meta.url);let pw;for(const p of ['/opt/npm-tools/node_modules/playwright-core','/opt/npm-tools/node_modules/playwright','/home/claude/.npm-global/lib/node_modules/playwright-core','/home/claude/.npm-global/lib/node_modules/playwright','playwright'])try{pw=r(p);break}catch{}
+const ty={html:'text/html',js:'text/javascript',png:'image/png',jpg:'image/jpeg'};const sv=http.createServer((q,s)=>{const f='../map'+(q.url=='/'?'/index.html':q.url);if(!fs.existsSync(f)){s.writeHead(404);return s.end()}s.writeHead(200,{'content-type':ty[f.split('.').pop()]});s.end(fs.readFileSync(f))}).listen(8127);
+const b=await pw.chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']});let bad=0;const ok=(n,c,x='')=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',n,x)};
+const p=await b.newPage({viewport:{width:1280,height:800}});p.setDefaultTimeout(60000);p.on('pageerror',e=>ok('no page error',0,e.message));p.on('console',m=>m.type()=='error'&&!/ERR_/.test(m.text())&&ok('no console error',0,m.text().slice(0,300)));
+await p.route(/googleapis|gstatic/,q=>q.abort());await p.route(/three\.min/,q=>q.fulfill({contentType:'text/javascript',body:fs.readFileSync('../sources/node_modules/three/build/three.min.js')}));await p.goto('http://localhost:8127/');await p.waitForFunction(()=>window.__map);
+try{
+
+const T=n=>p.evaluate(n=>{const t=__map.M.towns.find(t=>t.n==n);return{o:t.o,sat:t.sat,cul:{...t.cul},tax:t.tax,goal:[__map.goal(t,0),__map.goal(t,1)],pull:__map.pull(t)}},n);
+// hands Trenton to Britain the way the capture panel does
+const seize=(n,men,tax,where)=>p.evaluate(([n,men,tax,where])=>{const m=__map,t=m.M.towns.find(t=>t.n==n),h=m.armies[0],w=m.M.towns.find(t=>t.n==where);h.at=m.snap(w.x+2,w.y+3,false);h.x=w.x+2;h.z=w.y+3;h.dest=-1;h.men=men;t.was=['US',m.turn,0];t.sat=[45,45];t.low20=0;t.tax=[tax,tax];m.flip(t,'GB')},[n,men,tax,where]);
+const base=await T('Hartford');ok('a loyal town is calm at the start',base.sat[1]>=50,JSON.stringify(base.sat));
+const calm=await p.evaluate(()=>{const c=[0,0,0,0];for(const t of __map.M.towns)if(t.sat&&(t.o=='GB'||t.o=='US'))c[__map.MOOD(t.sat[1])]++;return c});ok('nowhere starts with raids',!calm[2]&&!calm[3],calm.join(' '));
+await p.evaluate(()=>{for(let i=0;i<3;i++)__map.endTurn()});const b2=await T('Hartford');ok('calm towns stay steady',Math.abs(b2.sat[1]-base.sat[1])<1);
+// heavy tax, no troops: raids, then a rising that rejoins the Americans
+await seize('Trenton',4000,2,'Lancaster');let log=[];for(let i=0;i<14;i++){await p.evaluate(()=>__map.endTurn());const s=await T('Trenton');log.push(Math.round(s.sat[1])+s.o);if(s.o!='GB')break}ok('heavy tax with no garrison ends in a rising',log.at(-1).endsWith('US')&&log.length<10,log.join(' '));
+// the same town, light tax and a garrison
+await seize('Trenton',4000,0,'Trenton');log=[];for(let i=0;i<14;i++){await p.evaluate(()=>__map.endTurn());const s=await T('Trenton');log.push(Math.round(s.sat[1]))}let s=await T('Trenton');ok('light tax and a garrison holds it',s.o=='GB',log.join(' '));
+const c0=s.cul.GB;await p.evaluate(()=>{const t=__map.M.towns.find(t=>t.n=='Trenton');t.b.hall=3;t.b.barracks=1;for(let i=0;i<26;i++)__map.endTurn()});s=await T('Trenton');const y=(s.cul.GB-c0)*100,sum=Object.values(s.cul).reduce((a,b)=>a+b,0);ok('a year of calm rule moves culture 10 to 18 points',y>10&&y<18.3&&Math.abs(sum-1)<1e-6,y.toFixed(1)+' '+s.sat[1].toFixed(0));
+// a rising put down
+await seize('Reading',2000,2,'Reading');const men=2000;log=[];for(let i=0;i<14;i++){await p.evaluate(()=>__map.endTurn());const s=await T('Reading');log.push(Math.round(s.sat[1])+s.o+await p.evaluate(()=>__map.armies[0].men));}s=await T('Reading');ok('troops on the spot put a rising down and lose men',s.o=='GB'&&await p.evaluate(()=>__map.armies[0].men)<men,log.join(' '));
+ok('raiders slow an army there',await p.evaluate(()=>/Raiders/.test(__map.armies[0].note)),await p.evaluate(()=>__map.armies[0].note+__map.armies[0].mp));
+const q=await T('Quebec');ok('Quebec stays quiet under Britain',q.sat[1]>=50,q.sat.map(Math.round).join(' '));
+// the panel and the map views
+for(const [w,h,n] of [[1280,800,'d'],[390,844,'m']]){await p.setViewportSize({width:w,height:h});await p.evaluate(()=>{const m=__map,t=m.M.towns.find(t=>t.n=='Reading');if(m.town)m.pickTown(m.town);Object.assign(m.G,{x:t.x,z:t.y+8,d:120});Object.assign(m.C,m.G);m.pickTown(t)});await p.waitForTimeout(700);await p.click('[data-t="1"]');await p.waitForTimeout(500);await p.screenshot({path:`u_${n}1.png`});const g=(await T('Reading')).goal[1];await p.click('[data-x="10"]');await p.waitForTimeout(300);const g2=(await T('Reading')).goal[1];ok(n+' tax buttons change the outlook',g2>=g&&(await T('Reading')).tax[1]==0,g+' to '+g2);ok(n+' panel fits the screen',await p.evaluate(()=>{const r=document.getElementById('town').getBoundingClientRect();return r.top>40&&r.left>=0&&r.right<=innerWidth}));await p.click('#tx');await p.click('[data-v="2"]');await p.waitForTimeout(700);await p.screenshot({path:`u_${n}2.png`});await p.click('[data-v="0"]');await p.evaluate(()=>{__map.M.towns.find(t=>t.n=='Reading').tax=[2,2]})}
+ok('numbers stay sane',await p.evaluate(()=>__map.M.towns.every(t=>!t.sat||t.sat.every(s=>s>=0&&s<=100)&&Object.values(t.cul).every(c=>c>=0&&c<=1.000001))));
+}catch(e){ok('finished',0,e.message.slice(0,300));await p.screenshot({path:'rx.png'})}
+console.log(bad?bad+' failed':'all passed');await b.close();sv.close();process.exit(bad?1:0);
