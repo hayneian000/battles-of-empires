@@ -172,8 +172,18 @@ export function updateMorale(u: Unit, dt: number) {
   // Tuning-longer: morale falls at 3.4/s toward target, not 5.2/s -
   // a shocked unit wavers long enough for reserves/general to matter
   // before it breaks; recovery stays slower than collapse.
-  const rate = target < u.morale ? 1.7 : 1.0;
-  u.morale += clamp(target - u.morale, -rate, rate);
+  // Shaken regiment under a formed charge does not regain morale
+  // (#17): it could climb 25 -> 57 while bayonets closed, so the
+  // charge met a steady regiment. Cap recovery while an enemy is
+  // charging this unit inside 70 m; losses/shock still pull down.
+  const chargedAt = u.morale < 38 && G.units.some(e =>
+    e.side !== u.side && e.state !== 'routing' && e.state !== 'destroyed'
+    && e.target === u && (e.order === 'attack' || e.order === 'melee')
+    && e.speedNow > (e.def.mounted ? 3.1 : 2.2)
+    && Math.hypot(e.x - u.x, e.z - u.z) < 70);
+  const cappedTarget = chargedAt ? Math.min(target, u.morale) : target;
+  const rate = cappedTarget < u.morale ? 1.7 : 1.0;
+  u.morale += clamp(cappedTarget - u.morale, -rate, rate);
   if (u.state !== 'routing' && u.state !== 'destroyed' && u.state !== 'escaped') {
     if (G.battleTime >= u.feignUntil && u.morale < 17 + (traitMods(u.side).routThreshold || 0) && alive > 3) {
       beginRout(u, u.morale < 6 || alive < u.initial*.32);
