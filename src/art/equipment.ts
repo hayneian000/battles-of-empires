@@ -159,7 +159,7 @@ function longArm(vc: Part[], steel: Part[], o: {
   }
 }
 
-export function buildWeapon(kind: WeaponKind): THREE.Group {
+export function buildWeapon(kind: WeaponKind, bayonet = true): THREE.Group {
   const vc: Part[] = [], steel: Part[] = [];
   switch (kind) {
     case 'musket': {
@@ -170,7 +170,7 @@ export function buildWeapon(kind: WeaponKind): THREE.Group {
       vc.push(P.taper(0.05, 0.05, 0.34, 0x5a3a22, { y: -0.3, z: 0.02, sz: 1.6 })); // butt
       steel.push(P.cyl(0.016, 0.02, 1.0, 0x9aa0a6, { y: 0.4, z: 0.035 }, 5));    // barrel
       steel.push(P.box(0.03, 0.06, 0.06, 0xb08d46, { y: -0.02, z: 0.03 }));      // lock
-      steel.push(P.box(0.014, 0.26, 0.02, 0xd5dadf, { y: 0.99, z: 0.045 }));     // bayonet
+      if (bayonet) steel.push(P.box(0.014, 0.26, 0.02, 0xd5dadf, { y: 0.99, z: 0.045 }));     // bayonet
       break;
     }
     case 'rifle': {

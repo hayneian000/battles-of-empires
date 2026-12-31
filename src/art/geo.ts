@@ -24,6 +24,10 @@ export interface Part {
   sx?: number; sy?: number; sz?: number;
   /** per-vertex color jitter amount 0..1 (breaks up flat faces) */
   jitter?: number;
+  /** Coloured by the man's outfit, not by `color` (woodland-dress.ts). */
+  dress?: { slot: number; looks: number; dim: number };
+  /** Fixed colour, but worn only in these outfits (bit per outfit). */
+  looks?: number;
 }
 
 const _m = new THREE.Matrix4();
@@ -64,6 +68,7 @@ export function mergeParts(parts: Part[], seed = 7): THREE.BufferGeometry {
   const rng = mulberry32(seed);
   const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [];
   for (const p of parts) {
+    if (p.looks === 0 || p.dress?.looks === 0) continue; // nobody wears it
     const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone();
     _e.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0);
     _q.setFromEuler(_e);
@@ -80,7 +85,8 @@ export function mergeParts(parts: Part[], seed = 7): THREE.BufferGeometry {
       if (jit > 0 && i % 3 === 0) _c.setHex(p.color).multiplyScalar(1 - jit / 2 + rng() * jit);
       pos.push(pa.getX(i), pa.getY(i), pa.getZ(i));
       nor.push(na.getX(i), na.getY(i), na.getZ(i));
-      col.push(_c.r, _c.g, _c.b);
+      if (p.dress) col.push(2 + p.dress.slot, p.dress.dim, p.dress.looks);
+      else col.push(_c.r, _c.g, _c.b + 2 * (p.looks ?? 0));
       uv.push(ua ? ua.getX(i) : 0, ua ? ua.getY(i) : 0);
     }
     g.dispose();
