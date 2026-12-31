@@ -21,7 +21,7 @@ await set('Trenton',{lv:3,tn:2500,b:{market:3,farms:1,barracks:2},q:null});await
 await set('Trenton',{tn:2200});await end(1);s=await T('Trenton');ok('over 20% short: it drops, and the least developed building closes',s.lv==2&&!s.b.farms&&s.b.market==2&&s.b.barracks==2,JSON.stringify(s.b)+' '+await p.innerText('#news'));
 await set('Lancaster',{tn:40000});await open('Lancaster');ok('minor settlements stop at level 3',await p.locator('#town [data-k=main] em').innerText()=='Finished'&&await p.locator('#town .lock').count()==0);
 await set('Crown Point',{b:{walls:2}});await open('Crown Point');ok('defences are not tied to size',(await T('Crown Point')).lv==1&&await p.locator('#town [data-k=walls]').getAttribute('aria-disabled')==null);
-const r0=(await T('Reading')).tn;await end(26);const r1=(await T('Reading')).tn;ok('a town draws people in',r1>r0*1.6&&r1<r0*4,Math.round(r0)+' to '+Math.round(r1));
+const r0=(await T('Reading')).tn;await end(26);const r1=(await T('Reading')).tn;ok('a town draws people in',r1>r0*1.6&&r1<r0*5,Math.round(r0)+' to '+Math.round(r1));
 await end(60);ok('slots and levels stay valid over three years',await p.evaluate(()=>__map.M.towns.every(t=>!t.id||t.k=='native'||t.ruin||t.lv>=1&&t.lv<=(t.m?5:3)&&Object.keys(t.b).length<=__map.slots(t)&&t.tn<=__map.total(t)+1)));
 }catch(e){ok('finished',0,e.message.slice(0,300));await p.screenshot({path:'rx.png'})}
 console.log(bad?bad+' failed':'all passed');await b.close();sv.close();process.exit(bad?1:0);

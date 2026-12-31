@@ -263,7 +263,7 @@ async function start(){
  // when a place shrinks, its buildings shrink with it and the least developed close
  const shrink=T=>{const L=[];if(T.lv>1)T.lv--;for(const k in T.b)T.b[k]=Math.min(T.b[k],cap_(T,k));while(Object.keys(T.b).length>slots(T)){const k=Object.keys(T.b).sort((a,b)=>(a=='walls')-(b=='walls')||T.b[a]-T.b[b])[0];L.push(BT[k][T.b[k]]);delete T.b[k]}T.q=null;return L};
  // country people move into town, faster where there is work
- const moveIn=T=>growth(T)&&T.tn<total(T)*.6?(total(T)-T.tn)*.002*(1-T.tn/total(T)/.6)*(1+.5*['farms','market','harbour'].reduce((a,k)=>a+(T.b[k]||0),0)):0,gain=T=>growth(T)*T.tn+moveIn(T);
+ const moveIn=T=>growth(T)&&T.tn<total(T)*.6?(total(T)-T.tn)*.0027*(1-T.tn/total(T)/.6)*(1+.5*['farms','market','harbour'].reduce((a,k)=>a+(T.b[k]||0),0)):0,gain=T=>growth(T)*T.tn+moveIn(T);
  // ---------- culture, satisfaction and unrest ----------
  const CN={US:'American',GB:'British',FR:'French',SP:'Spanish'},CC={US:'#4a78c8',GB:'#c4392b',FR:'#e6dcc0',SP:'#e0b93c'},ruled=T=>!!T.cul&&!T.ruin&&(T.o=='GB'||T.o=='US'||T.o=='SP');
  // how foreign a culture feels under each ruler: Quebec's French were promised their church and laws by Britain
