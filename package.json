@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5178",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && vite build --config vite.naval.config.ts",
     "preview": "vite preview --host 127.0.0.1 --port 4178",
     "test": "node scripts/run-tests.mjs",
     "gate:fast": "tsc --noEmit && node scripts/check-imports.mjs && node scripts/check-ownership.mjs && node scripts/run-tests.mjs",

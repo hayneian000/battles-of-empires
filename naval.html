@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sea battle (early test) - Battles of Empires</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+:root{color-scheme:dark;--ink:#f3e9d2;--dim:#cbbd9c;--panel:rgba(24,20,14,.88);--brass:#c9a24b;--red:#a93226;--deep:#181409;--line:#57451f}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:#d9b78c;color:var(--ink);font:16px/1.35 Georgia,'Times New Roman',serif;user-select:none;-webkit-user-select:none}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+button{font:bold 14px/1.1 Georgia,serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;min-height:44px;padding:4px 8px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,a:focus-visible{outline:3px solid var(--brass);outline-offset:1px}
+button[aria-pressed=true]{background:var(--ink);color:var(--deep)}
+button:disabled{color:#f3e9d273;cursor:default}
+#top{position:fixed;top:max(8px,env(safe-area-inset-top,0px));left:8px;right:8px;display:flex;justify-content:space-between;align-items:flex-start;gap:6px;pointer-events:none}
+#top>*{pointer-events:auto}
+#wind{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px 11px 5px 5px;font-size:13px;line-height:1.2}
+#wind svg{width:42px;height:42px;flex:none}#wind b{display:block;font-size:15px}
+#sys{display:flex;gap:6px}#sys button{min-width:44px}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;left:0;top:0;width:78px;margin-left:-39px;font-size:13px;font-weight:bold;text-align:center;text-shadow:0 1px 3px #000c}
+.tag span{white-space:nowrap;display:block;width:max-content;margin-left:50%;transform:translateX(-50%)}
+.tag i{display:block;height:5px;margin-top:2px;background:#0009;border-radius:3px;overflow:hidden}.tag u{display:block;height:100%}
+.tag.s{width:44px;margin-left:-22px}.tag.on i{outline:2px solid var(--ink)}
+.pop{position:absolute;left:0;top:0;font-weight:bold;font-size:21px;white-space:nowrap;text-shadow:0 2px 5px #000d}
+#power{position:fixed;top:68px;left:50%;transform:translateX(-50%);width:min(300px,62vw);height:9px;border-radius:5px;overflow:hidden;background:#0008;display:flex;justify-content:space-between;pointer-events:none}
+#power u{display:block;height:100%}
+#msg{position:fixed;left:50%;top:86px;transform:translateX(-50%);width:max-content;max-width:88vw;background:var(--panel);padding:7px 14px;border-radius:7px;text-align:center;opacity:0;transition:opacity .3s;pointer-events:none}
+#bar{position:fixed;left:8px;right:8px;bottom:max(8px,env(safe-area-inset-bottom,0px));max-width:760px;margin:auto;display:grid;gap:6px;pointer-events:none}
+#bar>*{pointer-events:auto}
+.row{display:flex;gap:6px}.row>*{flex:1}
+.ship{text-align:left;padding:7px 9px;min-height:62px}
+.ship .bars{display:grid;grid-template-columns:34px 1fr;gap:3px 6px;align-items:center;font-size:12px;font-weight:normal;margin-top:5px;line-height:1}
+.ship i{display:block;height:6px;border-radius:3px;background:#8886;overflow:hidden}.ship u{display:block;height:100%;background:currentColor}
+.ship .pips{display:flex;gap:4px;margin-top:9px}.pips i{flex:1;height:12px}.pips i.x{opacity:.3}
+#cards{overflow-x:auto;scrollbar-width:none;gap:6px;display:flex;flex:1}#cards .ship{flex:1 0 96px}#all{flex:0 0 50px}
+.ship b{line-height:1.15}.pips i.one{outline:2px solid var(--brass)}
+#shot{flex:1.7}#fleets{flex:1}
+#boxview{position:fixed;border:2px solid var(--brass);background:#c9a24b2e;pointer-events:none}
+#helpcard{position:fixed;right:8px;top:64px;width:min(400px,calc(100vw - 16px));max-height:calc(100% - 80px);overflow:auto;background:#181409f5;border:1px solid var(--line);border-radius:9px;padding:14px 16px}
+#helpcard ul{margin:0 0 12px;padding-left:18px}#helpcard li{margin:5px 0}
+#fire,#begin{background:var(--red);border-color:#d98c6a}#fire:disabled{background:#4d2a22}#fire.rake{background:#f2b544;color:var(--deep)}
+#begin{flex:1.6}
+#veil{position:fixed;inset:0;display:grid;align-items:end;overflow:auto;overscroll-behavior:contain;background:linear-gradient(#18140900 5%,#181409b0 45%,#181409f2 80%)}
+#veil.full{align-items:start;background:#1b170fee}
+#card{width:100%;max-width:1080px;margin:0 auto;padding:20px max(16px,4vw) max(24px,env(safe-area-inset-bottom,0px))}
+#card h1{font-size:clamp(30px,7vw,46px);line-height:1.05;margin:0 0 8px;font-variant:small-caps;color:var(--brass)}
+#card h2{font-size:17px;margin:14px 0 6px;color:var(--brass)}
+#card p{margin:0 0 8px}#card>ul{margin:0 0 16px;padding-left:20px}#card li{margin:4px 0}
+.navies,.opts{display:grid;gap:6px;grid-template-columns:repeat(5,minmax(0,1fr))}.opts{grid-template-columns:repeat(3,minmax(0,1fr))}
+.navies button{display:grid;justify-items:center;gap:5px;padding:8px 4px;font-size:14px}.navies img{width:54px;border:1px solid #0006}
+.navies button[aria-pressed=true]{outline:3px solid var(--brass)}
+.opts small,.launch small{display:block;font-weight:normal;font-size:13px;margin-top:3px}
+.trait{color:var(--dim);margin-top:6px!important}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:0 22px}
+.fleethead{display:flex;gap:8px;align-items:center;margin-top:12px}.fleethead h2{flex:1;margin:0!important}
+.types{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:8px;margin-top:8px}
+.type{display:grid;grid-template-columns:112px 1fr auto;gap:10px;align-items:center;background:linear-gradient(100deg,#7fa3a6 0,#5d8488 112px,#2a2317 112px);border:1px solid var(--line);border-radius:8px;overflow:hidden;padding-right:10px}
+.type.on{border-color:var(--brass)}
+.type img{width:112px;height:92px;object-fit:cover;display:block}
+.about b{display:block}.about em{color:var(--brass);font-style:normal}.stats{display:flex;gap:8px;margin-top:5px}.stats i{flex:1;font:12px/1.2 Georgia,serif;color:var(--dim)}.stats u{display:block;height:4px;margin-top:2px;border-radius:2px;background:linear-gradient(90deg,var(--brass) var(--w),#ffffff24 0)}.about p{font-size:13px;line-height:1.3;margin:2px 0 0!important;color:var(--dim)}
+.buy{display:grid;grid-template-columns:44px 22px 44px;align-items:center;justify-items:center;gap:3px}.buy span{grid-column:1/-1;font-size:13px}.buy button{width:44px;font-size:20px}.buy output{font-weight:bold;font-size:18px}
+.launch{position:sticky;bottom:0;display:flex;gap:12px;align-items:center;justify-content:space-between;background:#181409;border-top:1px solid var(--line);padding:10px 0;margin-top:12px}
+#start{background:var(--red);border-color:#d98c6a;font-size:18px;min-height:50px;padding:6px 22px}#start:disabled{background:#4d2a22}
+#change{font-size:16px;min-height:50px;padding:6px 18px}
+.back{display:inline-block;color:var(--dim);padding:14px 0}
+@media(max-width:560px){#cards .ship{flex-basis:66px;padding:6px 6px}.ship b{font-size:12px}.type{grid-template-columns:84px 1fr auto;gap:8px;padding-right:6px;background:linear-gradient(100deg,#7fa3a6 0,#5d8488 84px,#2a2317 84px)}.type img{width:84px}.buy{grid-template-columns:40px 18px 40px}.buy button{width:40px}button{font-size:13px;padding:4px 4px}#bar,.row{gap:5px}.navies button{font-size:13px}.navies img{width:44px}#top button{padding:4px 6px}#wind{padding-right:8px;max-width:150px}}
+@media(max-height:480px){.ship .bars,.ship .pips{display:none}.ship{min-height:44px}}
+@media(prefers-reduced-motion:reduce){#msg{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Sea battle"></canvas>
+<div id="labels" hidden></div>
+<div id="top" hidden>
+  <div id="wind"><svg viewBox="-24 -24 48 48" aria-hidden="true"><circle r="22" fill="#ffffff1c"/><g id="arrow"><path d="M0-18 10 0H4V17H-4V0H-10Z" fill="#f3e9d2"/></g></svg><div><b>Wind</b><span id="spd"></span></div></div>
+  <div id="sys"><button id="help">Help</button><button id="snd" aria-pressed="true">Sound</button><button id="fast" aria-pressed="false" hidden>2×</button><button id="pause" aria-pressed="false" hidden>Pause</button></div>
+</div>
+<div id="power" hidden aria-label="Fleet strength"><u style="background:#79b8e8"></u><u style="background:#ff8069"></u></div>
+<div id="msg" role="status"></div>
+<div id="boxview" hidden></div>
+<div id="bar" hidden>
+  <div class="row"><div id="cards"></div><button id="all">All</button></div>
+  <div class="row"><button id="box" aria-pressed="false">Box</button><button id="join">Join</button><button id="split">Split</button><button id="form">Astern</button><button id="left" aria-label="Turn left">↺ Turn</button><button id="right" aria-label="Turn right">Turn ↻</button><button id="shot">Round shot</button></div>
+  <div class="row" id="deploybar"><button id="fleets">Fleets</button><button id="reset">Reset</button><button id="begin">Start battle</button></div>
+  <div class="row" id="fightbar"><button id="sail">Full sail</button><button id="hold" aria-pressed="false">Hold fire</button><button id="fire" disabled>Fire</button><button id="free" aria-pressed="false">Engage</button><button id="board" disabled>Board</button></div>
+</div>
+<div id="helpcard" hidden></div>
+<div id="veil"><div id="card"></div></div>
+<script type="module" src="/src/naval/main.ts"></script>
+</body>
+</html>

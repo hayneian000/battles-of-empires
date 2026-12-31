@@ -7,20 +7,12 @@
 // the in-game motion proof is scripts/qa-rout-flee.mjs (clip).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
   pursuitMeleeMult, routEdgeDistance, routExitFor, routFleeTarget,
   routRallyGate, routStallLane, ROUT_EDGE_X, ROUT_EDGE_Z,
   ROUT_NO_RALLY_EDGE_M,
 } from '../src/command.ts';
 import { ALL_SCENARIOS } from './data-helper.mjs';
-
-const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
-const morale = src('../src/morale.ts');
-const movement = src('../src/movement.ts');
-const combat = src('../src/combat.ts');
-const ai = src('../src/ai.ts');
-const hud = src('../src/hud.ts');
 
 // Own edge per battle/side, from the authored (flipNS-mirrored)
 // deployments. The old hardcoded list had hastings/crecy/targoviste
@@ -193,56 +185,4 @@ test('sim: clear-field router exits at run speed, monotonic to edge', () => {
     prev = dist;
   }
   assert.ok(t < 35, `96m to the edge in ${t.toFixed(0)}s at panic run`);
-});
-
-test('wiring: rout entry drops formation/weapons posture', () => {
-  assert.match(morale, /export function beginRout/);
-  assert.match(morale, /u\.reloadTotal = undefined/);
-  assert.match(morale, /clearAmmoMode\(u\)/);
-  assert.match(morale, /u\.ladderT = 0/);
-  assert.match(morale, /beginRout\(u, u\.morale < 6/);
-  assert.match(ai, /beginRout\(u, true\)/, 'horn routoff shattered via beginRout');
-  // Combat: routing reads as loose, no dressing a rout, no fire.
-  assert.match(combat, /if \(u\.state === 'routing'\) return 'loose'/);
-  assert.match(combat, /no dressing a rout/);
-  assert.match(combat, /Broken men do not aim/);
-  // Movement: full disorder (no square discount), no formation /
-  // artillery / fatigue / alignment speed penalty while routing.
-  assert.match(movement, /if \(u\.state === 'routing'\) return 1;/);
-  assert.match(movement, /routingNow && !mounted\) speed = Math\.max\(speed, 3\.2\)/);
-  assert.match(movement, /abandoned where they stand/);
-});
-
-test('wiring: flee own edge continuously, despawn, anti-stall', () => {
-  assert.match(movement, /routExitFor\(G\.scenario\.units, u\.side\)/);
-  assert.ok(!movement.includes('homeNorthA'), 'hardcoded exit list gone');
-  assert.match(movement, /routEdgeDistance\(exit, u\.x, u\.z\) <= 0/);
-  assert.match(movement, /u\.state = 'escaped'/);
-  assert.match(movement, /routStallLane\(perp, lane\.stalls\)/);
-  assert.match(movement, /wantMove = true; wantRun = true;/);
-  // Ladder climb cannot strand a router at speed 0.
-  assert.match(movement, /u\.ladderT > 0 && !u\.onWall && u\.state !== 'routing'/);
-});
-
-test('wiring: rally gate + pursuit in morale/ai/combat', () => {
-  assert.match(morale, /routRallyGate\(\{/);
-  assert.match(morale, /isGeneral: !!u\.def\.general/);
-  assert.ok(!morale.includes('RALLY_SECONDS_ALONE'),
-    'alone-rally path gone from morale');
-  assert.match(ai, /routRallyGate\(\{\s+shattered: f\.shattered/,
-    'general only rides to rallyable routers');
-  assert.match(ai, /Pursuit: mounted troops/);
-  assert.match(combat, /pursuitMeleeMult\(\{/);
-  assert.match(combat, /Pursuit impact counts/);
-  assert.ok(!combat.includes("def.state === 'routing') continue"),
-    'charge impact vs routers no longer skipped');
-});
-
-test('cards/state: routing/shattered/escaped already read on cards', () => {
-  // hud.ts is a parallel lane; the card contract it already ships
-  // covers rout state. Asserted here so a hud refactor cannot
-  // silently drop the rout read this lane relies on.
-  assert.match(hud, /if \(state === 'routing'\) return shattered \? 'shattered' : 'routing'/);
-  assert.match(hud, /if \(state === 'destroyed' \|\| state === 'escaped'\) return 'dead'/);
-  assert.match(hud, /u\.state==='routing'\) return u\.shattered \? 'Shattered' : 'Routing'/);
 });

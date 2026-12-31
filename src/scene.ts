@@ -1555,9 +1555,7 @@ export function buildFeature(f: Feature): FeatureRT {
     }
     case 'campfire': {
       for (let i = 0; i < 5; i++) { const log = box(2.2,.4,.4,MAT.woodDark,0,.25,0); log.rotation.y = i*1.26; g.add(log); }
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(.85, 2.1, 7),
-        new THREE.MeshBasicMaterial({ color: 0xff9a3a, transparent: true, opacity: .9 }));
-      flame.position.y = 1.25; flame.name = 'flame'; g.add(flame);
+      // the flames are drawn by art/powder-fx.ts (see drawPowder, render.ts)
       const light = new THREE.PointLight(0xff8a3a, 900, 62, 1.9);
       light.position.y = 2.4; g.add(light);
       break;

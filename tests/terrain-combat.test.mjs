@@ -5,6 +5,14 @@
 // AI terrain scoring (deployment/maneuver/reserve dead ground),
 // threat-stamp pathfinding, spotting honesty inputs.
 // Pure modules only: terrain-combat + terrain-field bake + pathfind.
+// In-game consumption (exposure gate, wall cover, slope charge and
+// march, marsh march/melee) is behaviour-tested in
+// tests/combat-behavior.test.mjs (#43 step 5). Three rules keep
+// their old source-check lines at the end of this file until their
+// area PR replaces them (#64 review): deep-water guardImpassable
+// (movement), threatCostAt path cost (orders/AI), HUD coverLabel
+// (screens). Minimap spotting and AI terrain reads stay with
+// their areas; pure models remain tested here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -298,25 +306,13 @@ test('terrain morale named factors feed moraleTarget', () => {
     - moraleTarget(base), 4);
 });
 
-test('wiring: combat/movement/AI/HUD consume the exposure model', () => {
+test('kept wiring checks until their area PRs replace them (#64 review)', () => {
   const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
-  const combat = read('combat.ts'), movement = read('movement.ts');
-  const ai = read('ai.ts'), orders = read('orders.ts');
-  const hud = read('hud.ts'), units = read('units.ts');
-  assert.match(combat, /exposureRead\(terrainField\(\)/);
-  assert.match(combat, /canTargetFlat/, 'flat-fire exposure gate');
-  assert.match(combat, /chargeSlopeFactor\(heightDrop30, gradeAtContact\)/);
-  assert.match(combat, /slopeAlong\(cav\.x, cav\.z, chargeHeading\)/);
-  assert.match(combat, /surfaceMeleeFactor/);
-  assert.match(movement, /surfaceSpeedFactor\(s, cls\)/);
-  assert.match(movement, /slopeSpeedFactor\(grade/);
-  assert.match(movement, /guardImpassable\(u, prevX, prevZ/,
+  // Regiments cannot walk into deep water (unit-level guard).
+  assert.match(read('movement.ts'), /guardImpassable\(u, prevX, prevZ/,
     'deep impassable in movement');
-  assert.match(movement, /chooseRoutX/);
-  assert.match(ai, /maybeTerrainShift/);
-  assert.match(ai, /aiAdvance/);
-  assert.match(orders, /threatCostAt\(threats, x, z, strength\)/);
-  assert.match(hud, /coverLabel/, 'HUD named cover readout');
-  assert.match(units, /Dead ground: visible only if/,
-    'minimap spotting honesty');
+  // Paths avoid enemy threat.
+  assert.match(read('orders.ts'), /threatCostAt\(threats, x, z, strength\)/);
+  // The unit panel names the cover.
+  assert.match(read('hud.ts'), /coverLabel/, 'HUD named cover readout');
 });

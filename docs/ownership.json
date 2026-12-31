@@ -54,6 +54,19 @@
                 "README.md"
             ]
         },
+        "naval": {
+            "external": [
+                "three"
+            ],
+            "mayImport": [
+                "naval"
+            ],
+            "owner": "sea battle test: its own page (naval.html), shares no state with the land game",
+            "paths": [
+                "naval.html",
+                "src/naval/**"
+            ]
+        },
         "render": {
             "external": [
                 "three"

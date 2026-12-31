@@ -12,8 +12,9 @@
 // - Rout toast/journal named no cause; rally countdown in the panel
 //   promised a rally even when enemy proximity / low morale blocked it.
 // Pure cores extracted exactly as run (ai.ts/orders.ts cannot be
-// imported by node); ballistics helpers imported for real; wiring
-// asserted as static contract (hud/input/morale pattern).
+// imported by node); ballistics helpers imported for real. Wiring
+// (the game actually using these rules, ack/rout text surfaces) is
+// behavior-tested in ai-order-feedback-behavior.test.mjs (#43).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -36,10 +37,6 @@ const ai = extract('../src/ai.ts',
   '// === PURE COMMIT CORE BEGIN ===', '// === PURE COMMIT CORE END ===');
 const ord = extract('../src/orders.ts',
   '// === PURE ORDER ACK CORE BEGIN ===', '// === PURE ORDER ACK CORE END ===');
-const hud = readFileSync(new URL('../src/hud.ts', import.meta.url), 'utf8');
-const input = readFileSync(new URL('../src/input.ts', import.meta.url), 'utf8');
-const morale = readFileSync(new URL('../src/morale.ts', import.meta.url), 'utf8');
-const aiSrc = readFileSync(new URL('../src/ai.ts', import.meta.url), 'utf8');
 
 test('reserve commit latches: trigger clearing never un-commits', () => {
   // enter thresholds unchanged
@@ -174,24 +171,3 @@ test('rally read mirrors the rally gate, blockers named', () => {
   assert.match(ok.text, /around the general/);
 });
 
-test('wiring: AI latches, ack surfaces, rout reason toast/journal/panel', () => {
-  assert.match(aiSrc, /reserveCommits\(u\.committed, reserveEngaged, strengthRatio, dEnemy\)/, 'tuning-longer engaged-share reserve gate');
-  assert.match(aiSrc, /counterattackCommits\(u\.committed, dEnemy,/);
-  assert.match(aiSrc, /stickyTargetId\(cands,/);
-  assert.match(aiSrc, /bracedWanted\(u\.formation === 'square', cavDist, 88, 118\)/);
-  assert.match(aiSrc, /bracedWanted\(u\.formation === 'testudo', archerDist, 175, 205\)/);
-  // order ack on the info bar + named preview block
-  assert.match(input, /showInfo\(moveAckText\(list\[0\]\.name, list\.length, lp\?\.result \?\? null, facing\)\)/);
-  assert.match(input, /toast\(attackAckText\(/);
-  assert.match(input, /BLOCKED: ' \+ blockedWhy/);
-  // rout reason computed at transition, stored, toasted
-  assert.match(morale, /lastRoutReason\.set\(u, reasons\.join\(', '\)\)/);
-  assert.match(morale, /: routing\$\{reasons\.length/);
-  assert.match(morale, /lastRallyReason\.set\(u, why\)/);
-  // journal + panel + card read the same stored reason
-  assert.match(hud, /routReason: routReasonFor\(u\), rallyReason: rallyReasonFor\(u\)/);
-  assert.match(hud, /breaking and routing\$\{u\.routReason/);
-  assert.match(hud, /const routWhy = u\.state === 'routing' \? routReasonFor\(u\) : ''/);
-  assert.ok(hud.includes('${rally.text}'), 'rally blocker in panel');
-  assert.ok(hud.includes('order: moving,'), 'order read in panel');
-});

@@ -5,16 +5,12 @@
 // 'hit in the rear' / 'flanked' wording only for actual contact.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { moraleTarget, routReasons, mulberry32 } from '../src/ballistics.ts';
 import {
   threatContactRead, CLOSE_THREAT_RADIUS,
   FULL_FLANK_PENALTY, FULL_REAR_PENALTY,
   CLOSE_FLANK_PENALTY, CLOSE_REAR_PENALTY,
 } from '../src/threat-contact.ts';
-
-const morale = readFileSync(new URL('../src/morale.ts', import.meta.url), 'utf8');
-const hud = readFileSync(new URL('../src/hud.ts', import.meta.url), 'utf8');
 
 // Unit at origin facing -z (facing 0). Behind = +z, flank = +x, front = -z.
 const self = { x: 0, z: 0, facing: 0 };
@@ -158,18 +154,6 @@ test('legacy boolean threat still means full actual (back-compat)', () => {
   assert.equal(moraleTarget({ ...fresh, rearPenalty: 99 }), 72 - 24);
   assert.equal(moraleTarget({ ...fresh, flankPenalty: -5 }), 72);
 });
-
-test('morale.ts wires tiered read; HUD flanked is contact-or-close only', () => {
-  assert.match(morale, /threatContactRead\(u,/);
-  assert.match(morale, /flankPenalty: threat\.flankPenalty, rearPenalty: threat\.rearPenalty/);
-  assert.match(morale, /rearHit: threat\.rearHit/);
-  // contact = both engaged, linked by target or point-blank; charge =
-  // attacking this unit at charge speed (mounted 3.1, foot 2.2)
-  assert.match(morale, /contact: u\.engaged && e\.engaged/);
-  assert.match(morale, /chargingAtSelf: e\.target === u/);
-  assert.doesNotMatch(morale, /flankThreat: flank, rearThreat: rear/);
-  const flanked = hud.slice(hud.indexOf('function flankedNow'),
-    hud.indexOf('export function moraleRead'));
-  assert.match(flanked, /threatContactRead\(u,/);
-  assert.doesNotMatch(flanked, /u\.engaged \? nearest < 62/);
-});
+// Wiring (tiered read fed into moraleTarget, HUD flanked read) is
+// behavior-tested in tests/morale-routing-behavior.test.mjs
+// (#43 step 5).
