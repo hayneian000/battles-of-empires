@@ -28,7 +28,7 @@ conflict source.
 | src/render.ts | rendering/art | per-frame renderMen, box overlay |
 | src/engine-lod.ts | rendering/art | pure render LOD quality profile (distance gates, particle stride, cull radius; unit-tested) |
 | src/art/*.ts | rendering/art | procedural kits, equipment, smoke |
-| src/art/powder-fx.ts | rendering/art | drawn smoke, muzzle flash, flames and sparks (render only; the accuracy bank is src/art/smoke.ts) |
+| src/art/powder-fx.ts | rendering/art | drawn smoke, muzzle flash, flames, sparks and water spray, for land and sea battles (render only; the accuracy bank is src/art/smoke.ts) |
 | src/units.ts | units/formations | formation slots, createUnits, kit/pose choice, unit visuals, spotting evidence (unitVisible/unitGhost) |
 | src/visibility.ts | units/formations | pure spotting hysteresis state machine (dwells, ghost fade, firing reveal; unit-tested, imports nothing) |
 | src/orders.ts | orders | orderMove/orderAttack/halt |

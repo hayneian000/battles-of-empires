@@ -1,5 +1,6 @@
 // scene.ts - renderer, sky, sea and islands.
 import * as THREE from 'three';
+import type { PowderLook } from '../art/powder-fx.ts';
 import type { SeaMap } from './data.ts';
 
 const HORIZON = 'vec3(.91,.776,.604)';
@@ -11,6 +12,8 @@ export const lambert = (color: string, more: THREE.MeshLambertMaterialParameters
 export interface SeaScene {
   renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera;
   setMap(map: SeaMap): void;
+  /** The lights and haze, for the smoke. */
+  look: PowderLook;
   update(time: number, windTo: number): void;
   resize(): void;
 }
@@ -106,9 +109,10 @@ export function dispose(root: THREE.Object3D): void {
 export function createScene(canvas: HTMLCanvasElement, coarse: boolean): SeaScene {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, coarse ? 1.6 : 2));
+  renderer.localClippingEnabled = true; // a broken hull is cut in two (ships.ts)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, 1, 2, 4000);
-  scene.fog = new THREE.Fog('#e8c69a', FOG_NEAR, FOG_FAR);
-  scene.add(new THREE.HemisphereLight('#ffeed2', '#2b5a62', 1.35));
+  const fog = scene.fog = new THREE.Fog('#e8c69a', FOG_NEAR, FOG_FAR), hemi = new THREE.HemisphereLight('#ffeed2', '#2b5a62', 1.35);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight('#ffdca6', 2.6);
   sun.position.copy(SUN).multiplyScalar(500);
   scene.add(sun);
@@ -125,7 +129,7 @@ export function createScene(canvas: HTMLCanvasElement, coarse: boolean): SeaScen
 
   let land: THREE.Group | null = null, shown: SeaMap | null = null;
   return {
-    renderer, scene, camera,
+    renderer, scene, camera, look: { sun, hemi, fog, exposure: 1.7 },
     setMap(map) {
       if (map === shown) return;
       shown = map;

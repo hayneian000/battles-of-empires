@@ -1,5 +1,6 @@
 // Drawing half of black-powder smoke and fire: gun smoke, muzzle flashes,
-// flames and sparks, all in ONE instanced draw call.
+// flames, sparks and foam on water, all in ONE instanced draw call. The
+// land battle uses it through smoke.ts, sea battles through naval/powder.ts.
 //
 // Render only. Nothing here is read by the battle: smoke.ts keeps the bank
 // that densityAt() (musket accuracy) uses, and calls in here only to draw.
@@ -15,11 +16,16 @@ import { mulberry32 } from './geo.ts';
 export interface PowderLook {
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
-  fog: THREE.FogExp2 | null;
+  fog: THREE.FogExp2 | THREE.Fog | null;
   exposure: number;
 }
 
-const SMOKE = 0, FLASH = 1, FLAME = 2, SPARK = 3, HALO = 4;
+/** A steady fire. `size` 1 is a campfire. */
+export interface PowderFire { x: number; y: number; z: number; size?: number }
+
+export const SMOKE = 0, FLASH = 1, FLAME = 2, SPARK = 3, HALO = 4, FOAM = 5, SPLASH = 6;
+/** `stretch` value that lays a puff flat on the water. */
+export const FLAT = -1;
 const NO_GROUND = -999; // not lying on the ground: no soft lower edge
 
 /** Slots per pool. Flashes have their own, so they never push out smoke. */
@@ -32,14 +38,16 @@ const FLAMES_PER_FIRE = 14, BUCKETS = 2048;
 const BIRTH = 0, LIFE = 1, X = 2, Y = 3, Z = 4, VX = 5, VY = 6, VZ = 7,
   DRAG = 8, RISE = 9, SIZE0 = 10, SIZE1 = 11, GROW = 12, FADE = 13,
   ALPHA = 14, KIND = 15, SEED = 16, STRETCH = 17, DX = 18, DY = 19, DZ = 20,
-  R = 21, G = 22, B = 23, HEAT = 24, GROUND = 25, WIND = 26, FALL = 27, STRIDE = 28;
+  R = 21, G = 22, B = 23, HEAT = 24, GROUND = 25, WIND = 26, FALL = 27, COOL = 28, STRIDE = 29;
 
 const DEFAULTS = {
   life: 1, vx: 0, vy: 0, vz: 0, drag: 1, rise: 0, s0: 1, s1: 1, grow: 2.2,
   fade: .1, a: 1, stretch: 0, dx: 0, dy: 0, dz: 0, r: 1, g: 1, b: 1,
   heat: 0, ground: NO_GROUND, wind: 0, fall: 0,
+  /** How fast `heat` fades. */
+  cool: 9,
 };
-type Spawn = Partial<typeof DEFAULTS>;
+export type Spawn = Partial<typeof DEFAULTS>;
 
 const VERT = `
 attribute vec4 iPos;   // centre, size
@@ -47,7 +55,8 @@ attribute vec4 iAxis;  // stretched: axis, stretch; otherwise ground height in y
 attribute vec4 iState; // alpha, kind, seed, age 0..1
 attribute vec4 iTint;  // rgb, heat
 uniform vec4 uGlow[${GLOWS}];
-uniform float uFog;
+uniform float uFog, uScale;
+uniform vec2 uFogRange; // near, far; far 0 = use uFog
 varying vec2 vQ;
 varying vec4 vState;
 varying vec4 vTint;
@@ -62,18 +71,21 @@ void main() {
     vec3 s = normalize(cross(a, mv.xyz) + 1e-5);
     off = a * vQ.x * iPos.w * iAxis.w + s * vQ.y * iPos.w;
     vHeight = 99.0;
+  } else if (iAxis.w < 0.0) { // flat on the water
+    off = (viewMatrix * vec4(vQ.x * iPos.w, 0.0, vQ.y * iPos.w, 0.0)).xyz;
+    vHeight = 99.0;
   } else {
     off = vec3(vQ * iPos.w, 0.0);
   }
   mv.xyz += off;
   vec3 w = (vec4(off, 0.0) * viewMatrix).xyz + iPos.xyz;
-  if (iAxis.w <= 0.0) vHeight = w.y - iAxis.y;
-  vNear = smoothstep(1.0, 7.0, -mv.z);
+  if (iAxis.w == 0.0) vHeight = (w.y - iAxis.y) / uScale;
+  vNear = smoothstep(1.0, 7.0, -mv.z / uScale);
   float fd = uFog * mv.z;
-  vFog = 1.0 - exp(-fd * fd);
+  vFog = uFogRange.y > 0.0 ? smoothstep(uFogRange.x, uFogRange.y, -mv.z) : 1.0 - exp(-fd * fd);
   vGlow = vec3(0.0);
   for (int i = 0; i < ${GLOWS}; i++) {
-    vec3 d = w - uGlow[i].xyz;
+    vec3 d = (w - uGlow[i].xyz) / uScale;
     vGlow += vec3(1.0, 0.47, 0.15) * uGlow[i].w / (1.0 + dot(d, d) * 0.09);
   }
   gl_Position = projectionMatrix * mv;
@@ -125,6 +137,13 @@ void main() {
     col = mix(col, uFogColor, vFog);
     col += vGlow * (0.35 + 0.65 * (1.0 - l)) * (0.4 + 0.6 * vTint.r)
       + vec3(1.0, 0.5, 0.16) * vTint.w * (0.4 + n.r);
+    // sooty smoke glows through its cracks, and white hot smoke is fire
+    float sooty = 1.0 - smoothstep(0.35, 0.6, vTint.r);
+    if (sooty > 0.0 && vTint.w > 0.02) {
+      float hot = vTint.w * smoothstep(0.25, 0.85, n.r + vTint.w * 0.22) * (1.15 - r * 0.6);
+      vec3 burn = mix(uShade, uLit, l) * vTint.rgb;
+      col = mix(col, mix(burn, fire(clamp(hot * 0.62, 0.0, 1.0)), clamp(hot * 1.3, 0.0, 1.0)), sooty);
+    }
     gl_FragColor = vec4(min(col, 1.15) * a, a);
   } else if (kind == ${FLASH}) {
     float x = vQ.x * 0.5 + 0.5;
@@ -146,6 +165,25 @@ void main() {
     if (a < 0.01) discard;
     float h = clamp(d * 0.95 + (1.0 - y) * 0.28 - f * 0.35, 0.0, 1.0);
     gl_FragColor = vec4(fire(mix(h, bands(h, 5.0), PAINT * 0.8)) * a, a * 0.62);
+  } else if (kind == ${SPLASH}) { // a column of water: shoots up, hangs, falls back
+    float y = vQ.x * 0.5 + 0.5, top = pow(sin(3.1416 * pow(f, 0.62)), 0.7);
+    float streak = texture2D(uNoise, vec2(vQ.y * 0.3 + seed * 7.0, y * 0.16 - f * 0.34 + seed)).r;
+    float fine = texture2D(uNoise, vec2(vQ.y * 0.9 + seed * 3.0, y * 0.5 - f * 0.7)).r;
+    float w = mix(0.3, 0.62, y) + 0.3 * f + 0.35 * exp(-y * 9.0);
+    float d = 1.0 - abs(vQ.y) / w - smoothstep(top * 0.55, top, y) * 0.9 + (streak - 0.6) * 1.5 + (fine - 0.6) * 0.8 - f * 0.35;
+    float a = smoothstep(0.0, 0.45, d) * vState.x * smoothstep(top + 0.02, top - 0.06, y) * smoothstep(1.0, 0.8, abs(vQ.y));
+    if (a < 0.01) discard;
+    float l = clamp(0.45 + d * 0.4 + y * 0.25, 0.0, 1.0);
+    gl_FragColor = vec4(mix(mix(uShade, uLit, mix(l, bands(l, 4.0), PAINT)) * vTint.rgb, uFogColor, vFog) * a, a);
+  } else if (kind == ${FOAM}) { // heat = how much of a ring it is
+    if (r > 1.0) discard;
+    vec2 o = vec2(seed * 5.3, seed * 9.1);
+    float n = texture2D(uNoise, vQ * 0.42 + o + f * 0.05).r, fine = texture2D(uNoise, vQ * 1.3 + o.yx - f * 0.08).r;
+    float ring = 1.0 - smoothstep(0.0, 0.3, abs(r - 0.68));
+    float d = mix((1.0 - r) * 1.2, ring, vTint.w) + (n - 0.62) * 1.3 + (fine - 0.6) * 0.9 - f * 0.55;
+    float a = smoothstep(0.05, 0.4, d) * smoothstep(1.0, 0.85, r) * vState.x;
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(mix(mix(uShade, uLit, 0.82) * vTint.rgb, uFogColor, vFog) * a, a);
   } else {
     float soft = kind == ${HALO} ? pow(max(0.0, 1.0 - r), 2.2) * smoothstep(0.0, 1.6, vHeight)
       : 1.0 - smoothstep(0.2, 1.0, r);
@@ -217,9 +255,9 @@ export class PowderFx {
   private briefAt = 0;
   private rng: () => number;
   private wind: THREE.Vector3;
-  private loose = new Float32Array(POWDER_CAPS.loose * 6);
+  private loose = new Float32Array(POWDER_CAPS.loose * 7);
   private looseCount = 0;
-  private fires: { x: number; y: number; z: number }[] = [];
+  private fires: PowderFire[] = [];
   private shots = Array.from({ length: SHOT_GLOWS }, () => ({ t: -99, x: 0, y: 0, z: 0, power: 0 }));
 
   // unsorted instances, then a depth bucket sort into the attributes
@@ -233,8 +271,13 @@ export class PowderFx {
   /** View depth axis from the last drawn frame; one frame old is fine. */
   private viewZ = new THREE.Vector3(0, 0, 1);
 
-  constructor(wind: THREE.Vector3, seed = 0) {
+  /** Metres per unit of the effect's own detail: soft lower edges, curl and
+   *  glow reach. 1 for men, larger for ships. */
+  private scale: number;
+
+  constructor(wind: THREE.Vector3, seed = 0, scale = 1) {
     this.wind = wind;
+    this.scale = scale;
     this.rng = mulberry32((seed >>> 0) ^ 0xf17e);
     this.pool.fill(-1e9);
     const geo = new THREE.InstancedBufferGeometry();
@@ -254,6 +297,8 @@ export class PowderFx {
       uLit: { value: new THREE.Color(1, .97, .9) },
       uShade: { value: new THREE.Color(.47, .5, .58) },
       uFog: { value: 0 },
+      uFogRange: { value: new THREE.Vector2() },
+      uScale: { value: scale },
       uFogColor: { value: new THREE.Color(1, 1, 1) },
       uGlow: { value: Array.from({ length: GLOWS }, () => new THREE.Vector4(0, -999, 0, 0)) },
     };
@@ -275,7 +320,16 @@ export class PowderFx {
 
   private between(a: number, b: number) { return a + this.rng() * (b - a); }
 
-  private spawn(kind: number, birth: number, x: number, y: number, z: number, o: Spawn) {
+  /** Forget everything in the air, for a new battle. */
+  reset() {
+    this.pool.fill(-1e9);
+    this.fires = [];
+    this.looseCount = 0;
+    for (const s of this.shots) s.t = -1e9;
+  }
+
+  /** Add one puff, flame, spark or patch of foam at time `birth`. */
+  spawn(kind: number, birth: number, x: number, y: number, z: number, o: Spawn) {
     const p = this.pool;
     let i: number;
     if (kind === SMOKE) {
@@ -294,20 +348,21 @@ export class PowderFx {
     p[i + ALPHA] = v.a; p[i + KIND] = kind; p[i + SEED] = this.rng(); p[i + STRETCH] = v.stretch;
     p[i + DX] = v.dx; p[i + DY] = v.dy; p[i + DZ] = v.dz;
     p[i + R] = v.r; p[i + G] = v.g; p[i + B] = v.b;
-    p[i + HEAT] = v.heat; p[i + GROUND] = v.ground; p[i + WIND] = v.wind; p[i + FALL] = v.fall;
+    p[i + HEAT] = v.heat; p[i + GROUND] = v.ground; p[i + WIND] = v.wind; p[i + FALL] = v.fall; p[i + COOL] = v.cool;
   }
 
   /** True when three quarters of the smoke slots are still in the air:
    *  new shots then use fewer, larger puffs instead of cutting off old ones. */
-  private crowded(t: number): boolean {
+  crowded(t: number): boolean {
     const i = ((this.smokeAt + POWDER_CAPS.smoke / 4) % POWDER_CAPS.smoke) * STRIDE;
     return this.pool[i + BIRTH] + this.pool[i + LIFE] > t;
   }
 
-  private glowAt(t: number, x: number, y: number, z: number, power: number) {
+  /** Light the smoke around a shot for a moment. */
+  glowAt(t: number, x: number, y: number, z: number, power: number) {
     let oldest = this.shots[0];
     for (const s of this.shots) {
-      if (Math.abs(s.t - t) < .05 && Math.hypot(s.x - x, s.z - z) < 14) {
+      if (Math.abs(s.t - t) < .05 && Math.hypot(s.x - x, s.z - z) < 14 * this.scale) {
         s.power = Math.max(s.power, power);
         return;
       }
@@ -391,7 +446,7 @@ export class PowderFx {
   }
 
   /** Light, haze and steady fires for this frame (fires: ground points). */
-  setScene(look: PowderLook, fires: { x: number; y: number; z: number }[]) {
+  setScene(look: PowderLook, fires: PowderFire[]) {
     const { sun, hemi, fog, exposure } = look, u = this.uniforms;
     (u.uSun.value as THREE.Vector3).copy(sun.position).sub(sun.target.position).normalize();
     const lit = u.uLit.value as THREE.Color, shade = u.uShade.value as THREE.Color;
@@ -401,17 +456,19 @@ export class PowderFx {
       lit[c] = toScreen((s + sky) * k);
       shade[c] = toScreen((s * .06 + sky * .42) * k);
     }
-    u.uFog.value = fog ? fog.density : 0;
+    const linear = fog instanceof THREE.Fog;
+    u.uFog.value = fog && !linear ? fog.density : 0;
+    (u.uFogRange.value as THREE.Vector2).set(linear ? fog.near : 0, linear ? fog.far : 0);
     if (fog) fog.color.getRGB(u.uFogColor.value as THREE.Color, THREE.SRGBColorSpace);
     this.fires = fires;
   }
 
   clearLoose() { this.looseCount = 0; }
 
-  /** A sim fire or smoke particle, drawn this frame only. */
-  addLoose(x: number, y: number, z: number, burning: boolean, age01: number, seed: number) {
+  /** A fire or smoke particle someone else moves, drawn this frame only. */
+  addLoose(x: number, y: number, z: number, burning: boolean, age01: number, seed: number, size = 1) {
     if (this.looseCount >= POWDER_CAPS.loose) return;
-    this.loose.set([x, y, z, burning ? 1 : 0, age01, seed], this.looseCount++ * 6);
+    this.loose.set([x, y, z, burning ? 1 : 0, age01, seed, size], this.looseCount++ * 7);
   }
 
   private put(n: number, x: number, y: number, z: number, size: number,
@@ -424,7 +481,7 @@ export class PowderFx {
     a[i + 8] = alpha; a[i + 9] = kind; a[i + 10] = seed; a[i + 11] = age;
     a[i + 12] = r; a[i + 13] = g; a[i + 14] = b; a[i + 15] = heat;
     // flashes sort a little nearer, or their own smoke would bury them
-    const front = kind === FLASH || kind === HALO ? 6 : kind === SPARK ? 1 : 0;
+    const front = stretch < 0 ? -20 : kind === FLASH || kind === HALO ? 6 : kind === SPARK ? 1 : 0;
     this.depth[n] = this.viewZ.x * x + this.viewZ.y * y + this.viewZ.z * z + front;
   }
 
@@ -438,39 +495,40 @@ export class PowderFx {
       const f = age / life, kind = p[i + KIND], seed = p[i + SEED], drag = p[i + DRAG];
       const jet = (1 - Math.exp(-drag * age)) / drag;
       const blown = (age - 1.6 * (1 - Math.exp(-age / 1.6))) * p[i + WIND];
-      const curl = kind === SMOKE ? Math.min(1, age * .25) * .35 : 0;
+      const curl = kind === SMOKE ? Math.min(1, age * .25) * .35 * this.scale : 0;
       const x = p[i + X] + p[i + VX] * jet + this.wind.x * blown + Math.sin(age * .7 + seed * 40) * curl;
       const y = p[i + Y] + p[i + VY] * jet + p[i + RISE] * Math.pow(age, 1.15) - p[i + FALL] * age * age;
       const z = p[i + Z] + p[i + VZ] * jet + this.wind.z * blown + Math.cos(age * .6 + seed * 60) * curl;
       let size = p[i + SIZE0], alpha = p[i + ALPHA];
-      if (kind === SMOKE) {
+      if (kind === SMOKE || kind === FOAM) {
         const g = p[i + GROW];
         size += (p[i + SIZE1] - size) * (1 - Math.exp(-g * Math.pow(f, .62))) / (1 - Math.exp(-g));
         alpha *= Math.min(1, age / p[i + FADE]) * (f < .22 ? 1 : Math.pow(1 - (f - .22) / .78, 1.35));
       } else if (kind === FLASH) size *= .7 + .5 * f;
       const stretch = p[i + STRETCH];
       this.put(n++, x, y, z, size,
-        p[i + DX], stretch > 0 ? p[i + DY] : p[i + GROUND], p[i + DZ], stretch,
-        alpha, kind, seed, f, p[i + R], p[i + G], p[i + B], p[i + HEAT] * Math.exp(-age * 9));
+        p[i + DX], stretch ? p[i + DY] : p[i + GROUND], p[i + DZ], stretch,
+        alpha, kind, seed, f, p[i + R], p[i + G], p[i + B], p[i + HEAT] * Math.exp(-age * p[i + COOL]));
     }
     for (let k = 0; k < this.looseCount && n < TOTAL; k++) {
-      const [x, y, z, burning, f, seed] = this.loose.subarray(k * 6, k * 6 + 6);
+      const [x, y, z, burning, f, seed, big] = this.loose.subarray(k * 7, k * 7 + 7);
       if (burning) {
-        this.put(n++, x, y, z, .7 + seed * .9, 0, NO_GROUND, 0, 0, .92, FLAME, seed, f, 1, 1, 1, 0);
+        this.put(n++, x, y, z, (.7 + seed * .9) * big, 0, NO_GROUND, 0, 0, .92, FLAME, seed, f, 1, 1, 1, 0);
       } else {
         const g = .62 - .22 * seed;
-        this.put(n++, x, y, z, .35 + 1.3 * Math.sqrt(f), 0, NO_GROUND, 0, 0,
+        this.put(n++, x, y, z, (.35 + 1.3 * Math.sqrt(f)) * big, 0, NO_GROUND, 0, 0,
           .42 * Math.min(1, f * 8) * (1 - f), SMOKE, seed, f, g, g * .98, g * .96, 0);
       }
     }
     // steady fires: each flame slot restarts on its own clock, so there is
     // no state to keep and a paused frame redraws the same fire
     for (const [k, c] of this.fires.entries()) {
+      const big = c.size ?? 1;
       for (let j = 0; j < FLAMES_PER_FIRE && n < TOTAL; j++) {
         const life = .6 + ((j * 37) % 11) / 22, at = t / life + j / FLAMES_PER_FIRE, cycle = Math.floor(at);
         const h = Math.abs(Math.sin((cycle + 1) * 12.9898 + j * 78.233 + k * 37.719) * 43758.5453);
-        const a = h % 1, b = (h * 7.13) % 1, s = (h * 3.71) % 1, f = at - cycle, size = .5 + .5 * s;
-        this.put(n++, c.x + (a - .5) * .8, c.y + .55 + size * f * .9, c.z + (b - .5) * .8, size * (.75 + .45 * f),
+        const a = h % 1, b = (h * 7.13) % 1, s = (h * 3.71) % 1, f = at - cycle, size = (.5 + .5 * s) * big;
+        this.put(n++, c.x + (a - .5) * .8 * big, c.y + .55 * big + size * f * .9, c.z + (b - .5) * .8 * big, size * (.75 + .45 * f),
           0, NO_GROUND, 0, 0, .92, FLAME, s, f, 1, 1, 1, 0);
       }
     }
