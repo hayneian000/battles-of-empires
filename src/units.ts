@@ -388,7 +388,7 @@ export function computeFormationSlots(u: Unit): { x:number; z:number }[] {
   // above and shieldwall/testudo (4) are untouched, and charge depth is
   // computed from formation + men in combat, not from these slots.
   const missileFoot = !u.def.mounted && !!u.def.missile &&
-    ['musket','rifle1877','arquebus','handgun','bow','compositeBow','crossbow'].includes(u.def.missile);
+    ['musket','rifle1877','arquebus','handgun','bow','compositeBow','crossbow'].includes(WEAPONS[u.def.missile]?.like ?? u.def.missile);
   let ranks = scaledRanks(missileFoot ? 2 : 3), spacing = .82, rankGap = 1.15;
   // Pike line: 4 dressed ranks (deep-scaled with troop density),
   // tighter files, points of ranks 1-4 presented (ballistics
@@ -602,7 +602,7 @@ export function createUnits() {
       // walking as before; ai.ts sets u.run explicitly per plan, and
       // AI-vs-AI is unchanged (both sides spawn run:false).
       fireAtWill: true, run: !G.aiVsAi && spawn.side === G.playerSide,
-      meleeMode: spawn.def.startsWith('dragoon'), order: 'idle', target: null,
+      meleeMode: spawn.def.startsWith('dragoon') || def.missile === 'carbine', order: 'idle', target: null,
       plan: spawn.plan || 'advance', hidden: !!spawn.hidden, revealed: !spawn.hidden,
       tag: spawn.tag || '', recentCas: 0, casAcc: 0, aiTimer: G.rng()*1.2, chargeCd: 0,
       lastFiredAt: -99, speedNow: 0, kills: 0, casualties: 0, artilleryMode: 'round',

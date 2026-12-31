@@ -94,6 +94,8 @@ export interface StatCardOpts {
   factionLabel?: string;
   /** Faction doctrine traits for this unit's side, if known. */
   factionTraits?: { label: string; detail: string }[];
+  /** Price from an army list, which replaces the formula price. */
+  points?: number;
   /** Aggregated faction trait mods (core.traitMods shape). */
   mods?: Record<string, number>;
   /** Live battle state; omit pre-battle (authored values shown). */
@@ -383,7 +385,7 @@ export function deriveStatCard(defKey: string, def: UnitDef,
       (live?.formation ? ` - ${live.formation}` : '') +
       (live?.state ? ` - ${live.state}` : ''),
     factionLabel: opts.factionLabel || '',
-    points: unitValue(def),
+    points: opts.points ?? unitValue(def),
     menText: live ? `${menAlive} / ${menInitial} men`
       : `${menInitial} men${opts.menNote ? ` (${opts.menNote})` : ''}`,
     healthBar: clamp01(menAlive / Math.max(1, menInitial)),

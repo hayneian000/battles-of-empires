@@ -4,7 +4,7 @@ import { armyUnit, NO_SQUARE } from './define.ts';
 import type { ArmyList } from './types.ts';
 
 export const BRITAIN: ArmyList = {
-  id: 'britain', name: 'Great Britain', from: 1776,
+  id: 'britain', name: 'Great Britain', from: 1776, color: 0xa52a22,
   units: [
     armyUnit({ key: 'gbLine', name: 'Regiments of Foot', role: 'infantry', cost: 160, men: 64, morale: 76, melee: 1.1, charge: .8, speed: 1.6,
       missile: 'musketBritish', coat: 0xa52a22,

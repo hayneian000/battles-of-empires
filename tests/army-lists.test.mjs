@@ -4,9 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ARMIES, ARMY_GUNS, ARMY_RULES, ARMY_UNITS, ARMY_UNIT_DEFS, ARMY_WEAPONS,
-  buyArmy, checkArmy, deployArmy,
+  armyBattle, availableUnits, buyArmy, checkArmy, deployArmy, pickCost,
 } from '../src/data/armies/index.ts';
-import { availableUnits, pickCost } from '../src/data/armies/choose.ts';
+import { customBattleScenario } from '../src/data/custom.ts';
+import { FACTION_TRAITS } from '../src/data/factions.ts';
+import { FLAG_INFO, flagKeyFor, sideColor } from '../src/flags.ts';
+import { deployableOptions } from '../src/deployment-core.ts';
 import { UNITS } from '../src/data/units/index.ts';
 import { ARTILLERY, WEAPONS } from '../src/data/weapons/index.ts';
 
@@ -90,18 +93,18 @@ test('every unit matches the agreed table, and nothing is missing', () => {
   }
 });
 
-test('units are complete and add to the game without replacing anything', () => {
+test('units are complete and registered in the game under their own keys', () => {
   for (const [key, d] of Object.entries(ARMY_UNIT_DEFS)) {
-    assert.ok(!(key in UNITS), `${key} would replace a unit`);
+    assert.equal(UNITS[key], d, `${key} is the unit the game uses`);
     assert.equal(d.quality, 1, `${key}: drill belongs in the weapon, nerve in morale`);
     assert.ok(d.name && d.note && ARMY_UNITS[key].dress, `${key} has its words`);
-    if (d.missile) assert.ok({ ...WEAPONS, ...ARMY_WEAPONS }[d.missile], `${key}: ${d.missile}`);
-    if (d.artillery) assert.ok({ ...ARTILLERY, ...ARMY_GUNS }[d.artillery], `${key}: ${d.artillery}`);
+    if (d.missile) assert.ok(WEAPONS[d.missile], `${key}: ${d.missile}`);
+    if (d.artillery) assert.ok(ARTILLERY[d.artillery], `${key}: ${d.artillery}`);
     assert.equal(!!d.artillery, ARMY_UNITS[key].role === 'guns', key);
     assert.equal(!!d.general, ARMY_UNITS[key].role === 'general', key);
   }
-  for (const k of Object.keys(ARMY_WEAPONS)) assert.ok(!(k in WEAPONS), k);
-  for (const k of Object.keys(ARMY_GUNS)) assert.ok(!(k in ARTILLERY), k);
+  for (const k of Object.keys(ARMY_WEAPONS)) assert.equal(WEAPONS[k], ARMY_WEAPONS[k], k);
+  for (const k of Object.keys(ARMY_GUNS)) assert.equal(ARTILLERY[k], ARMY_GUNS[k], k);
   for (const a of ALL) assert.equal(a.units.filter(u => u.role === 'general').length, 1, a.name);
 });
 
@@ -128,6 +131,7 @@ test('the checker names each broken rule and passes a legal army', () => {
   bad({ usGeneral: 1 }, y, /general is free/);
   bad({ usMilitia: -1 }, y, /whole number/);
   bad({ usMilitia: 1 }, { year: 1790 }, /1776 to 1781/);
+  bad({ usMilitia: 1 }, { year: 1776.5 }, /1776 to 1781/);
   assert.match(checkArmy(ARMIES.france, { frLine: 1 }, y).join(' '), /joins the war in 1778/);
   assert.match(checkArmy(ARMIES.france, { frHeavy: 1 }, { year: 1780 }).join(' '), /never came to America/);
   assert.deepEqual(checkArmy(ARMIES.france, { frHeavy: 1 }, { year: 1780, europe: true }), []);
@@ -175,4 +179,89 @@ test('no two units start on top of each other, even in the largest army of one k
     for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++)
       assert.ok(Math.hypot(s[i].x - s[j].x, s[i].z - s[j].z) >= 13, `${a.name}: ${s[i].def} and ${s[j].def}`);
   }
+});
+
+test('any two armies make a legal battle at about equal points, with no doctrine bonus', () => {
+  const base = customBattleScenario(1, 0, false, 1);
+  const cost = (sc, side) => sc.units.filter(u => u.side === side).reduce((n, u) => n + ARMY_UNITS[u.def].cost, 0);
+  for (const a of ALL) for (const b of ALL) {
+    const pick = buyArmy(a, { year: 1780, against: b.id });
+    const sc = armyBattle(base, { mine: a.id, enemy: b.id, year: 1780, pick, scale: 1.5, enemyScale: 1.15 });
+    const tag = `${a.name} v ${b.name}`;
+    assert.equal(sc.id, 'custom');
+    assert.ok(cost(sc, 'b') >= cost(sc, 'a') * .9 && cost(sc, 'b') <= cost(sc, 'a'), tag);
+    assert.notEqual(sc.colorA, sc.colorB, tag);
+    for (const s of ['a', 'b']) assert.equal(FACTION_TRAITS[sc.factionIds[s]], undefined, tag);
+    assert.ok(sc.units.every(u => Math.abs(u.scale - (u.side === 'a' ? 1.5 : 1.725)) < 1e-9), tag);
+    assert.equal(sc.units.some(u => u.def === 'snBrant') && ['britain', 'german'].some(x => [a.id, b.id].includes(x)), false,
+      `${tag}: Brant's men do not fight their own side`);
+  }
+  // One militia regiment still meets an enemy.
+  const tiny = armyBattle(base, { mine: 'us', enemy: 'france', year: 1778, pick: { usMilitia: 1 } });
+  assert.ok(tiny.units.filter(u => u.side === 'b').length >= 2);
+  assert.match(checkArmy(ARMIES.sixNations, { snBrant: 1 }, { year: 1780, against: 'britain' }).join(' '), /will not fight/);
+});
+
+test('ordinary foot can dig in; picked, light and mounted troops cannot', () => {
+  const can = key => { const d = UNITS[key];
+    return deployableOptions('custom', { defKey: key, side: 'a', mounted: d.mounted, artillery: !!d.artillery, general: d.general }); };
+  for (const k of ['usContinental', 'usMilitia', 'gbLine', 'deMusketeer', 'frLine']) assert.deepEqual(can(k), ['earthwork', 'cheval'], k);
+  for (const k of ['gbGrenadier', 'usRifle', 'gbDragoon', 'snWarrior', 'usGeneral']) assert.deepEqual(can(k), [], k);
+  assert.deepEqual(can('usGun6'), ['gabion']);
+});
+
+test('each army flies its own flag, whichever side it is on', () => {
+  const want = { us: 'grandUnion', britain: 'redcoats', german: 'plainColours', france: 'france', sixNations: 'plainColours', cherokee: 'plainColours' };
+  for (const a of ALL) for (const side of ['a', 'b']) assert.equal(flagKeyFor('custom', side, a.name), want[a.id], a.name);
+});
+
+test('20,000 random legal armies: nobody overlaps, everyone is on the field', () => {
+  // The cases the review of #34 found: no line infantry, and mostly cavalry.
+  const picks = [
+    [ARMIES.us, { usRifle: 4, usLight: 2, usGun3: 1, usGun12: 1 }],
+    [ARMIES.france, { frDragoon: 7, frHeavy: 2 }],
+  ];
+  let seed = 33;
+  const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  while (picks.length < 20000) {
+    const a = ALL[rnd(ALL.length)], opt = { year: Math.max(a.from, YEARS[rnd(6)]), europe: rnd(2) === 1 };
+    const units = availableUnits(a, opt), pick = {};
+    for (let i = 0, want = 1 + rnd(15); i < want; i++) {
+      const u = units[rnd(units.length)], next = { ...pick, [u.key]: (pick[u.key] || 0) + 1 };
+      if (!checkArmy(a, next, opt).length) pick[u.key] = next[u.key];
+    }
+    if (total(pick)) picks.push([a, pick]);
+  }
+  for (const [a, pick] of picks) {
+    const s = deployArmy(a, pick, 'a'), tag = () => `${a.name} ${JSON.stringify(pick)}`;
+    for (const u of s) if (Math.abs(u.x) >= 200 || Math.abs(u.z) >= 160) assert.fail(`${tag()}: ${u.def} is off the field at ${u.x}, ${u.z}`);
+    for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++) {
+      const d = Math.hypot(s[i].x - s[j].x, s[i].z - s[j].z);
+      if (d < 13) assert.fail(`${tag()}: ${s[i].def} and ${s[j].def} are ${d.toFixed(1)} m apart`);
+    }
+  }
+});
+
+test('the two sides never share a colour on the strength bar and small map', () => {
+  // Distance in CIE Lab: about 25 is a difference nobody can miss.
+  const lab = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c > .04045 ? ((c + .055) / 1.055) ** 2.4 : c / 12.92));
+    const f = t => (t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const x = f((.4124 * r + .3576 * g + .1805 * b) / .9505), y = f(.2126 * r + .7152 * g + .0722 * b),
+      z = f((.0193 * r + .1192 * g + .9505 * b) / 1.089);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  };
+  const base = customBattleScenario(1, 0, false, 1);
+  const GRASS = '#5b7a3a';   // the small map's ground
+  for (const a of ALL) for (const b of ALL) {
+    const sc = armyBattle(base, { mine: a.id, enemy: b.id, year: 1780, pick: buyArmy(a, { year: 1780 }) });
+    const [p, q] = [sideColor(sc, 'a'), sideColor(sc, 'b')];
+    assert.match(p, /^#[0-9a-f]{6}$/);
+    for (const [x, y] of [[p, q], [p, GRASS], [q, GRASS]])
+      assert.ok(Math.hypot(...lab(x).map((v, i) => v - lab(y)[i])) >= 25, `${a.name} v ${b.name}: ${x} and ${y} look alike`);
+  }
+  // Every other battle keeps its flag colours.
+  assert.equal(sideColor(base, 'a'), FLAG_INFO.redcoats.primary);
+  assert.equal(sideColor(base, 'b'), FLAG_INFO.bluecoats.primary);
 });

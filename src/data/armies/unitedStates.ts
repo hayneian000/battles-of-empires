@@ -5,7 +5,7 @@ import { armyUnit, NO_SQUARE } from './define.ts';
 import type { ArmyList } from './types.ts';
 
 export const UNITED_STATES: ArmyList = {
-  id: 'us', name: 'United States', from: 1776,
+  id: 'us', name: 'United States', from: 1776, color: 0x2e4a8a,
   units: [
     armyUnit({ key: 'usContinental', name: 'Continental Infantry', role: 'infantry', cost: 140, men: 64, morale: 68, melee: .9, charge: .6, speed: 1.55,
       missile: 'musket', coat: 0x6b4a2f,

@@ -14,7 +14,7 @@ import {
 } from './command';
 import { BEHAVIOR, fawAimOffset } from './behavior';
 import { G, angDiff, clamp, traitMods, type FeatureRT, type Gun, type Particle, type PhysBody, type Soldier, type Unit } from './core';
-import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
+import { ARTILLERY, WEAPONS, bracedFormation, weaponKind } from './data/weapons/index';
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { emitSound, emitToast } from './contracts/events';
 import { countNoun } from './grammar';
@@ -1536,7 +1536,7 @@ export function ranksOf(u: Unit): number {
   return formationRanks({
     men: aliveMen(u), formation: effectiveFormation(u), width: u.width,
     mounted: !!u.def.mounted,
-    missileFoot: !u.def.mounted && !!u.def.missile && MISSILE_FOOT.includes(u.def.missile),
+    missileFoot: !u.def.mounted && !!u.def.missile && MISSILE_FOOT.includes(weaponKind(u.def.missile)),
     weapon: u.def.weapon,
   });
 }

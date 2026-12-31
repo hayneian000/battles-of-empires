@@ -20,6 +20,8 @@ export interface ArmyUnit {
   from: number;
   /** True for troops that never came to America. Hidden unless asked for. */
   europeOnly: boolean;
+  /** Enemies this unit would never fight. */
+  notAgainst: ArmyId[];
   /** Dress in words, for the art job that follows. */
   dress: string;
   def: UnitDef;
@@ -30,6 +32,8 @@ export interface ArmyList {
   name: string;
   /** First year this army is in the war. */
   from: number;
+  /** Side colour for rings, markers and the minimap. */
+  color: number;
   /** Listed line first; the computer favours the earlier unlimited units. */
   units: ArmyUnit[];
 }

@@ -6,7 +6,7 @@ import { armyUnit, OPEN_ORDER } from './define.ts';
 import type { ArmyList } from './types.ts';
 
 export const CHEROKEE: ArmyList = {
-  id: 'cherokee', name: 'Cherokee', from: 1776,
+  id: 'cherokee', name: 'Cherokee', from: 1776, color: 0xb0782e,
   units: [
     armyUnit({ key: 'ckWarrior', name: 'Warriors', role: 'light', cost: 130, men: 48, morale: 72, melee: 1.2, charge: .95, speed: 2,
       missile: 'tradeMusket', formations: OPEN_ORDER, hat: 'none', coat: 0xb09a78,

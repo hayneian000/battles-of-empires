@@ -7,7 +7,7 @@ import type { ArmyUnit, UnitRole } from './types.ts';
 type Row = Pick<UnitDef, 'name' | 'men' | 'morale' | 'melee' | 'charge' | 'speed' | 'coat' | 'note'>
   & Partial<Pick<UnitDef, 'missile' | 'artillery' | 'formations' | 'hat' | 'hatColor' | 'legs' | 'weapon' | 'mounted'>>
   & Pick<ArmyUnit, 'key' | 'role' | 'cost' | 'dress'>
-  & Partial<Pick<ArmyUnit, 'limit' | 'from' | 'europeOnly'>>;
+  & Partial<Pick<ArmyUnit, 'limit' | 'from' | 'europeOnly' | 'notAgainst'>>;
 
 const LINE = ['line', 'column', 'square', 'loose'];
 const FORMATIONS: Record<UnitRole, string[]> = {
@@ -26,7 +26,7 @@ export const OPEN_ORDER = ['loose', 'line'];
 /** quality is 1 for everyone: drill lives in the weapon row (reload, spread)
  *  and nerve in morale. There is no separate discipline number. */
 export function armyUnit(r: Row): ArmyUnit {
-  const { key, role, cost, dress, limit = 0, from = 1776, europeOnly = false, ...d } = r;
+  const { key, role, cost, dress, limit = 0, from = 1776, europeOnly = false, notAgainst = [], ...d } = r;
   const mounted = d.mounted ?? (role === 'cavalry' || role === 'general');
   const def = unit({
     quality: 1, armor: .05, legs: 0xe8e2d2, hat: 'tricorn', hatColor: 0x1e1a16,
@@ -37,5 +37,5 @@ export function armyUnit(r: Row): ArmyUnit {
     ...(role === 'general' ? { general: true } : {}),
   });
   if (!mounted) delete def.mounted;
-  return { key, role, cost, limit, from, europeOnly, dress, def };
+  return { key, role, cost, limit, from, europeOnly, notAgainst, dress, def };
 }

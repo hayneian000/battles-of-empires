@@ -111,7 +111,7 @@ export const unitsFns = evalExtracted(
    ...['aliveMen', 'formationSlots', 'computeFormationSlots', 'slotWorld',
    'unitWidth', 'assignPhaseGroups', 'poseFor']
     .map(n => extractFnText(unitsSrc, n, 'units.ts'))],
-  { G: unitsG, clamp, ARTILLERY, PHASE_GROUPS, groundH: () => 0,
+  { G: unitsG, clamp, ARTILLERY, WEAPONS, PHASE_GROUPS, groundH: () => 0,
     battleMenScale: 1, battleMenFootprint: 'deep' });
 
 // movement.ts pure collision core (real solver/seek/fold/pressure).

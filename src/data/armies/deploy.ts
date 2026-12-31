@@ -20,6 +20,7 @@ export function deployArmy(army: ArmyList, pick: ArmyPick, side: Side): UnitSpaw
     .filter(u => u.role !== 'general')
     .flatMap(u => Array<ArmyUnit>(pick[u.key] || 0).fill(u));
   const rows = Math.ceil(chosen.filter(u => u.role === 'infantry').length / ROW);
+  const hasGuns = chosen.some(u => u.role === 'guns');
   const seen: Record<UnitRole, number> = { infantry: 0, light: 0, cavalry: 0, guns: 0, general: 0 };
   let back = rows * 20;   // how deep the army stands, for the general
   /** back is metres behind the front line; negative is in front of it. */
@@ -29,11 +30,13 @@ export function deployArmy(army: ArmyList, pick: ArmyPick, side: Side): UnitSpaw
     const i = seen[u.role]++;
     if (u.role === 'guns') return at(u, GUN_X[i % GUN_X.length], -10, 'hold');
     if (u.role === 'cavalry')
-      return at(u, i % 2 ? 125 : -125, 6 + Math.floor(i / 2) * 18, 'flank');
+      return at(u, (i % 2 ? 1 : -1) * (Math.floor(i / 2) % 2 ? 155 : 125), 6 + Math.floor(i / 4) * 18, 'flank');
     if (u.role === 'light') {
       const r = Math.floor(i / ROW), x = LIGHT_X[i % ROW];
       if (r === 0) return at(u, x, -24, 'screen', { formation: 'loose' });
-      const behind = (rows ? rows * 20 : -24) + (rows ? r - 1 : r) * 18;
+      // Behind the line, or, with no line, behind the first skirmishers and
+      // clear of the guns that stand between.
+      const behind = rows ? rows * 20 + (r - 1) * 18 : (hasGuns ? 10 : -6) + (r - 1) * 18;
       back = Math.max(back, behind + 18);
       return at(u, x, behind, linePlan, { formation: 'loose' });
     }

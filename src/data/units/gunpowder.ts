@@ -3,6 +3,7 @@
 // pre-split data files; values unchanged (tests/data-snapshot.json).
 
 import { unit as u } from '../define.ts';
+import { ARMY_UNIT_DEFS } from '../armies/index.ts';
 import type { UnitDef } from '../types.ts';
 
 export const GUNPOWDER_UNITS: Record<string, UnitDef> = {
@@ -83,4 +84,6 @@ export const GUNPOWDER_UNITS: Record<string, UnitDef> = {
   commander1877Ot: u({ name:'Osman Pasha & Staff', men:12, morale:90, quality:1.25, armor:.05, melee:1.1, mounted:true, general:true,
       speed:5.2, formations:['line','column'], coat:0x22222c, legs:0x3a3a44, hat:'turban', hatColor:0xf2ead2, weapon:'sword', horseColor:0x1e1610,
       note:'Osman Pasha, whose defense of Plevna held up the Russian advance for months.' }),
+  // ---- American war, 1776 to 1781 (src/data/armies/) ----
+  ...ARMY_UNIT_DEFS,
 };
