@@ -1,5 +1,7 @@
-// A gunpowder battle with every order type, on the real game: the true
-// replay is bit-identical, and removing or nudging any order is noticed.
+// Replay orders, one rule each (#43 step 3): every order kind gets its
+// own short setup, so a balance change elsewhere cannot fail a test about
+// a different order. One whole-battle test keeps "a true replay is
+// identical" over a battle where every order type lands.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,34 +9,73 @@ import { bootGame } from '../scripts/replay-headless.mjs';
 import { engineFingerprint, fullSetup, playReplay, startRecording } from '../scripts/replay-core.mjs';
 import { assertDiverges, record, replay } from './replay-helper.mjs';
 
-// 90s: with loss-shock breaking (#18) the canister order first decides a
-// shot between 80-90s; window extended 50s->90s with Ian's tests-approved.
-let recording;
-const scripted = () => recording ??= record({ id: 'custom', seed: 1777 }, 90, [
-  [2, { type: 'move', units: [6, 7], x: 0, z: 40 }],
-  [8, { type: 'move', units: [2, 3], x: 0, z: 60 }],
-  [12, { type: 'attack', units: [1], target: 14 }],
-  [20, { type: 'formation', units: [4], formation: 'square' }],
-  [25, { type: 'shot', units: [11, 12], shot: 'canister' }],
-]);
+const custom = { id: 'custom', seed: 1777 };
 
-test('true replay is identical', async () => {
-  const r = await scripted();
+// All five orders land and both armies fight; replaying the
+// recording on a fresh page reproduces it exactly.
+test('true replay of a battle with all five orders is identical', async () => {
+  const r = await record(custom, 31, [
+    [2, { type: 'move', units: [6, 7], x: 0, z: 40 }],
+    [8, { type: 'move', units: [2, 3], x: 0, z: 60 }],
+    [12, { type: 'attack', units: [1], target: 14 }],
+    [20, { type: 'formation', units: [4], formation: 'square' }],
+    [25, { type: 'shot', units: [11, 12], shot: 'canister' }],
+  ]);
   assert.equal(r.orders.length, 5);
   assert.ok(r.result.casualties.a > 0 && r.result.casualties.b > 0, 'both armies fought');
   assert.deepEqual(await replay(r), []);
 });
 
-for (const type of ['move', 'attack', 'formation', 'shot'])
-  test(`removing the ${type} order diverges`, async () => {
-    const r = structuredClone(await scripted());
-    r.orders = r.orders.filter(o => o.type !== type);
-    await assertDiverges(r, type);
-  });
+// Each order kind alone: record just that order, then replay with it
+// removed. The replay must diverge, proving the order is recorded and
+// replayed. Setups are short (11s: one 10s checkpoint after the order)
+// and start from deployment, not from wherever a long battle drifted.
+let moveCache;
+const moveRecording = async () => structuredClone(await (moveCache ??= record(custom, 11, [
+  [2, { type: 'move', units: [6, 7], x: 0, z: 40 }],
+])));
+
+test('removing the move order diverges', async () => {
+  const r = await moveRecording();
+  assert.deepEqual(await replay(r), [], 'true replay identical before removing the order');
+  r.orders = [];
+  await assertDiverges(r, 'move');
+});
+
+test('removing the attack order diverges', async () => {
+  const r = await record(custom, 11, [
+    [2, { type: 'attack', units: [1], target: 14 }],
+  ]);
+  assert.deepEqual(await replay(r), [], 'true replay identical before removing the order');
+  r.orders = [];
+  await assertDiverges(r, 'attack');
+});
+
+test('removing the formation order diverges', async () => {
+  const r = await record(custom, 11, [
+    [2, { type: 'formation', units: [4], formation: 'square' }],
+  ]);
+  assert.deepEqual(await replay(r), [], 'true replay identical before removing the order');
+  r.orders = [];
+  await assertDiverges(r, 'formation');
+});
+
+// Plevna's field guns start 139-144m from the nearest garrisons, inside
+// their 140m canister range, so the canister order decides a shot in the
+// first checkpoint instead of waiting for a battle to close the range
+// (the old shared setup needed 80-90s for this, #41).
+test('removing the shot order diverges', async () => {
+  const r = await record({ id: 'plevna', seed: 1777 }, 11, [
+    [2, { type: 'shot', units: [10, 11], shot: 'canister' }],
+  ]);
+  assert.deepEqual(await replay(r), [], 'true replay identical before removing the order');
+  r.orders = [];
+  await assertDiverges(r, 'shot');
+});
 
 test('changing one order by 1m or by one tick diverges', async () => {
   for (const nudge of [o => { o.x += 1; }, o => { o.tick += 1; }]) {
-    const r = structuredClone(await scripted());
+    const r = await moveRecording();
     nudge(r.orders[0]);
     await assertDiverges(r, String(nudge));
   }
