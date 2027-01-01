@@ -154,6 +154,7 @@ export interface GameState {
   objectivePhase: number;
   captureTimer: number;
   holdTimer: number;
+  holdSquarePhase: string; // Issue #31 countdown phase, objectives.ts
   raidScore: number;
   suppliesBurned: number;
   sultanTentStruck: boolean;
@@ -276,6 +277,7 @@ export const G: GameState = {
   objectivePhase: 0,
   captureTimer: 0,
   holdTimer: 0,
+  holdSquarePhase: 'idle',
   raidScore: 0,
   suppliesBurned: 0,
   sultanTentStruck: false,

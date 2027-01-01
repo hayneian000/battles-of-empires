@@ -475,6 +475,9 @@ export function collapseThreshold(objectiveType: string,
     case 'survive': return side === 'a' ? 0.20 : 0.24;
     case 'capture': return side === 'a' ? 0.17 : 0.19;
     case 'captureHold': return side === 'a' ? 0.17 : 0.19;
+    // holdSquare replaces the capture siege (Issue #31), so it keeps
+    // the siege break points instead of the 25% default (review #99).
+    case 'holdSquare': return side === 'a' ? 0.17 : 0.19;
     case 'escape': case 'raid': case 'checkWithdraw': return 0.12;
     default: return 0.25;
   }
