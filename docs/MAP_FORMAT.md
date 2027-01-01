@@ -66,7 +66,7 @@ bridge campfire rockpile tower stakes supply hedge` (the engine
 `capacity/deckH/ford`, woods spec as above). Zone kinds and woods
 species (`pine oak beech coppice orchard poplar`) likewise mirror the
 engine types. Objective types mirror `ObjectiveDef`; `capture` /
-`captureHold` require `x/z`. AI plans mirror `AIPlan`.
+`captureHold` / `holdSquare` require `x/z`. AI plans mirror `AIPlan`.
 
 ## Height
 

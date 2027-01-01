@@ -78,7 +78,7 @@ export const WOODS_SPECIES: readonly WoodsSpecies[] = [
 ];
 export const OBJECTIVE_TYPES: readonly ObjectiveDef['type'][] = [
   'rout', 'capture', 'hold', 'escape', 'destroy', 'raid', 'survive',
-  'checkWithdraw', 'captureHold',
+  'checkWithdraw', 'captureHold', 'holdSquare',
 ];
 export const FORMATION_KINDS: readonly string[] = [
   'line', 'column', 'loose', 'square', 'schiltron', 'shieldwall',
@@ -313,7 +313,8 @@ export function validateMap(
     num('$.objective.z', o.z, -MAP_BOUNDS.z, MAP_BOUNDS.z, false);
     num('$.objective.r', o.r, 1, 200, false);
     num('$.objective.seconds', o.seconds, 1, 100000, false);
-    if ((o.type === 'capture' || o.type === 'captureHold')
+    if ((o.type === 'capture' || o.type === 'captureHold'
+        || o.type === 'holdSquare')
         && (o.x === undefined || o.z === undefined))
       err('$.objective', `${o.type} needs x/z (the held point)`);
   }

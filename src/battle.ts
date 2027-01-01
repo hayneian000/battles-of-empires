@@ -185,7 +185,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   clearDeployment();
   G.phase = 'menu';
   G.battleTime = 0; G.winner = null; G.winReason = ''; G.paused = false; G.speedMul = 1;
-  G.alarm = 0; G.objectivePhase = 0; G.captureTimer = 0; G.holdTimer = 0; G.raidScore = 0;
+  G.alarm = 0; G.objectivePhase = 0; G.captureTimer = 0; G.holdTimer = 0; G.holdSquarePhase = 'idle'; G.raidScore = 0;
   G.suppliesBurned = 0; G.sultanTentStruck = false; G.ambushSprung = false; G.routedEver = false;
   G.gatehouseCaptured = false; G.gatehouseTimer = 0; G.oilCd = 0; G.oilWarned = false;
   G.decoyActiveUntil = sc.id === 'vaslui' ? 95 : 0;
