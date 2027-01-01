@@ -79,28 +79,35 @@ test("escaped general's rally ring is not drawn", async () => {
     G.units.forEach(x => { x.fireAtWill = false; x.morale = Math.max(x.morale, 90); });
     const gen = G.units.find(x => x.side === 'a' && x.def.general);
     if (!gen) return { missing: true };
-    // The faint rally ring: 97-point gold line that is neither the
-    // selected unit's range ring nor its inner ring.
-    const rallyRing = () => G.rangeRing?.parent?.children.find(c =>
-      c.isLine && c !== G.rangeRing && c !== G.rangeRingInner &&
-      c.material?.color?.getHex() === 0xffd98a &&
-      c.geometry.attributes.position.count === 97);
+    // Ian Dec 31: the rally ring shows only when that general is
+    // selected, so select him - his ring is the main range ring.
+    // No other ring mesh may show for him before or after escape.
+    const otherRingsVisible = () => (G.rangeRing?.parent?.children ?? [])
+      .filter(c => c.isMesh && c !== G.rangeRing && c.name === 'rangeRing'
+        && c.visible).length;
+    window.T.hud.selectUnits([gen]);
     window.T.render.renderMen();
-    const beforeVisible = rallyRing() ? rallyRing().visible : null;
+    const beforeVisible = G.rangeRing ? G.rangeRing.visible : null;
+    const beforeOthers = otherRingsVisible();
     placeAtEdge(gen);
     window.__game.simulate(2);
     window.T.render.renderMen();
     return {
-      name: gen.name, state: gen.state, beforeVisible,
-      afterVisible: rallyRing() ? rallyRing().visible : null,
+      name: gen.name, state: gen.state, beforeVisible, beforeOthers,
+      afterVisible: G.rangeRing ? G.rangeRing.visible : null,
+      afterOthers: otherRingsVisible(),
     };
   }, ESCAPE_SETUP);
   assert.ok(!r.missing, 'expected a side-a general in custom battle');
   assert.equal(r.beforeVisible, true,
-    'expected rally ring drawn before escape (sanity), actual hidden');
+    'expected selected general rally ring drawn before escape (sanity), actual hidden');
+  assert.equal(r.beforeOthers, 0,
+    'expected no second rally ring before escape, actual one drawn');
   assert.equal(r.state, 'escaped', `expected ${r.name} escaped, actual ${r.state}`);
   assert.equal(r.afterVisible, false,
     "expected escaped general's rally ring hidden, actual visible");
+  assert.equal(r.afterOthers, 0,
+    'expected no rally ring left after escape, actual one drawn');
 });
 
 test('selected general that escapes closes the selection panel', async () => {

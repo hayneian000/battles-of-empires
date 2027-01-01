@@ -54,67 +54,6 @@ function drawPowder() {
     fog: scene.fog instanceof THREE.FogExp2 ? scene.fog : null }, fires);
 }
 
-// ============================================================ range label
-// Issue #21: the selected unit's range label is a small screen-space
-// chip, not a 25m world sprite. Text is just the distance plus the one
-// word that changes what the ring means (rally / canister / round
-// shot); the weapon name lives in the selected panel. The canvas is
-// sized from measureText so the text always fits its box whatever
-// font the device substitutes, the sprite is scaled from the camera
-// distance/FOV/viewport so it is the same small size at every zoom
-// (text height constant, width capped), and it fades out close in
-// where it would sit over the troops (banner-icon precedent, flags.ts).
-export const RANGE_LABEL_MAX_PX = 112;
-export const RANGE_LABEL_HEIGHT_PX = 27;
-
-export function formatRangeLabel(range: number, suffix?: string): string {
-  return suffix ? `${Math.round(range)} m ${suffix}` : `${Math.round(range)} m`;
-}
-
-/** Full strength at tactical zoom, gone close in over the troops. */
-export function rangeLabelOpacity(camDist: number): number {
-  return clamp((camDist - 30) / 50, 0, 1);
-}
-
-/** On-screen width for a label canvas of this aspect: constant text
- *  height, capped so the longest label stays a small chip. */
-export function rangeLabelTargetPx(aspect: number): number {
-  return Math.min(RANGE_LABEL_MAX_PX, RANGE_LABEL_HEIGHT_PX * aspect);
-}
-
-/** World width that projects to targetPx CSS pixels at this camera
- *  distance: px = W * viewportH / (2 * dist * tan(fov/2)). */
-export function rangeLabelWorldWidth(targetPx: number, distToCamera: number,
-                                     fovDeg: number, viewportH: number): number {
-  return targetPx * 2 * distToCamera
-    * Math.tan(fovDeg * Math.PI / 360) / Math.max(1, viewportH);
-}
-
-function makeRangeLabelSprite(label: string): THREE.Sprite {
-  const font = 'bold 44px Georgia, serif';
-  const padX = 18, height = 68;
-  const cv = document.createElement('canvas');
-  const g2 = cv.getContext('2d')!;
-  g2.font = font;
-  const textW = g2.measureText(label).width;
-  cv.width = Math.ceil(textW) + padX * 2;
-  cv.height = height;
-  // Resizing the canvas reset the context: set everything again.
-  g2.fillStyle = 'rgba(16,12,7,.85)'; g2.fillRect(0, 0, cv.width, height);
-  g2.strokeStyle = '#c9a24b'; g2.lineWidth = 4;
-  g2.strokeRect(2, 2, cv.width - 4, height - 4);
-  g2.fillStyle = '#ffe9c9'; g2.font = font;
-  g2.textAlign = 'center'; g2.textBaseline = 'middle';
-  g2.fillText(label, cv.width / 2, height / 2 + 2);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: tex, depthTest: false, transparent: true }));
-  sprite.renderOrder = 20;
-  sprite.userData.rangeLabel = { textW, canvasW: cv.width, canvasH: height, padX };
-  return sprite;
-}
-
 // ============================================================ objectives
 export function updateBoxOverlay() {
   if (!G.showBoxes) { if (G.boxGroup) G.boxGroup.visible = false; return; }
@@ -154,9 +93,6 @@ export function updateBoxOverlay() {
 
 // ============================================================ rendering men
 export const dummy = new THREE.Object3D();
-
-// General rally rings, one per side, created lazily in renderMen.
-const generalRings: { a?: THREE.Line; b?: THREE.Line } = {};
 
 export const baseMat = new THREE.Matrix4(), partMat = new THREE.Matrix4(), tmpMat = new THREE.Matrix4();
 
@@ -1474,7 +1410,14 @@ export function renderMen() {
     if (colAttr.addUpdateRange) colAttr.addUpdateRange(0, n * 3);
     pos.needsUpdate = true; col.needsUpdate = true;
   }
-  // range rings: selected unit, ammo-aware, effective inner ring, label
+  // range rings: selected unit, ammo-aware, effective inner ring.
+  // No floating distance label (Issue #67, Ian Dec 31): the panel
+  // shows the range. Outer ring is a red ground ribbon about 3px
+  // wide with a dark edge (Issue #73); inner ring is green.
+  // No faint colours (Ian Dec 31): every ring draws full strength,
+  // and a general's rally ring is just his selected-unit ring -
+  // nothing or another unit selected (incl. AI vs AI) draws no
+  // rally ring at all.
   if (G.rangeRing) {
     const ringRange = (u: Unit) => {
       if (u.def.general && !u.generalDead)
@@ -1490,10 +1433,10 @@ export function renderMen() {
       }
       return 0;
     };
-    const drawRing = (line: THREE.Line, u: Unit, r: number, n: number) => {
+    // Clip/fade at fortifications: ring points inside a work sink
+    // below the parapet and darken instead of drawing through it.
+    const drawLineRing = (line: THREE.Line, u: Unit, r: number, n: number) => {
       const pos = line.geometry.attributes.position as THREE.BufferAttribute;
-      // Clip/fade at fortifications: ring points inside a work sink
-      // below the parapet and darken instead of drawing through it.
       let col = line.geometry.attributes.color as THREE.BufferAttribute | undefined;
       if (!col) {
         col = new THREE.BufferAttribute(new Float32Array((n + 1) * 3), 3);
@@ -1510,93 +1453,85 @@ export function renderMen() {
       }
       pos.needsUpdate = true; col.needsUpdate = true;
     };
-    // Faint ground arc only (Attila): 1px lines at low opacity, never a
-    // bright ring competing with the order line.
-    (G.rangeRing.material as THREE.LineBasicMaterial).opacity = .42;
-    if (G.rangeRingInner) (G.rangeRingInner.material as THREE.LineBasicMaterial).opacity = .26;
-    for (const el of G.extraRings) (el.material as THREE.LineBasicMaterial).opacity = .2;
+    // Ribbon width in world units, per ring point, so the red
+    // band is `px` screen pixels at every zoom and all round the
+    // ring: project the point and a point 1m further out along
+    // the radius through the live camera - that captures both
+    // the point's own camera distance and the ground seen at an
+    // angle (far arc foreshortened, near arc stretched). Sizing
+    // from the regiment's distance instead drew the far arc as
+    // thin as 0.13px (PR #93 review). One correction pass
+    // re-measures the actual band edges, for points close to the
+    // camera where projection is not linear across the band.
+    // Dark edge adds 1px each side.
+    const EDGE = [-2.5, -1.5, 1.5, 2.5]; // px offsets from centre
+    const rv0 = new THREE.Vector3(), rv1 = new THREE.Vector3();
+    const drawRibbon = (mesh: THREE.Mesh, u: Unit, r: number, n: number, px: number) => {
+      const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+      const col = mesh.geometry.attributes.color as THREE.BufferAttribute;
+      // Nominal world-per-px at the regiment: fallback for points
+      // behind the camera and the clamp reference.
+      const distCam = Math.hypot(camera.position.x - u.x,
+        camera.position.y - groundH(u.x, u.z), camera.position.z - u.z);
+      const nominal = px / 3 * 2 * distCam
+        * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, window.innerHeight);
+      camera.updateMatrixWorld();
+      const W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight);
+      // Screen px between two ground points on the radius.
+      const spanPx = (x0: number, z0: number, x1: number, z1: number, yOff: number) => {
+        rv0.set(x0, groundH(x0, z0) + yOff, z0).project(camera);
+        rv1.set(x1, groundH(x1, z1) + yOff, z1).project(camera);
+        return Math.hypot((rv1.x - rv0.x) / 2 * W, (rv1.y - rv0.y) / 2 * H);
+      };
+      for (let i = 0; i <= n; i++) {
+        const a = i/n*Math.PI*2, ca = Math.cos(a), sa = Math.sin(a);
+        const cx = u.x + ca*r, cz = u.z + sa*r;
+        const fade = ringFadeAt(G.scenario.features, cx, cz);
+        const yOff = fade < 0.5 ? -1.2 : .7;
+        rv0.set(cx, groundH(cx, cz) + yOff, cz)
+          .applyMatrix4(camera.matrixWorldInverse);
+        let pxWorld = nominal;
+        if (rv0.z < -1) {
+          const perM = spanPx(cx, cz, cx + ca, cz + sa, yOff);
+          if (perM > 1e-6) {
+            pxWorld = px / 3 / perM;
+            const band = spanPx(cx - ca*1.5*pxWorld, cz - sa*1.5*pxWorld,
+              cx + ca*1.5*pxWorld, cz + sa*1.5*pxWorld, yOff);
+            if (band > 1e-6) pxWorld *= px / band;
+          }
+          // Cap the extremes (horizon / at the camera plane) so
+          // off-screen geometry stays sane; visible arcs sit far
+          // inside these bounds.
+          pxWorld = clamp(pxWorld, nominal * .01, nominal * 40);
+        }
+        for (let j = 0; j < 4; j++) {
+          const rr = r + EDGE[j] * pxWorld;
+          const x = u.x + ca*rr, z = u.z + sa*rr;
+          pos.setXYZ(i*4+j, x, groundH(x,z) + yOff, z);
+          if (j === 0 || j === 3) col.setXYZ(i*4+j, .12*fade, .02*fade, .02*fade);
+          else col.setXYZ(i*4+j, fade, .08*fade, .05*fade);
+        }
+      }
+      pos.needsUpdate = true; col.needsUpdate = true;
+    };
+    (G.rangeRing.material as THREE.MeshBasicMaterial).opacity = .95;
+    if (G.rangeRingInner) (G.rangeRingInner.material as THREE.LineBasicMaterial).opacity = .95;
+    for (const el of G.extraRings) (el.material as THREE.MeshBasicMaterial).opacity = .95;
     const u = G.selected[0];
     const range = u ? ringRange(u) : 0;
     const show = G.showRangeRings && !!u && u.state !== 'escaped' && range > 0 && aliveMen(u) > 0;
     G.rangeRing.visible = show;
     if (G.rangeRingInner) G.rangeRingInner.visible = show;
     if (show && u) {
-      drawRing(G.rangeRing, u, range, 96);
-      if (G.rangeRingInner) drawRing(G.rangeRingInner, u, range * .82, 96);
-      const label = u.def.general
-        ? formatRangeLabel(range, 'rally')
-        : u.def.artillery
-        ? formatRangeLabel(range,
-            u.artilleryMode === 'canister' ? 'canister' : 'round shot')
-        : formatRangeLabel(range);
-      if (label !== G.rangeLabelText) {
-        G.rangeLabelText = label;
-        if (G.rangeLabel) {
-          G.rangeLabel.parent?.remove(G.rangeLabel);
-          const old = G.rangeLabel.material as THREE.SpriteMaterial;
-          old.map?.dispose(); old.dispose();
-        }
-        G.rangeLabel = makeRangeLabelSprite(label);
-        G.rangeRing.parent?.add(G.rangeLabel);
-      }
-      if (G.rangeLabel) {
-        const lx = u.x + Math.sin(u.facing)*range, lz = u.z - Math.cos(u.facing)*range;
-        G.rangeLabel.position.set(lx, groundH(lx,lz)+4, lz);
-        // depthTest stays off (the chip must read over the arc's far
-        // side); the close-zoom fade is what keeps it off the troops.
-        const opacity = rangeLabelOpacity(G.cam.dist);
-        (G.rangeLabel.material as THREE.SpriteMaterial).opacity = opacity;
-        G.rangeLabel.visible = opacity > .01;
-        if (G.rangeLabel.visible) {
-          const m = G.rangeLabel.userData.rangeLabel as
-            { canvasW: number; canvasH: number };
-          const aspect = m.canvasW / m.canvasH;
-          const worldW = rangeLabelWorldWidth(rangeLabelTargetPx(aspect),
-            camera.position.distanceTo(G.rangeLabel.position),
-            camera.fov, window.innerHeight);
-          G.rangeLabel.scale.set(worldW, worldW / aspect, 1);
-        }
-      }
-    } else if (G.rangeLabel) G.rangeLabel.visible = false;
+      drawRibbon(G.rangeRing, u, range, 96, 3);
+      if (G.rangeRingInner) drawLineRing(G.rangeRingInner, u, range * .82, 96);
+    }
     G.extraRings.forEach((el, i) => {
       const uu = G.selected[i+1];
       const rr = uu ? ringRange(uu) : 0;
       el.visible = G.showRangeRings && !!uu && uu.state !== 'escaped' && rr > 0 && aliveMen(uu) > 0;
-      if (el.visible && uu) drawRing(el, uu, rr, 64);
+      if (el.visible && uu) drawRibbon(el, uu, rr, 64, 3);
     });
-    // General rally rings (command.ts radius): the player's general
-    // always shows a faint ring so the aura is legible without
-    // selecting him; the enemy's shows when selected or watching
-    // AI vs AI. Selecting a general promotes it to the bright
-    // labelled range ring above, so the faint one hides then.
-    for (const side of ['a', 'b'] as const) {
-      const gen = G.units.find(x => x.side === side && x.def.general);
-      let line = generalRings[side];
-      if (!line) {
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position',
-          new THREE.BufferAttribute(new Float32Array(97 * 3), 3));
-        line = new THREE.Line(geo, new THREE.LineBasicMaterial({
-          color: side === 'a' ? 0xffd98a : 0xff8a6a,
-          transparent: true, opacity: .22 }));
-        line.frustumCulled = false;
-        generalRings[side] = line;
-      }
-      if (line.parent !== G.rangeRing.parent) G.rangeRing.parent?.add(line);
-      const selected = !!gen && G.selected.includes(gen);
-      const showGen = G.showRangeRings && !!gen && !gen.generalDead
-        && gen.state !== 'escaped'
-        && aliveMen(gen) > 0 && !selected
-        && (G.aiVsAi || side === G.playerSide);
-      line.visible = showGen;
-      if (showGen && gen) {
-        (line.material as THREE.LineBasicMaterial).opacity =
-          gen.state === 'routing' ? .12 : .22;
-        drawRing(line, gen,
-          generalRadius(traitMods(side).auraRadius || 1,
-            gen.state === 'routing'), 96);
-      }
-    }
   }
   if (G.objectiveMarker) {
     const s = 1 + Math.sin(G.battleTime*2.4)*.035;

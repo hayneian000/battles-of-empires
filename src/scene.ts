@@ -11,7 +11,7 @@ import {
   terrainMeshSegments, PARCEL_D, PARCEL_W,
 } from './art/terrain-surface';
 import { mulberry32 } from './ballistics';
-import { $, G, clamp, isCoarse, type FeatureRT, type Gun, type Unit } from './core';
+import { $, G, clamp, isCoarse, makeRangeRingMesh, type FeatureRT, type Gun, type Unit } from './core';
 import { fovForAspect, startCameraFrame } from './gestures';
 import { ARTILLERY } from './data/weapons/index';
 import {
@@ -2195,25 +2195,20 @@ export function buildSoldierMeshes(group: THREE.Group, total: number) {
   G.particlePoints = new THREE.Points(pgeo, pmat);
   G.particlePoints.frustumCulled = false;
   group.add(G.particlePoints);
-  // range ring
-  const rgeo = new THREE.BufferGeometry();
-  rgeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(97*3), 3));
-  G.rangeRing = new THREE.Line(rgeo, new THREE.LineBasicMaterial({ color: 0xffd98a, transparent: true, opacity: .85 }));
-  G.rangeRing.frustumCulled = false; G.rangeRing.visible = false;
+  // range ring: red ground ribbon (Issue #73), inner ring a green
+  // line; no faint colours (Ian Dec 31)
+  G.rangeRing = makeRangeRingMesh(96, .95);
   group.add(G.rangeRing);
   const igeo = new THREE.BufferGeometry();
   igeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(97*3), 3));
-  G.rangeRingInner = new THREE.Line(igeo, new THREE.LineBasicMaterial({ color: 0x9fe08a, transparent: true, opacity: .55 }));
+  G.rangeRingInner = new THREE.Line(igeo, new THREE.LineBasicMaterial({ color: 0x9fe08a, transparent: true, opacity: .95 }));
   G.rangeRingInner.frustumCulled = false; G.rangeRingInner.visible = false;
   group.add(G.rangeRingInner);
   G.extraRings.length = 0;
   for (let i = 0; i < 7; i++) {
-    const eg = new THREE.BufferGeometry();
-    eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(65*3), 3));
-    const el = new THREE.Line(eg, new THREE.LineBasicMaterial({ color: 0xffd98a, transparent: true, opacity: .3 }));
-    el.frustumCulled = false; el.visible = false; group.add(el); G.extraRings.push(el);
+    const el = makeRangeRingMesh(64, .95);
+    group.add(el); G.extraRings.push(el);
   }
-  G.rangeLabel = null; G.rangeLabelText = '';
   // objective marker. Raid objectives never ring: their x/z is the
   // sultan's tent, and the ring would reveal it among the decoys
   // (contract: objectives.ts objectiveMarkerVisible; inlined here to
