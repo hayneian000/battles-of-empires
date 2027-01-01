@@ -24,7 +24,7 @@ yet.
 Each side has a purse. Taxes by class, plantations, markets and sea trade fill it, and
 Britain also gets £20,000 a turn from London. Soldiers cost £1 a turn each, and buildings
 cost £3,000 to £60,000. In debt, nothing can be built and 2% of the men go home each turn.
-Congress can print £30,000, which raises every price 6%. Looting pays ten turns of a
+Looting pays ten turns of a
 town's tax, and razing five.
 
 Country people grow food and everyone eats it, armies included. It is shared between
@@ -90,7 +90,7 @@ moves are not built yet.
 | `tools/level-test.mjs` | Checks slots, settlement levels, shrinking and knocking down |
 | `tools/unrest-test.mjs` | Plays culture, tax, raids and risings, and checks the People panel on both screen sizes |
 | `tools/prov-test.mjs` | Opens province panels and uses them. Add `desk` or `phone` to run one size |
-| `tools/econ-test.mjs` | Checks taxes, wages, prices, printing, debt, food and hunger |
+| `tools/econ-test.mjs` | Checks taxes, wages, prices, debt, food and hunger |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
