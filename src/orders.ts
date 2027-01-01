@@ -405,7 +405,10 @@ function clearPath(u: Unit) {
 }
 
 /** Friendly-unit soft stamp (spec s3.6 dynamic stamp): routes bend
- *  around formed friends instead of marching through them. Enemy
+ *  around formed friends instead of marching through them. The
+ *  inner cost must be steep: at 1.35x the clean-straight-line
+ *  shortcut accepted a route straight through a friend and only
+ *  separation pushed the regiments apart (#74, #110 review). Enemy
  *  threat weighting is Lane F (AI terrain use) via extraCostAt. */
 function friendlyStamp(u: Unit): (x: number, z: number) => number {
   const friends = G.units.filter(f => f !== u && f.side === u.side
@@ -417,8 +420,8 @@ function friendlyStamp(u: Unit): (x: number, z: number) => number {
       const dx = x - f.x, dz = z - f.z;
       if (dx > 22 || dx < -22 || dz > 22 || dz < -22) continue;
       const d2 = dx * dx + dz * dz;
-      if (d2 < 100) m = Math.max(m, 1.35);
-      else if (d2 < 484) m = Math.max(m, 1.12);
+      if (d2 < 100) m = Math.max(m, 2.5);
+      else if (d2 < 484) m = Math.max(m, 1.3);
     }
     return m;
   };
