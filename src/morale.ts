@@ -19,6 +19,7 @@ import {
   type TerrainMoraleRead,
 } from './terrain-combat';
 import { aliveMen } from './units';
+import { battleFacing } from './movement';
 
 /** Named terrain morale for a unit right now (spec s3.1/s3.3):
  *  good ground / attacking uphill / caught at the crossing. HUD
@@ -131,7 +132,7 @@ export function updateMorale(u: Unit, dt: number) {
   // both engaged and linked by target, or point-blank both-engaged
   // (surrounded); charge = attacking this unit at charge speed
   // (mounted gallop 3.1, foot charge 2.2 - combat/movement gates).
-  const threat = threatContactRead(u,
+  const threat = threatContactRead({ x: u.x, z: u.z, facing: battleFacing(u) },
     G.units.filter(e => e.side !== u.side)
       .map(e => ({ x: e.x, z: e.z, state: e.state,
         mounted: !!e.def.mounted, hidden: e.hidden, revealed: e.revealed,

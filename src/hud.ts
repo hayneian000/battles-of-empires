@@ -17,6 +17,7 @@ import {
 } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { threatContactRead } from './threat-contact';
+import { battleFacing } from './movement';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { sideColor } from './flags';
 import { ARMY_UNITS } from './data/armies/index';
@@ -1025,7 +1026,7 @@ export interface MoraleRead {
 // flank. Contact/charge flags mirror morale.ts exactly.
 function flankedNow(u: Unit): boolean {
   if (u.formation === 'square' || u.formation === 'schiltron') return false;
-  const threat = threatContactRead(u,
+  const threat = threatContactRead({ x: u.x, z: u.z, facing: battleFacing(u) },
     G.units.filter(e => e.side !== u.side)
       .map(e => ({ x: e.x, z: e.z, state: e.state,
         mounted: !!e.def.mounted, hidden: e.hidden, revealed: e.revealed,
