@@ -36,7 +36,9 @@ leave and get angry, and soldiers there lose 3% a turn. All the numbers are firs
 The Recruit tab turns townspeople into units. Three in a hundred of the upper and lower
 classes are willing at the start, and 0.05% more come forward each turn. Militia can come
 from anyone; line infantry, light horse and artillery need your own culture and a barracks
-of level 1, 2 or 3. British ports can also bring regulars from Britain. A new unit joins
+of level 1, 2 or 3. British ports can also bring regulars from Britain. Up to 10 units
+can queue in a town. One trains at a time, plus one per barracks level, and ships from
+Britain have their own queue. A new unit joins
 an army beside the town, or starts one. An army holds 20 units. Select one to split units
 off, send them home or join another army. Tired units fill up beside a friendly town.
 
