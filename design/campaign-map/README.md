@@ -18,8 +18,13 @@ and passes, and British ones can sail from ports. Fleets sail about twice as far
 as a road march. Boarding takes 10 days and landing another 10. Click a town to see and add buildings, which go up
 on the map. Click open land for its province:
 every settlement and army in it, and one tax for all of yours. Harbours speed up boarding and landing, depots give armies extra
-days, and farms grow the town. Defences have no effect
-yet.
+days, and farms grow the town. A place with no defences falls at
+once. Earthworks, a star fort or a great fortress hold 500, 900 or 1,800 men for 3, 5 or
+8 turns, plus one for each depot level. An army can besiege it or storm it. Each turn a
+siege costs the besiegers 2% of their men (4% in winter) and the defenders 5%. The walls
+weaken halfway and a breach opens on the last turn. An open harbour stops the clock. A
+friendly army outside, or one trapped inside, can attack the besiegers. Attacks are
+settled by calculation, with up to 20% of luck either way, until real battles are linked.
 
 Each side has a purse. Taxes by class, plantations, markets and sea trade fill it, and
 Britain also gets £20,000 a turn from London. Soldiers cost £1 a turn each, and buildings
@@ -73,11 +78,10 @@ the rising fails and they lose 5% of their men. Calm rule slowly shifts culture
 towards the owner. The buttons at the top left colour the map by owner, culture or
 satisfaction.
 
-An army keeps its orders until it arrives, and its route stays on the map. Forts fall as
-easily as open towns for now, because sieges come later. End turn moves the date on two
+An army keeps its orders until it arrives, and its route stays on the map. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
-close. You can order both sides. Battles and other nations'
-moves are not built yet.
+close. You can order both sides. Field battles and other
+nations' moves are not built yet.
 
 ## Rebuild it
 
@@ -101,6 +105,7 @@ moves are not built yet.
 | `tools/prov-test.mjs` | Opens province panels and uses them. Add `desk` or `phone` to run one size |
 | `tools/econ-test.mjs` | Checks taxes, wages, prices, debt, food and hunger |
 | `tools/recruit-test.mjs` | Raises, trains, joins, splits and sends home units |
+| `tools/siege-test.mjs` | Besieges, starves out, storms and relieves |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
