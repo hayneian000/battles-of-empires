@@ -33,6 +33,13 @@ close by shuts a harbour, and ice shuts the St. Lawrence in winter. When a group
 provinces eats more than it grows and its stores run out, the hungriest go short: people
 leave and get angry, and soldiers there lose 3% a turn. All the numbers are first guesses.
 
+The Recruit tab turns townspeople into units. Three in a hundred of the upper and lower
+classes are willing at the start, and 0.05% more come forward each turn. Militia can come
+from anyone; line infantry, light horse and artillery need your own culture and a barracks
+of level 1, 2 or 3. British ports can also bring regulars from Britain. A new unit joins
+an army beside the town, or starts one. An army holds 20 units. Select one to split units
+off, send them home or join another army. Tired units fill up beside a friendly town.
+
 A fort always keeps its defences. Only forts and old stone towns can reach level 3
 defences. 
 
@@ -67,7 +74,7 @@ satisfaction.
 An army keeps its orders until it arrives, and its route stays on the map. Forts fall as
 easily as open towns for now, because sieges come later. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
-close. You can order both sides. Battles, recruiting and other nations'
+close. You can order both sides. Battles and other nations'
 moves are not built yet.
 
 ## Rebuild it
@@ -91,6 +98,7 @@ moves are not built yet.
 | `tools/unrest-test.mjs` | Plays culture, tax, raids and risings, and checks the People panel on both screen sizes |
 | `tools/prov-test.mjs` | Opens province panels and uses them. Add `desk` or `phone` to run one size |
 | `tools/econ-test.mjs` | Checks taxes, wages, prices, debt, food and hunger |
+| `tools/recruit-test.mjs` | Raises, trains, joins, splits and sends home units |
 | `tools/capture-test.mjs` | Plays capturing, looting, razing and resettling, by mouse and touch |
 | `tools/shot.mjs` | Screenshots, for checking changes |
 
