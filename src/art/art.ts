@@ -915,6 +915,7 @@ export function soldierGeometry(kit: Kit, pose: Pose = 'stand', phase = 0,
       if (opts.stance && !variantPose) applyStance(s.group, opts.stance);
       geo = flattenGroup(s.group);
     }
+    geo.userData = { stance: opts.stance, kneel: !!opts.kneel }; // read by the close-up bodies (crowd.ts)
     _geoCache.set(key, geo);
   }
   return geo;
