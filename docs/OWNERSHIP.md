@@ -61,7 +61,10 @@ conflict source.
 | src/debug.ts | QA/debug | window.__game QA API. Additive only; never rename/remove a probe without integrator OK (QA scripts depend on it). |
 | src/debug-overlay.ts | QA/debug | lane L diagnostics overlay (?debug=1 session / pause-toggle remembered opt-in, default off), snapshot JSON export; owns its DOM/CSS, one side-effect import in main.ts |
 | src/spike.ts | QA/debug | determinism spike (?spike=1, default off): fixed-seed AI-vs-AI + scripted orders, fine/coarse state hashes for cross-device lockstep check; owns its DOM, one side-effect import in main.ts |
-| src/audio.ts | audio | synthesized WebAudio |
+| src/audio.ts | audio | plays sounds on the field: direction, distance, echo, limiter, drum calls |
+| src/sound-bake.ts | audio | pure synthesis of every field sound (no recordings; unit-tested) |
+| src/sound-worker.ts | audio | bakes the sounds off the main thread |
+| src/battle-sound.ts | audio (app) | what makes a noise and when: reads units and round shot each frame, never writes to the battle |
 | src/flags.ts | flags/factions | historical flag drawing + faction flag keys |
 | src/data/battles/*.ts | data (one battle per file) | scenario + history + cinematic shots per battle; glob-registered, validated by src/data/registry.ts. Edit only your battle's file. |
 | src/data/units/, src/data/weapons/ | data/factions | era unit/weapon defs, merged once in each index.ts |

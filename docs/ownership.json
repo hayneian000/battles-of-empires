@@ -16,6 +16,7 @@
             "owner": "integrator",
             "paths": [
                 "src/battle.ts",
+                "src/battle-sound.ts",
                 "src/core.ts",
                 "src/debug.ts",
                 "src/debug-overlay.ts",
@@ -82,6 +83,8 @@
             "paths": [
                 "src/art/**",
                 "src/audio.ts",
+                "src/sound-bake.ts",
+                "src/sound-worker.ts",
                 "src/cinematic.ts",
                 "src/engine-lod.ts",
                 "src/flags.ts",
