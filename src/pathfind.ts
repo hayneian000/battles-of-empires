@@ -1550,16 +1550,19 @@ export interface WaypointAdvance {
  *  formation-scaled radius (a wide line need not centre on every bend);
  *  the final point uses movement.ts's 2.2m arrival radius so the unit
  *  settles on its destination, then stops - no orbit. radiusFloor
- *  covers movement-arrival idling between follower ticks. */
+ *  covers movement-arrival idling between follower ticks. Exact-finish
+ *  orders (a formation drag, below) pass a far smaller finalRadius so
+ *  the unit finishes on its planned place instead of stopping ~2m
+ *  short on the side it came from. */
 export function waypointArrival(
   points: PathPoint[], idx: number, x: number, z: number,
-  width: number, radiusFloor = 0,
+  width: number, radiusFloor = 0, finalRadius = 2.2,
 ): WaypointAdvance {
   const wp = points[idx];
   if (!wp) return { arrived: true, idx, next: null, done: true };
   const isFinal = idx === points.length - 1;
   const arriveR = Math.max(radiusFloor,
-    isFinal ? 2.2 : clamp(width * 0.18, 3, 7));
+    isFinal ? finalRadius : clamp(width * 0.18, 3, 7));
   if (Math.hypot(wp.x - x, wp.z - z) >= arriveR)
     return { arrived: false, idx, next: wp, done: false };
   const nextIdx = idx + 1;
@@ -1581,6 +1584,29 @@ export function idleAnchorCorrection(
   return state.order === 'idle' && !state.hasDest && !state.engaged
     && !state.hasTarget && state.corrections < 1
     && Math.hypot(x - anchor.x, z - anchor.z) > 2.5;
+}
+
+// ------------------------------------------------- exact finish
+// A formation drag promises an exact line: 4m gaps, fronts level,
+// preview showing where each unit will stand (issue #71). The normal
+// 2.2m arrival radius broke that promise - every regiment stopped
+// ~2m short on its approach side, so measured gaps ran 5.3-8.0m and
+// fronts up to 4.7m apart. orders.ts records the planned final point
+// here for drag orders only (MoveOrderOptions.exact); movement.ts
+// tightens its arrival radius to EXACT_FINISH_RADIUS when the current
+// destination is that point, and the orders follower does the same
+// for its final waypoint. AI and plain-click orders never set it, so
+// their movement is unchanged. WeakMap keyed by the unit object, no
+// core.ts contract field (same pattern as narrowing below); orders
+// clears it on any new order/attack/halt via clearPath.
+export const EXACT_FINISH_RADIUS = .15;
+const exactFinishByUnit = new WeakMap<object, PathPoint>();
+export function setExactFinish(u: object, point: PathPoint | null): void {
+  if (point) exactFinishByUnit.set(u, { x: point.x, z: point.z });
+  else exactFinishByUnit.delete(u);
+}
+export function exactFinishPoint(u: object): PathPoint | null {
+  return exactFinishByUnit.get(u) ?? null;
 }
 
 // ------------------------------------------------- formation narrowing
