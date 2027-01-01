@@ -14,8 +14,9 @@ export type ToastKind = '' | 'bad' | 'good';
 
 export type SoundCue =
   | { kind: 'bugle'; good: boolean }
-  | { kind: 'volley'; volume: number; muskets: number }
-  | { kind: 'cannon'; volume: number }
+  // x, z: where the shot was fired, so it can be heard from there.
+  | { kind: 'volley'; volume: number; muskets: number; x?: number; z?: number }
+  | { kind: 'cannon'; volume: number; x?: number; z?: number }
   | { kind: 'clash'; volume: number; fighters: number }
   | { kind: 'thud'; volume: number }
   | { kind: 'drum' };

@@ -856,7 +856,7 @@ export function fireVolley(u: Unit, target: Unit) {
   }
   const camD = Math.hypot(u.x-G.cam.x, u.z-G.cam.z);
   const vol = clamp(1.15 - camD/260, .06, .95);
-  if (w.smoke > 0) emitSound({ kind: 'volley', volume: vol, muskets: nShoot });
+  if (w.smoke > 0) emitSound({ kind: 'volley', volume: vol, muskets: nShoot, x: u.x, z: u.z });
   else if (wkey === 'bow' || wkey === 'compositeBow') emitSound({ kind: 'thud', volume: vol*.25 });
   // Staged alarm (objectives.ts ALARM_VOLLEY; literal, see there).
   if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + (w.smoke>0 ? 2 : 0.8));
@@ -924,7 +924,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
   gun.recoil = 1;
   G.stats.cannonFired++;
   const camD = Math.hypot(gx-G.cam.x, gz-G.cam.z);
-  emitSound({ kind: 'cannon', volume: clamp(1.2 - camD/320, .1, 1) });
+  emitSound({ kind: 'cannon', volume: clamp(1.2 - camD/320, .1, 1), x: gx, z: gz });
   if (G.smokeBank && !art.bolt) G.smokeBank.cannonShot(G.battleTime,
     smokeMuzzle.set(gx + dx/dh*2.4, gy, gz + dz/dh*2.4), smokeDir.set(dx/dh, .05, dz/dh));
   else spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 2, 0, 1.7, 1.9, 13);
