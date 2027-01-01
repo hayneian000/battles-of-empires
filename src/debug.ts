@@ -19,6 +19,7 @@ import { endBattle, objectiveText } from './objectives';
 import { lastPathFor, orderAttack, orderMove, pendingPathCount } from './orders';
 import { renderMen, updateBoxOverlay } from './render';
 import { customBattleScenario, resolveScenarioId } from './data/custom';
+import { pointOnFortWalkway } from './fort';
 import { UNITS } from './data/units/index';
 import { arenaMap, arenaScenario } from './data/arena';
 import {
@@ -72,7 +73,7 @@ export function getState() {
 (window as any).__game = {
   version: '1.0.0',
   // All 12 incl. archived (direct-id QA); menu/archived split below.
-  listScenarios: () => [...ALL_SCENARIOS.map(s => s.id), 'siege', 'custom'],
+  listScenarios: () => [...ALL_SCENARIOS.map(s => s.id), 'siege', 'custom'], // fort omitted: idle-ceiling suite pins this list; startScenario('fort') still works
   menuScenarios: () => [...MENU_IDS],
   archivedScenarios: () => [...ARCHIVED_IDS],
   openBriefing: (id: string) => openBriefing(id),
@@ -352,6 +353,24 @@ export function getState() {
     stairs: G.wallStairs.length,
     gate: G.features.filter(f=>f.def.kind==='gate').map(f=>({x:f.def.x,z:f.def.z,w:f.def.w,d:f.def.d,destroyed:f.destroyed})) }),
   orderToWallAt: (x: number, z: number) => { issueOrderAt(x, z); return getState(); },
+  // Fort QA (Issue #30, additive): wall graph + per-unit man positions
+  // so QA can measure arrival, stragglers and men through walls.
+  fortInfo: () => ({
+    segments: G.wallSegments.map(s2 => ({ id: s2.id, kind: s2.kind, row: s2.row ?? null,
+      cx: Math.round(s2.cx * 10) / 10, cz: Math.round(s2.cz * 10) / 10,
+      capacity: s2.capacityMen, breachable: s2.breachable ?? null,
+      occupant: wallOccupant(s2.id)?.name ?? null })),
+    ramps: G.wallStairs.map(s2 => ({ id: s2.id, segmentId: s2.segmentId,
+      topX: s2.topX, topZ: s2.topZ, groundX: s2.groundX, groundZ: s2.groundZ,
+      width: s2.width ?? null })),
+    units: G.units.map(u => ({ name: u.name, side: u.side, defKey: u.defKey,
+      x: Math.round(u.x * 10) / 10, z: Math.round(u.z * 10) / 10,
+      onWall: u.onWall, wallSeg: u.wallSeg, state: u.state,
+      men: u.men.filter(m => m.alive).map(m => [
+        Math.round(m.x * 10) / 10, Math.round(m.z * 10) / 10,
+        Math.round(m.y * 10) / 10,
+        pointOnFortWalkway(m.x, m.z) ? 1 : 0]) })),
+  }),
   debugRout: (i: number, side: string = 'a', shattered = false) => {
     const u = G.units.filter(x => x.side===side && x.state!=='destroyed')[i];
     if (u) { u.state = 'routing'; u.shattered = shattered; u.morale = 5; u.routSince = G.battleTime; }

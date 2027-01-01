@@ -10,11 +10,19 @@ import { MAT } from './scene';
 import { WALL_H } from './sim';
 import { groundH } from './terrain';
 import { aliveMen, formationSlots, isPlayer, slotWorld } from './units';
-import { STAIR_WIDTH, type StairNode, type WallSegment, wallRoute } from './walls';
+import { segmentAt, STAIR_WIDTH, type StairNode, type WallSegment, wallRoute } from './walls';
 import { earthRoute, earthworkRuns, localToWorld, type EWSegment } from './earthworks';
 import * as THREE from 'three';
 
 export function updateSiegeSystems(dt: number) {
+  for (const u of G.units) {
+    if (!u.onWall || !u.wallPath.length) continue;
+    const cur = G.wallSegments.find(s2 => s2.id === u.wallSeg);
+    if (!cur?.fort) continue;
+    const near = segmentAt(G.wallSegments, u.x, u.z, 14);
+    if (near?.fort && near.id !== u.wallSeg && !wallOccupant(near.id, u))
+      u.wallSeg = near.id;
+  }
   const gate = G.features.find(f => f.def.kind === 'gate');
   if (!gate) return;
   const wallZ = gate.def.z;
@@ -98,12 +106,13 @@ export function buildStairGeometry(group: THREE.Group) {
     const stair = new THREE.Group();
     stair.position.set(st.groundX, 0, st.groundZ);
     stair.rotation.y = Math.atan2(dx, dz); // local +z = up the run
-    const steps = 9;
+    const width = st.width ?? STAIR_WIDTH;
+    const steps = st.ramp ? 7 : 9;
     const tread = run / steps;
     for (let i = 0; i < steps; i++) {
       const treadY = groundY + (topY - groundY) * ((i + 1) / steps);
       const block = new THREE.Mesh(
-        new THREE.BoxGeometry(STAIR_WIDTH, treadY - baseY, tread + .06), MAT.stone);
+        new THREE.BoxGeometry(width, treadY - baseY, tread + .06), MAT.stone);
       block.position.set(0, (treadY + baseY) / 2, tread * (i + .5));
       block.castShadow = true; block.receiveShadow = true;
       stair.add(block);
@@ -113,13 +122,27 @@ export function buildStairGeometry(group: THREE.Group) {
     for (const side of [-1, 1]) {
       const cheek = new THREE.Mesh(
         new THREE.BoxGeometry(.45, .95, stringerLen), MAT.stone);
-      cheek.position.set(side * (STAIR_WIDTH / 2 - .225),
+      cheek.position.set(side * (width / 2 - .225),
         (groundY + topY) / 2 + .18, run / 2);
       cheek.rotation.x = -slope;
       cheek.castShadow = true; cheek.receiveShadow = true;
       stair.add(cheek);
     }
     group.add(stair);
+  }
+  // Fort square flagpole (Issue #30): visible from the walls, marks the
+  // capture objective. Placeholder timber pole + defender-colour flag.
+  if (G.scenario.id === 'fort') {
+    const pole = new THREE.Group();
+    const gy = groundH(0, 0);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(.18, .26, 13, 8), MAT.woodDark);
+    mast.position.set(0, gy + 6.5, 0); mast.castShadow = true; pole.add(mast);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.2, .08),
+      new THREE.MeshStandardMaterial({ color: G.scenario.colorB, roughness: .9 }));
+    flag.position.set(1.9, gy + 11.6, 0); flag.castShadow = true; pole.add(flag);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.0, .8, 10), MAT.stone);
+    base.position.set(0, gy + .4, 0); base.receiveShadow = true; pole.add(base);
+    group.add(pole);
   }
 }
 
@@ -181,13 +204,13 @@ export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
     if (!route.length) { say('No wall-walk route to that segment.'); return false; }
     for (const id of route.slice(1)) { const s2 = segById.get(id)!; path.push({ x: s2.cx, z: s2.cz, onWall: true }); }
   } else {
-    const insideZ = G.scenario.objective.z ?? -100;
-    const inside = Math.sign(u.z - seg.cz) === Math.sign(insideZ - seg.cz) || u.z === seg.cz;
+    const outX = Math.sin(seg.outwardFacing), outZ = -Math.cos(seg.outwardFacing);
+    const inside = (u.x - seg.cx) * outX + (u.z - seg.cz) * outZ <= 0;
     if (!inside) {
       // outside: ladders (existing climb triggers when ordered beyond wall)
       u.wallSeg = seg.id;
-      orderMove(u, seg.cx, seg.cz - Math.sign(seg.cz - insideZ) * 14, seg.outwardFacing, 0, quiet);
-      if (!quiet && isPlayer(u)) emitToast(`${u.name}: ladders against the ${seg.kind === 'gatehouse' ? 'gatehouse' : 'wall'} - climbers are defenseless.`);
+      orderMove(u, seg.cx - outX * 14, seg.cz - outZ * 14, seg.outwardFacing, 0, quiet);
+      if (!quiet && isPlayer(u)) emitToast(`${u.name}: ladders against the ${seg.kind === 'gatehouse' ? 'gatehouse' : seg.kind === 'bastion' ? 'bastion' : 'wall'} - climbers are defenseless.`);
       return true;
     }
     const stair = G.wallStairs.filter(st => st.segmentId === seg.id)[0] ?? bestStairFor(u, seg);
@@ -202,13 +225,45 @@ export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
   u.destFacing = seg.outwardFacing;
   if (!quiet && isPlayer(u)) {
     emit({ type: 'marker', x: seg.cx, z: seg.cz, color: 0xffd98a });
-    emitToast(`${u.name} to the ${seg.kind === 'gatehouse' ? 'gatehouse top' : 'wall walk'} (capacity ~${seg.capacityMen} men, parapet cover vs fire from outside).`, 'good');
+    emitToast(`${u.name} to the ${seg.kind === 'gatehouse' ? 'gatehouse top' : seg.kind === 'bastion' ? 'bastion' : 'wall walk'} (capacity ~${seg.capacityMen} men, parapet cover vs fire from outside).`, 'good');
   }
   return true;
 }
 
 export function leaveWallTo(u: Unit, x: number, z: number) {
-  const stair = nearestStair(u.x, u.z);
+  let stair = nearestStair(u.x, u.z);
+  const cur = G.wallSegments.find(s2 => s2.id === u.wallSeg);
+  if (cur?.fort) {
+    const segById = new Map(G.wallSegments.map(s2 => [s2.id, s2]));
+    let bd = 1e9;
+    for (const st of G.wallStairs) {
+      const route = wallRoute(G.wallSegments, cur.id, st.segmentId);
+      if (!route.length) continue;
+      let walk = 0, px = u.x, pz = u.z;
+      for (const id of route) {
+        const s2 = segById.get(id)!;
+        walk += Math.hypot(s2.cx - px, s2.cz - pz); px = s2.cx; pz = s2.cz;
+      }
+      const d = walk + Math.hypot(x - st.groundX, z - st.groundZ);
+      if (d < bd) { bd = d; stair = st; }
+    }
+    // walk the graph to the ramp top, not a straight line across corners
+    if (stair) {
+      const route = wallRoute(G.wallSegments, cur.id, stair.segmentId);
+      const segById2 = new Map(G.wallSegments.map(s2 => [s2.id, s2]));
+      u.wallPath = [
+        ...route.slice(1).map(id => {
+          const s2 = segById2.get(id)!;
+          return { x: s2.cx, z: s2.cz, onWall: true };
+        }),
+        { x: stair.topX, z: stair.topZ, onWall: true },
+        { x: stair.groundX, z: stair.groundZ, onWall: false },
+        { x, z, onWall: false },
+      ];
+      u.wallSeg = null; u.hasDest = false; u.order = 'move'; u.target = null;
+      return;
+    }
+  }
   if (!stair) { orderMove(u, x, z, null, 0, true); return; }
   u.wallPath = [
     { x: stair.topX, z: stair.topZ, onWall: true },

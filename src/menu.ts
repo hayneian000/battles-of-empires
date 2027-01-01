@@ -15,7 +15,7 @@ import {
 import { centerOnUnit, clearSelection, observerActive, offsetCameraForTray, renderObserverPanels, syncModalStability, toast, tryLandscapeLock, updateRotateHint } from './hud';
 import { showInfo } from './input';
 import { POINTS, unitValue } from './data/points';
-import { SIEGE, customBattleScenario } from './data/custom';
+import { FORT, SIEGE, customBattleScenario } from './data/custom';
 import {
   ARENA_DEFAULTS, ARENA_TERRAINS, arenaDefSummary, arenaMap,
   arenaOptsFromParams, arenaParams, arenaScenario, normalizeArenaOpts,
@@ -260,6 +260,14 @@ export function wireUI() {
   $('siegeAtkBtn').addEventListener('click', () => startSiege('a'));
   $('siegeDefBtn').addEventListener('click', () => startSiege('b'));
   if (new URLSearchParams(location.search).has('siege')) startSiege('a');
+  // Fort test link (Issue #30): ?fort attacks, ?fort=b defends. No menu
+  // button yet; the old siege keeps its menu entry until the new one
+  // is playable (approved plan, Issue #25).
+  const fortParam = new URLSearchParams(location.search).get('fort');
+  if (fortParam !== null) void (async () => {
+    G.audio.unlock(); await ensureRapier(); G.difficulty = 'normal';
+    startBattle(FORT, fortParam === 'b' ? 'b' : 'a', false, undefined, { onExit: backToMenu });
+  })();
   if (new URLSearchParams(location.search).has('test')) startTest();
   $('rotateDismiss').addEventListener('click', () => { G.rotateDismissed = true; updateRotateHint(); });
   $('hintDismiss').addEventListener('click', () => {
