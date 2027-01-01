@@ -32,7 +32,7 @@ import {
 import { rectDepth } from './woods';
 import { deployableCrossingFactor, isDeployableKind, pointInRect, workRect } from './deployment-core';
 import { aliveMen, formationSlots, isPerimeterFormation, slotWorld, soldierFacing, unitVisible, unitWidth, unseenBy } from './units';
-import { foldSlotsToWidth, formationNarrowHalfWidth } from './pathfind';
+import { EXACT_FINISH_RADIUS, exactFinishPoint, foldSlotsToWidth, formationNarrowHalfWidth } from './pathfind';
 import { segmentAt } from './walls';
 import { EW, bandAt, standHeight, surfaceHAt } from './earthworks';
 import * as THREE from 'three';
@@ -2392,11 +2392,22 @@ export function updateUnitMovement(u: Unit, dt: number) {
       }
     }
   } else if (u.hasDest) {
+    // Exact-finish (formation drag only, orders.ts): when this
+    // destination is the planned final place, march onto it instead
+    // of counting as arrived 2.2m short - that shortfall is what made
+    // dragged lines stand with 5-8m gaps instead of 4m (issue #71).
+    // Intermediate waypoints and every non-drag order keep 2.2m.
+    const exact = exactFinishPoint(u);
+    const arriveR = exact
+      && Math.hypot(u.destX - exact.x, u.destZ - exact.z) < .01
+      ? EXACT_FINISH_RADIUS : 2.2;
     const d = Math.hypot(u.destX-u.x, u.destZ-u.z);
     if (d < 2.2) {
-      // Arrived: destFacing is dressed by the idle turn below at
-      // formationTurnRate - never snapped (square twist on arrival).
-      u.hasDest = false; u.order = 'idle';
+      if (d < arriveR) {
+        // Arrived: destFacing is dressed by the idle turn below at
+        // formationTurnRate - never snapped (square twist on arrival).
+        u.hasDest = false; u.order = 'idle';
+      } else { tx = u.destX; tz = u.destZ; wantMove = true; }
     } else { tx = u.destX; tz = u.destZ; wantMove = true; }
   }
   if (wantMove && !wallMoving) {
