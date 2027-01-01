@@ -1706,12 +1706,18 @@ export function applySeparation(dt: number) {
     const u = G.units[i];
     if (!onWalk(u)) guardImpassable(u, sepCentrePrev[i * 2], sepCentrePrev[i * 2 + 1], moveClassOf(u), destroyed);
   }
-  // gates can be forced by infantry at close quarters
+  // gates can be forced by attacking infantry at close quarters.
+  // Where side b defends a gate (siege, fort, Sarmizegetusa) it
+  // cannot force its own gate, so defenders manning it do not knock
+  // it down (#109). In the arena there is no defender - either side
+  // may be the one advancing - so either side can force that gate.
+  const gateDefender = G.scenario.id==='siege' || G.scenario.id==='fort'
+    || G.scenario.id==='sarmizegetusa' ? 'b' : null;
   for (const f of featureLists().gates) {
     if (f.destroyed) continue;
     let attackers = 0;
     for (const u of G.units)
-      if (u.state!=='routing' && u.state!=='destroyed' &&
+      if (!(gateDefender && u.side===gateDefender) && u.state!=='routing' && u.state!=='destroyed' &&
         !u.def.mounted && !u.def.artillery && Math.hypot(u.x-f.def.x, u.z-f.def.z) < 15)
         attackers++;
     if (attackers) {
