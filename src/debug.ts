@@ -558,6 +558,55 @@ export function getState() {
     if (opts.order !== false) orderAttack(atk, def, true, true);
     return (window as any).__game.chargeLabSample();
   },
+  // Pathfinding lab (#74): one regiment on billiard-flat open ground
+  // plus only the obstacle(s) the caller authors (features/zones/
+  // river/road pass straight into an ordinary ScenarioDef, so the
+  // terrain bake, orderMove pathing and movement collision are the
+  // shipped code). A dummy enemy sits in the far corner so the rout
+  // objective cannot end the battle; AI timers are parked and nobody
+  // fires, so the only motion is the ordered regiment (and an
+  // optional friendly regiment, for the friendly-in-the-way case).
+  // tests/pathfinding-suite.test.mjs drives it; not in any menu.
+  startPathLab: async (opts: any = {}) => {
+    await ensureRapier();
+    const defKey = UNITS[opts.unit] ? opts.unit : 'lineInfRed';
+    const spawn = (o: any, side: 'a' | 'b', name: string) => ({
+      def: UNITS[o?.unit] ? o.unit : defKey, side,
+      x: o?.x ?? 0, z: o?.z ?? 60, facing: o?.facing ?? 0,
+      plan: 'hold' as const,
+      formation: o?.formation || UNITS[UNITS[o?.unit] ? o.unit : defKey].formations[0],
+      scale: o?.scale, name,
+    });
+    const sc: ScenarioDef = {
+      id: 'path-lab', title: 'Path Lab (private)', year: 'lab', era: 'lab',
+      factionA: 'Lab', factionB: 'Lab', commanderA: 'Lab', commanderB: 'Lab',
+      bannerA: 'cross', bannerB: 'sun', colorA: 0xa52a22, colorB: 0x2e4a8a,
+      terrain: 0, terrainKind: 'camp', weather: 'clear', fogDensity: 0.0012, sunAngle: 0.8,
+      heightProfile: { slopeZ: 0, hills: [], micro: 0 },
+      objective: { type: 'rout', textA: 'Path lab.', textB: 'Path lab.' },
+      features: opts.features || [], zones: opts.zones || [],
+      river: opts.river, road: opts.road,
+      aiNotes: 'Private pathfinding lab; AI parked, scripted orders only.',
+      signature: 'One regiment, one obstacle, measured.',
+      units: [
+        spawn(opts, 'a', 'PATH LAB'),
+        ...(opts.friendly ? [spawn(opts.friendly, 'a', 'PATH LAB FRIEND')] : []),
+        // Small dummy: it only has to exist (rout objective), and a
+        // full regiment would double the per-tick sim cost of a suite
+        // that must stay under 60s.
+        { def: 'lineInfBlue', side: 'b', x: 210, z: 150, facing: Math.PI,
+          plan: 'hold', formation: 'line', scale: 0.15, name: 'PATH LAB DUMMY' },
+      ],
+    };
+    startBattle(sc, 'a', false, opts.seed ?? 74);
+    for (const u of G.units) {
+      u.fireAtWill = false; u.aiTimer = 1e9; u.revealed = true;
+      u.formationReadyAt = -99; // formed before the order
+    }
+    G.cam.x = 0; G.cam.z = 0; G.cam.dist = 160; G.cam.pitch = 1.2; G.cam.yaw = 0;
+    applyCamera();
+    return getState();
+  },
   chargeLabSample: () => {
     const [atk, def] = G.units;
     if (!atk || !def) return null;
