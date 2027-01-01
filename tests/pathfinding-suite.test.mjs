@@ -25,6 +25,10 @@
 // A failure prints the map (ASCII), the planned route, where the unit
 // stopped and why (status/reason + every measured number).
 //
+// The closed-area "told at once" is timed: the routed result must
+// land within 20 ticks (1s) of the order (#106 review gap; measured
+// 12 ticks when the limit was added).
+//
 // Cases that fail today are NOT in this suite and the rules above are
 // not loosened for them; they are listed with their numbers in
 // docs/changelog/tests-pathfinding-suite.md and on issue #74, to be
@@ -117,7 +121,7 @@ var walkCase = async (c) => {
   window.T.orders.orderMove(u, c.dest[0], c.dest[1], null, 0, true);
   u.run = true; // run is the game's default move speed
   let route = null, status = null, reason = '', narrowed = false;
-  let destOffered = null, routeLen = null;
+  let destOffered = null, routeLen = null, toldTick = null;
   let centrePath = 0, px = u.x, pz = u.z;
   let still = 0, maxStill = 0, arrivedAt = null;
   let menInsideTicks = 0, maxMenInside = 0, maxDepth = -99;
@@ -130,6 +134,7 @@ var walkCase = async (c) => {
       status = lp.result.status; reason = lp.result.reason;
       narrowed = lp.result.narrowed; routeLen = lp.result.length;
       destOffered = [lp.result.destination.x, lp.result.destination.z];
+      toldTick = tick + 1;
     }
     const d = Math.hypot(u.x - px, u.z - pz);
     centrePath += d; px = u.x; pz = u.z;
@@ -160,7 +165,7 @@ var walkCase = async (c) => {
   return { width: window.T.units.unitWidth(u),
     menAlive: u.men.filter(m => m.alive).length, menTotal: u.men.length,
     status, reason, narrowed, route, routeLen, destOffered,
-    arrivedAt, simSeconds: tick * 0.05, centrePath,
+    arrivedAt, toldTick, simSeconds: tick * 0.05, centrePath,
     end: [u.x, u.z], maxStill, menInsideTicks, maxMenInside, maxDepth,
     maxSlotErr, order: u.order, hasDest: u.hasDest, winner: G.winner };
 };
@@ -262,7 +267,7 @@ function checkWalking(c, r) {
   const diag = `\nmap (# solid, * route, S start, D dest, E stopped):\n`
     + `${asciiMap(c, r)}\n`
     + `route=${JSON.stringify((r.route || []).map(p => p.map(v => Math.round(v))))} `
-    + `status=${r.status} narrowed=${r.narrowed} reason="${r.reason}"\n`
+    + `status=${r.status} narrowed=${r.narrowed} reason="${r.reason}" toldTick=${r.toldTick}\n`
     + `stopped at (${r.end.map(v => v.toFixed(1)).join(',')}), `
     + `dest (${c.dest.join(',')}) err=${endErr.toFixed(1)}m, `
     + `offered=${JSON.stringify(r.destOffered)} err=${offeredErr.toFixed(1)}m, `
@@ -279,6 +284,8 @@ function checkWalking(c, r) {
     + `status=${r.status}${r.narrowed ? ' narrowed' : ''}`);
 
   assert.ok(r.route, `no planned route ever landed${diag}`);
+  assert.ok(r.toldTick !== null && r.toldTick <= 20,
+    `route must land at once (<=20 ticks = 1s), took ${r.toldTick}${diag}`);
   if (c.expect === 'unreachable') {
     assert.equal(r.status, 'unreachable',
       `closed dest must be told at once it cannot${diag}`);
