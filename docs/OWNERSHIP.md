@@ -44,6 +44,7 @@ conflict source.
 | src/command.ts | combat/morale (Lane Q) | pure target switch/hold + friendly-fire hold, ammo choices/resupply, general radius/rally/death, army-rout collapse; shared per-unit command state (imports nothing) |
 | src/objectives.ts | objectives | objective text, win/lose checks, endBattle |
 | src/siege.ts | siege | siege systems, wall orders, stair geometry |
+| src/fort.ts | siege/data | 1700s fort layout model + scenario (Issue #30): sections/bastions/ramps/walk graph, pure, unit-tested; data domain so custom.ts can re-export it |
 | src/walls.ts | siege | wall segment graph (pure, unit-tested) |
 | src/earthworks.ts | siege/earthworks | pure parapet-run model: profile/bands, mannable firing-step segments, LOS raycast, stakes audit, damage/occlusion (unit-tested; art/bake/combat/movement read this one geometry) |
 | src/art/earthworks-art.ts | rendering/art | gabion/timber parapet, sandbag crest, traverses, embrasure platforms, rifle pits, covered approach, angled abatis/stakes meshes (instanced/merged per feature; geometry from src/earthworks.ts) |

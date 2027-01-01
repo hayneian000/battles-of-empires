@@ -43,7 +43,8 @@
             ],
             "owner": "data: per-battle files (battles/), era units/weapons, factions, registry",
             "paths": [
-                "src/data/**"
+                "src/data/**",
+                "src/fort.ts"
             ]
         },
         "docs": {
