@@ -12,8 +12,11 @@
 // casualty reassignment, passage, facing, obstacle, dt,
 // determinism, braced, square under attack) also drive the real
 // game, one rule per test. No test in this file runs the copied
-// steering any more; what remains from the harness is the steering
-// contracts / STEER parsing (piece 4) and real extracted code for
+// steering any more. Piece 4 deleted the steering contracts / STEER
+// parsing from the harness: every sign/wiring line they pinned is
+// now covered by a behaviour test here or in formation-move /
+// collision / idle-circles (mapping in the piece 4 PR). What this
+// file still takes from the harness is real extracted code for
 // slots/slotWorld/separation/seek (not copied steering).
 //
 // Thresholds are FAIL thresholds, documented in docs/QA_PROCESS.md
@@ -29,7 +32,7 @@ import assert from 'node:assert/strict';
 import * as H from './move-anim-harness.mjs';
 import { closeApp, openApp } from './app-harness.mjs';
 
-const { unitsFns, pure, featureFns, STEER } = H;
+const { unitsFns, pure } = H;
 const IDLE_SECONDS = process.env.BOE_SLOW_QA ? 20 : 4;
 
 let app;
@@ -83,8 +86,7 @@ const PAGE_HELPERS = `
   };
 `;
 
-test('steering contracts: direction/sign lines in movement.ts + baked data tweaks', () => {
-  H.assertSteeringContracts();
+test('baked data tweaks: schiltron formations, Agincourt mud, battle list', () => {
   // Phase 2: the old core.ts merge tweaks are baked into src/data, and
   // core.ts must not reintroduce Object.assign data merging/patching.
   assert.deepEqual(H.DEFS.schiltronSpearman.formations, ['schiltron', 'line', 'column'],
@@ -99,13 +101,6 @@ test('steering contracts: direction/sign lines in movement.ts + baked data tweak
     ['sarmizegetusa', 'posada', 'rovine', 'targoviste', 'vaslui', 'calugareni',
      'plevna', 'hastings', 'bannockburn', 'crecy', 'grunwald', 'agincourt',
      'siege', 'custom']);
-  // parsed constants in sane ranges (a tuning change outside these is a
-  // deliberate decision that must update QA_PROCESS thresholds too)
-  assert.ok(STEER.turnFoot > .5 && STEER.turnFoot < 2, `turnFoot ${STEER.turnFoot}`);
-  assert.ok(STEER.runFoot > 1.5 && STEER.runFoot < 2.5, `runFoot ${STEER.runFoot}`);
-  assert.ok(STEER.slotCatchup > 0 && STEER.slotCatchup < 1.5, `slotCatchup ${STEER.slotCatchup}`);
-  console.log(`[steer] turn foot/mounted=${STEER.turnFoot}/${STEER.turnMounted} run=${STEER.runFoot}/${STEER.runMounted} ` +
-    `slotWalk=${STEER.slotWalkMult} catchup=${STEER.slotCatchup} arrival=${STEER.arrivalRadius}`);
 });
 
 test('slotWorld rear rank lands behind front rank (depth inversion fixed)', () => {

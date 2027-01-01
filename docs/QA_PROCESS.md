@@ -124,13 +124,14 @@ drag preview + cancel, swords/march/gallop direction in integration.
 
 Suites: `tests/movement-units.test.mjs`, `tests/animation-units.test.mjs`,
 shared `tests/move-anim-harness.mjs`. Deterministic (seeded phases, fixed
-dt). Fidelity: real extracted code for formation slots, slotWorld, the
-pure collision core (separation/seek/fold/pressure), feature collision,
-disorder, poseFor and assignPhaseGroups; centre+slot steering is mirrored
-with every constant parsed from `src/movement.ts` at load time and its
-direction/sign lines pinned as static contracts, so a sign flip in the
-real steering fails the suite instead of diverging from the mirror. If
-the movement lane refactors those lines, update contract + mirror together.
+dt). Fidelity (#43 step 6, completed Dec 31 2026): centre+slot steering
+is measured in the real game (charge lab / real battles via
+`tests/app-harness.mjs` in cav-speed, formation-move, movement-units
+and animation-units); the copied steering mirror, its parsed `STEER`
+constants and its static sign contracts are deleted. The harness keeps
+only real extracted code for formation slots, slotWorld, the pure
+collision core (separation/seek/fold/pressure), poseFor and
+assignPhaseGroups, plus `makeUnit` fixtures for geometry/pose tests.
 
 ### Fast gate vs slow QA split
 - Fast (`npm run gate:fast`, every publish): both suites as registered in
