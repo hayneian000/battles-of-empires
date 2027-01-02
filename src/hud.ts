@@ -2059,7 +2059,11 @@ function diffSelPanel(panel: HTMLElement, u: Unit, extra: string) {
   const cs = peekCommandState(u);
   const fireTarget = cs?.fireTargetId != null
     ? G.units.find(e => e.id === cs.fireTargetId) : null;
-  const targetRead = cs?.holdReason
+  const batterF = cs?.batterFeature != null
+    ? G.features[cs.batterFeature] : null;
+  const targetRead = batterF && !batterF.destroyed
+    ? ` \u00b7 battering the ${batterF.def.kind === 'gate' ? 'gate' : 'wall section'} (${Math.max(0, Math.round(batterF.hp / batterF.maxHp * 100))}% standing)`
+    : cs?.holdReason
     ? ` \u00b7 holding fire - ${cs.holdReason}`
     : fireTarget && u.ammo > 0
       ? ` \u00b7 shooting at ${fireTarget.name}${cs?.orderedTargetId === fireTarget.id ? ' (ordered, held)' : ''}`

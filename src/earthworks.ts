@@ -570,7 +570,16 @@ export function shotStrikesWork(f: EWFeatureLike, featureIdx: number,
  *  and gabions splinter in a few hits; masonry/tents keep the old
  *  per-hit rate (a cheval still dies to one round shot). */
 export function featureShotDamage(kind: string, speed: number,
-                                  proj: string): number {
+                                  proj: string, tag?: string): number {
+  // Ballista bolts smash timber and chip masonry, far slower than
+  // round shot: battering a wall down with bolt throwers works
+  // (siege map), it just takes sustained shooting.
+  if (proj === 'bolt') return speed * 0.55;
+  // Fort curtain (#114): timber and earth absorbs round shot like a
+  // redoubt parapet, not like masonry - at the masonry rate one
+  // 12-pounder hit (speed ~95 x 3.2) nearly drops a 420hp section.
+  if ((tag || '').startsWith('fort:section') || tag === 'fort:gate')
+    return speed * (proj === 'rock' ? 1.1 : 0.55);
   if (kind === 'trench' || kind === 'redoubt')
     return speed * (proj === 'rock' ? 1.1 : 0.55);
   if (kind === 'earthwork') return speed * 0.9;

@@ -351,7 +351,10 @@ export function getState() {
       cx:Math.round(s2.cx), cz:Math.round(s2.cz), capacity:s2.capacityMen,
       occupant: wallOccupant(s2.id)?.name ?? null })),
     stairs: G.wallStairs.length,
-    gate: G.features.filter(f=>f.def.kind==='gate').map(f=>({x:f.def.x,z:f.def.z,w:f.def.w,d:f.def.d,destroyed:f.destroyed})) }),
+    gate: G.features.filter(f=>f.def.kind==='gate').map(f=>({x:f.def.x,z:f.def.z,w:f.def.w,d:f.def.d,destroyed:f.destroyed})),
+    // additive (#114): destroyed-wall probe so the siege bench can
+    // time first breach on the fort, where objective text is silent
+    walls: G.features.filter(f=>f.def.kind==='wall').map(f=>({tag:f.def.tag ?? null,x:f.def.x,z:f.def.z,hp:Math.round(f.hp),maxHp:f.maxHp,destroyed:f.destroyed})) }),
   orderToWallAt: (x: number, z: number) => { issueOrderAt(x, z); return getState(); },
   // Fort QA (Issue #30, additive): wall graph + per-unit man positions
   // so QA can measure arrival, stragglers and men through walls.
@@ -363,6 +366,9 @@ export function getState() {
     ramps: G.wallStairs.map(s2 => ({ id: s2.id, segmentId: s2.segmentId,
       topX: s2.topX, topZ: s2.topZ, groundX: s2.groundX, groundZ: s2.groundZ,
       width: s2.width ?? null })),
+    features: G.features.filter(f => f.def.kind === 'wall' || f.def.kind === 'gate')
+      .map(f => ({ tag: f.def.tag ?? null, kind: f.def.kind, x: f.def.x, z: f.def.z,
+        hp: Math.round(f.hp), maxHp: f.maxHp, destroyed: f.destroyed })),
     units: G.units.map(u => ({ name: u.name, side: u.side, defKey: u.defKey,
       x: Math.round(u.x * 10) / 10, z: Math.round(u.z * 10) / 10,
       onWall: u.onWall, wallSeg: u.wallSeg, state: u.state,

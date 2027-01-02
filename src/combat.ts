@@ -22,6 +22,7 @@ import { battleFacing, chargeCohesionOf, isTurningAbout, unitContactInfo } from 
 import { MAT, box, treePlan } from './scene';
 import { EW, bandAt, damageStage, earthworkRay, earthworkRuns, featureShotDamage, localToWorld, manningCover, shotStrikesWork } from './earthworks';
 import { setEarthworkDamage } from './art/earthworks-art';
+import { isBastionFeature, sectionStage } from './fort';
 import { HEDGE, Surface, distToSegment, groundH, slopeAlong, terrainField } from './terrain';
 import {
   chargeBurstAllowed, chargeGroundFactor, chargeSlopeFactor, hedgeChargeBlocked,
@@ -30,7 +31,7 @@ import {
   missileQualityHeightFactor, missileRangeFactor, sampleAt,
   surfaceMeleeFactor, type ExposureRead,
 } from './terrain-combat';
-import { KNEEL_COVER, keepsLow, aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
+import { KNEEL_COVER, keepsLow, aliveMen, duckedBehindParapet, faceMenToward, formationSlots, inParapetWorks, isPlayer, isPerimeterFormation, onFiringStep, sightHeightFor, soldierFacing, slotWorld, treesHide, unitWidth, unseenBy, visibilityRange } from './units';
 import {
   DEPLOYABLES, bestDeployableCover, deployableChargeEffect,
   isDeployableKind, pointInRect, workRect,
@@ -913,14 +914,27 @@ export const pelletGeo = new THREE.SphereGeometry(.07, 6, 5);
 export const boltGeo = new THREE.CylinderGeometry(.05,.02,1.7,6);
 
 export function fireGun(u: Unit, gun: Gun, target: Unit) {
+  const aimX = target.x + (G.rng()-.5)*7, aimZ = target.z + (G.rng()-.5)*7;
+  fireGunAt(u, gun, aimX, aimZ, groundH(aimX, aimZ) + 1, target);
+}
+
+/** One gun at an aim point. Unit fire passes the target (canister
+ *  read); batter fire (#114) passes a wall section centre at wall
+ *  height and always shoots round shot. */
+export function fireGunAt(u: Unit, gun: Gun, aimX: number, aimZ: number,
+                          aimY: number, target: Unit | null = null) {
   const art = ARTILLERY[u.def.artillery!];
   const gx = gun.x, gz = gun.z, gy = groundH(gx,gz) + 1.25;
-  const range = Math.hypot(target.x-gx, target.z-gz);
-  const canister = u.artilleryMode === 'canister' && art.canisterRange > 0 && range < art.canisterRange*1.25;
-  const aimX = target.x + (G.rng()-.5)*7, aimZ = target.z + (G.rng()-.5)*7;
+  // Canister read is to the real target, not the scattered aim point
+  // (#114 review): a gun near the canister limit must not switch
+  // shot type on aim scatter. Batter fire passes no target and
+  // always shoots round shot.
+  const range = target ? Math.hypot(target.x-gx, target.z-gz)
+    : Math.hypot(aimX-gx, aimZ-gz);
+  const canister = !!target && u.artilleryMode === 'canister' && art.canisterRange > 0 && range < art.canisterRange*1.25;
   const dx = aimX-gx, dz = aimZ-gz;
   const dh = Math.hypot(dx,dz) || 1;
-  const dy = groundH(aimX,aimZ) + 1 - gy;
+  const dy = aimY - gy;
   gun.recoil = 1;
   G.stats.cannonFired++;
   const camD = Math.hypot(gx-G.cam.x, gz-G.cam.z);
@@ -1001,6 +1015,149 @@ export function spawnDebris(x:number,y:number,z:number,n:number,mat:THREE.Materi
   }
 }
 
+/** A wall section/gate falls (#114): cut it out of the walk graph
+ *  (neighbours unlink, ramps on it go), and drop any regiment with
+ *  men or formation slots over it back inside with some losses -
+ *  nobody floats on a missing wall, including a flank overhanging a
+ *  section beside the regiment's centre. A regiment whose wall
+ *  path crosses the gap but whose men are still clear halts where
+ *  it stands instead of walking the gap in mid-air. The drop shifts
+ *  the regiment inward by the wall's thickness (never its length),
+ *  so each man lands near where he stood. Rubble stays passable:
+ *  destroyed features already leave movement collision. */
+export function collapseWallFeature(f: FeatureRT) {
+  const tag = f.def.tag || '';
+  const sectionId = tag.startsWith('fort:section:')
+    ? `fort-${tag.split(':')[2]}-${tag.split(':')[3]}`
+    : tag === 'fort:gate' ? 'fort-gate' : null;
+  const gone = new Set(G.wallSegments
+    .filter(s2 => sectionId
+      ? s2.sectionId === sectionId || s2.id.startsWith(sectionId + '-')
+      : Math.abs(s2.cx - f.def.x) <= f.def.w / 2 + 2
+        && Math.abs(s2.cz - f.def.z) <= f.def.d / 2 + 2)
+    .map(s2 => s2.id));
+  // Ramps/stairs that fall with the section: bodies resting on one
+  // (e.g. at its top, just inside the section rect) lose their
+  // support too, so the body drop below needs their footprints.
+  const removedStairs = G.wallStairs.filter(st => gone.has(st.segmentId));
+  if (gone.size) {
+    G.wallSegments = G.wallSegments.filter(s2 => !gone.has(s2.id));
+    for (const s2 of G.wallSegments)
+      s2.neighbours = s2.neighbours.filter(id => !gone.has(id));
+    // The ramp/stair model goes with its section: a ramp standing
+    // alone behind the breach reads as a bug, not as rubble.
+    for (const st of G.wallStairs.filter(st2 => gone.has(st2.segmentId))) {
+      const model = G.worldGroup?.children
+        .find(c => c.name === `wall-stair:${st.id}`);
+      if (model) model.visible = false;
+    }
+    G.wallStairs = G.wallStairs.filter(st => !gone.has(st.segmentId));
+  }
+  const inGap = (x: number, z: number, margin = .5) =>
+    Math.abs(x - f.def.x) <= f.def.w / 2 + margin
+    && Math.abs(z - f.def.z) <= f.def.d / 2 + margin;
+  // Segment vs gap rect (Liang-Barsky), for wall-path legs.
+  const legCrossesGap = (x1: number, z1: number, x2: number, z2: number) => {
+    let t0 = 0, t1 = 1;
+    const dx = x2 - x1, dz = z2 - z1;
+    for (const [p, q] of [[-dx, x1 - (f.def.x - f.def.w / 2 - .5)],
+        [dx, f.def.x + f.def.w / 2 + .5 - x1],
+        [-dz, z1 - (f.def.z - f.def.d / 2 - .5)],
+        [dz, f.def.z + f.def.d / 2 + .5 - z1]] as const) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; t0 = Math.max(t0, r); }
+      else { if (r < t0) return false; t1 = Math.min(t1, r); }
+    }
+    return true;
+  };
+  // Inward across the wall's thickness, toward the objective.
+  const obj = G.scenario.objective;
+  const horiz = f.def.w >= f.def.d;
+  const thickness = horiz ? f.def.d : f.def.w;
+  const inX = horiz ? 0 : Math.sign((obj.x ?? 0) - f.def.x) || -1;
+  const inZ = horiz ? Math.sign((obj.z ?? 0) - f.def.z) || -1 : 0;
+  const innerProj = (horiz ? f.def.z * inZ : f.def.x * inX) + thickness / 2;
+  for (const u2 of G.units) {
+    if (u2.state === 'destroyed' || u2.state === 'escaped') continue;
+    const slots = formationSlots(u2);
+    const slotPts = slots.map(sl => slotWorld(u2, sl));
+    const overGap = u2.onWall && (inGap(u2.x, u2.z)
+      || slotPts.some(w => inGap(w.x, w.z))
+      || u2.men.some(m => m.alive && inGap(m.x, m.z)));
+    if (overGap) {
+      const cas = Math.max(1, Math.round(aliveMen(u2) * .08));
+      applyCasualties(u2, cas, null);
+      u2.morale -= 8;
+      u2.onWall = false; u2.wallSeg = null; u2.wallPath = [];
+      u2.worksH = 0; u2.wallBlend = 0; u2.hasDest = false;
+      u2.order = 'idle'; u2.target = null;
+      // Shift inward past the inner face, at least a thickness, so
+      // the whole formation lands inside near where it stood.
+      const minProj = Math.min(u2.x * inX + u2.z * inZ,
+        ...slotPts.map(w => w.x * inX + w.z * inZ));
+      const shift = Math.max(thickness + 2, innerProj + 1 - minProj);
+      u2.x += inX * shift; u2.z += inZ * shift;
+      u2.destX = u2.x; u2.destZ = u2.z;
+      u2.men.forEach((m, i) => {
+        if (!m.alive) return;
+        const sl = slots[i] || { x: 0, z: 0 };
+        m.slotX = sl.x; m.slotZ = sl.z;
+        const w = slotWorld(u2, sl);
+        m.x = w.x; m.z = w.z; m.y = groundH(w.x, w.z);
+      });
+      continue;
+    }
+    // Climbers on ladders against the fallen section come back down:
+    // there is no walkway left to climb onto.
+    if (u2.ladderT > 0 && inGap(u2.ladderX, u2.ladderZ, 3)) {
+      u2.ladderT = 0; u2.climbed = 0; u2.hasDest = false;
+      u2.order = 'idle'; u2.target = null; u2.wallSeg = null;
+      continue;
+    }
+    // In transit along the walk (or heading up to it): if a wall leg
+    // crosses the gap, halt clear of it rather than cross in mid-air.
+    if (!u2.wallPath.length || u2.state === 'routing') continue;
+    let px = u2.x, pz = u2.z, crosses = false;
+    for (const wp of u2.wallPath) {
+      if (wp.onWall && wp.h === undefined
+          && legCrossesGap(px, pz, wp.x, wp.z)) { crosses = true; break; }
+      px = wp.x; pz = wp.z;
+    }
+    if (!crosses && !gone.has(u2.wallSeg ?? '')) continue;
+    u2.wallPath = []; u2.hasDest = false;
+    u2.order = 'idle'; u2.target = null;
+    u2.destX = u2.x; u2.destZ = u2.z;
+    if (u2.onWall) {
+      // Stay on the intact walk; re-anchor to the nearest segment
+      // still standing (wallSeg held the destination, now gone).
+      let best: string | null = null, bd = Infinity;
+      for (const s2 of G.wallSegments) {
+        const d = Math.hypot(s2.cx - u2.x, s2.cz - u2.z);
+        if (d < bd) { bd = d; best = s2.id; }
+      }
+      u2.wallSeg = best;
+    } else { u2.wallSeg = null; u2.worksH = 0; }
+    if (isPlayer(u2))
+      emitToast(`${u2.name}: the walkway ahead has fallen - halting clear of the gap.`, 'bad');
+  }
+  // Bodies over the gap drop too, whichever regiment they belonged
+  // to (the drop above only repositions living men of regiments it
+  // shifts, so the dead were left hanging over the breach).
+  const onRemovedStair = (x: number, z: number) => removedStairs.some(st =>
+    distToSegment(x, z, st.groundX, st.groundZ, st.topX, st.topZ)
+      <= (st.width ?? 4.6) / 2); // 4.6 = STAIR_WIDTH (walls.ts)
+  for (const u2 of G.units) for (const m of u2.men)
+    if (!m.alive && (inGap(m.x, m.z, 0) || onRemovedStair(m.x, m.z)))
+      m.y = groundH(m.x, m.z);
+  // Guns battering it stand down to fire at will.
+  for (const u2 of G.units) {
+    const cs = peekCommandState(u2);
+    if (cs && cs.batterFeature !== null
+        && G.features[cs.batterFeature] === f) cs.batterFeature = null;
+  }
+}
+
 export function updatePhysics(dt: number) {
   if (!G.rapierWorld) return;
   G.rapierWorld.timestep = Math.min(dt, 1/30);
@@ -1048,7 +1205,7 @@ export function updatePhysics(dt: number) {
       // so a single round shot crossing a redoubt breached it (and
       // every trench behind it) in the first salvo at Plevna,
       // stripping parapet cover before the assault arrived.
-      if (speed > 14 && (pb.kind==='ball' || pb.kind==='rock')) {
+      if (speed > 14 && (pb.kind==='ball' || pb.kind==='rock' || pb.kind==='bolt')) {
         for (let fi = 0; fi < G.features.length; fi++) {
           const f = G.features[fi];
           if (f.destroyed || f.def.kind==='woods') continue;
@@ -1070,7 +1227,10 @@ export function updatePhysics(dt: number) {
           if (strikes) {
             pb.featHits?.add(fi);
             const prevStage = damageStage(f.hp, f.maxHp);
-            f.hp -= featureShotDamage(f.def.kind, speed, pb.kind);
+            // Bastions cannot be breached (#25): shot chips debris off,
+            // hp never falls, so a bastion can never collapse.
+            if (!isBastionFeature(f.def))
+              f.hp -= featureShotDamage(f.def.kind, speed, pb.kind, f.def.tag);
             const isEW = f.def.kind==='trench' || f.def.kind==='redoubt' || f.def.kind==='stakes';
             if (isEW && f.hp > 0 && damageStage(f.hp, f.maxHp) !== prevStage) {
               setEarthworkDamage(f.group, 'damaged');
@@ -1115,11 +1275,22 @@ export function updatePhysics(dt: number) {
                 emitToast(`Breach! ${f.def.label || 'The earthwork'} parapet collapses - the work is open.`, 'good');
               } else if (f.def.kind !== 'earthwork' && f.def.kind !== 'gabion')
                 f.group.visible = false; // earth/gabion rubble bank stays visible (slumped above)
+              if (f.def.kind === 'wall' || f.def.kind === 'gate')
+                collapseWallFeature(f);
               if (f.def.kind === 'wall') emitToast('Breach! A wall section collapses into rubble.', 'good');
               spawnDebris(f.def.x, groundH(f.def.x,f.def.z)+2, f.def.z, 10,
                 f.def.kind==='tent' ? MAT.tent : isDeployableKind(f.def.kind) && f.def.kind!=='cheval' ? MAT.earth : MAT.wood);
               if (f.def.kind === 'gate') emitToast('The gate is smashed open!', 'good');
-            } else if (f.def.kind==='wall' && f.hp < 450) { f.group.scale.y = .72; if (G.rng() < .5) spawnDebris(t.x, t.y, t.z, 3, MAT.stone); }
+            } else if ((f.def.kind==='wall' || f.def.kind==='gate')
+                && sectionStage(f.hp, f.maxHp) === 'damaged') {
+              // Half-wrecked must look half-wrecked (#25 s6), read as a
+              // fraction: the old absolute hp<450 staged a fresh 420hp
+              // fort section as damaged on the first hit.
+              if (f.group.scale.y > .8)
+                emitToast(`The ${f.def.kind === 'gate' ? 'gate' : 'wall section'} is battered - half wrecked.`, '');
+              f.group.scale.y = .72;
+              if (G.rng() < .5) spawnDebris(t.x, t.y, t.z, 3, MAT.stone);
+            }
             else if (G.rng() < .5) {
               spawnDebris(t.x, t.y, t.z, 3, f.def.kind==='wall'||f.def.kind==='building' ? MAT.stone : MAT.wood);
             }
@@ -1314,11 +1485,42 @@ function orderedTargetHiddenByTrees(u: Unit): boolean {
   return treesHide(u, t);
 }
 
+// Batter shots (#114) stagger like the gun queue but aim at a wall
+// feature, so they ride a module-local queue processed from the
+// firing unit's own updateFire tick (deterministic sim time).
+const batterQueue: { at: number; unit: Unit; gun: Gun;
+  featureIdx: number }[] = [];
+/** New battle: queued batter shots from the last one die here. */
+export function resetBatterQueue() { batterQueue.length = 0; }
+function processBatterQueue(u: Unit) {
+  for (let i = batterQueue.length - 1; i >= 0; i--) {
+    const q = batterQueue[i];
+    if (q.unit !== u || q.at > G.battleTime) continue;
+    batterQueue.splice(i, 1);
+    const f = G.features[q.featureIdx];
+    if (!f || f.destroyed || aliveMen(u) <= 2) continue;
+    fireGunAt(u, q.gun,
+      f.def.x + (G.rng() - .5) * Math.min(6, f.def.w * .6),
+      f.def.z + (G.rng() - .5) * Math.min(6, f.def.d * .6),
+      groundH(f.def.x, f.def.z) + 2.2);
+  }
+}
+
+/** One artillery discharge bookkeeping, shared by unit fire and
+ *  batter fire (#114): ammo, reload timer + its animation
+ *  denominator, volley stamp. */
+function artilleryDischarge(u: Unit, reloadBase: number) {
+  u.ammo--;
+  u.reload = reloadBase * (1 + u.fatigue * .005) * (.92 + G.rng() * .16);
+  u.reloadTotal = u.reload; u.volleyAt = G.battleTime; // crew cycle + recoil window (Lane H)
+  u.lastFiredAt = G.battleTime;
+}
+
 export function updateFire(u: Unit, dt: number) {
   u.chargeCd -= dt; // must tick in melee too, or a charge can never recharge
   // Gun state ticks even while reloading/routing: capture happens
   // on the battery, not on the reload clock.
-  if (u.def.artillery) updateGunState(u, dt);
+  if (u.def.artillery) { updateGunState(u, dt); processBatterQueue(u); }
   // Melee mode suppresses fire-at-will in EVERY order (idle and
   // moving included), not just a melee attack order: bayonet stance
   // means no shooting until it is toggled OFF, when fire resumes.
@@ -1411,6 +1613,36 @@ export function updateFire(u: Unit, dt: number) {
         }
       }
     }
+    // Batter order (#114): explicit, held until the section falls.
+    // Guns traverse onto it, then keep firing round shot at the
+    // section centre; canister discipline above still saves the load
+    // for closing cavalry. Out of range the battery is still
+    // advancing on its move order, so fire holds with the word.
+    const batterIdx = commandState(u).batterFeature;
+    const batterF = batterIdx !== null ? G.features[batterIdx] : null;
+    if (batterF && !batterF.destroyed) {
+      const bd = Math.hypot(batterF.def.x - u.x, batterF.def.z - u.z);
+      const bearing = Math.atan2(batterF.def.x - u.x,
+        -(batterF.def.z - u.z));
+      u.destFacing = bearing;
+      if (bd > art.range * 1.02) {
+        commandState(u).holdReason = 'advancing into battering range';
+        return;
+      }
+      if (Math.abs(angDiff(bearing, u.facing)) > 0.65) {
+        commandState(u).holdReason = 'traversing guns';
+        return;
+      }
+      commandState(u).holdReason = '';
+      if (u.speedNow < .5 && G.battleTime - u.stillSince > 5) {
+        u.guns.forEach((gun, gi) => batterQueue.push({
+          at: G.battleTime + gi * .45, unit: u, gun,
+          featureIdx: batterIdx! }));
+        artilleryDischarge(u, art.reload);
+      }
+      return;
+    }
+    if (batterIdx !== null) commandState(u).batterFeature = null;
     // Counter-battery / dense-target scoring with incumbent dwell:
     // guns do not re-lay on a new target every reload for a marginal
     // score edge. pickArtilleryTarget delegates to chooseFireTarget
@@ -1477,9 +1709,7 @@ export function updateFire(u: Unit, dt: number) {
       const gunGround = sampleAt(terrainField(), u.x, u.z);
       const groundReload = gunGround.canopy > 0.4 ? 1.8
         : gunGround.surface === Surface.Marsh ? 1.5 : 1;
-      u.ammo--; u.reload = art.reload * groundReload * (1+u.fatigue*.005) * (.92+G.rng()*.16);
-      u.reloadTotal = u.reload; u.volleyAt = G.battleTime; // crew cycle + recoil window (Lane H)
-      u.lastFiredAt = G.battleTime;
+      artilleryDischarge(u, art.reload * groundReload);
     }
     return;
   }

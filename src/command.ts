@@ -566,6 +566,11 @@ export interface CommandState {
    *  Held by fire control until gone/out of range; AI-assigned
    *  targets are not ordered and obey the switch rules. */
   orderedTargetId: number | null;
+  /** Explicit batter order (siege step 4, #114): index into
+   *  G.features of the wall section/gate the guns are ordered to
+   *  batter, or null. Held until the section falls or a fresh
+   *  move/attack/halt order clears it (orders.ts). */
+  batterFeature: number | null;
   /** Friendly-fire / hold reason for the state word, '' = firing. */
   holdReason: string;
   ammoMode: 'resupply' | 'withdraw' | null;
@@ -582,6 +587,7 @@ export function commandState(u: object): CommandState {
   if (!s) {
     s = {
       fireTargetId: null, fireTargetSince: -Infinity, orderedTargetId: null,
+      batterFeature: null,
       holdReason: '',
       ammoMode: null, ammoModeSince: 0,
       wagonX: 0, wagonZ: 0, wagonLabel: '', resupplyAnnounced: false,

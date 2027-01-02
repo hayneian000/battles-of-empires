@@ -1776,7 +1776,20 @@ export function buildFeature(f: Feature): FeatureRT {
     }
     case 'woods': break; // trees instanced separately
   }
-  const hp = f.hp ?? EW.maxHp[f.kind] ?? (f.kind==='gate' ? 520 : f.kind==='wall' ? 900 : f.kind==='building' ? 500 : f.kind==='tent' ? 60 : f.kind==='earthwork' ? 1400 : f.kind==='gabion' ? 520 : f.kind==='cheval' ? 260 : 140);
+  // Battering is local (#114 review): hp is breach resistance at the
+  // impact point - thickness and material - not the feature's whole
+  // length. A 5m-thick masonry curtain (siege/arena, one feature for
+  // 100m+ of wall) at the old flat 900 fell to two ballista batteries
+  // in 60s, the 520hp gatehouse in 45s; plan #25 asks 2-4 min for two
+  // batteries on one section. 2800/2400 puts both near 3 min at bolt
+  // damage rates. Thin field walls (3m stone wall) keep 900; the
+  // fort's timber-and-earth sections carry explicit hp (1400) tuned
+  // against cannon and are untouched.
+  const hp = f.hp ?? EW.maxHp[f.kind] ?? (f.kind==='gate' ? 2400
+    : f.kind==='wall' ? (Math.min(f.w, f.d) >= 5 ? 2800 : 900)
+    : f.kind==='building' ? 500 : f.kind==='tent' ? 60
+    : f.kind==='earthwork' ? 1400 : f.kind==='gabion' ? 520
+    : f.kind==='cheval' ? 260 : 140);
   return { def: f, group: g, hp, maxHp: hp, destroyed: false, burned: false };
 }
 
