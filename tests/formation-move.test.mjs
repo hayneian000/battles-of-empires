@@ -217,6 +217,32 @@ test('wheel in place: a wide line turns 90 degrees one way, settles dressed, nev
     `expected men dressed on new heading (slot err95 <=0.5 m), actual ${r.slotErr95.toFixed(2)} m`);
 });
 
+test('marching wheel: a wide regiment wheels slower than a narrow one', async () => {
+  // The marching turn (movement.ts) must use formationTurnRate with
+  // the real width, not just the idle turn. Ordered 90 degrees to
+  // the side, a 36 m line's largest facing step per 0.05 s is well
+  // under a 10 m line's; ignoring width makes them equal.
+  const steps = {};
+  for (const width of [10, 36]) {
+    const r = await lab({ men: 60, width }, (u, T, h) => {
+      T.orders.orderMove(u, u.x + 90, u.z, null, 0, true);
+      let last = u.facing, maxStep = 0;
+      for (let t = 0; t < 10; t += .05) {
+        h.step(.05);
+        maxStep = Math.max(maxStep, Math.abs(h.angDiff(u.facing, last)));
+        last = u.facing;
+      }
+      return { maxStep, width: T.units.unitWidth(u) };
+    });
+    steps[width] = r.maxStep;
+    console.log(`[march-wheel] width=${r.width.toFixed(0)} maxFacingStep/0.05s=${r.maxStep.toFixed(4)}`);
+  }
+  assert.ok(steps[10] > .04,
+    `expected narrow line wheels briskly (step >0.04 rad per 0.05 s), actual ${steps[10].toFixed(4)}`);
+  assert.ok(steps[36] < steps[10] * .75,
+    `expected wide line wheels slower on the march (step <75% of narrow ${steps[10].toFixed(4)}), actual ${steps[36].toFixed(4)}`);
+});
+
 test('about-face move to own rear: arrives dressed without circling', async () => {
   const r = await lab({}, (u, T, h) => {
     const start = u.men.map(m => [m.x, m.z]);

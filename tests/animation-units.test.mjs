@@ -1,6 +1,13 @@
 // Animation unit tests (Ian, Dec 22 2026): legal pose transitions,
 // phase/stride foot-sliding bound, desync floor between neighbours,
-// dead frozen, pause/speed clock. Deterministic, no browser.
+// dead frozen, pause/speed clock. Deterministic.
+//
+// #43 step 6 piece 4 (Dec 31 2026): foot-sliding ground speeds and
+// the dead-frozen behaviour are measured in the real game (charge
+// lab via tests/app-harness.mjs) instead of the copied steering
+// mirror / STEER constants in move-anim-harness.mjs, which this
+// piece deletes. This file moves from the unit group to the app
+// group, like cav-speed (piece 1).
 //
 // Fidelity: poseFor + assignPhaseGroups are REAL extracted code from
 // units.ts (see move-anim-harness.mjs). Render/art cycle frequencies,
@@ -8,11 +15,27 @@
 // src/art/art.ts at load time and cross-checked against each other, so a
 // sign flip or frequency drift in either file fails here. Thresholds in
 // docs/QA_PROCESS.md ("Movement + animation thresholds").
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as H from './move-anim-harness.mjs';
+import { closeApp, openApp } from './app-harness.mjs';
 
 const { unitsFns, PHASE_GROUPS } = H;
+
+let app;
+before(async () => { app = await openApp(); });
+after(async () => { await closeApp(app); });
+
+/** Page-side: dress a unit centre + men on their slots (piece 1 pattern). */
+const DRESS = `
+  var dressAt = (u, x, z, facing) => {
+    u.x = x; u.z = z; u.facing = facing;
+    for (const m of u.men) {
+      const w = window.T.units.slotWorld(u, { x: m.slotX || 0, z: m.slotZ || 0 });
+      m.x = w.x; m.z = w.z;
+    }
+  };
+`;
 const POSES = ['stand', 'idle', 'march', 'aim', 'fire', 'reload', 'melee',
   'thrust', 'point', 'rout', 'fall', 'charge', 'seated'];
 
@@ -200,7 +223,7 @@ test('legal pose transitions along a driven battle sequence', () => {
   console.log(`[transitions] foot=${foot.join('>')} cav=${cav.join('>')}`);
 });
 
-test('foot-sliding bound: stride frequency vs ground speed (walk/run/rout/gallop)', () => {
+test('foot-sliding bound: stride frequency vs measured ground speed (walk/run/rout/gallop)', async () => {
   // Matched speed = stride length per cycle / period. Foot travel per
   // cycle ~= 4 * legLen * sin(A) (two steps, hip amplitude A), leg ~0.84
   // art units (art.ts march comment), render scale parsed from render.ts.
@@ -211,6 +234,11 @@ test('foot-sliding bound: stride frequency vs ground speed (walk/run/rout/gallop
   // run ~1.0 (hit - march pose is tuned to run speed, Ian's run default),
   // rout ~2.0 (miss). Ceilings below are regression bounds, target in
   // QA_PROCESS.md. If cycleW becomes speed-scaled, tighten to target.
+  // Ground speeds are the real legionary's peak speedNow in the charge
+  // lab (piece 4; the mirror version used def.speed and def.speed x
+  // parsed runFoot, and priced rout at run speed). Real rout is
+  // faster than run (peak 3.20 vs 3.01 m/s), so the rout ratio
+  // improves from 2.06 to ~1.94 - same ceiling, honest denominator.
   const marchA = Number(/legL\.hip\.rotation\.x = -s \* ([\d.]+); legR\.hip\.rotation\.x = s \* [\d.]+;/.exec(H.artSrc)[1]);
   const routA = Number(/legL\.hip\.rotation\.x = -s \* ([\d.]+); legR\.hip\.rotation\.x = s \* [\d.]+;\s*\n\s*legL\.knee\.rotation\.x = -Math\.max\(0, -c\) \* 1\.15;/.exec(H.artSrc)[1]);
   const legLen = .84;
@@ -218,12 +246,38 @@ test('foot-sliding bound: stride frequency vs ground speed (walk/run/rout/gallop
   const matched = (A, w) => 4 * legLen * Math.sin(A) * renderScale / (Math.PI * 2 / w);
   const marchMatched = matched(marchA, CYCLE_W.march);
   const routMatched = matched(routA, CYCLE_W.rout);
-  const foot = H.DEFS.legionary;
-  const walk = foot.speed, run = foot.speed * H.STEER.runFoot;
+  const speeds = await app.eval(async (dress) => {
+    eval(dress);
+    const out = {};
+    for (const mode of ['walk', 'run', 'rout']) {
+      await window.__game.startChargeLab({ attacker: 'legionary', defender: 'lineInfBlue',
+        distance: 160, angle: 'flank', order: false, seed: 11, defenderFireAtWill: false });
+      const [u, def] = window.T.G.units;
+      u.fireAtWill = false; def.fireAtWill = false;
+      dressAt(def, 160, 160, Math.PI); // silent, out of the way
+      dressAt(u, 160, 0, 0);
+      if (mode === 'rout') {
+        u.state = 'routing'; u.shattered = true; u.morale = 5;
+        u.routSince = window.T.G.battleTime; u.run = true;
+      } else {
+        window.T.orders.orderMove(u, 160, -160, null, 0, true);
+        u.run = mode === 'run';
+      }
+      let peak = 0;
+      for (let tick = 0; tick < 400; tick++) { // 20 s at FIXED_DT 1/20
+        window.T.sim.stepFixed(1, null, { snapshot: false });
+        peak = Math.max(peak, u.speedNow);
+      }
+      out[mode] = peak;
+    }
+    return out;
+  }, DRESS);
   const ratios = {
-    walk: marchMatched / walk, run: marchMatched / run, rout: routMatched / run,
+    walk: marchMatched / speeds.walk, run: marchMatched / speeds.run,
+    rout: routMatched / speeds.rout,
   };
   console.log(`[slide] marchA=${marchA} routA=${routA} scale=${renderScale} matched march=${marchMatched.toFixed(2)}m/s rout=${routMatched.toFixed(2)}m/s ` +
+    `speeds walk=${speeds.walk.toFixed(2)} run=${speeds.run.toFixed(2)} rout=${speeds.rout.toFixed(2)}m/s ` +
     `ratios walk=${ratios.walk.toFixed(2)} run=${ratios.run.toFixed(2)} rout=${ratios.rout.toFixed(2)} (target 0.75-1.33)`);
   assert.ok(ratios.run > .75 && ratios.run < 1.4,
     `run foot-sliding ratio ${ratios.run.toFixed(2)} outside target band (run is the default gait)`);
@@ -233,6 +287,7 @@ test('foot-sliding bound: stride frequency vs ground speed (walk/run/rout/gallop
   // gallop: horse leg swing amplitude from setGait; stride must at least
   // grow with charge speed ordering (trot pose below charge pose speed)
   assert.ok(CYCLE_W.charge > CYCLE_W.march, 'gallop cycles faster than march');
+  assert.deepEqual(app.errors, []);
 });
 
 test('desync floor: neighbours never share a phase group; groups balanced', () => {
@@ -280,7 +335,7 @@ test('desync floor: neighbours never share a phase group; groups balanced', () =
   }
 });
 
-test('dead frozen: no pose cycle, facing captured at death, body does not move', () => {
+test('dead frozen: no pose cycle, facing captured at death, body does not move', async () => {
   // Contracts: render deadFacing lazy-freeze, fall pose static (no
   // POSE_FREQ entry, checked above), sim deadT caps at 1 and only fling
   // integrates position, movement separation excludes corpses (pure core
@@ -296,18 +351,33 @@ test('dead frozen: no pose cycle, facing captured at death, body does not move',
     'slot steering iterates alive men only');
   assert.ok(/if \(b\.kind === 'corpse'\) continue;/.test(H.movementSrc),
     'separation solver excludes corpses');
-  // behavioural: dead men in a moving unit stay exactly where they fell
-  H.moveG.features = [];
-  const u = H.makeUnit('legionary', { x: 0, z: 0, facing: 0, run: true, seed: 61 });
-  const dead = u.men.slice(0, 10);
-  for (const m of dead) { m.alive = false; m.deadT = 1; }
-  const frozen = dead.map(m => [m.x, m.z, m.phase]);
-  u.destX = 0; u.destZ = -60; u.hasDest = true;
-  H.runSim([u], 15, 1 / 30);
-  dead.forEach((m, i) => {
-    assert.deepEqual([m.x, m.z, m.phase], frozen[i], 'dead man moved/phase advanced');
-  });
-  assert.ok(u.z < -35, `unit still moved with dead men present (z=${u.z.toFixed(1)})`);
+  // behavioural, real game (piece 4; was the steering mirror): dead
+  // men in a running unit stay exactly where they fell for 15 s.
+  const r = await app.eval(async (dress) => {
+    eval(dress);
+    await window.__game.startChargeLab({ attacker: 'legionary', defender: 'lineInfBlue',
+      distance: 160, angle: 'flank', order: false, seed: 61, defenderFireAtWill: false });
+    const [u, def] = window.T.G.units;
+    u.fireAtWill = false; def.fireAtWill = false;
+    dressAt(def, 160, 160, Math.PI);
+    dressAt(u, 0, 0, 0);
+    const dead = u.men.slice(0, 10);
+    for (const m of dead) { m.alive = false; m.deadT = 1; }
+    const frozen = dead.map(m => [m.x, m.z, m.phase]);
+    window.T.orders.orderMove(u, 0, -60, null, 0, true);
+    u.run = true;
+    for (let tick = 0; tick < 300; tick++) // 15 s at FIXED_DT 1/20
+      window.T.sim.stepFixed(1, null, { snapshot: false });
+    return { z: u.z, alive: u.men.filter(m => m.alive).length,
+      moved: dead.map((m, i) => Math.hypot(m.x - frozen[i][0], m.z - frozen[i][1])),
+      phaseSame: dead.every((m, i) => m.phase === frozen[i][2]),
+      deadT: dead.map(m => m.deadT) };
+  }, DRESS);
+  assert.deepEqual(r.moved, Array(10).fill(0), 'dead man moved from where he fell');
+  assert.ok(r.phaseSame, 'dead man phase advanced');
+  assert.deepEqual(r.deadT, Array(10).fill(1), 'deadT past its cap');
+  assert.ok(r.z < -35, `unit still moved with dead men present (z=${r.z.toFixed(1)})`);
+  assert.deepEqual(app.errors, []);
   // riderless horse starts only after rider has fallen (deadT>=1)
   assert.ok(/if \(m\.alive \|\| m\.deadT < 1\) continue; \/\/ rider still falling: horse stands/
     .test(H.movementSrc), 'riderless horse waits for fall');

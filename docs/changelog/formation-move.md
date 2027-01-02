@@ -49,11 +49,13 @@ Evidence (tests/formation-move.test.mjs, 12 tests, seeded):
   height bake): siege gate narrowed clearance 6 (folded half 6.1m),
   Calugareni narrowed clearance 6, Agincourt/Plevna/custom not
   narrowed; all status ok, efficiency 1.00-1.06, waypoints standable.
-- Proof sheet: scripts/qa-formation-move.mjs writes a top-down SVG
+- Proof sheet: scripts/qa-formation-move.mjs wrote a top-down SVG
   (gap/wheel/about-face snapshots) to
   ~/workspace/empire-qa-artifacts/formation-move/proof.svg. Harness
   sim, not an in-game screenshot; in-game clip not attempted under
   parallel-lane VM load (load ~60-100, OOM kills in gate runs).
+  Script deleted in #108: it only drew the copied steering mirror,
+  which that PR removes.
 
 Remaining gaps / integrator notes:
 - Attack/melee orders have no stuck follower (clearPath on attack):
