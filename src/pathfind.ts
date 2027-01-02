@@ -362,6 +362,52 @@ function workPointInside(w: PreparedWork, x: number, z: number): boolean {
       && Math.abs(dx * w.sin - dz * w.cos) <= w.hd;
 }
 
+/** Unit-centre collision radius against blocking features
+ *  (movement.ts resolveFeatureCollision(u, 2.2)): the planner must
+ *  keep route points and pulled segments at least this far from
+ *  blocked ground, or the centre snags on a corner the route
+ *  thought it had rounded (#75 review). */
+export const COLLISION_RADIUS = 2.2;
+
+/** Is (x,z) within the collision radius of blocked ground? Blocked
+ *  ground is the bake squares around impassable samples (half a bake
+ *  cell each way); a feature face can sit up to half a cell beyond
+ *  its square, so keep COLLISION_RADIUS + half a cell from a square
+ *  edge, i.e. COLLISION_RADIUS + one cell from its centre, measured
+ *  Chebyshev (collision inflates feature rects on both axes, square
+ *  corners included). */
+function nearBlockedGround(
+  field: CostField, x: number, z: number, cls: MoveClass,
+): boolean {
+  const mc = field.moveCost?.[cls];
+  if (mc && field.cell && field.nx && field.nz) {
+    const bc = field.cell, reach = COLLISION_RADIUS + bc;
+    const ix0 = Math.round((x - field.minX) / bc);
+    const iz0 = Math.round((z - field.minZ) / bc);
+    const r = Math.ceil(reach / bc);
+    for (let iz = iz0 - r; iz <= iz0 + r; iz++) {
+      if (iz < 0 || iz >= field.nz) continue;
+      const cz = field.minZ + iz * bc;
+      if (Math.abs(cz - z) >= reach) continue;
+      for (let ix = ix0 - r; ix <= ix0 + r; ix++) {
+        if (ix < 0 || ix >= field.nx) continue;
+        if (Math.abs(field.minX + ix * bc - x) < reach
+            && !isFinite(mc[iz * field.nx + ix])) return true;
+      }
+    }
+    return false;
+  }
+  // No bake grids exposed (synthetic fields): probe the ring at the
+  // collision radius; a blocked probe means blocked ground is
+  // within the radius in that direction.
+  for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1],
+      [1, 1], [1, -1], [-1, 1], [-1, -1]] as const)
+    if (!isFinite(field.moveCostAt(
+        x + ox * COLLISION_RADIUS, z + oz * COLLISION_RADIUS, cls)))
+      return true;
+  return false;
+}
+
 /** Sampled cost of a straight segment, footprint-wide: centre plus
  *  flank samples at +-min(clearance*0.7, 14)m when clearance > 3. */
 export function segmentCost(
@@ -437,6 +483,30 @@ export function segmentCost(
     if (field.hedgeAt && field.hedgeAt(x, z) > 0)
       hedgeMetres += segLen;
   }
+  // #75: cost sampling at step 4 can jump a 3m wall between samples
+  // and string pulling then shortcuts through it. Blocked ground is
+  // checked at 1m regardless of the cost step. A segment that merely
+  // passes within the unit-centre collision radius of blocked
+  // ground is clearance-blocked: string pulling must not shortcut
+  // round a wall end 2m out when collision holds the centre 2.2m
+  // off, and a straight shortcut that grazes a corner is not clean.
+  // Samples within the radius of either endpoint are exempt, so a
+  // unit beside a wall can leave and a destination at its foot can
+  // be reached (the A* endpoint exemption, same shape).
+  if (!blocked || !clearanceBlocked) {
+    const nb = Math.ceil(length);
+    for (let i = 0; i < nb; i++) {
+      const t = (i + 0.5) / nb;
+      const x = ax + dx * t, z = az + dz * t;
+      if (!isFinite(field.moveCostAt(x, z, cls))) blocked = true;
+      else if (!clearanceBlocked
+          && Math.hypot(x - ax, z - az) > COLLISION_RADIUS
+          && Math.hypot(x - bx, z - bz) > COLLISION_RADIUS
+          && nearBlockedGround(field, x, z, cls))
+        clearanceBlocked = true;
+      if (blocked && clearanceBlocked) break;
+    }
+  }
   const prepared = works.length && 'cos' in works[0]
     ? works as readonly PreparedWork[]
     : prepareWorks(works as readonly PathWorkObstacle[]);
@@ -459,15 +529,68 @@ export function segmentCost(
 
 interface GridCache {
   nx: number; nz: number; cell: number;
-  /** Metres from node centre to nearest impassable node centre. */
+  /** Metres from node centre to nearest impassable bake sample
+   *  centre (between-row bake cells included, #75). */
   distImp: Float32Array;
+  /** Half the square distImp is measured to (bake cell when the
+   *  bake transform ran, else path cell): a node is clear when
+   *  distImp >= clearance + distPad, i.e. clearance from the square
+   *  edge, not from its centre. */
+  distPad: number;
   impassable: Uint8Array;
   /** Centre moveCost per node (Infinity = impassable). */
   baseCost: Float32Array;
   /** Node heights when the field exposes heightAt (grade per edge). */
   height: Float32Array | null;
+  /** Edges to the E/S/SE/SW neighbour crossing an impassable bake
+   *  cell between node centres (#75 thin wall between path rows).
+   *  Null when path nodes sit on every bake cell. */
+  blockE: Uint8Array | null; blockS: Uint8Array | null;
+  blockSE: Uint8Array | null; blockSW: Uint8Array | null;
 }
 const gridCaches = new WeakMap<CostField, Map<string, GridCache>>();
+
+/** Chamfer distance transform from the zero cells of `dist`:
+ *  two-pass DP (forward/backward) is exact for weights 1 / sqrt(2)
+ *  (Borgefors: a <= b <= 2a) and bit-identical to the multi-source
+ *  Dijkstra it replaces - same recurrence dist = min(dist[neighbour]
+ *  + w*cell), same additions along the optimal path. The Dijkstra
+ *  heap version cost 8-60ms on first order per class (duplicate
+ *  pushes); this is O(nx*nz) with no allocation. */
+function chamferDist(dist: Float32Array, nx: number, nz: number,
+                     cell: number): void {
+  const diag = cell * Math.SQRT2;
+  for (let iz = 0; iz < nz; iz++) {
+    const row = iz * nx;
+    for (let ix = 0; ix < nx; ix++) {
+      const i = row + ix;
+      let d = dist[i];
+      if (d === 0) continue;
+      if (ix > 0) d = Math.min(d, dist[i - 1] + cell);
+      if (iz > 0) {
+        d = Math.min(d, dist[i - nx] + cell);
+        if (ix > 0) d = Math.min(d, dist[i - nx - 1] + diag);
+        if (ix < nx - 1) d = Math.min(d, dist[i - nx + 1] + diag);
+      }
+      dist[i] = d;
+    }
+  }
+  for (let iz = nz - 1; iz >= 0; iz--) {
+    const row = iz * nx;
+    for (let ix = nx - 1; ix >= 0; ix--) {
+      const i = row + ix;
+      let d = dist[i];
+      if (d === 0) continue;
+      if (ix < nx - 1) d = Math.min(d, dist[i + 1] + cell);
+      if (iz < nz - 1) {
+        d = Math.min(d, dist[i + nx] + cell);
+        if (ix < nx - 1) d = Math.min(d, dist[i + nx + 1] + diag);
+        if (ix > 0) d = Math.min(d, dist[i + nx - 1] + diag);
+      }
+      dist[i] = d;
+    }
+  }
+}
 
 function gridFor(field: CostField, cls: MoveClass, cell: number):
     { grid: GridCache; built: boolean } {
@@ -491,6 +614,10 @@ function gridFor(field: CostField, cls: MoveClass, cell: number):
     ? cell / field.cell : 0;
   const lattice = Number.isInteger(ratio) && ratio >= 1
     && (nx - 1) * ratio < field.nx! && (nz - 1) * ratio < field.nz!;
+  let distDone = false;
+  let distPad = cell / 2;
+  let blockE: Uint8Array | null = null, blockS: Uint8Array | null = null;
+  let blockSE: Uint8Array | null = null, blockSW: Uint8Array | null = null;
   if (lattice) {
     const mc = field.moveCost![cls], fnx = field.nx!;
     const fh = height && field.height ? field.height : null;
@@ -507,6 +634,44 @@ function gridFor(field: CostField, cls: MoveClass, cell: number):
         if (!isFinite(baseCost[i])) { impassable[i] = 1; distImp[i] = 0; }
       }
     }
+    if (ratio > 1) {
+      // #75: a 3m stone wall at z 32.5..35.5 blocks bake row 34 but
+      // neither path row 32 nor 36, so A* stepped straight through
+      // it. Bar any edge whose interior bake cells are impassable.
+      blockE = new Uint8Array(nx * nz); blockS = new Uint8Array(nx * nz);
+      blockSE = new Uint8Array(nx * nz); blockSW = new Uint8Array(nx * nz);
+      const edgeBlocked = (ix: number, iz: number, dx: number, dz: number) => {
+        for (let k = 1; k < ratio; k++) {
+          const bx = ix * ratio + k * dx, bz = iz * ratio + k * dz;
+          if (bx < 0 || bz < 0 || bx >= fnx || bz >= field.nz!) return 0;
+          if (!isFinite(mc[bz * fnx + bx])) return 1;
+        }
+        return 0;
+      };
+      for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+        const i = iz * nx + ix;
+        if (ix < nx - 1) blockE[i] = edgeBlocked(ix, iz, 1, 0);
+        if (iz < nz - 1) blockS[i] = edgeBlocked(ix, iz, 0, 1);
+        if (ix < nx - 1 && iz < nz - 1) blockSE[i] = edgeBlocked(ix, iz, 1, 1);
+        if (ix > 0 && iz < nz - 1) blockSW[i] = edgeBlocked(ix, iz, -1, 1);
+      }
+      // #75 review: clearance distances must also see the between-
+      // row bake cells. distImp from impassable path nodes alone
+      // left nodes 2m from a wall end "infinitely clear", so routes
+      // rounded the end inside the 2.2m centre-collision radius
+      // and snagged. Distance-transform the bake itself and sample
+      // it at the path nodes.
+      const fnz = field.nz!;
+      const bakeDist = new Float32Array(fnx * fnz).fill(Infinity);
+      for (let i = 0; i < mc.length; i++)
+        if (!isFinite(mc[i])) bakeDist[i] = 0;
+      chamferDist(bakeDist, fnx, fnz, field.cell!);
+      for (let iz = 0; iz < nz; iz++)
+        for (let ix = 0; ix < nx; ix++)
+          distImp[iz * nx + ix] = bakeDist[iz * ratio * fnx + ix * ratio];
+      distDone = true;
+      distPad = field.cell! / 2;
+    }
   } else {
     for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
       const x = field.minX + ix * cell, z = field.minZ + iz * cell;
@@ -516,46 +681,11 @@ function gridFor(field: CostField, cls: MoveClass, cell: number):
       if (!isFinite(baseCost[i])) { impassable[i] = 1; distImp[i] = 0; }
     }
   }
-  // Chamfer distance transform from impassable nodes: two-pass DP
-  // (forward/backward) is exact for weights 1 / sqrt(2) (Borgefors:
-  // a <= b <= 2a) and bit-identical to the multi-source Dijkstra it
-  // replaces - same recurrence dist = min(dist[neighbour] + w*cell),
-  // same additions along the optimal path. The Dijkstra heap version
-  // cost 8-60ms on first order per class (duplicate pushes); this is
-  // O(nx*nz) with no allocation. Hash-verified: findPath results over
-  // all 14 scenarios x 64 routes unchanged.
-  const diag = cell * Math.SQRT2;
-  for (let iz = 0; iz < nz; iz++) {
-    const row = iz * nx;
-    for (let ix = 0; ix < nx; ix++) {
-      const i = row + ix;
-      let d = distImp[i];
-      if (d === 0) continue;
-      if (ix > 0) d = Math.min(d, distImp[i - 1] + cell);
-      if (iz > 0) {
-        d = Math.min(d, distImp[i - nx] + cell);
-        if (ix > 0) d = Math.min(d, distImp[i - nx - 1] + diag);
-        if (ix < nx - 1) d = Math.min(d, distImp[i - nx + 1] + diag);
-      }
-      distImp[i] = d;
-    }
-  }
-  for (let iz = nz - 1; iz >= 0; iz--) {
-    const row = iz * nx;
-    for (let ix = nx - 1; ix >= 0; ix--) {
-      const i = row + ix;
-      let d = distImp[i];
-      if (d === 0) continue;
-      if (ix < nx - 1) d = Math.min(d, distImp[i + 1] + cell);
-      if (iz < nz - 1) {
-        d = Math.min(d, distImp[i + nx] + cell);
-        if (ix < nx - 1) d = Math.min(d, distImp[i + nx + 1] + diag);
-        if (ix > 0) d = Math.min(d, distImp[i + nx - 1] + diag);
-      }
-      distImp[i] = d;
-    }
-  }
-  const grid = { nx, nz, cell, distImp, impassable, baseCost, height };
+  // Hash-verified when introduced: findPath results over all 14
+  // scenarios x 64 routes unchanged by the chamfer transform.
+  if (!distDone) chamferDist(distImp, nx, nz, cell);
+  const grid = { nx, nz, cell, distImp, distPad, impassable, baseCost, height,
+    blockE, blockS, blockSE, blockSW };
   byKey.set(key, grid);
   return { grid, built: true };
 }
@@ -735,7 +865,7 @@ class SearchState {
           && Math.hypot(wx - sx, wz - sz) > exemptR
           && Math.hypot(wx - tx, wz - tz) > exemptR) return false;
     }
-    if (grid.distImp[i] >= clearance + grid.cell / 2) return true;
+    if (grid.distImp[i] >= clearance + grid.distPad) return true;
     const x = field.minX + ix * grid.cell, z = field.minZ + iz * grid.cell;
     if (Math.abs(x - sx) > exemptR && Math.abs(x - tx) > exemptR) return false;
     if (Math.abs(z - sz) > exemptR && Math.abs(z - tz) > exemptR) return false;
@@ -808,6 +938,14 @@ class SearchState {
         // impassable orthogonal neighbours.
         if (dx && dz && grid.impassable[ciz * nx + jx]
             && grid.impassable[jz * nx + cix]) continue;
+        // #75: edge crossing impassable bake ground between nodes.
+        if (grid.blockE) {
+          const barred = dz === 0 ? (dx > 0 ? grid.blockE[cur] : grid.blockE[j])
+            : dx === 0 ? (dz > 0 ? grid.blockS![cur] : grid.blockS![j])
+            : dx === dz ? (dx > 0 ? grid.blockSE![cur] : grid.blockSE![j])
+            : (dz > 0 ? grid.blockSW![cur] : grid.blockSW![j]);
+          if (barred) continue;
+        }
         const stepLen = cell * (dx && dz ? Math.SQRT2 : 1);
         const ca = this.costAt(cur, cix, ciz, dx, dz);
         const cb = this.costAt(j, jx, jz, dx, dz);
@@ -900,13 +1038,16 @@ class StringPullState {
   private clearance: number;
   private extraCostAt: ((x: number, z: number) => number) | undefined;
   private works: readonly PreparedWork[];
+  private grid: GridCache | null;
 
   constructor(
     field: CostField, raw: PathPoint[], cls: MoveClass, clearance: number,
     extraCostAt: ((x: number, z: number) => number) | undefined,
     works: readonly PreparedWork[] = NO_WORKS,
+    grid: GridCache | null = null,
   ) {
     this.works = works;
+    this.grid = grid;
     this.field = field; this.raw = raw; this.cls = cls;
     this.clearance = clearance; this.extraCostAt = extraCostAt;
     if (raw.length <= 2) {
@@ -923,6 +1064,64 @@ class StringPullState {
       this.cumHedge.push(this.cumHedge[i - 1] + s.hedgeMetres);
       this.cumWorks.push(this.cumWorks[i - 1] + s.worksMetres);
     }
+  }
+
+  /** Does the pulled segment dip inside the formation clearance of
+   *  blocked ground? A* nodes keep clearance + distPad from the
+   *  nearest impassable bake centre, but a pulled diagonal between
+   *  two clear nodes can pass closer to a corner than either node
+   *  (flank sampling in segmentCost steps over the corner), and
+   *  the formation's flank then sweeps the obstacle. Exact
+   *  segment-to-centre distance against the impassable bake
+   *  centres in the segment's bounding box; a centre whose closest
+   *  point is within the collision radius of an endpoint is exempt
+   *  like segmentCost's margin. Without bake grids, sample the
+   *  path grid's distance field along the segment instead. */
+  private dipsInsideClearance(a: PathPoint, b: PathPoint): boolean {
+    const grid = this.grid;
+    if (!grid) return false;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    const need = this.clearance + grid.distPad;
+    const mc = this.field.moveCost?.[this.cls];
+    if (mc && this.field.cell && this.field.nx && this.field.nz) {
+      const bc = this.field.cell;
+      const ix0 = Math.max(0, Math.floor(
+        (Math.min(a.x, b.x) - need - this.field.minX) / bc));
+      const ix1 = Math.min(this.field.nx - 1, Math.ceil(
+        (Math.max(a.x, b.x) + need - this.field.minX) / bc));
+      const iz0 = Math.max(0, Math.floor(
+        (Math.min(a.z, b.z) - need - this.field.minZ) / bc));
+      const iz1 = Math.min(this.field.nz - 1, Math.ceil(
+        (Math.max(a.z, b.z) + need - this.field.minZ) / bc));
+      const len2 = len * len || 1;
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const cz = this.field.minZ + iz * bc;
+        for (let ix = ix0; ix <= ix1; ix++) {
+          if (isFinite(mc[iz * this.field.nx + ix])) continue;
+          const cx = this.field.minX + ix * bc;
+          const t = clamp(((cx - a.x) * dx + (cz - a.z) * dz) / len2, 0, 1);
+          if (t * len <= COLLISION_RADIUS
+              || (1 - t) * len <= COLLISION_RADIUS) continue;
+          if (Math.hypot(a.x + dx * t - cx, a.z + dz * t - cz) < need)
+            return true;
+        }
+      }
+      return false;
+    }
+    const n = Math.ceil(len);
+    for (let i = 0; i <= n; i++) {
+      const t = n ? i / n : 0;
+      if (t * len <= COLLISION_RADIUS
+          || (1 - t) * len <= COLLISION_RADIUS) continue;
+      const x = a.x + dx * t, z = a.z + dz * t;
+      const ix = clamp(Math.round((x - this.field.minX) / grid.cell),
+        0, grid.nx - 1);
+      const iz = clamp(Math.round((z - this.field.minZ) / grid.cell),
+        0, grid.nz - 1);
+      if (grid.distImp[iz * grid.nx + ix] < need) return true;
+    }
+    return false;
   }
 
   /** Run probes within `budget` units; returns units consumed. */
@@ -949,6 +1148,7 @@ class StringPullState {
         // Works guard, same shape as the hedge guard: pulling must
         // not shortcut a gap route back over the parapet/cheval.
         if (!s.blocked && !s.clearanceBlocked
+            && !this.dipsInsideClearance(raw[this.anchor], raw[j])
             && s.worksMetres <= (this.cumWorks[j] - this.cumWorks[this.anchor]) + 2
             && s.hedgeMetres <= (this.cumHedge[j] - this.cumHedge[this.anchor]) + 2
             && s.cost <= (this.cum[j] - this.cum[this.anchor]) * 1.08 + 3)
@@ -1121,6 +1321,7 @@ class PathJobImpl implements PathJob {
   /** Ladder state machine: searching rung ladderIdx, or the narrower
    *  comparison search after a gross-detour full-clearance hit. */
   private searchPurpose: 'ladder' | 'narrower' = 'ladder';
+  private narrowerIdx = 1;
   private fullRes: SearchResult | null = null;
   private lastRes: SearchResult | null = null;
   private chosen: { res: SearchResult; clearance: number } | null = null;
@@ -1241,7 +1442,7 @@ class PathJobImpl implements PathJob {
           continue;
         }
         const r = this.searchPurpose === 'narrower'
-          ? this.ladder[1] : this.ladder[this.ladderIdx];
+          ? this.ladder[this.narrowerIdx] : this.ladder[this.ladderIdx];
         this.search = new SearchState(this.field, this.grid, r,
           this.sx, this.sz, this.requested.x, this.requested.z,
           this.opts.extraCostAt, this.opts.maxExpansions ?? 24000,
@@ -1276,9 +1477,16 @@ class PathJobImpl implements PathJob {
       // Column only when the formed detour is gross (>2.2x the column
       // route, or >1.9x the direct distance - marching to the map edge
       // to avoid a bridge): a modest flank march keeps the line dressed.
-      if (res.found && (res.cost * 2.2 < full.cost
+      // A narrower rung that is itself still a gross detour has not
+      // found the lane (a bridge the 6m rung cannot thread but the
+      // 2.5m rung can, #75 review): try the next rung down before
+      // settling for marching round the end of the obstacle.
+      if (res.found && res.cost > this.directLength * 1.9
+          && this.narrowerIdx + 1 < this.ladder.length) {
+        this.narrowerIdx++;
+      } else if (res.found && (res.cost * 2.2 < full.cost
           || full.cost > this.directLength * 1.9)) {
-        this.chosen = { res, clearance: this.ladder[1] };
+        this.chosen = { res, clearance: this.ladder[this.narrowerIdx] };
       } else {
         this.chosen = { res: full, clearance: this.ladder[0] };
       }
@@ -1359,7 +1567,7 @@ class PathJobImpl implements PathJob {
       raw.push(this.requested);
     else raw[raw.length - 1] = this.requested;
     this.pull = new StringPullState(field, raw, this.cls,
-      usedClearance, this.opts.extraCostAt, this.works);
+      usedClearance, this.opts.extraCostAt, this.works, grid);
     if (this.pull.done) this.finishRouted(this.pull.points);
   }
 
