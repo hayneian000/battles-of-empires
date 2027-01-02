@@ -492,12 +492,15 @@ export function chargeImpact(opts: {
   // after a mauling (cataphract swords, morale drop 20-30, no rout).
   // Flank/rear shock keeps the higher cap and can rout steady troops.
   // Tuning-longer: formed-foot shock caps down (52/45/34 -> 46/38/28).
+  // Issue #72: flank cap 38 -> 35, with the stacking change in
+  // moraleTarget, so heavy cavalry in the flank shakes a fresh line
+  // regiment without routing it inside 10 s. Rear stays decisive.
   // A crew has no formation to rally on: a full frontal charge that
   // reaches the guns breaks it, flank/rear worse; protected crews
   // keep a foot-like cap through support.
   const shockCap = crew
     ? (opts.rear ? 74 : opts.flank ? 66 : 58) * (1 - 0.35 * support)
-    : opts.rear ? 46 : opts.flank ? 38 : 28;
+    : opts.rear ? 54 : opts.flank ? 35 : 28;
   const moraleShock = Math.min(shockCap,
     (momentum / Math.max(20, opts.defenderMen)) * 7.5 * factor *
     (opts.rear ? 1.35 : opts.flank ? 1.15 : 1) *
@@ -575,9 +578,14 @@ export function chargeDisorder(opts: {
   // rolled-up-files model is about dressed foot ranks, not squadrons
   // milling after a melee.
   const size = opts.defenderMounted ? 1
-    : Math.min(1.45, Math.max(1, 80 / Math.max(1, opts.defenderMen ?? 80)));
+    : Math.min(1.27, Math.max(1, 80 / Math.max(1, opts.defenderMen ?? 80)));
   if (opts.rear) return { moralePenalty: Math.min(28, frac * 140) * size * pen, seconds: 18 * sec };
-  if (opts.flank) return { moralePenalty: Math.min(27, frac * 140) * size * pen, seconds: 22 * sec };
+  // Issue #72: flank cap 27 -> 20 (rear keeps 28): a flank hit
+  // disorders, it does not by itself finish a fresh regiment.
+  // #103 review: foot staying in the rolled-up files is priced
+  // in combat.ts (stronger, longer disorder for a bayonet flank/
+  // rear hit), so cavalry burst-through pricing here is unchanged.
+  if (opts.flank) return { moralePenalty: Math.min(20, frac * 140) * size * pen, seconds: 22 * sec };
   return { moralePenalty: Math.min(6, frac * 35), seconds: 6 };
 }
 
@@ -586,8 +594,11 @@ export function chargeDisorder(opts: {
  * all - only cavalry did - so a formed regiment charging a shaken
  * or flanked enemy just walked into the melee grind and lost.
  * Historically the bayonet decided by morale before steel: a shaken
- * regiment, or one caught in flank/rear, breaks at contact; a fresh
- * regiment facing the charge stands and fire beats the rush. So
+ * regiment breaks at contact; a fresh regiment facing the charge
+ * stands and fire beats the rush, and a fresh regiment caught in
+ * flank/rear is badly shaken but still standing (issue #72 - one
+ * flank charge used to break it at once, nearly all men alive;
+ * a second hit, or one already shaken, still breaks). So
  * shock is priced by angle, relative men, and defender morale
  * state, casualties stay modest, and formation disorder (above) is
  * reused for the redress window. Square/braced faces present a
@@ -605,7 +616,15 @@ export function bayonetChargeImpact(opts: {
     Math.sqrt(Math.max(1, opts.attackerMen) / Math.max(1, opts.defenderMen))));
   const runUp = Math.min(1, Math.max(0.3, opts.runUpScale ?? 1));
   const faced = opts.square || (opts.braced && !opts.flank && !opts.rear);
-  const baseShock = faced ? 2 : opts.rear ? 60 : opts.flank ? 50 : 6;
+  // Issue #72: flank 50 / rear 60 broke a fresh regiment at once
+  // once threat and disorder stacked on top. 28/36 left it badly
+  // shaken and standing - but then it won the grind and the equal
+  // flanking regiment routed instead (#103 review; Ian Jan 1:
+  // equal flank should usually win). 31/26 plus the longer
+  // disorder window keeps it standing at 20 s and losing after.
+  // The shaken multiplier below is what makes a second hit, or a
+  // regiment already below 38, still break.
+  const baseShock = faced ? 2 : opts.rear ? 26 : opts.flank ? 31 : 6;
   const shaken = opts.defenderMorale < 38 ? 1.7
     : opts.defenderMorale < 55 ? 1.25 : 1;
   const moraleShock = baseShock * ratio * shaken * runUp
@@ -634,14 +653,15 @@ export function bayonetChargeImpact(opts: {
 // hit can only add disorder or extend it, never lower the current
 // or coming penalty. Expired hits are pruned on note; charge impacts
 // are rare, so the list stays short.
-interface DisorderHit { penalty: number; notedAt: number; seconds: number }
+interface DisorderHit { penalty: number; notedAt: number; seconds: number; ramp: number }
 const disorderByUnit = new WeakMap<object, DisorderHit[]>();
 export function noteChargeDisorder(unit: object, penalty: number,
-                                   seconds: number, now: number): void {
+                                   seconds: number, now: number,
+                                   rampSeconds = 6): void {
   if (penalty <= 0 || seconds <= 0) return;
   const live = (disorderByUnit.get(unit) ?? [])
     .filter(d => now - d.notedAt < d.seconds);
-  live.push({ penalty, notedAt: now, seconds });
+  live.push({ penalty, notedAt: now, seconds, ramp: rampSeconds });
   disorderByUnit.set(unit, live);
 }
 function disorderFade(d: DisorderHit, now: number): number {
@@ -660,7 +680,7 @@ export function disorderPenaltyAt(unit: object, now: number): number {
   // formation dresses again.
   let worst = 0;
   for (const d of hits) {
-    const ramp = Math.min(1, (now - d.notedAt) / 6);
+    const ramp = Math.min(1, (now - d.notedAt) / d.ramp);
     worst = Math.max(worst, d.penalty * ramp * disorderFade(d, now));
   }
   return worst;
@@ -1009,20 +1029,49 @@ export function moraleTarget(opts: {
   // 55% lost in 30s routs line infantry, 60% over 5 minutes
   // leaves it wavering at 40% strength (tests/regiment-breaking).
   m -= opts.lossFraction * 48 + Math.max(0, opts.lossFraction - 0.35) * 80;
-  m -= Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110);
-  m -= lossShockPenalty(opts.lossShock ?? 0, opts.men);
-  m -= opts.flankPenalty !== undefined
+  const flankPen = opts.flankPenalty !== undefined
     ? Math.max(0, Math.min(14, opts.flankPenalty))
     : opts.flankThreat ? 14 : 0;
-  m -= opts.rearPenalty !== undefined
+  const rearPen = opts.rearPenalty !== undefined
     ? Math.max(0, Math.min(24, opts.rearPenalty))
     : opts.rearThreat ? 24 : 0;
+  const threatPen = flankPen + rearPen;
+  const disorderPen = Math.max(0, Math.min(64, opts.disorderPenalty ?? 0));
+  // Issue #72: one flank/rear hit was priced four times - impact
+  // shock, flank/rear threat, formation disorder, and the sudden
+  // casualties of the impact itself - and broke a fresh regiment
+  // at once with nearly all its men alive. Threat and disorder are
+  // the same rolled-up files, so they no longer add in full (the
+  // worse counts whole, the other half), and while either is in
+  // force the sudden-casualty terms (recent + loss shock, the same
+  // losses twice) cap at 16 together. Away from a flank/rear hit
+  // nothing changes: quick losses still rout on pace alone
+  // (tests/regiment-breaking). A second hit, or a regiment already
+  // shaken, still breaks through the impact shock itself.
+  const suddenPen = Math.min(26,
+      (opts.recentCasualties / Math.max(10, opts.men)) * 110)
+    + lossShockPenalty(opts.lossShock ?? 0, opts.men);
+  // Threat and disorder are mostly the same rolled-up files: the
+  // worse counts whole, the other a quarter (#103 review - half
+  // stacking made identical flank hits rout at +16 s or +32 s
+  // depending on whether the defender managed to wheel; max-only
+  // let a fresh line shrug off heavy cavalry in the rear).
+  const combinedPen = Math.max(threatPen, disorderPen)
+    + Math.min(threatPen, disorderPen) * 0.25;
+  // #103 review: the cap must never outweigh the threat itself -
+  // at heavy sudden losses the old form RAISED the target when an
+  // enemy appeared on the flank. The discount is now bounded by
+  // the combined threat/disorder penalty, so adding either can
+  // only hold or lower the target (tests/flank-morale-monotonic).
+  m -= Math.max(suddenPen, Math.min(16, suddenPen) + combinedPen);
   m -= Math.min(15, opts.nearbyRouting * 5);
-  m -= Math.max(0, Math.min(40, opts.disorderPenalty ?? 0));
   if (opts.generalNear) m += 10;
   if (opts.generalDead) m -= 16;
   m -= opts.fatigue * 0.14;
-  if (opts.winningMelee) m += 8;
+  // A rolled-up regiment is not winning its fight in any sense
+  // its men can feel (#103 review): the winning-melee lift does
+  // not apply while charge disorder is in force.
+  if (opts.winningMelee && disorderPen < 15) m += 8;
   if (opts.inSquareVsCav) m += 12;
   m += opts.terrainMorale ?? 0;
   return Math.max(0, Math.min(105, m));
@@ -1153,12 +1202,21 @@ export function routReasons(opts: {
         : opts.flankCharge ? 'enemy charging the flank' : 'enemy on the flank',
       // rear already names the wrap; don't double-name the flank
       weight: rearWeight > 0 && flankWeight <= rearWeight ? 0 : flankWeight },
-    { label: 'formation disordered', weight: Math.max(0, Math.min(40, opts.disorderPenalty ?? 0)) },
+    { label: 'formation disordered', weight: Math.max(0, Math.min(64, opts.disorderPenalty ?? 0)) },
     { label: 'heavy losses',
       weight: opts.lossFraction * 48 + Math.max(0, opts.lossFraction - 0.35) * 80 },
     { label: 'sudden casualties',
-      weight: Math.min(26, (opts.recentCasualties / Math.max(10, opts.men)) * 110)
-        + lossShockPenalty(opts.lossShock ?? 0, opts.men) },
+      // Same combined cap moraleTarget applies while a flank/rear
+      // threat or disorder is in force (issue #72).
+      weight: (() => { const sudden = Math.min(26,
+          (opts.recentCasualties / Math.max(10, opts.men)) * 110)
+        + lossShockPenalty(opts.lossShock ?? 0, opts.men);
+        const threat = flankWeight + rearWeight;
+        const disorder = Math.max(0, Math.min(64, opts.disorderPenalty ?? 0));
+        const combined = Math.max(threat, disorder)
+          + Math.min(threat, disorder) * 0.25;
+        return Math.max(sudden, Math.min(16, sudden) + combined)
+          - combined; })() },
     { label: 'friends routing nearby',
       weight: Math.min(15, opts.nearbyRouting * 5) },
     { label: 'general fallen', weight: opts.generalDead ? 16 : 0 },

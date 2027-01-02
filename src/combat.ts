@@ -762,6 +762,11 @@ export function fireVolley(u: Unit, target: Unit) {
   if (G.scenario.weather === 'fog') quality *= .68;
   if (G.scenario.weather === 'night') quality *= .6;
   if (u.speedNow > .6) quality *= .62;
+  // Rolled-up files cannot deliver a dressed volley (#103 review):
+  // a regiment disordered by a flank/rear charge fires badly while
+  // it redresses, instead of point-blank volleying the equal
+  // regiment that flanked it off the field.
+  quality *= 1 - Math.min(0.55, disorderPenaltyAt(u, G.battleTime) / 90);
   const heightAdv = groundH(u.x,u.z) + u.worksH - groundH(target.x,target.z) - target.worksH;
   quality *= missileQualityHeightFactor(heightAdv) * coverDetail.qualityFactor;
   const travel = range / w.speed;
@@ -819,7 +824,9 @@ export function fireVolley(u: Unit, target: Unit) {
     }
   }
   u.ammo -= platoon ? 1/3 : 1;
-  u.reload = w.reload * (traitMods(u.side).reloadMult || 1) * (platoon ? .34 : 1) * (1 + u.fatigue*.006) / clamp(u.def.quality,.7,1.3) * (0.92+G.rng()*.16);
+  // Disordered files reload slowly (#103 review, see fire quality).
+  u.reload = w.reload * (traitMods(u.side).reloadMult || 1) * (platoon ? .34 : 1) * (1 + u.fatigue*.006) / clamp(u.def.quality,.7,1.3) * (0.92+G.rng()*.16)
+    * (1 + Math.min(2, disorderPenaltyAt(u, G.battleTime) / 25));
   u.reloadTotal = u.reload; // reload-animation progress denominator (Lane H)
   u.lastFiredAt = G.battleTime; u.volleyAt = G.battleTime;
   u.revealed = true;
@@ -1783,9 +1790,15 @@ export function updateMeleeAndCharges(dt: number) {
         });
         // Foot stays in the rolled-up files (cavalry bursts through),
         // so flank/rear disorder bites harder than the cavalry price.
+        // #103 review: 2.4/2.2 -> flank 3.8/4.2, rear 3.0/4.0 - the defender stands the
+        // first 20 s (issue #72) but recovers too slowly to win the
+        // grind against the equal regiment that flanked it.
+        // Slow build-up (30 s ramp): the regiment stands the first
+        // 20 s, then the rolled-up files finish it (#72 + #103).
         noteChargeDisorder(def,
-          disorderF.moralePenalty * (flankF || rearF ? 2.4 : 1),
-          disorderF.seconds * (flankF || rearF ? 2.2 : 1), G.battleTime);
+          disorderF.moralePenalty * (rearF ? 3.0 : flankF ? 3.8 : 1),
+          disorderF.seconds * (rearF ? 4.0 : flankF ? 4.2 : 1), G.battleTime,
+          flankF || rearF ? 30 : 6);
         if (trackF) { trackF.runUp = 0; trackF.lastContactAt = G.battleTime;
           trackF.contactX = cav.x; trackF.contactZ = cav.z; }
         cav.order = 'melee'; cav.target = def;
@@ -2109,8 +2122,10 @@ export function updateMeleeAndCharges(dt: number) {
       if (eAng > 2.35) power *= 1.7; else if (eAng > 1.25) power *= 1.35;
       // Rolled-up files fight badly (#17): formation disorder cuts
       // the disordered regiment's OWN melee power (u, whose power
-      // this is) while it lasts, whoever caused it.
-      power *= 1 - Math.min(0.3, disorderPenaltyAt(u, G.battleTime) / 90);
+      // this is) while it lasts, whoever caused it. #103 review:
+      // cap 0.3 -> 0.45 - a flanked regiment that stands must
+      // still lose the grind to the equal regiment that flanked it.
+      power *= 1 - Math.min(0.45, disorderPenaltyAt(u, G.battleTime) / 75);
       // Height melee from contact-rank heights (spec s3.1), not unit
       // centres: contact centroids sit where the fighting is, so a
       // unit whose front rank holds the crest gets the bonus even

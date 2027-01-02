@@ -59,8 +59,10 @@ test('charge shock: rear still routs steady foot, front/flank damped', () => {
     defenderRanks: 4, burstFactor: 1, ...extra });
   const front = spec({}), flank = spec({ flank: true }),
     rear = spec({ flank: true, rear: true });
-  assert.ok(rear.moraleShock > 38 && rear.moraleShock <= 46,
-    `rear shock ${rear.moraleShock} routs but is capped at 46`);
+  // #103: rear cap 46 -> 54 (threat/disorder no longer stack in
+  // full, so heavy cavalry in the rear needs the shock itself).
+  assert.ok(rear.moraleShock > 38 && rear.moraleShock <= 54,
+    `rear shock ${rear.moraleShock} routs but is capped at 54`);
   assert.ok(flank.moraleShock < 38, `flank shock ${flank.moraleShock} under cap`);
   assert.ok(front.moraleShock < 22, `front shock ${front.moraleShock} holds steady foot`);
   assert.ok(rear.casualties > flank.casualties

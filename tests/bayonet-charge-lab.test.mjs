@@ -1,5 +1,5 @@
-// Issue #17: bayonet charges must finish a shaken regiment and
-// punish a flank, while a careless frontal charge into a fresh
+// Issue #17/#72: bayonet charges must finish a shaken regiment and
+// badly shake (not instantly rout) a fresh flank, while a careless frontal charge into a fresh
 // loaded regiment still fails. Real charge lab, seeds 11/22/33.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,10 +19,12 @@ async function runCase(opts) {
     const def0 = def.men.filter(m => m.alive).length;
     let contactAt = null, defRoutedAt = null, atkRoutedAt = null;
     let maxDefMoralePreContact = def.morale, snap30 = null;
+    let minDefMoralePostContact = def.morale;
     for (let t = 0; t < 180; t++) {
       window.__game.simulate(1);
       const now = window.T.G.battleTime;
       if (contactAt === null && atk.engaged && def.engaged) contactAt = now;
+      if (contactAt !== null) minDefMoralePostContact = Math.min(minDefMoralePostContact, def.morale);
       if (contactAt === null)
         maxDefMoralePreContact = Math.max(maxDefMoralePreContact, def.morale);
       if (def.state === 'routing' && defRoutedAt === null) defRoutedAt = now;
@@ -37,7 +39,7 @@ async function runCase(opts) {
       if (snap30 && (defRoutedAt !== null || atkRoutedAt !== null)) break;
       if (contactAt !== null && now >= contactAt + 75) break;
     }
-    return { contactAt, defRoutedAt, atkRoutedAt, maxDefMoralePreContact,
+    return { contactAt, defRoutedAt, atkRoutedAt, maxDefMoralePreContact, minDefMoralePostContact,
       atk0, def0, snap30,
       atkMen: atk.men.filter(m => m.alive).length,
       defMen: def.men.filter(m => m.alive).length,
@@ -57,17 +59,20 @@ test('bayonet charge routs shaken half-size regiment, morale does not regain', a
   }
 });
 
-test('bayonet charge into fresh flank routs or out-kills defender', async () => {
+test('bayonet charge into fresh flank: stands 20s, then breaks (#72/#103)', async () => {
   for (const seed of [11, 22, 33]) {
     const r = await runCase({ seed, angle: 'flank' });
-    // Defender may break at the decision point before steel contact.
-    const contact = r.contactAt ?? r.defRoutedAt;
-    assert.ok(contact !== null, `seed ${seed}: never contacted`);
-    const routed = r.defRoutedAt !== null && r.defRoutedAt <= contact + 30;
-    const outKilled = r.snap30 &&
-      (r.def0 - r.snap30.defMen) > (r.atk0 - r.snap30.atkMen);
-    assert.ok(routed || outKilled,
-      `seed ${seed}: flank charge neither routed nor out-killed (${JSON.stringify(r)})`);
+    assert.ok(r.contactAt !== null, `seed ${seed}: never contacted`);
+    // Ian Jan 1 (#103): equal flank usually wins in the end, but
+    // the fresh defender stands the first 20 s (#72). Contact here
+    // is first engagement, a few seconds before impact.
+    assert.ok(r.defRoutedAt !== null && r.defRoutedAt >= r.contactAt + 19
+        && r.defRoutedAt <= r.contactAt + 60,
+      `seed ${seed}: defender rout timing wrong (${JSON.stringify(r)})`);
+    assert.ok(r.atkRoutedAt === null || r.defRoutedAt < r.atkRoutedAt,
+      `seed ${seed}: attacker broke first (${JSON.stringify(r)})`);
+    assert.ok(r.minDefMoralePostContact <= 45,
+      `seed ${seed}: flank charge did not badly shake defender, min morale ${r.minDefMoralePostContact}`);
   }
 });
 
