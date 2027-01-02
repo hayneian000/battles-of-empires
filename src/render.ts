@@ -15,6 +15,7 @@ import { concealAt, groundH } from './terrain';
 import { kneelsToFire, stanceFor, staysLow, type Stance } from './art/woodland-stance';
 import { PHASE_GROUPS, aliveMen, formationSlots, isLightGunFoot, isPerimeterFormation, poseFor, slotWorld, soldierFacing, turnManFacingToward, unitGhost, unitVisible, unitWidth } from './units';
 import { lodGate, particleStride, qualityProfile, unitCullRadius } from './engine-lod';
+import { remainingRouteFor } from './orders';
 import { FIXED_DT, getInterpAlpha, interpFacingOf, interpPos, interpStoredFacingOf, interpStoredPos } from './contracts/timestep';
 import { bannerIconOpacity, bannerIconWorldW } from './flags';
 import * as THREE from 'three';
@@ -368,7 +369,7 @@ function fallVarOf(m: Soldier): FallVar {
 // contract change); re-parented to the battle group each frame so a new
 // battle never inherits stale overlays.
 const ORDER_LINE_CAP = 20;      // multi-select: one line per unit, capped
-const ORDER_SEGMENTS = 28;      // terrain-hugging samples along the line
+const ORDER_SEGMENTS = 128;     // terrain-hugging samples; room for every bend (#115)
 const FOOTPRINT_POINTS = 40;
 // Every-man markers: the pool must cover a whole-army multi-select at
 // HUGE (2x) troop scale, not just front ranks - 8192 instances is a
@@ -451,29 +452,92 @@ function ensureOverlays(): THREE.Group {
   return overlayGroup;
 }
 
+/** Points to draw for an order line (#115): start, every remaining
+ *  bend, and the final spot, with long legs subdivided so the line
+ *  hugs the terrain. Capped at maxPoints; a route with more bends
+ *  than the cap keeps an even spread of bends and always the final
+ *  spot. Pure so tests/move-line-route.test.mjs drives it directly. */
+export function orderLinePoints(start: { x: number; z: number },
+    route: readonly { x: number; z: number }[],
+    maxPoints: number): { x: number; z: number }[] {
+  if (!route.length) return [{ x: start.x, z: start.z }];
+  if (route.length + 1 > maxPoints) {
+    const out = [{ x: start.x, z: start.z }];
+    for (let i = 1; i < maxPoints - 1; i++)
+      out.push(route[Math.floor(i * route.length / (maxPoints - 1))]);
+    out.push(route[route.length - 1]);
+    return out;
+  }
+  const nodes = [{ x: start.x, z: start.z }, ...route];
+  const legs = nodes.slice(1).map((p, i) =>
+    Math.hypot(p.x - nodes[i].x, p.z - nodes[i].z));
+  const segs = legs.map(() => 1);
+  let budget = maxPoints - 1 - legs.length;
+  while (budget-- > 0) {
+    let best = 0;
+    for (let i = 1; i < legs.length; i++)
+      if (legs[i] / segs[i] > legs[best] / segs[best]) best = i;
+    segs[best]++;
+  }
+  const out: { x: number; z: number }[] = [];
+  for (let i = 0; i < legs.length; i++)
+    for (let j = 0; j < segs[i]; j++) {
+      const t = j / segs[i];
+      out.push({ x: nodes[i].x + (nodes[i + 1].x - nodes[i].x) * t,
+                 z: nodes[i].z + (nodes[i + 1].z - nodes[i].z) * t });
+    }
+  out.push(nodes[nodes.length - 1]);
+  return out;
+}
+
 // Where a selected unit is headed, if anywhere: wall-walk waypoint first,
 // then a move destination, then an attack/melee target. Null when idle,
 // routing (orders are void), destroyed, or effectively arrived/in contact
-// so the line clears itself on arrival and on halt/new orders.
-function orderDestination(u: Unit): { x: number; z: number; facing: number; attack: boolean } | null {
+// so the line clears itself on arrival and on halt/new orders. A move
+// order draws its whole remaining route (#115): destX/destZ hold only
+// the current waypoint, so the oval sat on the next bend and jumped at
+// each bend; the route from orders.ts ends at the real final spot (the
+// nearest reachable point when the ordered spot cannot be reached).
+function orderDestination(u: Unit): { x: number; z: number; facing: number; attack: boolean; route: { x: number; z: number }[] } | null {
   if (u.state === 'routing' || u.state === 'destroyed' || u.state === 'escaped') return null;
   if (!aliveMen(u)) return null;
   const travel = (x: number, z: number) => Math.atan2(x - u.x, -(z - u.z));
   if (u.wallPath.length) {
     const wp = u.wallPath[0];
     if (Math.hypot(wp.x - u.x, wp.z - u.z) < 3) return null;
-    return { x: wp.x, z: wp.z, facing: u.destFacing ?? travel(wp.x, wp.z), attack: false };
+    return { x: wp.x, z: wp.z, facing: u.destFacing ?? travel(wp.x, wp.z), attack: false, route: [{ x: wp.x, z: wp.z }] };
   }
-  if (u.hasDest && u.order === 'move') {
-    if (Math.hypot(u.destX - u.x, u.destZ - u.z) < 3) return null;
-    return { x: u.destX, z: u.destZ, facing: u.destFacing ?? travel(u.destX, u.destZ), attack: false };
+  if (u.order === 'move') {
+    const route = remainingRouteFor(u);
+    // Trust the route only while it still owns the destination: its
+    // first point is the current waypoint, or the unit is holding for
+    // its routed path (no destination yet, dest left at the unit). A
+    // destination rewritten without a new route (combat burst-through)
+    // falls back to the straight line below, never a stale final spot.
+    if (route && route.points.length &&
+        (u.hasDest
+          ? Math.hypot(route.points[0].x - u.destX, route.points[0].z - u.destZ) < .01
+          : Math.hypot(u.destX - u.x, u.destZ - u.z) < 3)) {
+      const fin = route.final;
+      if (route.points.length === 1 &&
+          Math.hypot(fin.x - u.x, fin.z - u.z) < 3) return null;
+      const prev = route.points.length > 1
+        ? route.points[route.points.length - 2] : u;
+      const facing = u.destFacing ?? (Math.hypot(fin.x - prev.x, fin.z - prev.z) > .01
+        ? Math.atan2(fin.x - prev.x, -(fin.z - prev.z)) : travel(fin.x, fin.z));
+      return { x: fin.x, z: fin.z, facing, attack: false, route: route.points };
+    }
+    if (u.hasDest) {
+      if (Math.hypot(u.destX - u.x, u.destZ - u.z) < 3) return null;
+      return { x: u.destX, z: u.destZ, facing: u.destFacing ?? travel(u.destX, u.destZ), attack: false, route: [{ x: u.destX, z: u.destZ }] };
+    }
   }
   if ((u.order === 'attack' || u.order === 'melee') && u.target &&
       u.target.state !== 'destroyed' && u.target.state !== 'escaped' && aliveMen(u.target) > 0) {
     const t = u.target;
     // In contact / in range and shooting: no line through the fight.
     if (Math.hypot(t.x - u.x, t.z - u.z) < 7 || u.engaged) return null;
-    return { x: t.x, z: t.z, facing: travel(t.x, t.z), attack: true };
+    return { x: t.x, z: t.z, facing: travel(t.x, t.z), attack: true, route: [{ x: t.x, z: t.z }] };
   }
   return null;
 }
@@ -498,10 +562,10 @@ function updateOrderOverlays() {
       .lerp(RING_WHITE, .38);
     entry.mat.opacity = lineOpacity;
     const lp = entry.line.geometry.attributes.position as THREE.BufferAttribute;
+    const linePts = orderLinePoints({ x: u.x, z: u.z }, dest.route, ORDER_SEGMENTS + 1);
     for (let i = 0; i <= ORDER_SEGMENTS; i++) {
-      const t = i / ORDER_SEGMENTS;
-      const x = u.x + (dest.x - u.x) * t, z = u.z + (dest.z - u.z) * t;
-      lp.setXYZ(i, x, groundH(x, z) + .45, z);
+      const p = linePts[Math.min(i, linePts.length - 1)];
+      lp.setXYZ(i, p.x, groundH(p.x, p.z) + .45, p.z);
     }
     lp.needsUpdate = true;
     entry.line.visible = true;
