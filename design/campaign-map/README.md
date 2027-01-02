@@ -18,12 +18,17 @@ and passes, and British ones can sail from ports. Fleets sail about twice as far
 as a road march. Boarding takes 10 days and landing another 10. Click a town to see and add buildings, which go up
 on the map. Click open land for its province:
 every settlement and army in it, and one tax for all of yours. Harbours speed up boarding and landing, depots give armies extra
-days, and farms grow the town. A place with no defences falls at
-once. Earthworks, a star fort or a great fortress hold 500, 900 or 1,800 men for 3, 5 or
-8 turns, plus one for each depot level. An army can besiege it or storm it. Each turn a
+days, and farms grow the town. A place has two kinds of
+defender. Defences give a garrison: 500, 900 or 1,800 men. The town gives militia: up to
+400, 1,000, 2,000, 4,000 or 7,000 by level, and never more than 4% of its people. All the
+militia turn out at 60 satisfaction, half at 40 and nobody at 20. A place with neither
+falls at once. One with no walls can only be attacked. Earthworks, a star fort or a great
+fortress hold out 3, 5 or 8 turns, plus one for each depot level, and an army can besiege
+or storm them. Each turn a
 siege costs the besiegers 2% of their men (4% in winter) and the defenders 5%. The walls
 weaken halfway and a breach opens on the last turn. An open harbour stops the clock. A
-friendly army outside, or one trapped inside, can attack the besiegers. Attacks are
+friendly army outside, or one trapped inside, can attack the besiegers. Armies that meet in the open can fight, and the
+beaten side falls back or is captured. Attacks are
 settled by calculation, with up to 20% of luck either way, until real battles are linked.
 
 Each side has a purse. Taxes by class, plantations, markets and sea trade fill it, and
@@ -80,8 +85,7 @@ satisfaction.
 
 An army keeps its orders until it arrives, and its route stays on the map. End turn moves the date on two
 weeks. December to March is winter: slower marches, and the northern lakes
-close. You can order both sides. Field battles and other
-nations' moves are not built yet.
+close. You can order both sides. Other nations' moves are not built yet.
 
 ## Rebuild it
 
