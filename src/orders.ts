@@ -372,6 +372,23 @@ export function lastPathFor(u: Unit):
   return st ? { result: st.result, idx: st.idx, anchor: st.anchor } : null;
 }
 
+/** Remaining route for the order line (#115): every bend still to
+ *  walk plus the final spot the unit will really end at (the nearest
+ *  reachable point when the ordered spot cannot be reached). Null
+ *  once arrived/halted (anchor locked) or with no live path, so the
+ *  drawing clears itself. destX/destZ hold only the current
+ *  waypoint; drawing from them showed the next bend, not the order. */
+export function remainingRouteFor(u: Unit):
+    { points: PathPoint[]; final: PathPoint } | null {
+  const st = pathStates.get(u);
+  if (!st || st.anchor || st.idx >= st.points.length) return null;
+  const points = st.points.slice(st.idx);
+  const last = points[points.length - 1];
+  if (Math.hypot(last.x - st.final.x, last.z - st.final.z) > .01)
+    points.push(st.final);
+  return { points, final: st.final };
+}
+
 /** Locked idle anchor, or null while the unit has a live order. */
 export function idleAnchorFor(u: Unit): PathPoint | null {
   return pathStates.get(u)?.anchor ?? null;
