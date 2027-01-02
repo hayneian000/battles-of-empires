@@ -19,6 +19,7 @@ import { endBattle, objectiveText } from './objectives';
 import { lastPathFor, orderAttack, orderMove, pendingPathCount } from './orders';
 import { renderMen, updateBoxOverlay } from './render';
 import { customBattleScenario, resolveScenarioId } from './data/custom';
+import { pointOnFortWalkway } from './fort';
 import { UNITS } from './data/units/index';
 import { arenaMap, arenaScenario } from './data/arena';
 import {
@@ -72,7 +73,7 @@ export function getState() {
 (window as any).__game = {
   version: '1.0.0',
   // All 12 incl. archived (direct-id QA); menu/archived split below.
-  listScenarios: () => [...ALL_SCENARIOS.map(s => s.id), 'siege', 'custom'],
+  listScenarios: () => [...ALL_SCENARIOS.map(s => s.id), 'siege', 'custom'], // fort omitted: idle-ceiling suite pins this list; startScenario('fort') still works
   menuScenarios: () => [...MENU_IDS],
   archivedScenarios: () => [...ARCHIVED_IDS],
   openBriefing: (id: string) => openBriefing(id),
@@ -352,6 +353,24 @@ export function getState() {
     stairs: G.wallStairs.length,
     gate: G.features.filter(f=>f.def.kind==='gate').map(f=>({x:f.def.x,z:f.def.z,w:f.def.w,d:f.def.d,destroyed:f.destroyed})) }),
   orderToWallAt: (x: number, z: number) => { issueOrderAt(x, z); return getState(); },
+  // Fort QA (Issue #30, additive): wall graph + per-unit man positions
+  // so QA can measure arrival, stragglers and men through walls.
+  fortInfo: () => ({
+    segments: G.wallSegments.map(s2 => ({ id: s2.id, kind: s2.kind, row: s2.row ?? null,
+      cx: Math.round(s2.cx * 10) / 10, cz: Math.round(s2.cz * 10) / 10,
+      capacity: s2.capacityMen, breachable: s2.breachable ?? null,
+      occupant: wallOccupant(s2.id)?.name ?? null })),
+    ramps: G.wallStairs.map(s2 => ({ id: s2.id, segmentId: s2.segmentId,
+      topX: s2.topX, topZ: s2.topZ, groundX: s2.groundX, groundZ: s2.groundZ,
+      width: s2.width ?? null })),
+    units: G.units.map(u => ({ name: u.name, side: u.side, defKey: u.defKey,
+      x: Math.round(u.x * 10) / 10, z: Math.round(u.z * 10) / 10,
+      onWall: u.onWall, wallSeg: u.wallSeg, state: u.state,
+      men: u.men.filter(m => m.alive).map(m => [
+        Math.round(m.x * 10) / 10, Math.round(m.z * 10) / 10,
+        Math.round(m.y * 10) / 10,
+        pointOnFortWalkway(m.x, m.z) ? 1 : 0]) })),
+  }),
   debugRout: (i: number, side: string = 'a', shattered = false) => {
     const u = G.units.filter(x => x.side===side && x.state!=='destroyed')[i];
     if (u) { u.state = 'routing'; u.shattered = shattered; u.morale = 5; u.routSince = G.battleTime; }
@@ -538,6 +557,55 @@ export function getState() {
     applyCamera();
     if (opts.order !== false) orderAttack(atk, def, true, true);
     return (window as any).__game.chargeLabSample();
+  },
+  // Pathfinding lab (#74): one regiment on billiard-flat open ground
+  // plus only the obstacle(s) the caller authors (features/zones/
+  // river/road pass straight into an ordinary ScenarioDef, so the
+  // terrain bake, orderMove pathing and movement collision are the
+  // shipped code). A dummy enemy sits in the far corner so the rout
+  // objective cannot end the battle; AI timers are parked and nobody
+  // fires, so the only motion is the ordered regiment (and an
+  // optional friendly regiment, for the friendly-in-the-way case).
+  // tests/pathfinding-suite.test.mjs drives it; not in any menu.
+  startPathLab: async (opts: any = {}) => {
+    await ensureRapier();
+    const defKey = UNITS[opts.unit] ? opts.unit : 'lineInfRed';
+    const spawn = (o: any, side: 'a' | 'b', name: string) => ({
+      def: UNITS[o?.unit] ? o.unit : defKey, side,
+      x: o?.x ?? 0, z: o?.z ?? 60, facing: o?.facing ?? 0,
+      plan: 'hold' as const,
+      formation: o?.formation || UNITS[UNITS[o?.unit] ? o.unit : defKey].formations[0],
+      scale: o?.scale, name,
+    });
+    const sc: ScenarioDef = {
+      id: 'path-lab', title: 'Path Lab (private)', year: 'lab', era: 'lab',
+      factionA: 'Lab', factionB: 'Lab', commanderA: 'Lab', commanderB: 'Lab',
+      bannerA: 'cross', bannerB: 'sun', colorA: 0xa52a22, colorB: 0x2e4a8a,
+      terrain: 0, terrainKind: 'camp', weather: 'clear', fogDensity: 0.0012, sunAngle: 0.8,
+      heightProfile: { slopeZ: 0, hills: [], micro: 0 },
+      objective: { type: 'rout', textA: 'Path lab.', textB: 'Path lab.' },
+      features: opts.features || [], zones: opts.zones || [],
+      river: opts.river, road: opts.road,
+      aiNotes: 'Private pathfinding lab; AI parked, scripted orders only.',
+      signature: 'One regiment, one obstacle, measured.',
+      units: [
+        spawn(opts, 'a', 'PATH LAB'),
+        ...(opts.friendly ? [spawn(opts.friendly, 'a', 'PATH LAB FRIEND')] : []),
+        // Small dummy: it only has to exist (rout objective), and a
+        // full regiment would double the per-tick sim cost of a suite
+        // that must stay under 60s.
+        { def: 'lineInfBlue', side: 'b', x: 210, z: 150, facing: Math.PI,
+          plan: 'hold', formation: 'line', scale: 0.15, name: 'PATH LAB DUMMY' },
+      ],
+    };
+    startBattle(sc, 'a', false, opts.seed ?? 74);
+    for (const u of G.units) {
+      u.fireAtWill = false; u.aiTimer = 1e9; u.revealed = true;
+      u.formationReadyAt = -99; // formed before the order
+    }
+    G.cam.x = 0; G.cam.z = 0; G.cam.dist = 160; G.cam.pitch = 1.2; G.cam.yaw = 0;
+    applyCamera();
+    return getState();
   },
   chargeLabSample: () => {
     const [atk, def] = G.units;

@@ -139,7 +139,7 @@ export interface DeploymentZone {
 }
 
 export interface ObjectiveDef {
-  type: 'rout'|'capture'|'hold'|'escape'|'destroy'|'raid'|'survive'|'checkWithdraw'|'captureHold';
+  type: 'rout'|'capture'|'hold'|'escape'|'destroy'|'raid'|'survive'|'checkWithdraw'|'captureHold'|'holdSquare';
   x?: number; z?: number; r?: number; seconds?: number;
   // Exit definition for objectives whose x/z is not the exit (raid: x/z is
   // the sultan's tent, exitX/exitZ/exitR is where Vlad must get out).

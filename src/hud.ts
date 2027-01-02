@@ -17,6 +17,7 @@ import {
 } from './combat';
 import { $, G, angDiff, clamp, fmtTime, isCoarse, traitMods, type Unit } from './core';
 import { threatContactRead } from './threat-contact';
+import { battleFacing } from './movement';
 import { ARTILLERY, WEAPONS, bracedFormation } from './data/weapons/index';
 import { sideColor } from './flags';
 import { ARMY_UNITS } from './data/armies/index';
@@ -260,11 +261,12 @@ export function addMarker(x: number, z: number, color = 0xffd98a) {
 // phase 1): sim modules emit, hud renders/plays. Sound cues dispatch to
 // G.audio here so sim never touches audio either.
 function playSoundCue(cue: SoundCue) {
+  if (G.simming) return; // a fast-forwarded battle is silent
   switch (cue.kind) {
     case 'bugle': G.audio.bugle(cue.good); break;
-    case 'volley': G.audio.volley(cue.volume, cue.muskets); break;
-    case 'cannon': G.audio.cannon(cue.volume); break;
-    case 'clash': G.audio.clash(cue.volume, cue.fighters); break;
+    case 'volley': G.audio.volley(cue.x ?? G.cam.x, cue.z ?? G.cam.z, cue.muskets); break;
+    case 'cannon': G.audio.cannon(cue.x ?? G.cam.x, cue.z ?? G.cam.z); break;
+    case 'clash': break; // battle-sound.ts plays each fight where it happens
     case 'thud': G.audio.thud(cue.volume); break;
     case 'drum': G.audio.drum(); break;
   }
@@ -1025,7 +1027,7 @@ export interface MoraleRead {
 // flank. Contact/charge flags mirror morale.ts exactly.
 function flankedNow(u: Unit): boolean {
   if (u.formation === 'square' || u.formation === 'schiltron') return false;
-  const threat = threatContactRead(u,
+  const threat = threatContactRead({ x: u.x, z: u.z, facing: battleFacing(u) },
     G.units.filter(e => e.side !== u.side)
       .map(e => ({ x: e.x, z: e.z, state: e.state,
         mounted: !!e.def.mounted, hidden: e.hidden, revealed: e.revealed,
@@ -2552,7 +2554,7 @@ export function handleOrderButton(act: string) {
       if (e && orderAttack(u, e, true)) any = true;
     }
     if (any) { toast(guns ? `Charge! ${countNoun(guns, 'artillery unit')} excluded - guns do not charge.` : 'Charge!');
-      G.audio.drum(); }
+      G.audio.drum('charge'); }
     else if (guns) toast('Artillery cannot charge: guns have no melee mode. Order them to attack and they advance into gun range and shoot.', 'bad');
     updateSelPanel();
   }

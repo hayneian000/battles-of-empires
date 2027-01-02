@@ -32,7 +32,7 @@ import {
 import { rectDepth } from './woods';
 import { deployableCrossingFactor, isDeployableKind, pointInRect, workRect } from './deployment-core';
 import { aliveMen, formationSlots, isPerimeterFormation, slotWorld, soldierFacing, unitVisible, unitWidth, unseenBy } from './units';
-import { foldSlotsToWidth, formationNarrowHalfWidth } from './pathfind';
+import { EXACT_FINISH_RADIUS, exactFinishPoint, foldSlotsToWidth, formationNarrowHalfWidth } from './pathfind';
 import { segmentAt } from './walls';
 import { EW, bandAt, standHeight, surfaceHAt } from './earthworks';
 import * as THREE from 'three';
@@ -1706,12 +1706,18 @@ export function applySeparation(dt: number) {
     const u = G.units[i];
     if (!onWalk(u)) guardImpassable(u, sepCentrePrev[i * 2], sepCentrePrev[i * 2 + 1], moveClassOf(u), destroyed);
   }
-  // gates can be forced by infantry at close quarters
+  // gates can be forced by attacking infantry at close quarters.
+  // Where side b defends a gate (siege, fort, Sarmizegetusa) it
+  // cannot force its own gate, so defenders manning it do not knock
+  // it down (#109). In the arena there is no defender - either side
+  // may be the one advancing - so either side can force that gate.
+  const gateDefender = G.scenario.id==='siege' || G.scenario.id==='fort'
+    || G.scenario.id==='sarmizegetusa' ? 'b' : null;
   for (const f of featureLists().gates) {
     if (f.destroyed) continue;
     let attackers = 0;
     for (const u of G.units)
-      if (u.state!=='routing' && u.state!=='destroyed' &&
+      if (!(gateDefender && u.side===gateDefender) && u.state!=='routing' && u.state!=='destroyed' &&
         !u.def.mounted && !u.def.artillery && Math.hypot(u.x-f.def.x, u.z-f.def.z) < 15)
         attackers++;
     if (attackers) {
@@ -1801,6 +1807,74 @@ function cachedSlots(u: Unit, alive: number):
   return entry;
 }
 const turnEpochState = new WeakMap<Unit, { facing: number; epoch: number }>();
+/** Turn about on the spot (issue #23, rule agreed by Ian Dec 31):
+ *  foot ordered more than 135deg from its facing does not wheel
+ *  the whole line round like a gate. The men turn where they
+ *  stand for ~1.3 s - the regiment heading (u.facing, what the
+ *  picture reads) rotates with them at pi/1.3 rad/s, matching
+ *  render's per-man turn rate - but until they finish the
+ *  regiment counts as facing the OLD way in the battle
+ *  (battleFacing): it cannot fire, does not march off, and a hit
+ *  from behind is a rear hit. The slot frame stays on the old
+ *  facing until the turn completes, then re-dresses nearest-slot
+ *  (rear rank becomes front, nobody carried sideways). It turns
+ *  exactly 180deg, then wheels any remainder as normal, so 130deg
+ *  and 140deg take about the same time. A new turn order waits
+ *  until the current one ends. Cavalry, guns, pike blocks,
+ *  braced shapes, routers, men on walls and units already in
+ *  contact keep the old wheel. */
+export const ABOUT_FACE_SECONDS = 1.3;
+interface AboutFace { from: number; dir: number; elapsed: number }
+const aboutFaces = new WeakMap<Unit, AboutFace>();
+/** After a turn about, the remainder wheel re-dresses often so
+ *  men are not carried sideways by the rotating slot frame. */
+const aboutFaceRedressUntil = new WeakMap<Unit, number>();
+/** True while the men are still turning round. */
+export function isTurningAbout(u: Unit): boolean {
+  return aboutFaces.has(u);
+}
+/** The facing the battle rules read: the old facing until the
+ *  turn about finishes, u.facing otherwise. */
+export function battleFacing(u: Unit): number {
+  return aboutFaces.get(u)?.from ?? u.facing;
+}
+function aboutFaceEligible(u: Unit): boolean {
+  if (u.def.mounted && !u.dismounted) return false;
+  if (u.def.artillery || u.state === 'routing' || u.state === 'destroyed'
+      || u.state === 'escaped') return false;
+  if (u.onWall || u.wallPath.length || u.ladderT > 0) return false;
+  if (bracedFormation(u.formation)) return false;
+  if (isPikeWeapon(u.def.weapon)) return false;
+  return u.formation === 'line' || u.formation === 'column'
+    || u.formation === 'loose';
+}
+function tryAboutFace(u: Unit, wantFacing: number): boolean {
+  if (aboutFaces.has(u)) return true; // current turn finishes first
+  if (Math.abs(angDiff(wantFacing, u.facing)) <= 2.36) return false; // >135deg
+  if (u.engaged || !aboutFaceEligible(u)) return false;
+  const dir = angDiff(wantFacing, u.facing) < 0 ? -1 : 1;
+  aboutFaces.set(u, { from: u.facing, dir, elapsed: 0 });
+  return true;
+}
+/** Advance an in-progress turn about. Called once per tick from
+ *  updateUnitMovement before orders are read, so the turn runs
+ *  to completion whatever order arrives meanwhile. Routing,
+ *  forming a braced shape or mounting a wall cancels it where
+ *  the men stand. */
+function advanceAboutFace(u: Unit, dt: number) {
+  const turn = aboutFaces.get(u);
+  if (!turn) return;
+  if (!aboutFaceEligible(u)) { aboutFaces.delete(u); return; }
+  turn.elapsed += dt;
+  const t = Math.min(1, turn.elapsed / ABOUT_FACE_SECONDS);
+  u.facing = turn.from + turn.dir * Math.PI * t;
+  if (t >= 1) { aboutFaces.delete(u); aboutFaceRedressUntil.set(u, G.battleTime + 4); }
+}
+/** Centre pace while turning about: the regiment does not march
+ *  off until the men have finished coming round. */
+function aboutFacePace(u: Unit): number {
+  return aboutFaces.has(u) ? 0 : 1;
+}
 let slotStamp = new Int32Array(0);
 let slotStampGen = 0;
 const bannerRefCache = new WeakMap<Unit, {
@@ -2161,6 +2235,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
   updateRiderlessHorses(u, dt); // even if the unit is destroyed/escaped
   const alive = aliveMen(u);
   if (!alive || u.state === 'destroyed' || u.state === 'escaped') { u.speedNow = 0; return; }
+  advanceAboutFace(u, dt); // a turn about finishes before new orders act
   // Formation width, resolved lazily through the slots cache (alive/
   // formation/width cannot change during this unit's own update).
   let widthVal = -1;
@@ -2356,16 +2431,28 @@ export function updateUnitMovement(u: Unit, dt: number) {
         // Braced formations keep their facing in contact: turning to track
         // a cavalry target centre as it wraps is the square twist.
         const wantFacing = Math.atan2(t.x-u.x, -(t.z-u.z));
-        u.facing = turnFacingToward(u.facing, wantFacing, dt,
-          formationTurnRate(1.4, getWidth(), false));
+        if (!tryAboutFace(u, wantFacing))
+          u.facing = turnFacingToward(u.facing, wantFacing, dt,
+            formationTurnRate(1.4, getWidth(), false));
       }
     }
   } else if (u.hasDest) {
+    // Exact-finish (formation drag only, orders.ts): when this
+    // destination is the planned final place, march onto it instead
+    // of counting as arrived 2.2m short - that shortfall is what made
+    // dragged lines stand with 5-8m gaps instead of 4m (issue #71).
+    // Intermediate waypoints and every non-drag order keep 2.2m.
+    const exact = exactFinishPoint(u);
+    const arriveR = exact
+      && Math.hypot(u.destX - exact.x, u.destZ - exact.z) < .01
+      ? EXACT_FINISH_RADIUS : 2.2;
     const d = Math.hypot(u.destX-u.x, u.destZ-u.z);
     if (d < 2.2) {
-      // Arrived: destFacing is dressed by the idle turn below at
-      // formationTurnRate - never snapped (square twist on arrival).
-      u.hasDest = false; u.order = 'idle';
+      if (d < arriveR) {
+        // Arrived: destFacing is dressed by the idle turn below at
+        // formationTurnRate - never snapped (square twist on arrival).
+        u.hasDest = false; u.order = 'idle';
+      } else { tx = u.destX; tz = u.destZ; wantMove = true; }
     } else { tx = u.destX; tz = u.destZ; wantMove = true; }
   }
   if (wantMove && !wallMoving) {
@@ -2399,7 +2486,8 @@ export function updateUnitMovement(u: Unit, dt: number) {
     const effTurnRate = u.state === 'routing' ? turnRate
       : formationTurnRate(turnRate, getWidth(), bracedFormation(u.formation));
     const facingBefore = u.facing;
-    u.facing = turnFacingToward(u.facing, wantFacing, dt, effTurnRate);
+    if (!tryAboutFace(u, wantFacing))
+      u.facing = turnFacingToward(u.facing, wantFacing, dt, effTurnRate);
     if (mounted) {
       const turn = Math.abs(angDiff(u.facing, facingBefore));
       const dis = (chargeDisorder.get(u) || 0)
@@ -2448,6 +2536,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
     if (u.dismounted && !routingNow) speed = Math.min(speed, 1.9);
     if (!routingNow) speed *= clamp(1 - u.fatigue*.0035, .62, 1);
     if (!aligned && !routingNow) speed *= mounted ? .45 : .3; // horses swing through the turn; foot checks harder; routers exempt (lane K)
+    if (!routingNow) speed *= aboutFacePace(u); // men still turning round (#23)
     // Crew abandoning guns / slow foot still run for their lives.
     if (routingNow && !mounted) speed = Math.max(speed, 3.2);
     // Physical stall: aggregate solver pressure opposing the facing drags
@@ -2502,8 +2591,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
       const rate = u.def.artillery ? 0.14
         : isPikeWeapon(u.def.weapon) && !u.def.mounted
         ? pikeTurnRate(u.formation) : 1.2;
-      u.facing = turnFacingToward(u.facing, u.destFacing, dt,
-        formationTurnRate(rate, getWidth(), bracedFormation(u.formation)));
+      if (!tryAboutFace(u, u.destFacing))
+        u.facing = turnFacingToward(u.facing, u.destFacing, dt,
+          formationTurnRate(rate, getWidth(), bracedFormation(u.formation)));
     }
   }
   u.x = clamp(u.x, -232, 232); u.z = clamp(u.z, -172, 172);
@@ -2549,7 +2639,9 @@ export function updateUnitMovement(u: Unit, dt: number) {
   let turnState = turnEpochState.get(u);
   if (!turnState) { turnState = { facing: u.facing, epoch: 0 }; turnEpochState.set(u, turnState); }
   if ((wantMove || u.destFacing !== null) && !u.engaged &&
-      Math.abs(angDiff(u.facing, turnState.facing)) > 1.15) {
+      !isTurningAbout(u) &&
+      Math.abs(angDiff(u.facing, turnState.facing)) >
+        (G.battleTime < (aboutFaceRedressUntil.get(u) ?? -99) ? 0.15 : 1.15)) {
     turnState.epoch++; turnState.facing = u.facing;
   }
   // stable slot assignment: when formation shape/count/narrowing/turn
@@ -2559,7 +2651,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
   // depend on whoever last called formationSlots() elsewhere.
   const assignKey = alive + '|' + u.formation + '|' + u.width +
     '|' + (foldable ? narrowHalf!.toFixed(1) : '-') + '|' + turnState.epoch;
-  if ((u as any)._assignKey !== assignKey) {
+  if (!isTurningAbout(u) && (u as any)._assignKey !== assignKey) { // re-dress after the turn, not mid-turn
     const aliveMenList = u.men.filter(m => m.alive);
     (u as any)._assignKey = assignKey;
     const prevEpoch = (u as any)._assignEpoch;
@@ -2677,7 +2769,7 @@ export function updateUnitMovement(u: Unit, dt: number) {
   // slotWorld transform hoists (units.ts slotWorld, replicated
   // arithmetic): sin/cos of facing and centre ground height are
   // per-unit constants; the terrain bend still samples per slot.
-  const slotSin = Math.sin(u.facing), slotCos = Math.cos(u.facing);
+  const slotSin = Math.sin(battleFacing(u)), slotCos = Math.cos(battleFacing(u));
   const bendSlots = u.formation === 'line' || u.formation === 'loose';
   const centreH = bendSlots ? groundH(u.x, u.z) : 0;
   const slotW = { x: 0, z: 0 };

@@ -44,8 +44,9 @@ import { G, clamp, type Unit } from './core';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import { emitToast } from './contracts/events';
 import {
-  AI_PATH_HOLD_MAX_S, createPathJob, idleAnchorCorrection, PathQueue,
-  PATH_BUDGET_PER_TICK, prebuildPathGrids, setFormationNarrowHalfWidth,
+  AI_PATH_HOLD_MAX_S, createPathJob, EXACT_FINISH_RADIUS,
+  idleAnchorCorrection, PathQueue, PATH_BUDGET_PER_TICK,
+  prebuildPathGrids, setExactFinish, setFormationNarrowHalfWidth,
   shouldHoldForPath, sidestepWaypoint, stuckRecovery, waypointArrival,
   type MoveClass, type PathJob, type PathPoint, type PathResult,
   type PathWorkObstacle,
@@ -264,6 +265,9 @@ export function spreadTargetId(attacker: SpreadUnit, primaryId: number,
 export interface MoveOrderOptions {
   /** Straight line regardless of cost (direct-order modifier). */
   direct?: boolean;
+  /** Finish on the exact destination, not inside the normal 2.2m
+   *  arrival radius. Formation-drag orders only (input.ts). */
+  exact?: boolean;
 }
 
 export function moveClassForUnit(u: Unit): MoveClass {
@@ -300,6 +304,10 @@ interface PathState {
    *  releases to the provisional leg. Player units never hold. */
   holding: boolean;
   holdUntil: number;
+  /** Exact-finish (formation drag); exactCorrections bounds re-marches
+   *  if the unit idles short of the planned place (feature push-out). */
+  exact: boolean;
+  exactCorrections: number;
 }
 
 const pathStates = new WeakMap<Unit, PathState>();
@@ -386,6 +394,7 @@ function beginHold(u: Unit, st: PathState) {
 
 function clearPath(u: Unit) {
   setFormationNarrowHalfWidth(u, null); // reform: no lane, no fold
+  setExactFinish(u, null); // a superseding order owns its own finish
   const st = pathStates.get(u);
   if (st) st.gen = -1; // stale follower ticks no-op
   pathStates.delete(u);
@@ -396,7 +405,10 @@ function clearPath(u: Unit) {
 }
 
 /** Friendly-unit soft stamp (spec s3.6 dynamic stamp): routes bend
- *  around formed friends instead of marching through them. Enemy
+ *  around formed friends instead of marching through them. The
+ *  inner cost must be steep: at 1.35x the clean-straight-line
+ *  shortcut accepted a route straight through a friend and only
+ *  separation pushed the regiments apart (#74, #110 review). Enemy
  *  threat weighting is Lane F (AI terrain use) via extraCostAt. */
 function friendlyStamp(u: Unit): (x: number, z: number) => number {
   const friends = G.units.filter(f => f !== u && f.side === u.side
@@ -408,8 +420,8 @@ function friendlyStamp(u: Unit): (x: number, z: number) => number {
       const dx = x - f.x, dz = z - f.z;
       if (dx > 22 || dx < -22 || dz > 22 || dz < -22) continue;
       const d2 = dx * dx + dz * dz;
-      if (d2 < 100) m = Math.max(m, 1.35);
-      else if (d2 < 484) m = Math.max(m, 1.12);
+      if (d2 < 100) m = Math.max(m, 2.5);
+      else if (d2 < 484) m = Math.max(m, 1.3);
     }
     return m;
   };
@@ -546,6 +558,8 @@ function scheduleFollower(u: Unit, gen: number, delay = 0.25) {
 function lockIdleAnchor(u: Unit, st: PathState) {
   setFormationNarrowHalfWidth(u, null); // arrived: reform full width
   st.anchor = { x: u.x, z: u.z };
+  // Exact-finish: drift correction marches back onto the anchor exactly.
+  if (st.exact) setExactFinish(u, st.anchor);
   st.idx = st.points.length;
   u.hasDest = false;
   u.order = 'idle';
@@ -580,6 +594,7 @@ function applyRoutedResult(u: Unit, st: PathState, result: PathResult,
   st.bestDist = result.points.length
     ? Math.hypot(result.points[0].x - u.x, result.points[0].z - u.z) : 0;
   applyNarrowing(u, result);
+  if (st.exact) setExactFinish(u, result.destination);
   u.order = 'move'; u.target = null;
   if (!result.points.length) {
     lockIdleAnchor(u, st);
@@ -674,7 +689,10 @@ function followPath(u: Unit, gen: number) {
   }
   if (u.order === 'idle' && !u.hasDest) {
     // movement.ts arrival idled us at the waypoint between ticks.
-    const adv = waypointArrival(st.points, st.idx, u.x, u.z, st.width, 4.5);
+    // Exact-finish gets no 4.5m floor: idle short of the planned place
+    // re-marches onto it, bounded (a place in a building cannot loop).
+    const adv = waypointArrival(st.points, st.idx, u.x, u.z, st.width,
+      st.exact ? 0 : 4.5, st.exact ? EXACT_FINISH_RADIUS : 2.2);
     if (adv.arrived) {
       st.idx = adv.idx;
       if (adv.done || !adv.next) { lockIdleAnchor(u, st); return; }
@@ -683,12 +701,22 @@ function followPath(u: Unit, gen: number) {
       st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
       st.bestDist = Math.hypot(adv.next.x - u.x, adv.next.z - u.z);
       scheduleFollower(u, gen);
+    } else if (st.exact && !u.engaged && !u.target
+        && st.idx === st.points.length - 1) {
+      if (st.exactCorrections >= 3) { lockIdleAnchor(u, st); return; }
+      st.exactCorrections++;
+      u.destX = st.final.x; u.destZ = st.final.z;
+      u.hasDest = true; u.order = 'move'; u.waypoint = st.final;
+      st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
+      st.bestDist = Math.hypot(st.final.x - u.x, st.final.z - u.z);
+      scheduleFollower(u, gen);
     }
     return; // halted/attacked elsewhere: generation guard owns cleanup
   }
   if (u.order !== 'move' || !u.hasDest) return; // superseded elsewhere
   if (!st.points[st.idx]) { lockIdleAnchor(u, st); return; }
-  const adv = waypointArrival(st.points, st.idx, u.x, u.z, st.width);
+  const adv = waypointArrival(st.points, st.idx, u.x, u.z, st.width, 0,
+    st.exact ? EXACT_FINISH_RADIUS : 2.2);
   if (adv.arrived) {
     st.idx = adv.idx;
     st.lastX = u.x; st.lastZ = u.z; st.lastProgressAt = G.battleTime;
@@ -740,6 +768,7 @@ function followPath(u: Unit, gen: number) {
     st.points = initial.points;
     st.idx = 0;
     st.final = initial.destination;
+    if (st.exact) setExactFinish(u, st.final);
     st.pending = !job.done;
     st.direct = false;
     if (!initial.points.length) { lockIdleAnchor(u, st); return; }
@@ -803,6 +832,8 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
       && Math.abs(prev.width - effWidth) < 4
       && Math.hypot(prev.final.x - destX, prev.final.z - destZ) < 6) {
     prev.facing = facing;
+    prev.exact = !!opts.exact;
+    setExactFinish(u, opts.exact ? { x: destX, z: destZ } : null);
     return true;
   }
   // Reuse: AI re-issues near-identical move orders ~1/s per unit. Same
@@ -840,6 +871,7 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
     computedAt: G.battleTime,
     pending: !!job && !job.done,
     holding: false,
+    exact: !!opts.exact, exactCorrections: 0,
     // Chain-anchored deadline: a restart while the previous search
     // was still pending inherits its deadline, so re-issued orders
     // with a shifting destination cannot hold the unit forever.
@@ -848,6 +880,7 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
       : G.battleTime + AI_PATH_HOLD_MAX_S,
   };
   pathStates.set(u, st);
+  if (st.exact) setExactFinish(u, initial.destination);
   if (!st.pending) applyNarrowing(u, initial);
   u.order = 'move'; u.target = null; // meleeMode stance persists
   if (!initial.points.length) {
@@ -963,5 +996,6 @@ export function haltUnit(u: Unit) {
     anchor: { x: u.x, z: u.z }, anchorCorrections: 1, repaths: 0,
     lastX: u.x, lastZ: u.z, lastProgressAt: G.battleTime, bestDist: 0,
     computedAt: G.battleTime, pending: false, holding: false, holdUntil: 0,
+    exact: false, exactCorrections: 0,
   });
 }

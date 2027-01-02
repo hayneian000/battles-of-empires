@@ -74,6 +74,195 @@ export function dragLineFacing(dx: number, dz: number,
 }
 // === PURE DRAG-FACING CORE END ===
 
+// === PURE GROUP-DRAG CORE BEGIN ===
+// Issue #71 (Ian, Dec 31 2026): dragging several units lines them
+// up side by side with a small, fixed gap, instead of keeping their
+// old staggered offsets and giving every unit the full drag width
+// (measured gap 38 / 15 / 4 m for short / medium / long drags).
+// The dragged length is shared between the units: each takes a
+// frontage between its narrowest sensible width and its natural
+// width (normal ranks at normal spacing, so a long drag never
+// stretches the men or thins the unit to one rank). Fixed-frontage
+// units (guns, loose, square, column...) have min == max. If the
+// drag is too short for the narrowest widths the line grows evenly
+// at both ends; if it is longer than the units can fill, the line
+// is centred on it. Either way the gap is always GROUP_DRAG_GAP,
+// front ranks stand on the drag line, and left-to-right order as
+// seen facing the new front is kept so units do not cross.
+// Pure so the planner can be exercised exactly as run; the caller
+// (groupDragPlan below) measures each unit's widths from its real
+// formation slots.
+export const GROUP_DRAG_GAP = 4; // metres, edge to edge; Ian's knob
+export interface GroupDragUnit {
+  x: number; z: number;
+  /** Narrowest / natural frontage (man to man at the ends). */
+  minWidth: number; maxWidth: number;
+  /** Achievable frontages step by this (file spacing); 0 = fixed. */
+  step: number;
+  /** Local z of the front rank (0, or negative for square/schiltron
+   *  whose anchor is the centre); anchor sits -frontZ behind the
+   *  drag line so front ranks align whatever the formation. */
+  frontZ: number;
+  /** Local z of the rear rank, for keeping the line on the map. */
+  rearZ: number;
+}
+export interface GroupDragPlacement {
+  x: number; z: number; // destination anchor
+  frontage: number;     // planned frontage at normal spacing
+}
+export interface GroupDragPlan {
+  placements: GroupDragPlacement[]; // aligned with the input order
+  totalWidth: number;               // whole line, gaps included
+  cx: number; cz: number;           // line centre after map clamp
+}
+export function planGroupDrag(units: GroupDragUnit[], cx: number,
+    cz: number, facing: number, dragWidth: number): GroupDragPlan {
+  const n = units.length;
+  const rx = Math.cos(facing), rz = Math.sin(facing); // right
+  const bx = -Math.sin(facing), bz = Math.cos(facing); // rear
+  // Left to right as seen facing the new front.
+  const order = units.map((_, i) => i).sort((a, b) =>
+    (units[a].x * rx + units[a].z * rz)
+    - (units[b].x * rx + units[b].z * rz) || a - b);
+  const gaps = GROUP_DRAG_GAP * Math.max(0, n - 1);
+  const avail = dragWidth - gaps;
+  const sumMin = units.reduce((s, u) => s + u.minWidth, 0);
+  const sumMax = units.reduce((s, u) => s + u.maxWidth, 0);
+  // Share the dragged length: everyone starts at their narrowest
+  // and the extra is split in proportion to headroom up to natural
+  // width, so equal regiments widen equally and fixed units (guns)
+  // simply take their frontage out of the pool first.
+  const frontages = units.map(u => u.minWidth);
+  if (avail >= sumMax) {
+    units.forEach((u, i) => { frontages[i] = u.maxWidth; });
+  } else if (avail > sumMin) {
+    let extra = avail - sumMin;
+    let open = units.map((u, i) => i)
+      .filter(i => units[i].maxWidth > units[i].minWidth);
+    while (extra > 1e-9 && open.length) {
+      const head = open.reduce(
+        (s, i) => s + units[i].maxWidth - frontages[i], 0);
+      if (head <= 1e-9) break;
+      const still: number[] = [];
+      let spent = 0;
+      for (const i of open) {
+        const room = units[i].maxWidth - frontages[i];
+        const give = Math.min(room, extra * room / head);
+        frontages[i] += give; spent += give;
+        if (units[i].maxWidth - frontages[i] > 1e-9) still.push(i);
+      }
+      extra -= spent;
+      if (still.length === open.length) break; // all took a share
+      open = still;
+    }
+  }
+  // Snap to achievable frontages (whole files at normal spacing),
+  // then lay out with the exact gap between the snapped widths:
+  // the gap, not the total, is the fixed number.
+  for (let i = 0; i < n; i++) {
+    const u = units[i];
+    if (u.step > 0)
+      frontages[i] = Math.min(u.maxWidth, Math.max(u.minWidth,
+        u.minWidth
+        + Math.round((frontages[i] - u.minWidth) / u.step) * u.step));
+  }
+  const totalWidth = frontages.reduce((s, w) => s + w, 0) + gaps;
+  const placements: GroupDragPlacement[] =
+    new Array(n) as GroupDragPlacement[];
+  let cursor = -totalWidth / 2; // centred: grows/shrinks evenly
+  for (const i of order) {
+    const u = units[i], off = cursor + frontages[i] / 2;
+    placements[i] = {
+      x: cx + rx * off - bx * u.frontZ,
+      z: cz + rz * off - bz * u.frontZ,
+      frontage: frontages[i],
+    };
+    cursor += frontages[i] + GROUP_DRAG_GAP;
+  }
+  // Keep the whole line on the map (orderMove clamps anchors to
+  // +-225/+-165): shift it back inside, front and rear corners
+  // included, instead of letting the end units pile onto the edge.
+  let loX = Infinity, hiX = -Infinity, loZ = Infinity, hiZ = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const p = placements[i], u = units[i];
+    for (const side of [-1, 1]) for (const lz of [u.frontZ, u.rearZ]) {
+      const px = p.x + rx * side * frontages[i] / 2 + bx * lz;
+      const pz = p.z + rz * side * frontages[i] / 2 + bz * lz;
+      loX = Math.min(loX, px); hiX = Math.max(hiX, px);
+      loZ = Math.min(loZ, pz); hiZ = Math.max(hiZ, pz);
+    }
+  }
+  const shift = (lo: number, hi: number, bound: number) =>
+    hi - lo > bound * 2 ? -(lo + hi) / 2
+      : lo < -bound ? -bound - lo : hi > bound ? bound - hi : 0;
+  const sx = shift(loX, hiX, 225), sz = shift(loZ, hiZ, 165);
+  if (sx || sz) for (const p of placements) { p.x += sx; p.z += sz; }
+  return { placements, totalWidth, cx: cx + sx, cz: cz + sz };
+}
+// === PURE GROUP-DRAG CORE END ===
+
+/** Measure one unit for the group-drag planner from its real
+ *  formation slots at natural width, and convert a planned
+ *  frontage back to the width parameter orderMove/placeUnit take
+ *  (0 = leave the unit's width alone, for fixed formations). */
+interface GroupDragInfo extends GroupDragUnit {
+  widthFor: (frontage: number) => number;
+}
+function groupDragInfo(u: Unit): GroupDragInfo {
+  const saved = u.width; u.width = 0;
+  const slots = computeFormationSlots(u);
+  u.width = saved;
+  let maxX = 0, minZ = Infinity, maxZ = -Infinity;
+  for (const s of slots) {
+    maxX = Math.max(maxX, Math.abs(s.x));
+    minZ = Math.min(minZ, s.z); maxZ = Math.max(maxZ, s.z);
+  }
+  const natural = Math.max(1, maxX * 2);
+  // Front rank at the anchor (line/loose/cavalry/guns: guns sit on
+  // the anchor, crews behind) vs centred formations (square,
+  // schiltron), whose front face is half a side ahead of it.
+  const frontZ = minZ < -1 ? minZ : 0;
+  const base = { x: u.x, z: u.z, frontZ, rearZ: Math.max(maxZ, frontZ) };
+  if (u.formation !== 'line' || u.def.artillery)
+    return { ...base, minWidth: natural, maxWidth: natural, step: 0,
+      widthFor: () => 0 };
+  // Line infantry/cavalry: width sets the file count at fixed file
+  // spacing (units.computeFormationSlots), so achievable frontages
+  // are (files - 1) * spacing. Measure the spacing from the front
+  // rank itself rather than copying the per-formation constants.
+  const front = slots.filter(s => s.z < .6).map(s => s.x)
+    .sort((a, b) => a - b);
+  const fileGaps = front.slice(1).map((v, i) => v - front[i])
+    .filter(g => g > .2).sort((a, b) => a - b);
+  const spacing = fileGaps.length
+    ? fileGaps[Math.floor(fileGaps.length / 2)] : .82;
+  const naturalFiles = Math.max(2, Math.round(natural / spacing) + 1);
+  const maxWidth = (naturalFiles - 1) * spacing;
+  // Narrowest sensible: half the natural frontage (twice the ranks),
+  // never under the 10 m a single-unit drag bottoms out at, and
+  // never a file count the slot code would clamp away from.
+  const minFiles = Math.min(naturalFiles, Math.max(6,
+    Math.ceil(Math.max(10, maxWidth / 2) / spacing) + 1));
+  const minWidth = (minFiles - 1) * spacing;
+  return { ...base, minWidth, maxWidth, step: spacing,
+    widthFor: frontage =>
+      (Math.round(frontage / spacing) + 1) * spacing };
+}
+
+/** Plan a multi-unit formation drag for the selected units: where
+ *  each unit stands and the width parameter that dresses it there.
+ *  One plan drives preview, battle orders and deployment alike, so
+ *  the preview shows exactly where each unit will stand. */
+function groupDragPlan(list: Unit[], cx: number, cz: number,
+                       facing: number, dragWidth: number) {
+  const infos = list.map(groupDragInfo);
+  const plan = planGroupDrag(infos, cx, cz, facing, dragWidth);
+  return {
+    ...plan,
+    widths: plan.placements.map((p, i) => infos[i].widthFor(p.frontage)),
+  };
+}
+
 window.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
   const tag = (ev.target as HTMLElement)?.tagName;
@@ -281,13 +470,17 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
   const sin = Math.sin(facing), cos = Math.cos(facing);
   // slotWorld convention: local +x right, local +z rear (behind facing)
   let valid = true, ranks = 0, slotCount = 0;
-  let baseCx = 0, baseCz = 0;
-  for (const u of list) { baseCx += u.x; baseCz += u.z; }
-  baseCx /= list.length; baseCz /= list.length;
+  // Several units: preview the planned line (issue #71), exactly
+  // where the order will put them. One unit: drag centre and the
+  // full drag width, as before.
+  const plan = list.length > 1
+    ? groupDragPlan(list, cx, cz, facing, width) : null;
   for (let ui = 0; ui < list.length; ui++) {
     const u = list[ui];
-    const ox = list.length > 1 ? u.x-baseCx : 0, oz = list.length > 1 ? u.z-baseCz : 0;
-    const savedWidth = u.width; u.width = width;
+    const ax = plan ? plan.placements[ui].x : cx;
+    const az = plan ? plan.placements[ui].z : cz;
+    const savedWidth = u.width;
+    u.width = plan ? plan.widths[ui] : width;
     const slots = computeFormationSlots(u);
     u.width = savedWidth;
     if (previewSlots.length < (slotCount + slots.length) * 2) {
@@ -295,15 +488,17 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
         (slotCount + slots.length) * 2));
       grown.set(previewSlots); previewSlots = grown;
     }
-    let maxZ = 0, maxX = 0;
+    let maxZ = 0, minZ = 0, maxX = 0;
     for (const sl of slots) {
-      previewSlots[slotCount * 2] = cx+ox + sl.x*cos - sl.z*sin;
-      previewSlots[slotCount * 2 + 1] = cz+oz + sl.x*sin + sl.z*cos;
+      previewSlots[slotCount * 2] = ax + sl.x*cos - sl.z*sin;
+      previewSlots[slotCount * 2 + 1] = az + sl.x*sin + sl.z*cos;
       slotCount++;
-      maxZ = Math.max(maxZ, sl.z); maxX = Math.max(maxX, Math.abs(sl.x));
+      maxZ = Math.max(maxZ, sl.z); minZ = Math.min(minZ, sl.z);
+      maxX = Math.max(maxX, Math.abs(sl.x));
     }
-    ranks = Math.max(ranks, Math.round(maxZ/1.15)+1);
-    const cwx = cx+ox + 0*cos - (maxZ/2)*sin, cwz = cz+oz + 0*sin + (maxZ/2)*cos;
+    ranks = Math.max(ranks, Math.round((maxZ-minZ)/1.15)+1);
+    const midZ = (maxZ+minZ)/2;
+    const cwx = ax - midZ*sin, cwz = az + midZ*cos;
     let fp = pool.footprints[ui];
     if (!fp) {
       fp = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), pool.footprintMat);
@@ -312,12 +507,12 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
       pool.group.add(fp);
     }
     fp.visible = true;
-    fp.scale.set(maxX*2+2, maxZ+3, 1);
+    fp.scale.set(maxX*2+2, maxZ-minZ+3, 1);
     fp.rotation.set(-Math.PI/2, 0, facing);
     fp.position.set(cwx, groundH(cwx,cwz)+.3, cwz);
     for (let i = 0; i < slots.length; i += 4) {
-      const wx = cx+ox + slots[i].x*cos - slots[i].z*sin;
-      const wz = cz+oz + slots[i].x*sin + slots[i].z*cos;
+      const wx = ax + slots[i].x*cos - slots[i].z*sin;
+      const wz = az + slots[i].x*sin + slots[i].z*cos;
       if (previewBlocked(wx, wz)) valid = false;
     }
   }
@@ -345,22 +540,27 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
   pool.dots.instanceMatrix.needsUpdate = true;
   pool.footprintMat.color.set(valid ? 0x7dd87d : 0xe4572e);
   pool.arrowMat.color.set(valid ? 0xffd98a : 0xe4572e);
-  pool.arrowHolder.position.set(cx, groundH(cx,cz)+.4, cz);
+  const lineCx = plan ? plan.cx : cx, lineCz = plan ? plan.cz : cz;
+  pool.arrowHolder.position.set(lineCx, groundH(lineCx,lineCz)+.4, lineCz);
   pool.arrowHolder.rotation.y = -facing;
-  // Route preview (lead unit to drag centre; offsets for the rest).
+  // Route preview (lead unit to its place in the line).
   const lead = list[0];
+  const leadX = plan ? plan.placements[0].x : cx;
+  const leadZ = plan ? plan.placements[0].z : cz;
+  const leadWidth = plan ? plan.widths[0] : width;
   // Provisional route (search still resolving in bounded slices):
   // re-query each pointermove so the routed line replaces the
   // straight leg as soon as it lands (perf lane queue).
   if (G.phase !== 'deployment' && (!previewRouteCache || previewRouteCache.result.provisional
       || previewRouteCache.unitId !== lead.id
       || previewRouteCache.direct !== direct
-      || Math.hypot(previewRouteCache.cx - cx, previewRouteCache.cz - cz) > 5
+      || Math.hypot(previewRouteCache.cx - leadX, previewRouteCache.cz - leadZ) > 5
       || Math.hypot(previewRouteCache.sx - lead.x, previewRouteCache.sz - lead.z) > 5
-      || Math.abs(previewRouteCache.width - width) > 4)) {
+      || Math.abs(previewRouteCache.width - leadWidth) > 4)) {
     previewRouteCache = {
-      cx, cz, sx: lead.x, sz: lead.z, width, direct, unitId: lead.id,
-      result: previewMoveOrder(lead, cx, cz, width, { direct }),
+      cx: leadX, cz: leadZ, sx: lead.x, sz: lead.z,
+      width: leadWidth, direct, unitId: lead.id,
+      result: previewMoveOrder(lead, leadX, leadZ, leadWidth, { direct }),
     };
   }
   const route = G.phase === 'deployment'
@@ -401,7 +601,7 @@ export function updateFormationPreview(cx: number, cz: number, facing: number, w
         inRiver(cx, cz))
       ?? (route.status === 'unreachable'
         ? (route.reason || 'no route') : 'partly blocked');
-  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(width)}m wide · ${countNoun(ranks, 'rank')} · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${blockedWhy ? ' · BLOCKED: ' + blockedWhy : ''} · ${direct ? 'Shift direct: ' : ''}${route.tooltip}`;
+  label.textContent = `${list.length > 1 ? list.length+' units · ' : ''}${Math.round(plan ? plan.totalWidth : width)}m wide · ${countNoun(ranks, 'rank')} · facing ${Math.round(((facing*180/Math.PI)%360+360)%360)}°${blockedWhy ? ' · BLOCKED: ' + blockedWhy : ''} · ${direct ? 'Shift direct: ' : ''}${route.tooltip}`;
   label.classList.toggle('invalid', !valid);
   label.classList.remove('hidden');
 }
@@ -427,7 +627,12 @@ export function dragFormation(start: {x:number;z:number}, gp: {x:number;z:number
                               screenDistPx: number = Infinity) {
   const cx = (start.x+gp.x)/2, cz = (start.z+gp.z)/2;
   const dx = gp.x-start.x, dz = gp.z-start.z;
-  const width = clamp(Math.hypot(dx, dz), 10, 64);
+  // One unit caps at 64 m as before; a group drag is the whole
+  // line's length, shared between the units (issue #71), so it may
+  // span the field - three regiments at natural width already
+  // need more than 64 m with their gaps.
+  const maxWidth = G.selected.length > 1 ? 320 : 64;
+  const width = clamp(Math.hypot(dx, dz), 10, maxWidth);
   if (!dragSideLocked) {
     dragSide = dragFacingSide(dx, dz, G.cam.yaw);
     if (screenDistPx > DRAG_SIDE_LOCK_PX) dragSideLocked = true;
@@ -480,15 +685,30 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
         Math.hypot(enemy.x-list[0].x, enemy.z-list[0].z), melee, range)); }
     return;
   }
-  // formation move: keep relative offsets for multiple units
+  // Formation drag with several units (issue #71): one line, fixed
+  // 4 m gaps, drag length shared. A plain click (no facing) keeps
+  // the group's relative offsets, and one unit takes the drag
+  // centre and full width, both as before.
+  const plan = facing !== null && width > 0 && list.length > 1
+    ? groupDragPlan(list, x, z, facing, width) : null;
   const cx = list.reduce((s,u)=>s+u.x,0)/list.length;
   const cz = list.reduce((s,u)=>s+u.z,0)/list.length;
   let any = false;
-  for (const u of list) {
+  list.forEach((u, i) => {
+    if (plan) {
+      // exact: finish on the planned place, not 2.2m short of it -
+      // the shortfall is what unevened the gaps/fronts (issue #71).
+      if (orderMove(u, plan.placements[i].x, plan.placements[i].z,
+          facing, plan.widths[i], false, { ...opts, exact: true })) any = true;
+      return;
+    }
     const ox = list.length > 1 ? u.x-cx : 0, oz = list.length > 1 ? u.z-cz : 0;
     if (u.onWall && facing === null) { leaveWorksTo(u, x+ox, z+oz); any = true; }
-    else if (orderMove(u, x+ox, z+oz, facing, width, false, opts)) any = true;
-  }
+    // A single-unit drag (facing set) also finishes where the preview
+    // showed it; a plain click (facing null) keeps the normal arrival.
+    else if (orderMove(u, x+ox, z+oz, facing, width, false,
+        facing !== null ? { ...opts, exact: true } : opts)) any = true;
+  });
   if (any) {
     G.orderLog.push({kind: facing!==null?'facing':'move', unit:list[0].name, t:G.battleTime});
     // Unreachable: marker goes on the nearest reachable ground the unit
@@ -496,7 +716,7 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
     const lp = lastPathFor(list[0]);
     if (lp?.result.status === 'unreachable')
       addMarker(lp.result.destination.x, lp.result.destination.z, 0xe8b34b);
-    else addMarker(x, z);
+    else addMarker(plan ? plan.cx : x, plan ? plan.cz : z);
     G.audio.drum();
     // Order ack (lane O): destination distance, path cost/reason or
     // blocked reason, facing - one wrapping info-bar line.
@@ -504,9 +724,11 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
   }
 }
 
-/** Deployment placement for the current selection: preserve group
- *  offsets around the target centre, optionally set facing/width
- *  (formation drag). All-or-nothing validity; reason shown on fail. */
+/** Deployment placement for the current selection. A formation
+ *  drag with several units lines them up with fixed 4 m gaps
+ *  (issue #71); a plain tap preserves group offsets around the
+ *  target centre, and one unit takes facing/width as dragged.
+ *  All-or-nothing validity; reason shown on fail. */
 export function deployPlaceGroup(x: number, z: number,
                                  facing: number | null = null, width = 0): boolean {
   const list = G.selected.filter(u => isPlayer(u) && !u.onWall);
@@ -516,10 +738,15 @@ export function deployPlaceGroup(x: number, z: number,
   }
   const cx = list.reduce((s2, u) => s2 + u.x, 0) / list.length;
   const cz = list.reduce((s2, u) => s2 + u.z, 0) / list.length;
-  const cand = list.map(u => ({
+  const plan = facing !== null && width > 0 && list.length > 1
+    ? groupDragPlan(list, x, z, facing, width) : null;
+  const cand = list.map((u, i) => plan ? {
+    u, x: plan.placements[i].x, z: plan.placements[i].z,
+    facing: facing!, width: plan.widths[i] > 0 ? plan.widths[i] : u.width,
+  } : {
     u, x: x + (u.x - cx), z: z + (u.z - cz),
     facing: facing ?? u.facing, width: width > 0 ? width : u.width,
-  }));
+  });
   for (const c of cand) {
     const chk = canPlaceUnit(c.u, c.x, c.z, c.facing, c.width, c.u.formation, list);
     if (!chk.ok) { showInfo(chk.reason); return false; }

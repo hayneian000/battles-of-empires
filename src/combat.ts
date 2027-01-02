@@ -18,7 +18,7 @@ import { ARTILLERY, WEAPONS, bracedFormation, weaponKind } from './data/weapons/
 import { arcHeightFor, spawnTrail, trailJitter, trailProfileFor } from './art/trails';
 import { emitSound, emitToast } from './contracts/events';
 import { countNoun } from './grammar';
-import { chargeCohesionOf, unitContactInfo } from './movement';
+import { battleFacing, chargeCohesionOf, isTurningAbout, unitContactInfo } from './movement';
 import { MAT, box, treePlan } from './scene';
 import { EW, bandAt, damageStage, earthworkRay, earthworkRuns, featureShotDamage, localToWorld, manningCover, shotStrikesWork } from './earthworks';
 import { setEarthworkDamage } from './art/earthworks-art';
@@ -256,7 +256,7 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
   }
   // frontal shield formations multiply exposure (spec s3.5)
   const toShooter = Math.atan2(fromX-target.x, -(fromZ-target.z));
-  const frontal = Math.abs(angDiff(toShooter, target.facing)) < 1.0;
+  const frontal = Math.abs(angDiff(toShooter, battleFacing(target))) < 1.0;
   let formationCover = 0, formationName: string | undefined;
   if (frontal && effectiveFormation(target) === 'testudo') {
     formationCover = .78; formationName = 'Testudo';
@@ -313,7 +313,7 @@ export function coverDetailFor(target: Unit, fromX: number, fromZ: number,
     target.x, target.z, fromX, fromZ, arc);
   const read = exposureRead(terrainField(), target.x, target.z, fromX, fromZ, {
     frontage: Math.min(64, unitWidth(target)),
-    facing: target.facing,
+    facing: battleFacing(target),
     // Same sight heights as spotting (units.sightHeightFor): firing
     // step/wall walk raise eye+target over the crest (worksH stand
     // height + 2.0 eye, earthworks model), ducking behind a parapet
@@ -856,7 +856,7 @@ export function fireVolley(u: Unit, target: Unit) {
   }
   const camD = Math.hypot(u.x-G.cam.x, u.z-G.cam.z);
   const vol = clamp(1.15 - camD/260, .06, .95);
-  if (w.smoke > 0) emitSound({ kind: 'volley', volume: vol, muskets: nShoot });
+  if (w.smoke > 0) emitSound({ kind: 'volley', volume: vol, muskets: nShoot, x: u.x, z: u.z });
   else if (wkey === 'bow' || wkey === 'compositeBow') emitSound({ kind: 'thud', volume: vol*.25 });
   // Staged alarm (objectives.ts ALARM_VOLLEY; literal, see there).
   if (G.scenario.id === 'targoviste') G.alarm = Math.min(100, G.alarm + (w.smoke>0 ? 2 : 0.8));
@@ -924,7 +924,7 @@ export function fireGun(u: Unit, gun: Gun, target: Unit) {
   gun.recoil = 1;
   G.stats.cannonFired++;
   const camD = Math.hypot(gx-G.cam.x, gz-G.cam.z);
-  emitSound({ kind: 'cannon', volume: clamp(1.2 - camD/320, .1, 1) });
+  emitSound({ kind: 'cannon', volume: clamp(1.2 - camD/320, .1, 1), x: gx, z: gz });
   if (G.smokeBank && !art.bolt) G.smokeBank.cannonShot(G.battleTime,
     smokeMuzzle.set(gx + dx/dh*2.4, gy, gz + dz/dh*2.4), smokeDir.set(dx/dh, .05, dz/dh));
   else spawnParticles(gx + dx/dh*2, gy, gz + dz/dh*2, 2, 0, 1.7, 1.9, 13);
@@ -1340,6 +1340,9 @@ export function updateFire(u: Unit, dt: number) {
   // Resupply rides this tick (dry units included): beside the wagons
   // the men hand up bundles instead of shooting.
   if (updateResupply(u, dt)) return;
+  // Turning about (#23): men mid-turn cannot fire, whatever the
+  // heading reads; reload keeps ticking above.
+  if (isTurningAbout(u)) { commandState(u).holdReason = 'turning about'; return; }
   if (!u.fireAtWill || u.ammo <= 0) { commandState(u).holdReason = ''; return; }
   // Parapet discipline: missile foot in a trench/redoubt fire only
   // from the firing step (stepped up, visible over the crest).
@@ -1598,7 +1601,7 @@ function pikeCohesionOf(u: Unit): number {
 }
 /** How far the formation's edge reaches from its centre toward (dx,dz). */
 function extentToward(u: Unit, dx: number, dz: number): number {
-  const sin = Math.sin(u.facing), cos = Math.cos(u.facing);
+  const sin = Math.sin(battleFacing(u)), cos = Math.cos(battleFacing(u));
   let best = 0;
   for (const s of formationSlots(u)) {
     // slotWorld rotation (local +z = rear), terrain bend ignored
@@ -1628,7 +1631,7 @@ function updateChargeTracking() {
     // flank entirely (36v32 lab: flank=false at impact).
     if (charging && u.target && Math.hypot(u.x - u.target.x, u.z - u.target.z) < 70)
       t.approachAng = Math.max(t.approachAng,
-        Math.abs(angDiff(Math.atan2(u.x - u.target.x, -(u.z - u.target.z)), u.target.facing)));
+        Math.abs(angDiff(Math.atan2(u.x - u.target.x, -(u.z - u.target.z)), battleFacing(u.target))));
     if (charging && u.speedNow > (u.def.mounted ? 3.1 : 2.2)) t.runUp += moved;
     else if (u.speedNow < 1.2) t.runUp = 0; // pulled out and reformed
   }
@@ -1748,7 +1751,7 @@ export function updateMeleeAndCharges(dt: number) {
         if (frontGapF > 12) continue;
         const trackF = chargeTracks.get(cav);
         const angF = Math.max(
-          Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing)),
+          Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), battleFacing(def))),
           trackF?.approachAng ?? 0);
         const flankF = angF > 1.25, rearF = angF > 2.35;
         const squareF = effectiveFormation(def)==='square'
@@ -1818,14 +1821,14 @@ export function updateMeleeAndCharges(dt: number) {
         // so a locked gallop cannot tunnel a thin line between ticks.
         const tr = chargeTracks.get(cav);
         const swept = tr ? sweptChargeEntry(tr.lastX, tr.lastZ, cav.x, cav.z,
-          def.x, def.z, def.facing, Math.min(30, unitWidth(def) / 2 + 3),
+          def.x, def.z, battleFacing(def), Math.min(30, unitWidth(def) / 2 + 3),
           ranksOf(def) * 0.65 + 4) : -1;
         if (swept < 0) continue;
       }
       // Refusal: horses check at a steady square/hedge/stakes face
       // (wavering defenders get charged). Bonus fades, reform needed.
       {
-        const ang0 = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
+        const ang0 = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), battleFacing(def)));
         const braced0 = !def.def.mounted && ang0 < .7 &&
           (def.def.weapon === 'spear' || isPikeWeapon(def.def.weapon) ||
            isPerimeterFormation(effectiveFormation(def))) &&
@@ -1851,7 +1854,7 @@ export function updateMeleeAndCharges(dt: number) {
         const sc = squareContacts.get(cav) || { count: 0, lastAt: 0 };
         sc.count++; sc.lastAt = G.battleTime; squareContacts.set(cav, sc);
       }
-      const ang = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), def.facing));
+      const ang = Math.abs(angDiff(Math.atan2(cav.x-def.x, -(cav.z-def.z)), battleFacing(def)));
       const flank = ang > 1.25;
       const rear = ang > 2.35;
       // Charge ground from the bake surface (Lane F): crossing kills
@@ -2102,7 +2105,7 @@ export function updateMeleeAndCharges(dt: number) {
       // every face is a front, whichever side the contact centroid is.
       const eAng = isPerimeterFormation(effectiveFormation(e)) ? 0 : Math.abs(angDiff(
         centOff > 2 ? Math.atan2(eInfo.centroidX-e.x, -(eInfo.centroidZ-e.z))
-                    : Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
+                    : Math.atan2(u.x-e.x, -(u.z-e.z)), battleFacing(e)));
       if (eAng > 2.35) power *= 1.7; else if (eAng > 1.25) power *= 1.35;
       // Rolled-up files fight badly (#17): formation disorder cuts
       // the disordered regiment's OWN melee power (u, whose power
@@ -2133,7 +2136,7 @@ export function updateMeleeAndCharges(dt: number) {
         power *= pikeMeleeFactor({ enemyMounted: !!e.def.mounted, angle: eAng, cohesion: pikeCohesionOf(u) });
       // Mounted attacker grinding presented points cannot reach the men.
       if (u.def.mounted && !e.def.mounted && isPikeWeapon(e.def.weapon)) {
-        const uAng = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), e.facing));
+        const uAng = Math.abs(angDiff(Math.atan2(u.x-e.x, -(u.z-e.z)), battleFacing(e)));
         power *= pikeCavGrindFactor({ angle: uAng, cohesion: pikeCohesionOf(e) });
       }
       if (u.formation==='loose') power *= .75;
@@ -2222,7 +2225,7 @@ export function updateMeleeAndCharges(dt: number) {
   // orders are never overridden (pulling out of melee stays possible).
   for (let i = 0; i < G.units.length; i++) {
     const u = G.units[i];
-    if (!u.engaged || u.order !== 'idle' || u.def.artillery ||
+    if (!u.engaged || u.order !== 'idle' || u.def.artillery || isTurningAbout(u) ||
         bracedFormation(u.formation) || // braced facing locked (square twist)
         u.state === 'routing' || u.state === 'destroyed') continue;
     const nearIdx = meleeNearestIdx[i];

@@ -545,7 +545,7 @@ export function finishDeployment(): boolean {
   toast(works
     ? `Battle begins. ${works} field work${works === 1 ? '' : 's'} on the ground - direct fire will break on them, arrows and bayonets will not.`
     : 'Battle begins.', 'good');
-  G.audio.unlock(); G.audio.drum();
+  G.audio.unlock(); G.audio.drum('march');
   cb?.();
   return true;
 }

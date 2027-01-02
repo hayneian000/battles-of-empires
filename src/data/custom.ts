@@ -3,6 +3,7 @@
 // pre-split data files; values unchanged (tests/data-snapshot.json).
 
 import { line, N, S } from './define.ts';
+import { fortScenario } from '../fort.ts';
 import type { AIPlan, ScenarioDef, Side, UnitSpawn } from './types.ts';
 
 // ---------------------------------------------------------------- siege test (generic)
@@ -150,6 +151,9 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
   };
 }
 
+// 1700s fort (siege step 1, Issue #30): layout + armies in src/fort.ts.
+export const FORT = fortScenario();
+
 /** Resolve a scenario id for the debug/QA entry points (BOE-143).
  *  'test' is the menu Field Battle: the standard 1700s custom scenario,
  *  same as 'custom' (startObserver already mapped it so; startScenario
@@ -158,9 +162,10 @@ export function customBattleScenario(sizeScale: number, terrain: number, playerB
  *  QA script must fail loudly, not produce plausible wrong results. */
 export function resolveScenarioId(id: string, scenarios: ScenarioDef[]): ScenarioDef {
   if (id === 'siege') return SIEGE;
+  if (id === 'fort') return FORT;
   if (id === 'custom' || id === 'test') return customBattleScenario(1, 0, false, 1);
   const sc = scenarios.find(s => s.id === id);
   if (!sc) throw new Error(
-    `unknown scenario id "${id}" (known: ${[...scenarios.map(s => s.id), 'siege', 'custom', 'test'].join(', ')})`);
+    `unknown scenario id "${id}" (known: ${[...scenarios.map(s => s.id), 'siege', 'fort', 'custom', 'test'].join(', ')})`);
   return sc;
 }

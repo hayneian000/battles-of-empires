@@ -85,7 +85,7 @@ test('the picture: light foot of another army kneel near a seen enemy, and when 
 
 test('the Formation menu says it briefly and stays inside the panel', async () => {
   for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
-    const app = await openApp({ viewport });
+    const app = await openApp(viewport);
     const r = await app.eval(async () => {
       const { G, hud } = window.T;
       await window.__game.startBattle({ aiVsAi: false, seed: 5 });
@@ -98,6 +98,7 @@ test('the Formation menu says it briefly and stays inside the panel', async () =
           loose: menu.querySelector('[value="loose"]').textContent };
       });
     });
+    assert.equal(await app.eval(() => innerWidth), viewport.width, 'the size under test');
     for (const m of r) {
       assert.ok(m.width > 150, `${m.key}: menu is on screen, ${m.width} px wide`);
       assert.ok(m.right <= m.panel, `${viewport.width}: ${m.key} menu ends at ${m.right}, panel at ${m.panel}`);

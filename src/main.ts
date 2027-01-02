@@ -13,6 +13,7 @@ import { simClock, stepFixed } from './sim';
 import { setInterpAlpha } from './contracts/timestep';
 import { attachUnitVisuals, createUnits } from './units';
 import { refreshDeployPanel } from './deployment';
+import { updateBattleSound } from './battle-sound';
 import * as THREE from 'three';
 import './debug'; // side effect: installs window.__game QA API
 import './debug-overlay'; // lane L: ?debug=1 / pause-toggle diagnostics (default off)
@@ -78,6 +79,7 @@ export function loop(now: number) {
   }
   if (G.phase !== 'battle' || G.paused) setInterpAlpha(1);
   applyCamera();
+  updateBattleSound();
   const menuPhase = G.phase==='menu' || G.phase==='briefing';
   if (G.worldGroup && !menuPhase) { renderMen(); updateBoxOverlay(); G.smokeBank?.update(G.battleTime); }
   if (menuPhase && (G.frameCount++ % 6 !== 0)) return; // scenic backdrop at ~20fps, keep UI responsive

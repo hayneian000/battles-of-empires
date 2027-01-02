@@ -185,7 +185,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   clearDeployment();
   G.phase = 'menu';
   G.battleTime = 0; G.winner = null; G.winReason = ''; G.paused = false; G.speedMul = 1;
-  G.alarm = 0; G.objectivePhase = 0; G.captureTimer = 0; G.holdTimer = 0; G.raidScore = 0;
+  G.alarm = 0; G.objectivePhase = 0; G.captureTimer = 0; G.holdTimer = 0; G.holdSquarePhase = 'idle'; G.raidScore = 0;
   G.suppliesBurned = 0; G.sultanTentStruck = false; G.ambushSprung = false; G.routedEver = false;
   G.gatehouseCaptured = false; G.gatehouseTimer = 0; G.oilCd = 0; G.oilWarned = false;
   G.decoyActiveUntil = sc.id === 'vaslui' ? 95 : 0;
@@ -319,6 +319,6 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   if (!ai && !deploying && sc.id==='posada' && side==='a') toast('Your men are hidden on the heights. Let the column come deep into the pass.', '');
   if (!ai && !deploying && sc.id==='targoviste' && side==='a') toast('Night. Move fast and quiet: the alarm meter is your clock.', '');
   if (!deploying && hist && sc.id!=='custom') setTimeout(() => toast(hist.hook), 2600);
-  G.audio.unlock(); G.audio.drum();
+  G.audio.unlock(); G.audio.drum(deploying ? 'order' : 'march');
   resize(); applyCamera(); renderMen(); updateHUD(true); updateRotateHint();
 }

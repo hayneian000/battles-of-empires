@@ -196,6 +196,102 @@ export function raidBurnRate(near: { engaged: boolean }[]): number {
 }
 // === PURE EXIT CORE END ===
 
+// === PURE HOLD SQUARE CORE BEGIN ===
+// Siege win rule (Issue #31): the old capture objective ended at
+// 900s for the side with more men, and attackers start with more,
+// so an idle attacker won 3/3. holdSquare replaces that adjudication
+// for the fort: the attacker wins only by holding the square for
+// HOLD_SQUARE_SECONDS with clearly more formed, steady men in it
+// than the defender. An attacking force really there without a
+// clear lead pauses the countdown; leaving or being driven out
+// (below a real force) drains it. At the time
+// limit the defender wins, whatever the numbers left. Army collapse
+// still ends it at once for either side (checkObjectives tail).
+export const HOLD_SQUARE_SECONDS = 90;
+export const HOLD_SQUARE_LIMIT = 900; // 15 minutes, per-battle via objective.seconds
+/** A real force in the square, and clearly more than the other side:
+ *  the capture thresholds (45 men, 1.6x) kept so the two rules read
+ *  the same way. */
+export const HOLD_SQUARE_MIN_MEN = 45;
+export const HOLD_SQUARE_RATIO = 1.6;
+
+export interface HoldSquareUnit {
+  side: string; state: string; morale: number; formed: boolean;
+  alive: number; inSquare: number;
+}
+/** Formed, steady men of one side who count toward holding the
+ *  square. Routing/wavering/still-forming regiments do not count,
+ *  and neither do a few men who arrive ahead of their regiment:
+ *  a regiment counts only once a real part of it is in the square. */
+export function holdSquareCount(units: HoldSquareUnit[], side: string): number {
+  let n = 0;
+  for (const u of units) {
+    if (u.side !== side) continue;
+    if (u.state !== 'steady' || !u.formed) continue;
+    if (u.inSquare < Math.max(12, u.alive * 0.4)) continue;
+    n += u.inSquare;
+  }
+  return n;
+}
+
+export type HoldSquarePhase = 'idle' | 'holding' | 'contested' | 'draining';
+export interface HoldSquareState { timer: number; phase: HoldSquarePhase }
+export interface HoldSquareResult extends HoldSquareState {
+  winner: 'a' | 'b' | null;
+  event: 'started' | 'paused' | 'lost' | null;
+}
+export function holdSquareStep(state: HoldSquareState, input: {
+    attacker: number; defender: number; dt: number;
+    battleTime: number; timeLimit?: number;
+    holdSeconds?: number }): HoldSquareResult {
+  const hold = input.holdSeconds ?? HOLD_SQUARE_SECONDS;
+  const limit = input.timeLimit ?? HOLD_SQUARE_LIMIT;
+  const { attacker, defender, dt } = input;
+  const attackerHolds = attacker >= HOLD_SQUARE_MIN_MEN
+    && attacker > defender * HOLD_SQUARE_RATIO;
+  // A real attacking force in the square without a clear lead pauses
+  // the countdown, whatever the defender count: it drains only once
+  // the attacker has left or been driven out (below a real force).
+  // Pausing on defender count instead made killing defenders hurt
+  // the attacker (65v45 paused, 65v44 drained - review #99).
+  const attackerPresent = attacker >= HOLD_SQUARE_MIN_MEN;
+  let timer = state.timer;
+  let phase: HoldSquarePhase;
+  let event: HoldSquareResult['event'] = null;
+  if (attackerHolds) {
+    if (state.phase !== 'holding' && timer <= 0) event = 'started';
+    timer = Math.min(hold, timer + dt);
+    phase = 'holding';
+  } else if (attackerPresent && timer > 0) {
+    phase = 'contested';
+    if (state.phase === 'holding') event = 'paused';
+  } else if (timer > 0) {
+    timer = Math.max(0, timer - dt);
+    phase = timer > 0 ? 'draining' : 'idle';
+    if (timer <= 0 && state.timer > 0) event = 'lost';
+  } else {
+    phase = 'idle';
+  }
+  const winner = timer >= hold ? 'a'
+    : input.battleTime >= limit ? 'b' : null;
+  return { timer, phase, winner, event };
+}
+
+/** Objective-text suffix: seconds left, and what the countdown is
+ *  doing right now. */
+export function holdSquareText(state: HoldSquareState,
+                               holdSeconds = HOLD_SQUARE_SECONDS): string {
+  const left = Math.max(0, Math.ceil(holdSeconds - state.timer));
+  if (state.phase === 'holding')
+    return `Holding the square: ${left}s left.`;
+  if (state.phase === 'contested')
+    return `Square contested: countdown paused, ${left}s left.`;
+  if (state.phase === 'draining')
+    return `Square lost: countdown draining, ${left}s left.`;
+  return `Hold the square for ${holdSeconds}s to take the fort.`;
+}
+// === PURE HOLD SQUARE CORE END ===
+
 export function objectiveText(): string {
   const gate = G.features.find(f => f.def.kind==='gate');
   const walls = G.features.filter(f => f.def.kind==='wall' && !(f.def.label||'').includes('Stone wall'));
@@ -234,6 +330,9 @@ export function objectiveText(): string {
       : ['Phase 1: force the crossing.', 'Phase 2: break the countercharge and pin Michael south of the river.', 'Phase 3: cut off the withdrawal north-west.'];
     return `${base} ${phases[G.objectivePhase] || ''}`;
   }
+  if (o.type === 'holdSquare')
+    return `${base} ${holdSquareText({ timer: G.captureTimer,
+      phase: G.holdSquarePhase as HoldSquarePhase })}`;
   if (o.type === 'capture' || o.type === 'captureHold')
     return `${base} ${G.captureTimer > 0 ? `Holding: ${Math.round(G.captureTimer)}s.` : ''} ${G.holdTimer>0&&o.seconds?`Consolidate ${Math.round(G.holdTimer)}/${o.seconds}s.` : ''}`;
   if (o.type === 'survive' && o.seconds)
@@ -306,6 +405,35 @@ export function checkObjectives(dt: number) {
         return endBattle(B.fighting > A.fighting ? 'b' : 'a', 'Night falls on the siege.');
       if (o.type==='captureHold' && G.battleTime > 840)
         return endBattle(G.objectivePhase===1 ? 'a' : 'b', 'Darkness ends the assault.');
+      break;
+    }
+    case 'holdSquare': { // fort (Issue #31): attacker a must hold the square
+      if (o.x===undefined || o.z===undefined) break;
+      const r = o.r || 30;
+      const counted: HoldSquareUnit[] = G.units.map(u => ({
+        side: u.side, state: u.state, morale: u.morale,
+        formed: G.battleTime >= u.formationReadyAt,
+        alive: aliveMen(u),
+        inSquare: u.men.filter(m => m.alive
+          && Math.abs(m.x - o.x!) <= r && Math.abs(m.z - o.z!) <= r).length,
+      }));
+      const out = holdSquareStep(
+        { timer: G.captureTimer, phase: G.holdSquarePhase as HoldSquarePhase },
+        { attacker: holdSquareCount(counted, 'a'),
+          defender: holdSquareCount(counted, 'b'),
+          dt, battleTime: G.battleTime, timeLimit: o.seconds });
+      G.captureTimer = out.timer;
+      G.holdSquarePhase = out.phase;
+      if (out.event === 'started')
+        emitToast('The square is held: countdown starts!', G.playerSide==='a'?'good':'bad');
+      else if (out.event === 'paused')
+        emitToast('Square contested: countdown paused.', '');
+      else if (out.event === 'lost')
+        emitToast('The square is lost: countdown lost.', G.playerSide==='a'?'bad':'good');
+      if (out.winner === 'a')
+        return endBattle('a', 'The square is held and the fort falls.');
+      if (out.winner === 'b')
+        return endBattle('b', 'Time runs out: the fort was never taken.');
       break;
     }
     case 'escape': { // Posada: b king escapes north through the exit zone
