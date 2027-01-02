@@ -120,6 +120,32 @@ export function fmtTime(s: number) { const m = Math.floor(s/60), ss = Math.floor
 // ---- shared game state (the contract every system module uses) ----
 // Owned by core; systems read/write G.* directly. Adding a field here is a
 // contract change: integrator merges it first, then dependents rebase.
+
+/** Range ring as a ground ribbon, not a 1px line (Issue #73): four
+ *  vertices per sample - dark edge, red, red, dark edge - so the ring
+ *  reads about 3px wide with a thin dark outline on any ground.
+ *  render.ts fills positions/colors each frame, sized from the camera
+ *  so the width holds at every zoom. */
+export function makeRangeRingMesh(segments: number, opacity: number): THREE.Mesh {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',
+    new THREE.BufferAttribute(new Float32Array((segments + 1) * 4 * 3), 3));
+  geo.setAttribute('color',
+    new THREE.BufferAttribute(new Float32Array((segments + 1) * 4 * 3), 3));
+  const idx: number[] = [];
+  for (let i = 0; i < segments; i++) for (let j = 0; j < 3; j++) {
+    const a = i * 4 + j, b = a + 4;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, opacity,
+    depthWrite: false, side: THREE.DoubleSide }));
+  mesh.name = 'rangeRing';
+  mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 8;
+  return mesh;
+}
+
 export interface GameState {
   RAPIER: any;
   rng: () => number;
@@ -184,15 +210,13 @@ export interface GameState {
   rotateDismissed: boolean;
   parts: PartMeshes;
   particlePoints: THREE.Points | null;
-  rangeRing: THREE.Line | null;
+  rangeRing: THREE.Mesh | null;
   rangeRingInner: THREE.Line | null;
-  rangeLabel: THREE.Sprite | null;
-  rangeLabelText: string;
   showRangeRings: boolean;
   advisorOn: boolean;
   flagMode: 'obvious'|'subtle'|'off';
   orderLog: {kind:string; unit:string; t:number}[];
-  extraRings: THREE.Line[];
+  extraRings: THREE.Mesh[];
   objectiveMarker: THREE.Mesh | null;
   flagTexCache: any;
   nextUnitId: number;
@@ -309,8 +333,6 @@ export const G: GameState = {
   particlePoints: null,
   rangeRing: null,
   rangeRingInner: null,
-  rangeLabel: null,
-  rangeLabelText: '',
   showRangeRings: true,
   advisorOn: true,
   flagMode: 'obvious',

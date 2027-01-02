@@ -201,7 +201,6 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   G.parts = {}; G.usedPartKeys = []; G.unitMeshes = new Map();
   G.particlePoints = null; G.smokeBank = null; G.rapierWorld = null;
   G.rangeRing = null; G.rangeRingInner = null;
-  G.rangeLabel = null; G.rangeLabelText = '';
   G.extraRings = []; G.objectiveMarker = null;
   G.advisorAction = null; G.advisorCooldownUntil = 0; G.advisorDismissedUntil = 0;
   G.hudCache = {}; G.minimapTick = 0; G.panelBuilds = 0; G.panelStructSig = '';

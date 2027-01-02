@@ -10,23 +10,31 @@ after(closeApp);
 
 test('wiring: HUD ring/tooltip/journal/state words and ammo buttons', async () => {
   await app.battle('custom');
-  // the general: a quiet ground ring, promoted to a labelled one on selection
+  // the general: rally ring only when he is selected (Ian Dec 31:
+  // nothing/other selected = no ring, no faint colours)
   const rings = await app.eval(() => { const { G, hud, command, core } = window.T;
     const gen = G.units.find(u => u.side === 'a' && u.def.general);
     const want = command.generalRadius(core.traitMods('a').auraRadius || 1);
-    const around = () => G.rangeRing.parent.children.filter(o => o.isLine && o.visible && o !== G.rangeRingInner)
+    const around = () => G.rangeRing.parent.children.filter(o => o.isMesh && o.visible && o.name === 'rangeRing')
       .filter(o => { const p = o.geometry.attributes.position;
-        return p.count === 97 && Math.abs(Math.hypot(p.getX(0) - gen.x, p.getZ(0) - gen.z) - want) < .5; })
+        const mid = (Math.hypot(p.getX(1) - gen.x, p.getZ(1) - gen.z)
+          + Math.hypot(p.getX(2) - gen.x, p.getZ(2) - gen.z)) / 2;
+        return p.count === 388 && Math.abs(mid - want) < .5; })
       .map(o => ({ bright: o === G.rangeRing, opacity: o.material.opacity }));
     hud.selectUnits([]); window.T.frame(); const idle = around();
+    const other = G.units.find(u => u.side === 'a' && !u.def.general);
+    hud.selectUnits([other]); window.T.frame(); const otherPicked = around();
+    G.aiVsAi = true; hud.selectUnits([]); window.T.frame();
+    const aiVsAi = around(); G.aiVsAi = false;
     hud.selectUnits([gen]); document.querySelector('#selPanel [data-act="expand"]').click(); window.T.frame();
-    return { want: Math.round(want), idle, picked: around(), label: G.rangeLabelText,
+    return { want: Math.round(want), idle, otherPicked, aiVsAi, picked: around(),
       panel: document.querySelector('#selPanel').textContent }; });
-  assert.deepEqual(rings.idle, [{ bright: false, opacity: .22 }], 'faint ring without selecting him');
-  assert.deepEqual(rings.picked, [{ bright: true, opacity: .42 }], 'selected: only the bright one');
-  // Issue #21: the floating label is just "<dist> m rally"; the panel
-  // keeps the full rally-radius explanation.
-  assert.equal(rings.label, `${rings.want} m rally`, `label: ${rings.label}`);
+  assert.deepEqual(rings.idle, [], 'no rally ring with nothing selected');
+  assert.deepEqual(rings.otherPicked, [], 'no rally ring when another unit is selected');
+  assert.deepEqual(rings.aiVsAi, [], 'no rally ring in AI vs AI');
+  assert.deepEqual(rings.picked, [{ bright: true, opacity: .95 }], 'selected: the one bright ring');
+  // Issue #67: no floating label; the panel keeps the full
+  // rally-radius explanation.
   assert.ok(rings.panel.includes(`Rally radius ${rings.want}m`), `panel: ${rings.panel}`);
 
   // a regiment low on powder: three choices, and each one does its job
