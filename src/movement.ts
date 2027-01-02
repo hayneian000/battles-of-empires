@@ -202,6 +202,18 @@ export function defileSpeedFactor(o: {
 }
 // === PURE BARRICADE CORE END ===
 
+/** Gate forcing by infantry (#114 review): gate health rose so guns
+ *  need 2-4 min to batter one down (fort 520 -> 1800, siege 520 ->
+ *  2400), but men hacking at the gate must keep their staging speed -
+ *  520 hp at 5 hp/s per regiment - so the hacking rate scales with
+ *  the gate's full health and time-to-force is unchanged. Making
+ *  forcing harder is a separate Ian decision. Gun damage is a
+ *  separate path (combat.ts featureShotDamage) and is untouched. */
+export function gateForcingRate(maxHp: number, attackers: number): number {
+  if (attackers <= 0) return 0;
+  return 5 * attackers * (maxHp > 0 ? maxHp : 520) / 520;
+}
+
 /** Deep-water wall for a moving point (unit centre or soldier):
  *  if the step lands on impassable ground for this class and the
  *  previous point was passable, slide along the bank (x-only, then
@@ -1721,7 +1733,7 @@ export function applySeparation(dt: number) {
         !u.def.mounted && !u.def.artillery && Math.hypot(u.x-f.def.x, u.z-f.def.z) < 15)
         attackers++;
     if (attackers) {
-      f.hp -= dt * 5 * attackers;
+      f.hp -= dt * gateForcingRate(f.maxHp, attackers);
       if (G.rng() < dt*2) spawnParticles(f.def.x, groundH(f.def.x,f.def.z)+2.5, f.def.z, 3, 1, 3, 1.2, .9);
       if (f.hp <= 0) {
         f.destroyed = true; f.group.visible = false;

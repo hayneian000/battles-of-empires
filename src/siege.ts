@@ -104,6 +104,7 @@ export function buildStairGeometry(group: THREE.Group) {
     const topY = groundH(st.topX, st.topZ) + WALL_H;
     const baseY = Math.min(groundY, groundH(st.topX, st.topZ)) - .6;
     const stair = new THREE.Group();
+    stair.name = `wall-stair:${st.id}`; // collapse hides it with its section
     stair.position.set(st.groundX, 0, st.groundZ);
     stair.rotation.y = Math.atan2(dx, dz); // local +z = up the run
     const width = st.width ?? STAIR_WIDTH;
@@ -186,6 +187,10 @@ function bestStairFor(u: Unit, seg: WallSegment): StairNode | null {
  *  top, or ladders from outside. Returns false with a reason toast. */
 export function orderToWall(u: Unit, seg: WallSegment, quiet = false): boolean {
   const say = (msg: string) => { if (!quiet && isPlayer(u)) emitToast(msg, 'bad'); };
+  if (!G.wallSegments.some(s2 => s2.id === seg.id)) {
+    say('That section has fallen - the walkway is gone there.');
+    return false;
+  }
   const occ = wallOccupant(seg.id, u);
   if (u.def.mounted && !u.dismounted) {
     // Enemy-held segment: the order is a charge, name it as such (3k).

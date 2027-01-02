@@ -59,6 +59,7 @@ import {
   difficultyTerrainScale, threatCostAt, type ThreatSource,
 } from './terrain-combat';
 import { isPlayer, unitWidth, unseenBy } from './units';
+import { isBastionFeature, isBatterableFeature } from './fort';
 
 
 // === PURE ORDER ACK CORE BEGIN ===
@@ -830,6 +831,7 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
   // fire target (the resupply order itself re-sets the mode after
   // calling orderMove - see ai.ts / hud.ts).
   clearAmmoMode(u); commandState(u).orderedTargetId = null;
+  commandState(u).batterFeature = null;
   // Wall walk owns its own routing (siege.ts); ground pather must not
   // route an on-wall unit off the walk through impassable wall cells.
   if (u.onWall || u.wallPath.length) {
@@ -978,6 +980,7 @@ export function orderAttack(u: Unit, target: Unit, melee = false, quiet = false)
   // Explicit player order (quiet=false): fire control holds this
   // target (command.ts). AI attack orders stay switchable.
   commandState(u).orderedTargetId = melee || quiet ? null : target.id;
+  commandState(u).batterFeature = null;
   if (!quiet && isPlayer(u)) {
     const friendNear = G.units.find(f => f.side === u.side && f !== u && f.state !== 'destroyed' &&
       Math.hypot(f.x-target.x, f.z-target.z) < 14);
@@ -995,6 +998,7 @@ export function orderAttack(u: Unit, target: Unit, melee = false, quiet = false)
 export function haltUnit(u: Unit) {
   clearPath(u);
   clearAmmoMode(u); commandState(u).orderedTargetId = null;
+  commandState(u).batterFeature = null;
   u.hasDest = false; u.order = 'idle'; u.target = null;
   u.destX = u.x; u.destZ = u.z; u.waypoint = null;
   // Anchor locked where halted: record it so idle drift is visible to
@@ -1015,4 +1019,49 @@ export function haltUnit(u: Unit) {
     computedAt: G.battleTime, pending: false, holding: false, holdUntil: 0,
     exact: false, exactCorrections: 0,
   });
+}
+
+/** Batter order (siege step 4, #114): guns lay on one wall section
+ *  or gate and keep firing at it until it falls (combat.ts
+ *  updateFire). Out of range, the battery first advances to gun
+ *  range like an attack order, then batters. Bastions refuse.
+ *  Returns false with a reason toast. */
+export function orderBatter(u: Unit, featureIdx: number, quiet = false): boolean {
+  const say = (msg: string) => { if (!quiet && isPlayer(u)) emitToast(msg, 'bad'); };
+  const f = G.features[featureIdx];
+  if (!f || f.destroyed) { say('That section is already down.'); return false; }
+  if (!u.def.artillery) { say(`${u.name}: only guns can batter a wall.`); return false; }
+  if (isBastionFeature(f.def)) {
+    say(`${u.name}: the bastion is too strong to breach - batter a straight wall section.`);
+    return false;
+  }
+  if (!isBatterableFeature(f.def)) { say(`${u.name}: nothing there to batter.`); return false; }
+  // Own wall: the garrison does not batter its own defences. Walls
+  // carry no side in the data; the side that spawns manning them
+  // owns them.
+  const wallSide = f.def.side ?? G.scenario.units
+    .find(sp => sp.onWall || sp.plan === 'wall')?.side;
+  if (wallSide && wallSide === u.side) {
+    say(`${u.name}: that is our own wall - we do not batter it.`);
+    return false;
+  }
+  if (u.state === 'routing') { say(`${u.name}: routing, will not obey orders.`); return false; }
+  const range = ARTILLERY[u.def.artillery].range;
+  const d = Math.hypot(f.def.x - u.x, f.def.z - u.z);
+  clearPath(u);
+  u.target = null; u.hasDest = false; u.revealed = true;
+  clearAmmoMode(u);
+  commandState(u).orderedTargetId = null;
+  if (d > range * 0.92) {
+    // Advance into range first; orderMove clears the batter target,
+    // so set it after. Arrival leaves the unit idle and battering.
+    const t = (d - range * 0.75) / d;
+    orderMove(u, u.x + (f.def.x - u.x) * t, u.z + (f.def.z - u.z) * t,
+      null, 0, true);
+  } else {
+    u.order = 'idle'; u.destX = u.x; u.destZ = u.z; u.waypoint = null;
+  }
+  commandState(u).batterFeature = featureIdx;
+  u.destFacing = Math.atan2(f.def.x - u.x, -(f.def.z - u.z));
+  return true;
 }

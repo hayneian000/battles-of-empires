@@ -5,7 +5,7 @@ import { countMen, countNoun, countUnits } from './grammar';
 import { classifyRelease, panDelta, pinchRatio, rightDragMode, tiltDelta, twistDelta, type PointerTrack, wheelZoomFactor, worldPerPixel } from './gestures';
 import { addMarker, attackOrderIsMelee, clearSelection, handleOrderButton, selectUnits, toast } from './hud';
 import { togglePause } from './menu';
-import { attackAckText, blockedReasonAt, lastPathFor, moveAckText, orderAttack, orderMove, previewMoveOrder } from './orders';
+import { attackAckText, blockedReasonAt, lastPathFor, moveAckText, orderAttack, orderBatter, orderMove, previewMoveOrder } from './orders';
 import { ARTILLERY, WEAPONS } from './data/weapons/index';
 import type { PathResult } from './pathfind';
 import { type Side } from './data/types';
@@ -641,6 +641,24 @@ export function dragFormation(start: {x:number;z:number}, gp: {x:number;z:number
   return { cx, cz, facing, width };
 }
 
+/** Wall/gate feature under a click, for a batter order (#114):
+ *  smallest footprint containing the point (3m slack for taps);
+ *  bastions are rotated squares, read as diamonds. -1 = none. */
+export function batterFeatureAt(x: number, z: number): number {
+  let best = -1, bestArea = Infinity;
+  G.features.forEach((f, i) => {
+    if (f.destroyed || (f.def.kind !== 'wall' && f.def.kind !== 'gate')) return;
+    const dx = x - f.def.x, dz = z - f.def.z;
+    const inside = (f.def.tag || '').startsWith('fort:bastion')
+      ? Math.abs(dx) + Math.abs(dz) <= f.def.w * Math.SQRT1_2 + 3
+      : Math.abs(dx) <= f.def.w / 2 + 3 && Math.abs(dz) <= f.def.d / 2 + 3;
+    if (inside && f.def.w * f.def.d < bestArea) {
+      best = i; bestArea = f.def.w * f.def.d;
+    }
+  });
+  return best;
+}
+
 export function issueOrderAt(x: number, z: number, facing: number | null = null, width = 0, opts: { direct?: boolean } = {}) {
   if (deploymentActive()) {
     deployPlaceGroup(x, z, facing, width);
@@ -650,11 +668,24 @@ export function issueOrderAt(x: number, z: number, facing: number | null = null,
   const list = G.selected.filter(u => isPlayer(u));
   if (!list.length) { toast('Select one of your units first (left-click or tap a unit card).', 'bad'); return; }
   const seg = facing === null ? segmentAt(G.wallSegments, x, z, 8) : null;
-  if (seg) { // cavalry/guns are rejected with a reason inside (lane 3k), not fall-through
-    let any = false;
-    for (const u of list) if (orderToWall(u, seg)) any = true;
-    if (any) { G.orderLog.push({kind:'wall', unit:list[0].name, t:G.battleTime}); G.audio.drum();
-      showInfo(list.length > 1 ? `${list.length} units: manning the wall.`
+  if (seg) { // cavalry rejected with a reason inside (lane 3k), not fall-through
+    // Siege step 4 (#114): guns clicked on a wall batter that section
+    // instead of being refused the walk; foot in the same selection
+    // still man it. The feature under the click is the section.
+    const fi = batterFeatureAt(x, z);
+    let any = false, battered = false;
+    for (const u of list) {
+      if (u.def.artillery && fi >= 0) {
+        if (orderBatter(u, fi)) { any = true; battered = true; }
+      } else if (orderToWall(u, seg)) any = true;
+    }
+    if (any) { G.orderLog.push({kind: battered ? 'batter' : 'wall', unit:list[0].name, t:G.battleTime}); G.audio.drum();
+      if (battered) {
+        const f = G.features[fi];
+        const pct = Math.max(0, Math.round(f.hp / f.maxHp * 100));
+        showInfo(`${list.filter(u => u.def.artillery).length > 1 ? 'Batteries' : list[0].name}: battering the ${f.def.kind === 'gate' ? 'gate' : 'wall section'} (${pct}% standing) - guns keep firing until it falls.`);
+        addMarker(f.def.x, f.def.z, 0xe4572e);
+      } else showInfo(list.length > 1 ? `${list.length} units: manning the wall.`
         : `${list[0].name}: manning the wall.`); }
     return;
   }

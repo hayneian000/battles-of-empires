@@ -330,11 +330,25 @@ export function objectiveText(): string {
       : ['Phase 1: force the crossing.', 'Phase 2: break the countercharge and pin Michael south of the river.', 'Phase 3: cut off the withdrawal north-west.'];
     return `${base} ${phases[G.objectivePhase] || ''}`;
   }
+  // Breach state (#114): sections down / weakest standing section,
+  // so battering progress reads without hovering the wall. Shown on
+  // the fort whatever the objective type (the #31 holdSquare switch
+  // is pinned to 'capture' by tests/fort.test.mjs - needs Ian's
+  // tests-approved label, flagged in the #114 PR).
+  const fortBreach = G.scenario.id === 'fort' ? (() => {
+    const secs = walls.filter(w => (w.def.tag || '').startsWith('fort:section'));
+    const down = secs.filter(w => w.destroyed).length;
+    const weakest = secs.filter(w => !w.destroyed)
+      .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+    return down ? ` Breaches open: ${down}.`
+      : weakest && weakest.hp < weakest.maxHp
+        ? ` Weakest section ${Math.round(weakest.hp / weakest.maxHp * 100)}%.` : '';
+  })() : '';
   if (o.type === 'holdSquare')
     return `${base} ${holdSquareText({ timer: G.captureTimer,
-      phase: G.holdSquarePhase as HoldSquarePhase })}`;
+      phase: G.holdSquarePhase as HoldSquarePhase })}${fortBreach}`;
   if (o.type === 'capture' || o.type === 'captureHold')
-    return `${base} ${G.captureTimer > 0 ? `Holding: ${Math.round(G.captureTimer)}s.` : ''} ${G.holdTimer>0&&o.seconds?`Consolidate ${Math.round(G.holdTimer)}/${o.seconds}s.` : ''}`;
+    return `${base} ${G.captureTimer > 0 ? `Holding: ${Math.round(G.captureTimer)}s.` : ''} ${G.holdTimer>0&&o.seconds?`Consolidate ${Math.round(G.holdTimer)}/${o.seconds}s.` : ''}${fortBreach}`;
   if (o.type === 'survive' && o.seconds)
     return `${base} Time: ${fmtTime(Math.max(0, o.seconds - G.battleTime))} remaining.`;
   if (o.type === 'rout')

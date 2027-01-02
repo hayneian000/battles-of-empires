@@ -3,7 +3,7 @@
 import { resetAIState } from './ai';
 import { SmokeBank } from './art/smoke';
 import { mulberry32 } from './ballistics';
-import { buildPhysics } from './combat';
+import { buildPhysics, resetBatterQueue } from './combat';
 import { $, G, clamp } from './core';
 import { registerTakeControlHandler } from './contracts/events';
 import { UNITS } from './data/units/index';
@@ -190,6 +190,7 @@ export function startBattle(sc: ScenarioDef, side: Side, ai = false, seed?: numb
   G.gatehouseCaptured = false; G.gatehouseTimer = 0; G.oilCd = 0; G.oilWarned = false;
   G.decoyActiveUntil = sc.id === 'vaslui' ? 95 : 0;
   G.particles = []; G.scheduledHits = []; G.gunQueue = []; G.physBodies = []; G.markers = [];
+  resetBatterQueue(); // queued batter shots from the previous battle die here
   G.pendingOrders = []; G.orderLog = []; G.sepAcc = 0; G.simming = false;
   resetSimClock(); // no accumulator remainder / interp lag across battles
   resetPathQueue(); // queued path searches from the previous battle die here

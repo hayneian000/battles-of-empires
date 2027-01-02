@@ -26,7 +26,9 @@ export const FORT = {
   walkDepth: 10,         // walkway depth (wall feature depth)
   runHalf: 36,           // straight curtain half-length between bastions
   sectionLen: 12,        // breachable section length
-  sectionHp: 420,        // per-section health (data; gunnery is step 4)
+  sectionHp: 1400,       // per-section health: two batteries open one
+                       // in 2-4 min at earth-absorb shot damage (#114
+                       // bench: 420 fell to the second salvo, 0:45)
   bastionSize: 36,       // rotated-square bastion platform side
   bastionHp: 100000,     // bastions are marked not breachable (data only)
   gateW: 24,             // back gate width (replaces two north sections)
@@ -237,6 +239,27 @@ export function pointOnFortWalkway(x: number, z: number, margin = 0): boolean {
   return false;
 }
 
+// ---------------------------------------------------------- battering
+/** Siege step 4 (#114): what guns may be ordered to batter. Straight
+ *  wall sections and gates fall; corner bastions are too strong
+ *  (Ian Dec 30) and low field walls are not a batter target. */
+export function isBatterableFeature(def:
+    { kind: string; tag?: string; label?: string }): boolean {
+  if ((def.tag || '').startsWith('fort:bastion')) return false;
+  if ((def.label || '').includes('Stone wall')) return false;
+  return def.kind === 'wall' || def.kind === 'gate';
+}
+export function isBastionFeature(def: { tag?: string }): boolean {
+  return (def.tag || '').startsWith('fort:bastion');
+}
+/** Three visible stages (#25 s6): intact, damaged (half gone),
+ *  breached. Read from hp fraction so every wall size stages alike. */
+export function sectionStage(hp: number, maxHp: number):
+    'intact' | 'damaged' | 'breached' {
+  if (hp <= 0) return 'breached';
+  return hp <= maxHp / 2 ? 'damaged' : 'intact';
+}
+
 // ---------------------------------------------------------- scenario
 export function fortFeatures(): Feature[] {
   const feats: Feature[] = [];
@@ -253,7 +276,7 @@ export function fortFeatures(): Feature[] {
       w: FORT.bastionSize, d: FORT.bastionSize, rot: Math.PI / 4,
       hp: bas.hp, tag: `fort:bastion:${bas.corner}`, label: 'Bastion' });
   feats.push({ kind: 'gate', x: 0, z: -FORT.centreline, w: FORT.gateW,
-    d: FORT.walkDepth, tag: 'fort:gate', label: 'Back gate' });
+    d: FORT.walkDepth, hp: 1800, tag: 'fort:gate', label: 'Back gate' });
   // inside buildings, clear of the square, ramp lanes and gate lane
   feats.push({ kind: 'building', x: -32, z: -24, w: 14, d: 10, label: 'Barracks' });
   feats.push({ kind: 'building', x: 32, z: -24, w: 14, d: 10, label: 'Store' });

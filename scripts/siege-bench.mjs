@@ -2,7 +2,7 @@
 // prints a results table against the targets in section 10 of #25.
 //
 //   node scripts/siege-bench.mjs [--scenario siege] [--seeds 101-124]
-//     [--jobs 4] [--idle-seeds 3] [--max-seconds 960] [--sample 5]
+//     [--jobs 4] [--idle-seeds 3] [--max-seconds 960] [--sample 5] [--batter]
 //     [--json results.json]
 //   node scripts/siege-bench.mjs --compare before.json after.json
 //
@@ -149,7 +149,13 @@ export function makeInsideTest(wall, defCentroidZ) {
  *  Times are sample times, so they are within one sample interval
  *  after the event. Mutates and returns events. */
 export function observeEntry(events, state, wall, isInside) {
-  if (events.firstBreach === null && /BREACH OPEN/.test(state.objective))
+  // Destroyed-wall probe (#114): wallInfo().walls[] carries every
+  // wall feature's destroyed flag, fort sections included, so first
+  // breach is measurable where the objective text never says it.
+  // Bastions are walls too but can never be destroyed.
+  if (events.firstBreach === null
+      && ((wall?.walls ?? []).some(w => w.destroyed)
+        || /BREACH OPEN/.test(state.objective)))
     events.firstBreach = state.battleTime;
   if (events.gateForced === null &&
       ((wall?.gate ?? []).some(g => g.destroyed) ||
@@ -178,7 +184,9 @@ export function summarize(runs) {
   const lengths = ai.map(r => r.length);
   const med = median(lengths);
   const inBand = lengths.filter(s => s >= 360 && s <= 900).length;
-  const breaches = ai.map(r => r.firstBreach).filter(t => t !== null && t !== undefined);
+  const batter = runs.filter(r => r.mode === 'batter');
+  const breaches = (batter.length ? batter : ai)
+    .map(r => r.firstBreach).filter(t => t !== null && t !== undefined);
   const breachMed = median(breaches);
   const breachWins = ai.filter(r => r.winner === 'a' && winRoute(r) === 'breach').length;
   const stuckTotal = runs.reduce((n, r) => n + r.stuck.length, 0);
@@ -197,11 +205,11 @@ export function summarize(runs) {
   // BREACH OPEN (siege/sarmizegetusa). On the fort there is no probe
   // for a destroyed wall section yet, so the rows say so instead of
   // scoring an unseen breach as missed.
-  const breachBlind = ai.some(r => r.breachMeasurable === false);
+  const breachBlind = !batter.length && ai.some(r => r.breachMeasurable === false);
   row('First breach', '2-4 min',
     breachBlind ? 'not measurable yet: no destroyed-wall probe on this scenario'
-      : breaches.length ? `median ${mins(breachMed)} over ${breaches.length}/${ai.length} runs` : 'no breach in any run',
-    !ai.length || breachBlind ? 'not measurable yet'
+      : breaches.length ? `median ${mins(breachMed)} over ${breaches.length}/${(batter.length ? batter : ai).length} runs${batter.length ? ' (scripted batter, two batteries on one section)' : ''}` : 'no breach in any run',
+    !(ai.length || batter.length) || breachBlind ? 'not measurable yet'
       : breaches.length && breachMed >= 120 && breachMed <= 240 ? 'met' : 'missed');
   row('Attacker wins through a breach', 'at least 3 in 4',
     breachBlind ? 'not measurable yet: no destroyed-wall probe on this scenario'
@@ -260,8 +268,18 @@ async function playRun({ scenario, mode, seed, maxSeconds, sample }) {
   const { bootGame } = await import('./replay-headless.mjs');
   // Low quality is shadows/particles/trails only; no sim number reads it.
   const { game, fingerprint } = await bootGame({ quality: 'low' });
-  const side = mode === 'ai' ? 'ai' : mode === 'idle-attacker' ? 'a' : 'b';
+  const side = mode === 'ai' ? 'ai' : mode === 'idle-defender' ? 'b' : 'a';
   let state = await game.startScenario(scenario, side, seed);
+  if (mode === 'batter') {
+    // Scripted batter (#114): both attacker batteries onto the south
+    // section the wall line stands on; first breach is the target
+    // row. The rest of the army holds, so the clock is guns only.
+    const mine = state.units.filter(u => u.side === 'a');
+    const guns = mine.map((u, i) => u.defKey.includes('artillery') ? i : -1)
+      .filter(i => i >= 0);
+    game.selectUnits(guns);
+    game.orderMove(-6, 49);
+  }
   const wall = game.wallInfo();
   const menOf = (units, s) => units.filter(u => u.side === s)
     .reduce((n, u) => n + u.men, 0);
@@ -280,7 +298,8 @@ async function playRun({ scenario, mode, seed, maxSeconds, sample }) {
   // never mentions the gate.
   const observe = s => observeEntry(entry, s, game.wallInfo(), isInside);
   observe(state);
-  while (!state.winner && state.battleTime < maxSeconds) {
+  while (!state.winner && state.battleTime < maxSeconds
+      && !(mode === 'batter' && entry.firstBreach !== null)) {
     const chunk = game.simulateSampled(sample, sample, { quiet: true });
     state = chunk.at(-1);
     samples.push({ t: state.battleTime, units: state.units });
@@ -295,11 +314,11 @@ async function playRun({ scenario, mode, seed, maxSeconds, sample }) {
     initial, ...entry,
     // BREACH OPEN only appears in the objective text on these two
     // scenarios; elsewhere a breach cannot be seen yet.
-    breachMeasurable: scenario === 'siege' || scenario === 'sarmizegetusa',
+    breachMeasurable: true, // wallInfo().walls destroyed probe (#114)
     stuck: findStuck(samples),
     nan: state.nan, fingerprint,
   };
-  run.route = winRoute(run);
+  run.route = mode === 'batter' ? 'batter' : winRoute(run);
   return run;
 }
 
@@ -308,7 +327,7 @@ function parseArgs(argv) {
   const opts = {
     scenario: 'siege', seeds: parseSeeds('101-124'),
     jobs: Math.max(1, Math.min(4, os.cpus().length)),
-    idleSeeds: 3, maxSeconds: 960, sample: 5, json: null, compare: null,
+    idleSeeds: 3, maxSeconds: 960, sample: 5, json: null, compare: null, batter: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i], next = () => argv[++i];
@@ -319,6 +338,7 @@ function parseArgs(argv) {
     else if (arg === '--max-seconds') opts.maxSeconds = Number(next()) || 960;
     else if (arg === '--sample') opts.sample = Math.max(1, Number(next()) || 5);
     else if (arg === '--json') opts.json = next();
+    else if (arg === '--batter') opts.batter = true;
     else if (arg === '--compare') opts.compare = [next(), next()];
     else if (arg === '--help' || arg === '-h') opts.help = true;
     else throw new Error(`unknown option ${arg} (see --help)`);
@@ -328,7 +348,7 @@ function parseArgs(argv) {
 
 const HELP = `usage:
   node scripts/siege-bench.mjs [--scenario siege|fort] [--seeds 101-124]
-    [--jobs 4] [--idle-seeds 3] [--max-seconds 960] [--sample 5]
+    [--jobs 4] [--idle-seeds 3] [--max-seconds 960] [--sample 5] [--batter]
     [--json results.json]
   node scripts/siege-bench.mjs --compare before.json after.json`;
 
@@ -399,14 +419,16 @@ async function main(argv) {
     return;
   }
   const idle = opts.seeds.slice(0, opts.idleSeeds);
-  const jobs = [
-    ...opts.seeds.map(seed => ({ mode: 'ai', seed })),
-    ...idle.map(seed => ({ mode: 'idle-attacker', seed })),
-    ...idle.map(seed => ({ mode: 'idle-defender', seed })),
-  ].map(j => ({ ...j, scenario: opts.scenario,
-    maxSeconds: opts.maxSeconds, sample: opts.sample }));
+  const jobs = (opts.batter
+    ? opts.seeds.map(seed => ({ mode: 'batter', seed }))
+    : [
+      ...opts.seeds.map(seed => ({ mode: 'ai', seed })),
+      ...idle.map(seed => ({ mode: 'idle-attacker', seed })),
+      ...idle.map(seed => ({ mode: 'idle-defender', seed })),
+    ]).map(j => ({ ...j, scenario: opts.scenario,
+      maxSeconds: opts.maxSeconds, sample: opts.sample }));
   const runs = await runPool(jobs, opts.jobs);
-  const order = { ai: 0, 'idle-attacker': 1, 'idle-defender': 2 };
+  const order = { batter: 0, ai: 1, 'idle-attacker': 2, 'idle-defender': 3 };
   runs.sort((a, b) => order[a.mode] - order[b.mode] || a.seed - b.seed);
   printTable(opts.scenario, runs);
   if (opts.json) {
