@@ -6,11 +6,14 @@ import { bayonetChargeImpact } from '../src/ballistics.ts';
 const base = { attackerMen: 64, defenderMen: 64, flank: false,
   rear: false, defenderMorale: 80, square: false, braced: false };
 
-test('steady front shock is small, flank/rear decisive', () => {
+test('steady front shock is small, flank/rear shake hard (#72 softer)', () => {
   assert.ok(bayonetChargeImpact(base).moraleShock < 10);
-  assert.ok(bayonetChargeImpact({ ...base, flank: true }).moraleShock > 40);
-  assert.ok(bayonetChargeImpact({ ...base, rear: true }).moraleShock >
-    bayonetChargeImpact({ ...base, flank: true }).moraleShock);
+  const flank = bayonetChargeImpact({ ...base, flank: true }).moraleShock;
+  assert.ok(flank > 20 && flank < 35, `flank shock ${flank}`);
+  // #103: rear shock itself is now lower than flank; rear hurts
+  // more through threat + disorder pricing, measured in the lab
+  // (tests/flank-morale-soften rear morale at +20 s below flank).
+  assert.ok(bayonetChargeImpact({ ...base, rear: true }).moraleShock > 20);
 });
 
 test('shaken half-size defender breaks frontally, square does not', () => {

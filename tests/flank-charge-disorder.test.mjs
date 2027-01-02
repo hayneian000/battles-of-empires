@@ -60,10 +60,13 @@ test('same flank hit, starting morale decides: militia breaks, disciplined holds
     generalNear, generalDead: false, fatigue: 0,
     winningMelee: false, inSquareVsCav: false,
     disorderPenalty: chargeDisorder(lab).moralePenalty });
-  assert.ok(at(60) < 17, `militia (60) target ${at(60)} should rout even with general`);
+  // #103: threat/disorder no longer stack, so targets sit ~7
+  // higher; the impact shock itself is what drops militia under
+  // the rout line. Ordering by starting morale is the invariant.
+  assert.ok(at(60) < 25, `militia (60) target ${at(60)} should be near rout even with general`);
   assert.ok(at(70) < at(80), 'light (70) below line (80)');
   const line = at(80), grenadier = at(84);
-  assert.ok(line < 38 && line > at(70), `line (80) target ${line}: wavering, above light`);
+  assert.ok(line < 45 && line > at(70), `line (80) target ${line}: wavering, above light`);
   assert.ok(grenadier > line, 'grenadiers (84) above line');
   // General still matters at every level: help, not immunity.
   assert.ok(at(80, false) < line);

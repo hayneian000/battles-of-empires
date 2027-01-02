@@ -1,5 +1,6 @@
-// BOE-060 in-game: a real flank charge through startChargeLab must
-// disorder and break a half-strength line regiment at normal sizes
+// BOE-060/#72 in-game: a real flank charge through startChargeLab must
+// disorder and badly shake a half-strength line regiment at normal sizes
+// without instantly routing it (softer flank rule, Ian tests-approved)
 // (36 heavy cav vs 32 lineInfBlue, general folded in as morale 88).
 // Removing the noteChargeDisorder call or the morale disorder term
 // fails this - the pure-function suite alone did not (review, Dec 30).
@@ -11,7 +12,7 @@ let app;
 before(async () => { app = await openApp(); });
 after(async () => { await closeApp(app); });
 
-test('real flank charge routs half-strength line infantry', async () => {
+test('real flank charge badly shakes half-strength line infantry (#72)', async () => {
   const out = await app.eval(async () => {
     await window.__game.startChargeLab({
       attacker: 'heavyCavRed', defender: 'lineInfBlue',
@@ -28,8 +29,8 @@ test('real flank charge routs half-strength line infantry', async () => {
     }
     return { minMorale, routedAt };
   });
-  assert.ok(out.routedAt !== null,
-    `defender never routed (min morale ${out.minMorale})`);
-  assert.ok(out.routedAt > 10 && out.routedAt < 25,
-    `routed at ${out.routedAt}s - disorder should build, not instant-rout`);
+  assert.ok(out.minMorale < 35,
+    `defender not badly shaken (min morale ${out.minMorale}) - disorder wiring missing?`);
+  assert.ok(out.routedAt === null || out.routedAt > 25,
+    `routed at ${out.routedAt}s - fresh regiment should not break at once under #72`);
 });
