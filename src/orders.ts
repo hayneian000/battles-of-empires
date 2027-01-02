@@ -296,6 +296,11 @@ interface PathState {
   computedAt: number;
   /** True while the routed result is still in the path queue. */
   pending: boolean;
+  /** Newest destination ordered while pending, when it differs from
+   *  the queued search's target (<6m re-order, #115): the search is
+   *  kept, but its result lands on this spot, not the old one.
+   *  Null when the queued search already targets the final spot. */
+  pendingRequested: PathPoint | null;
   /** AI hold-until-routed (path-timing lever): while pending, an
    *  AI-controlled unit holds position instead of marching the
    *  provisional straight leg, until the routed result lands or
@@ -597,6 +602,20 @@ function lockIdleAnchor(u: Unit, st: PathState) {
  *  second chain is scheduled here. */
 function applyRoutedResult(u: Unit, st: PathState, result: PathResult,
                            quiet: boolean) {
+  // A <6m re-order while this search was queued retargeted the
+  // final spot (#115): land on the newest spot, not the searched
+  // one. Unreachable keeps its nearest-reachable destination (the
+  // oval truth from #115 Part A); only the requested spot moves.
+  const retarget = st.pendingRequested;
+  st.pendingRequested = null;
+  if (retarget && Math.hypot(retarget.x - result.requested.x,
+        retarget.z - result.requested.z) > .01) {
+    result.requested = { ...retarget };
+    if (result.status !== 'unreachable' && result.points.length) {
+      result.destination = { ...retarget };
+      result.points = [...result.points.slice(0, -1), { ...retarget }];
+    }
+  }
   enrichObstacleReason(u, result);
   st.pending = false;
   st.holding = false;
@@ -787,6 +806,7 @@ function followPath(u: Unit, gen: number) {
     st.final = initial.destination;
     if (st.exact) setExactFinish(u, st.final);
     st.pending = !job.done;
+    st.pendingRequested = null;
     st.direct = false;
     if (!initial.points.length) { lockIdleAnchor(u, st); return; }
     applyNarrowing(u, initial);
@@ -843,13 +863,35 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
   const direct = !!opts.direct;
   const prev = pathStates.get(u);
   // Same order re-issued while its search is still queued (AI orders
-  // ~1/s per unit): keep the job and provisional leg instead of
-  // cancelling and restarting the search every second.
+  // ~1/s per unit): keep the job instead of cancelling and
+  // restarting the search every second. But a different destination
+  // within 6m is a new final spot, not the same order (#115): move
+  // the provisional leg, waypoint and final to it, and record it so
+  // the queued result lands there too (applyRoutedResult). A
+  // genuinely identical repeat changes nothing and still dedupes.
   if (prev && prev.pending && prev.direct === direct && prev.cls === cls
       && Math.abs(prev.width - effWidth) < 4
       && Math.hypot(prev.final.x - destX, prev.final.z - destZ) < 6) {
     prev.facing = facing;
     prev.exact = !!opts.exact;
+    const old = prev.final;
+    if (Math.hypot(old.x - destX, old.z - destZ) > .01) {
+      const spot = { x: destX, z: destZ };
+      prev.pendingRequested = spot;
+      prev.final = spot;
+      prev.result.requested = { ...spot };
+      prev.result.destination = { ...spot };
+      const last = prev.points[prev.points.length - 1];
+      if (last && Math.hypot(last.x - old.x, last.z - old.z) <= .01)
+        prev.points[prev.points.length - 1] = { ...spot };
+      if (u.waypoint
+          && Math.hypot(u.waypoint.x - old.x, u.waypoint.z - old.z) <= .01)
+        u.waypoint = { ...spot };
+      if (u.hasDest
+          && Math.hypot(u.destX - old.x, u.destZ - old.z) <= .01) {
+        u.destX = destX; u.destZ = destZ;
+      }
+    }
     setExactFinish(u, opts.exact ? { x: destX, z: destZ } : null);
     return true;
   }
@@ -886,7 +928,7 @@ export function orderMove(u: Unit, x: number, z: number, facing: number | null =
     bestDist: initial.points.length
       ? Math.hypot(initial.points[0].x - u.x, initial.points[0].z - u.z) : 0,
     computedAt: G.battleTime,
-    pending: !!job && !job.done,
+    pending: !!job && !job.done, pendingRequested: null,
     holding: false,
     exact: !!opts.exact, exactCorrections: 0,
     // Chain-anchored deadline: a restart while the previous search
@@ -1012,7 +1054,8 @@ export function haltUnit(u: Unit) {
     width: unitWidth(u), direct: false, cls: moveClassForUnit(u),
     anchor: { x: u.x, z: u.z }, anchorCorrections: 1, repaths: 0,
     lastX: u.x, lastZ: u.z, lastProgressAt: G.battleTime, bestDist: 0,
-    computedAt: G.battleTime, pending: false, holding: false, holdUntil: 0,
+    computedAt: G.battleTime, pending: false, pendingRequested: null,
+    holding: false, holdUntil: 0,
     exact: false, exactCorrections: 0,
   });
 }
